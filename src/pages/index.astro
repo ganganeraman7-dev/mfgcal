@@ -1,0 +1,360 @@
+---
+import Layout from '../layouts/Layout.astro';
+import '../styles/global.css';
+---
+
+<Layout title="Sheet Yield & Blank Calculator">
+  <!-- Hero -->
+  <section class="py-20 text-center border-b border-border">
+    <div class="max-w-3xl mx-auto px-4">
+      <h1 class="text-4xl sm:text-5xl font-bold tracking-tight mb-4">Sheet Yield &amp; Blank Calculator</h1>
+      <p class="text-lg text-text-muted max-w-2xl mx-auto mb-8">Calculate blanks per sheet, material utilization, scrap percentage, sheet weight, blank weight, scrap weight, and yield instantly.</p>
+      <a href="#calculator" class="inline-flex items-center gap-2 bg-primary hover:bg-primary-hover text-white font-medium px-6 py-3 rounded-lg transition-colors">Calculate Now ↓</a>
+    </div>
+  </section>
+
+  <!-- Calculator -->
+  <section id="calculator" class="max-w-6xl mx-auto px-4 py-12">
+    <div id="app"></div>
+  </section>
+
+  <script>
+    // === MATERIALS DATA ===
+    const materials = [
+      { group: 'Carbon Steel', items: [
+        { name: 'CRCA', density: 7850 }, { name: 'HRPO', density: 7850 },
+        { name: 'HR', density: 7850 }, { name: 'MS', density: 7850 }, { name: 'IS2062', density: 7850 }
+      ]},
+      { group: 'Galvanized Steel', items: [
+        { name: 'GI', density: 7850 }, { name: 'Electro Galvanized', density: 7850 }
+      ]},
+      { group: 'Stainless Steel', items: [
+        { name: 'SS202', density: 7930 }, { name: 'SS304', density: 8000 },
+        { name: 'SS304L', density: 8000 }, { name: 'SS316', density: 8000 },
+        { name: 'SS316L', density: 8000 }, { name: 'SS430', density: 7750 }
+      ]},
+      { group: 'Aluminium', items: [
+        { name: 'Aluminium 1050', density: 2700 }, { name: 'Aluminium 5052', density: 2680 },
+        { name: 'Aluminium 6061', density: 2700 }, { name: 'Aluminium 6082', density: 2700 }
+      ]},
+      { group: 'Copper', items: [{ name: 'Copper', density: 8960 }] },
+      { group: 'Brass', items: [{ name: 'Brass', density: 8500 }] },
+      { group: 'Other Materials', items: [
+        { name: 'Zinc', density: 7140 }, { name: 'Titanium', density: 4500 }, { name: 'Nickel', density: 8900 }
+      ]},
+      { group: 'Custom', items: [{ name: 'Custom Density', density: 0 }] }
+    ];
+
+    // === RENDER UI ===
+    const app = document.getElementById('app')!;
+    app.innerHTML = `
+      <div class="grid lg:grid-cols-[380px_1fr] gap-8">
+        <!-- Inputs Panel -->
+        <div class="space-y-6">
+          <div class="bg-surface-card border border-border rounded-xl p-6 space-y-5">
+            <h2 class="text-sm font-semibold text-text-muted uppercase tracking-wider">Sheet Details</h2>
+            <div class="space-y-3">
+              <label class="block"><span class="text-sm text-text-muted">Sheet Length (mm)</span>
+                <input id="sheetL" type="number" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 2500" />
+              </label>
+              <label class="block"><span class="text-sm text-text-muted">Sheet Width (mm)</span>
+                <input id="sheetW" type="number" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1250" />
+              </label>
+              <label class="block"><span class="text-sm text-text-muted">Thickness (mm)</span>
+                <input id="thickness" type="number" step="0.1" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1.6" />
+              </label>
+            </div>
+          </div>
+
+          <div class="bg-surface-card border border-border rounded-xl p-6 space-y-5">
+            <h2 class="text-sm font-semibold text-text-muted uppercase tracking-wider">Blank Details</h2>
+            <div class="space-y-3">
+              <label class="block"><span class="text-sm text-text-muted">Blank Length (mm)</span>
+                <input id="blankL" type="number" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 300" />
+              </label>
+              <label class="block"><span class="text-sm text-text-muted">Blank Width (mm)</span>
+                <input id="blankW" type="number" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 200" />
+              </label>
+            </div>
+          </div>
+
+          <div class="bg-surface-card border border-border rounded-xl p-6 space-y-5">
+            <h2 class="text-sm font-semibold text-text-muted uppercase tracking-wider">Material</h2>
+            <select id="material" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary">
+              ${materials.map(g => `<optgroup label="${g.group}">${g.items.map(i => `<option value="${i.density}" data-name="${i.name}">${i.name} (${i.density || '?'} kg/m³)</option>`).join('')}</optgroup>`).join('')}
+            </select>
+            <label id="customDensityWrap" class="hidden block"><span class="text-sm text-text-muted">Custom Density (kg/m³)</span>
+              <input id="customDensity" type="number" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 7850" />
+            </label>
+          </div>
+
+          <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white font-medium py-3 rounded-lg transition-colors">Calculate</button>
+        </div>
+
+        <!-- Results Panel -->
+        <div id="results" class="hidden space-y-8"></div>
+      </div>
+    `;
+
+    // === LOGIC ===
+    const $ = (id: string) => document.getElementById(id) as HTMLInputElement;
+    const matSelect = $('material') as unknown as HTMLSelectElement;
+    const customWrap = $('customDensityWrap');
+
+    matSelect.addEventListener('change', () => {
+      const selected = matSelect.options[matSelect.selectedIndex];
+      customWrap.classList.toggle('hidden', selected.dataset.name !== 'Custom Density');
+      customWrap.classList.toggle('block', selected.dataset.name === 'Custom Density');
+    });
+
+    function calcOption(sheetL: number, sheetW: number, blankL: number, blankW: number, thickness: number, density: number) {
+      // Primary nesting
+      const along = Math.floor(sheetL / blankL);
+      const across = Math.floor(sheetW / blankW);
+      const primaryBlanks = along * across;
+
+      // Right strip: width = sheetL - along*blankL, height = sheetW
+      const rightW = sheetL - along * blankL;
+      const rightH = sheetW;
+      // Bottom strip: width = along*blankL, height = sheetW - across*blankW
+      const bottomW = along * blankL;
+      const bottomH = sheetW - across * blankW;
+
+      // Try fitting blanks in right strip (normal + rotated)
+      const r1 = Math.floor(rightW / blankL) * Math.floor(rightH / blankW);
+      const r2 = Math.floor(rightW / blankW) * Math.floor(rightH / blankL);
+      const rightBlanks = Math.max(r1, r2);
+      const rightRotated = r2 > r1;
+
+      // Try fitting blanks in bottom strip (normal + rotated)
+      const b1 = Math.floor(bottomW / blankL) * Math.floor(bottomH / blankW);
+      const b2 = Math.floor(bottomW / blankW) * Math.floor(bottomH / blankL);
+      const bottomBlanks = Math.max(b1, b2);
+      const bottomRotated = b2 > b1;
+
+      const totalBlanks = primaryBlanks + rightBlanks + bottomBlanks;
+
+      // Scrap pieces - the ACTUAL leftover after ALL blanks (primary + secondary) are cut
+      
+      const scrapPieces: { label: string; length: number; width: number; qty: number }[] = [];
+
+      // Right strip area: rightW × sheetW
+      if (rightW > 0) {
+        if (rightBlanks > 0) {
+          // Secondary blanks placed in right strip
+          const rbL = rightRotated ? blankW : blankL;
+          const rbW2 = rightRotated ? blankL : blankW;
+          const rCols = Math.floor(rightW / rbL);
+          const rRows = Math.floor(rightH / rbW2);
+          const usedWidth = rCols * rbL;
+          const usedHeight = rRows * rbW2;
+          const remainWidth = rightW - usedWidth;
+          const remainHeight = sheetW - usedHeight;
+          // Piece to the right of secondary blanks in right strip
+          if (remainWidth > 0) scrapPieces.push({ label: 'Right Side Piece', length: remainWidth, width: usedHeight, qty: 1 });
+          // Strip below secondary blanks in right strip
+          if (remainHeight > 0) scrapPieces.push({ label: 'Right Bottom Strip', length: rightW, width: remainHeight, qty: 1 });
+        } else {
+          // No secondary nesting in right strip — full height scrap
+          scrapPieces.push({ label: 'Right Strip', length: rightW, width: sheetW, qty: 1 });
+        }
+      }
+
+      // Bottom strip area: bottomW × bottomH
+      if (bottomH > 0) {
+        if (bottomBlanks > 0) {
+          const bbL = bottomRotated ? blankW : blankL;
+          const bbW2 = bottomRotated ? blankL : blankW;
+          const bCols = Math.floor(bottomW / bbL);
+          const bRows = Math.floor(bottomH / bbW2);
+          const usedLength = bCols * bbL;
+          const usedHeight = bRows * bbW2;
+          const remainLength = bottomW - usedLength;
+          const remainHeight = bottomH - usedHeight;
+          // Strip below secondary blanks in bottom strip
+          if (remainHeight > 0) scrapPieces.push({ label: 'Bottom Strip', length: bottomW, width: remainHeight, qty: 1 });
+          // Piece to the right of secondary blanks in bottom strip
+          if (remainLength > 0) scrapPieces.push({ label: 'Bottom End Piece', length: remainLength, width: usedHeight, qty: 1 });
+        } else {
+          // No secondary nesting — entire bottom strip is scrap
+          scrapPieces.push({ label: 'Bottom Strip', length: bottomW, width: bottomH, qty: 1 });
+        }
+      }
+
+      // Corner piece: NOT needed — the right strip already covers the full height
+      // (from y=0 to y=sheetW), so the bottom-right corner is already inside the right strip
+
+      const sheetWeight = (sheetL * sheetW * thickness / 1e9) * density;
+      const blankWeight = (blankL * blankW * thickness / 1e9) * density;
+      const outputWeight = totalBlanks * blankWeight;
+      const scrapWeight = sheetWeight - outputWeight;
+      const yieldPct = (outputWeight / sheetWeight) * 100;
+      const scrapPct = 100 - yieldPct;
+
+      return {
+        totalBlanks, primaryBlanks, rightBlanks, bottomBlanks,
+        sheetWeight, blankWeight, outputWeight, scrapWeight,
+        yieldPct, scrapPct, scrapPieces,
+        layout: { along, across, blankL, blankW, rightW, rightH, bottomW, bottomH, rightBlanks, bottomBlanks, rightRotated, bottomRotated }
+      };
+    }
+
+    $('calcBtn').addEventListener('click', () => {
+      const sheetL = +$('sheetL').value;
+      const sheetW = +$('sheetW').value;
+      const thickness = +$('thickness').value;
+      const blankL = +$('blankL').value;
+      const blankW = +$('blankW').value;
+      const selected = matSelect.options[matSelect.selectedIndex];
+      let density = +selected.value;
+      if (selected.dataset.name === 'Custom Density') density = +$('customDensity').value;
+
+      if (!sheetL || !sheetW || !thickness || !blankL || !blankW || !density) {
+        alert('Please fill in all fields.'); return;
+      }
+
+      // Option A: blankL along sheetL
+      const a = calcOption(sheetL, sheetW, blankL, blankW, thickness, density);
+      // Option B: blankW along sheetL (rotate blank)
+      const b = calcOption(sheetL, sheetW, blankW, blankL, thickness, density);
+
+      // Determine recommendation
+      let rec = 'A';
+      if (b.totalBlanks > a.totalBlanks) rec = 'B';
+      else if (b.totalBlanks === a.totalBlanks && b.yieldPct > a.yieldPct) rec = 'B';
+
+      const best = rec === 'A' ? a : b;
+      const results = $('results');
+      results.classList.remove('hidden');
+
+      const fmt = (n: number, d = 2) => n.toFixed(d);
+      const card = (title: string, content: string) => `<div class="bg-surface-card border border-border rounded-xl p-5"><h3 class="text-sm font-semibold text-text-muted uppercase tracking-wider mb-3">${title}</h3>${content}</div>`;
+      const row = (label: string, val: string) => `<div class="flex justify-between py-1.5 border-b border-border last:border-0"><span class="text-text-muted text-sm">${label}</span><span class="font-medium text-sm">${val}</span></div>`;
+
+      results.innerHTML = `
+        <!-- Recommendation Badge -->
+        <div class="bg-success/10 border border-success/30 rounded-xl p-5 flex items-start gap-3">
+          <span class="text-2xl">✅</span>
+          <div>
+            <p class="font-semibold text-success">Recommended: Option ${rec}</p>
+            <p class="text-sm text-text-muted mt-1">Highest Yield • Lowest Scrap • Maximum Production Output</p>
+          </div>
+        </div>
+
+        <!-- Dashboard Cards -->
+        <div class="grid sm:grid-cols-2 gap-4">
+          ${card('Production Summary', `
+            ${row('Recommended Layout', `Option ${rec}`)}
+            ${row('Total Blanks', `${best.totalBlanks}`)}
+          `)}
+          ${card('Yield Analysis', `
+            ${row('Material Utilization', `${fmt(best.yieldPct)}%`)}
+            ${row('Scrap', `${fmt(best.scrapPct)}%`)}
+          `)}
+          ${card('Weight Analysis', `
+            ${row('Input Weight', `${fmt(best.sheetWeight)} kg`)}
+            ${row('Output Weight', `${fmt(best.outputWeight)} kg`)}
+            ${row('Scrap Weight', `${fmt(best.scrapWeight)} kg`)}
+            ${row('Blank Weight', `${fmt(best.blankWeight, 4)} kg`)}
+          `)}
+          ${card('Scrap Pieces — Option A', `
+            ${a.scrapPieces.map((p: any) => row(`${p.label} (×${p.qty})`, `${fmt(p.length, 1)} × ${fmt(p.width, 1)} mm`)).join('')}
+            ${a.scrapPieces.length === 0 ? '<p class="text-sm text-text-muted">No measurable scrap</p>' : ''}
+          `)}
+          ${card('Scrap Pieces — Option B', `
+            ${b.scrapPieces.map((p: any) => row(`${p.label} (×${p.qty})`, `${fmt(p.length, 1)} × ${fmt(p.width, 1)} mm`)).join('')}
+            ${b.scrapPieces.length === 0 ? '<p class="text-sm text-text-muted">No measurable scrap</p>' : ''}
+          `)}
+        </div>
+
+        <!-- Comparison Table -->
+        <div class="bg-surface-card border border-border rounded-xl p-5">
+          <h3 class="text-sm font-semibold text-text-muted uppercase tracking-wider mb-4">Option Comparison</h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+              <thead><tr class="border-b border-border text-left text-text-muted">
+                <th class="py-2 pr-4">Metric</th><th class="py-2 pr-4">Option A</th><th class="py-2">Option B</th>
+              </tr></thead>
+              <tbody>
+                <tr class="border-b border-border"><td class="py-2 pr-4 text-text-muted">Total Blanks</td><td class="py-2 pr-4 ${rec === 'A' ? 'text-success font-semibold' : ''}">${a.totalBlanks}</td><td class="py-2 ${rec === 'B' ? 'text-success font-semibold' : ''}">${b.totalBlanks}</td></tr>
+                <tr class="border-b border-border"><td class="py-2 pr-4 text-text-muted">Yield</td><td class="py-2 pr-4 ${rec === 'A' ? 'text-success font-semibold' : ''}">${fmt(a.yieldPct)}%</td><td class="py-2 ${rec === 'B' ? 'text-success font-semibold' : ''}">${fmt(b.yieldPct)}%</td></tr>
+                <tr class="border-b border-border"><td class="py-2 pr-4 text-text-muted">Scrap</td><td class="py-2 pr-4">${fmt(a.scrapPct)}%</td><td class="py-2">${fmt(b.scrapPct)}%</td></tr>
+                <tr><td class="py-2 pr-4 text-text-muted">Scrap Weight</td><td class="py-2 pr-4">${fmt(a.scrapWeight)} kg</td><td class="py-2">${fmt(b.scrapWeight)} kg</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Visual Nesting -->
+        <div class="grid md:grid-cols-2 gap-4">
+          <div class="bg-surface-card border ${rec === 'A' ? 'border-success' : 'border-border'} rounded-xl p-5">
+            <h3 class="text-sm font-semibold text-text-muted uppercase tracking-wider mb-3">Option A ${rec === 'A' ? '<span class="text-success ml-2">★ Recommended</span>' : ''}</h3>
+            <div class="aspect-[4/3] relative">${renderNesting(sheetL, sheetW, a.layout.blankL, a.layout.blankW, a.layout.along, a.layout.across, a.layout)}</div>
+          </div>
+          <div class="bg-surface-card border ${rec === 'B' ? 'border-success' : 'border-border'} rounded-xl p-5">
+            <h3 class="text-sm font-semibold text-text-muted uppercase tracking-wider mb-3">Option B ${rec === 'B' ? '<span class="text-success ml-2">★ Recommended</span>' : ''}</h3>
+            <div class="aspect-[4/3] relative">${renderNesting(sheetL, sheetW, b.layout.blankL, b.layout.blankW, b.layout.along, b.layout.across, b.layout)}</div>
+          </div>
+        </div>
+      `;
+    });
+
+    function renderNesting(sheetL: number, sheetW: number, blankL: number, blankW: number, along: number, across: number, layout: any): string {
+      const svgW = 100;
+      const svgH = (sheetW / sheetL) * svgW;
+      const bw = (blankL / sheetL) * svgW;
+      const bh = (blankW / sheetL) * svgW;
+
+      let blanks = '';
+      // Primary blanks — green
+      for (let i = 0; i < along; i++) {
+        for (let j = 0; j < across; j++) {
+          blanks += `<rect x="${i * bw}" y="${j * bh}" width="${bw}" height="${bh}" fill="#00c853" fill-opacity="0.25" stroke="#00c853" stroke-width="0.3"/>`;
+        }
+      }
+
+      // Right strip blanks — same green
+      const rStartX = along * bw;
+      if (layout.rightBlanks > 0) {
+        const rbL = layout.rightRotated ? blankW : blankL;
+        const rbW = layout.rightRotated ? blankL : blankW;
+        const rbw = (rbL / sheetL) * svgW;
+        const rbh = (rbW / sheetL) * svgW;
+        const rAlong = Math.floor(layout.rightW / rbL);
+        const rAcross = Math.floor(layout.rightH / rbW);
+        for (let i = 0; i < rAlong; i++) {
+          for (let j = 0; j < rAcross; j++) {
+            blanks += `<rect x="${rStartX + i * rbw}" y="${j * rbh}" width="${rbw}" height="${rbh}" fill="#00c853" fill-opacity="0.25" stroke="#00c853" stroke-width="0.3"/>`;
+          }
+        }
+      }
+
+      // Bottom strip blanks — same green
+      const bStartY = across * bh;
+      if (layout.bottomBlanks > 0) {
+        const bbL = layout.bottomRotated ? blankW : blankL;
+        const bbW = layout.bottomRotated ? blankL : blankW;
+        const bbw = (bbL / sheetL) * svgW;
+        const bbh = (bbW / sheetL) * svgW;
+        const bAlong = Math.floor(layout.bottomW / bbL);
+        const bAcross = Math.floor(layout.bottomH / bbW);
+        for (let i = 0; i < bAlong; i++) {
+          for (let j = 0; j < bAcross; j++) {
+            blanks += `<rect x="${i * bbw}" y="${bStartY + j * bbh}" width="${bbw}" height="${bbh}" fill="#00c853" fill-opacity="0.25" stroke="#00c853" stroke-width="0.3"/>`;
+          }
+        }
+      }
+
+      // Remaining scrap areas
+      const scrapRight = svgW - rStartX;
+      const scrapBottom = svgH - bStartY;
+
+      return `<svg viewBox="0 0 ${svgW} ${svgH}" class="w-full h-full" preserveAspectRatio="xMidYMid meet">
+        <rect x="0" y="0" width="${svgW}" height="${svgH}" fill="none" stroke="#444" stroke-width="0.5"/>
+        ${blanks}
+        ${scrapRight > 0.5 ? `<rect x="${rStartX}" y="0" width="${scrapRight}" height="${svgH}" fill="#f44336" fill-opacity="0.08" stroke="#f44336" stroke-width="0.2" stroke-dasharray="1"/>` : ''}
+        ${scrapBottom > 0.5 ? `<rect x="0" y="${bStartY}" width="${along * bw}" height="${scrapBottom}" fill="#ff9800" fill-opacity="0.08" stroke="#ff9800" stroke-width="0.2" stroke-dasharray="1"/>` : ''}
+      </svg>`;
+    }
+  </script>
+</Layout>
