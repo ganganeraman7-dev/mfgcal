@@ -1,17 +1,41 @@
 @import "tailwindcss";
 
 @theme {
-  --color-primary: #0070f3;
-  --color-primary-hover: #0060df;
-  --color-surface: #0a0a0a;
-  --color-surface-elevated: #111111;
-  --color-surface-card: #171717;
-  --color-border: #262626;
-  --color-border-hover: #333333;
-  --color-text: #ededed;
-  --color-text-muted: #888888;
+  --color-primary: #1a73e8;
+  --color-primary-hover: #1557b0;
+  --color-surface: #0d1117;
+  --color-surface-elevated: #161b22;
+  --color-surface-card: #1c2128;
+  --color-border: #30363d;
+  --color-border-hover: #484f58;
+  --color-text: #e6edf3;
+  --color-text-muted: #8b949e;
   --color-success: #00c853;
   --color-warning: #ff9800;
   --color-danger: #f44336;
   --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+/* Smooth theme transition */
+html.theme-transition,
+html.theme-transition *,
+html.theme-transition *::before,
+html.theme-transition *::after {
+  transition: background-color 0.3s ease, border-color 0.3s ease, color 0.3s ease !important;
+}
+
+/* Light theme overrides */
+html.light {
+  --color-primary: #1a73e8;
+  --color-primary-hover: #1557b0;
+  --color-surface: #ffffff;
+  --color-surface-elevated: #f8f9fa;
+  --color-surface-card: #ffffff;
+  --color-border: #d0d7de;
+  --color-border-hover: #afb8c1;
+  --color-text: #1f2328;
+  --color-text-muted: #57606a;
+  --color-success: #1a7f37;
+  --color-warning: #bf8700;
+  --color-danger: #cf222e;
 }
