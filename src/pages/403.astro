@@ -1,0 +1,16 @@
+---
+import Layout from '../layouts/Layout.astro';
+---
+
+<Layout title="403 - Access Denied" description="This page or resource is restricted." robots="noindex, nofollow">
+  <section class="flex flex-col items-center justify-center min-h-[calc(100vh-8rem)] px-4 py-8 text-center">
+    <p class="text-8xl sm:text-9xl font-bold text-warning leading-none mb-4">403</p>
+    <h1 class="text-xl sm:text-2xl font-semibold mb-2">Access Denied</h1>
+    <p class="text-text-muted text-sm max-w-sm mb-6">You don't have permission to access this page or resource.</p>
+
+    <div class="flex gap-3">
+      <a href="/" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white text-sm font-medium rounded-lg transition-colors">Go Home</a>
+      <a href="/contact-us" class="px-5 py-2.5 border border-border hover:border-border-hover text-sm font-medium rounded-lg transition-colors">Contact Us</a>
+    </div>
+  </section>
+</Layout>
