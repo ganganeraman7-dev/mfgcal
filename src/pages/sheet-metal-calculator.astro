@@ -1,5 +1,6 @@
 ---
 import Layout from '../layouts/Layout.astro';
+import RelatedCalculators from '../components/RelatedCalculators.astro';
 import '../styles/global.css';
 
 const faqs = [
@@ -110,6 +111,8 @@ const structuredData = {
       ))}
     </div>
   </section>
+
+  <RelatedCalculators currentPath="/sheet-metal-calculator" />
 
   <script>
     // === MATERIALS DATA ===

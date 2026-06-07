@@ -1,21 +1,7 @@
 ---
 import Layout from '../layouts/Layout.astro';
+import RelatedCalculators from '../components/RelatedCalculators.astro';
 import '../styles/global.css';
-import fs from 'node:fs';
-
-const relatedCalcs = [
-  { label: 'Material Utilization Calculator', href: '/material-utilization-calculator' },
-  { label: 'Scrap Percentage Calculator', href: '/scrap-percentage-calculator' },
-  { label: 'Sheet Weight Calculator', href: '/sheet-weight-calculator' },
-  { label: 'Blank Weight Calculator', href: '/blank-weight-calculator' },
-  { label: 'Press Tonnage Calculator', href: '/press-tonnage-calculator' },
-  { label: 'Coil Calculator', href: '/coil-calculator' },
-];
-
-const existingLinks = relatedCalcs.filter(c => {
-  const filePath = `src/pages${c.href}.astro`;
-  try { return fs.existsSync(filePath); } catch { return false; }
-});
 
 const faqs = [
   { q: "How does this Sheet Metal Calculator work?", a: "The calculator uses sheet dimensions, blank dimensions, thickness, and material density to calculate blanks per sheet, yield, utilization, and material weights." },
@@ -69,59 +55,10 @@ const structuredData = {
   <section class="max-w-6xl mx-auto px-4 py-8 sm:py-10">
     <h1 class="text-3xl sm:text-4xl font-bold tracking-tight mb-2">Calculate Blanks Per Sheet, Material Utilization & Scrap Percentage</h1>
     <p class="text-text-muted mb-6">Calculate blanks per sheet, material utilization, scrap percentage, sheet yield, sheet weight, blank weight, and scrap weight instantly for sheet metal manufacturing and press shop operations.</p>
-    {existingLinks.length > 0 && (
-      <nav class="flex flex-wrap gap-2 mb-6" aria-label="Related calculators">
-        {existingLinks.map(link => (
-          <a href={link.href} class="text-sm text-primary hover:text-primary-hover underline">{link.label}</a>
-        ))}
-      </nav>
-    )}
     <div id="app"></div>
   </section>
 
-  <!-- Related Coil Calculators -->
-  <section class="max-w-6xl mx-auto px-4 py-12 border-t border-border">
-    <h2 class="text-2xl font-bold mb-2">Related Coil Calculators</h2>
-    <p class="text-text-muted mb-6">Explore additional coil calculation tools used in sheet metal manufacturing, press shop operations, coil processing, production planning, and material estimation.</p>
-    <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-      <a href="/coil-weight-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary hover:-translate-y-1 hover:shadow-lg hover:shadow-primary/10 transition-all duration-200 group flex flex-col">
-        <article>
-          <h3 class="font-semibold group-hover:text-primary transition-colors">Coil Weight Calculator</h3>
-          <p class="text-sm text-text-muted mt-1">Calculate coil weight from OD, ID, strip width, and material density.</p>
-        </article>
-      </a>
-      <a href="/coil-thickness-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary hover:-translate-y-1 hover:shadow-lg hover:shadow-primary/10 transition-all duration-200 group flex flex-col">
-        <article>
-          <h3 class="font-semibold group-hover:text-primary transition-colors">Coil Thickness Calculator</h3>
-          <p class="text-sm text-text-muted mt-1">Back-calculate strip thickness from coil weight, OD, ID, and width.</p>
-        </article>
-      </a>
-      <a href="/coil-length-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary hover:-translate-y-1 hover:shadow-lg hover:shadow-primary/10 transition-all duration-200 group flex flex-col">
-        <article>
-          <h3 class="font-semibold group-hover:text-primary transition-colors">Coil Length Calculator</h3>
-          <p class="text-sm text-text-muted mt-1">Determine total strip length from weight, thickness, and width.</p>
-        </article>
-      </a>
-      <a href="/coil-od-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary hover:-translate-y-1 hover:shadow-lg hover:shadow-primary/10 transition-all duration-200 group flex flex-col">
-        <article>
-          <h3 class="font-semibold group-hover:text-primary transition-colors">Coil OD Calculator</h3>
-          <p class="text-sm text-text-muted mt-1">Calculate outer diameter from weight, ID, width, and density.</p>
-        </article>
-      </a>
-      <a href="/coil-id-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary hover:-translate-y-1 hover:shadow-lg hover:shadow-primary/10 transition-all duration-200 group flex flex-col">
-        <article>
-          <h3 class="font-semibold group-hover:text-primary transition-colors">Coil ID Calculator</h3>
-          <p class="text-sm text-text-muted mt-1">Determine inner diameter for mandrel sizing and decoiler compatibility.</p>
-        </article>
-      </a>
-      <a href="/coil-width-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary hover:-translate-y-1 hover:shadow-lg hover:shadow-primary/10 transition-all duration-200 group flex flex-col">
-        <article>
-          <h3 class="font-semibold group-hover:text-primary transition-colors">Coil Width Calculator</h3>
-          <p class="text-sm text-text-muted mt-1">Calculate strip width from coil weight, OD, ID, and density.</p>
-        </article>
-      </a>
-    </div>
-  </section>
+  <RelatedCalculators currentPath="/blanks-per-sheet-calculator" />
 
   <!-- SEO Content Sections -->
   <section class="max-w-4xl mx-auto px-4 py-12 space-y-10 border-t border-border">

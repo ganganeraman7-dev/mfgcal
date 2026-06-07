@@ -1,5 +1,6 @@
 ---
 import Layout from '../layouts/Layout.astro';
+import RelatedCalculators from '../components/RelatedCalculators.astro';
 import '../styles/global.css';
 
 const calculators = [
@@ -143,16 +144,7 @@ const structuredData = {
     </div>
   </section>
 
-  <!-- Related -->
-  <section class="max-w-6xl mx-auto px-4 py-12 border-t border-border">
-    <h2 class="text-2xl font-bold mb-6">Other Manufacturing Calculators</h2>
-    <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-      <a href="/blanks-per-sheet-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group">
-        <h3 class="font-semibold group-hover:text-primary transition-colors">Blanks Per Sheet Calculator</h3>
-        <p class="text-sm text-text-muted mt-1">Calculate blanks per sheet, material utilization & scrap percentage</p>
-      </a>
-    </div>
-  </section>
+  <RelatedCalculators currentPath="/coil-calculator" />
 
   <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
 </Layout>

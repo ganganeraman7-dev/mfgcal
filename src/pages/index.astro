@@ -65,15 +65,19 @@ const coilCalcs = [
   { icon: "↔️", title: "Coil Width Calculator", desc: "Calculate strip width from coil dimensions.", href: "/coil-width-calculator/" }
 ];
 
-const sheetMetalFeatures = [
-  "Blanks Per Sheet",
-  "Material Utilization",
-  "Scrap Percentage",
-  "Sheet Weight",
-  "Blank Weight",
-  "Scrap Weight",
-  "Yield Analysis",
-  "Scrap Geometry Analysis"
+const featuredCalculators = [
+  {
+    title: "Blanks Per Sheet Calculator",
+    description: "Calculate blanks per sheet, material utilization, scrap percentage, sheet weight, blank weight, scrap weight, manufacturing yield, and scrap geometry analysis.",
+    href: "/blanks-per-sheet-calculator/",
+    features: ["Blanks Per Sheet", "Material Utilization", "Scrap Percentage", "Sheet Weight", "Blank Weight", "Scrap Weight", "Yield Analysis", "Scrap Geometry Analysis"],
+  },
+  {
+    title: "Press Tonnage Calculator",
+    description: "Calculate blanking force, punching force, piercing force, notching force, trimming force, shearing force, slitting force, perforating force, nibbling force, lancing force, shaving force, and required press tonnage.",
+    href: "/press-tonnage-calculator/",
+    features: ["Blanking", "Punching", "Piercing", "Notching", "Trimming", "Shearing", "Slitting", "Perforating", "Nibbling", "Lancing", "Shaving", "Press Capacity Selection"],
+  },
 ];
 
 const benefits = [
@@ -98,8 +102,8 @@ const benefits = [
     <div class="absolute bottom-10 right-10 w-96 h-96 bg-primary/5 rounded-full blur-3xl"></div>
     <div class="relative max-w-2xl mx-auto px-4">
       <span class="inline-block text-xs font-semibold uppercase tracking-widest text-primary mb-2 sm:mb-2 bg-primary/10 px-3 py-1 rounded-full">Free Manufacturing Tools</span>
-      <h1 class="text-[1.65rem] sm:text-4xl lg:text-5xl font-bold tracking-tight mb-2 sm:mb-2 leading-tight">Sheet Metal & Coil Manufacturing Calculators</h1>
-      <p class="text-sm sm:text-lg text-text-muted max-w-md sm:max-w-xl mx-auto mb-3 sm:mb-3">Free engineering calculators for sheet metal yield, coil processing, material utilization, scrap analysis, and production planning.</p>
+      <h1 class="text-[1.65rem] sm:text-4xl lg:text-5xl font-bold tracking-tight mb-2 sm:mb-2 leading-tight">Manufacturing Engineering Calculators</h1>
+      <p class="text-sm sm:text-lg text-text-muted max-w-md sm:max-w-xl mx-auto mb-3 sm:mb-3">Free engineering calculators for sheet metal fabrication, press shop operations, coil processing, material costing, production planning, and manufacturing analysis.</p>
       <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center justify-center gap-x-4 gap-y-1 sm:gap-y-2 text-xs sm:text-sm text-text-muted mb-4 sm:mb-4">
         <span>✓ Free to Use</span>
         <span>✓ Instant Results</span>
@@ -114,31 +118,27 @@ const benefits = [
     </div>
   </section>
 
-  <!-- SHEET METAL CALCULATOR (Single Consolidated Card) -->
+  <!-- FEATURED MANUFACTURING CALCULATORS -->
   <section class="py-12 sm:py-20 border-b border-border">
     <div class="max-w-6xl mx-auto px-4">
-      <div class="mb-5 sm:mb-8">
-        <h2 class="text-2xl sm:text-3xl font-bold flex items-center gap-3">
-          <span class="text-xs font-semibold uppercase tracking-wider bg-primary/10 text-primary px-3 py-1 rounded-full">Sheet Metal</span>
-          Sheet Metal Calculator
-        </h2>
+      <div class="mb-5 sm:mb-8 text-center">
+        <h2 class="text-2xl sm:text-3xl font-bold">Featured Manufacturing Calculators</h2>
+        <p class="text-text-muted mt-2 max-w-3xl mx-auto">Most-used engineering calculators for sheet metal manufacturing, press shop operations, material utilization, and production planning.</p>
       </div>
-      <a href="/blanks-per-sheet-calculator/" class="block bg-surface-card border border-border rounded-xl p-6 sm:p-8 hover:border-primary/50 transition-colors">
-        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
-          <div class="flex-1">
-            <h3 class="text-xl sm:text-2xl font-bold mb-3">Blanks Per Sheet Calculator</h3>
-            <p class="text-text-muted mb-5">Calculate blanks per sheet, material utilization, scrap percentage, sheet weight, blank weight, scrap weight, manufacturing yield, and scrap geometry using one integrated calculator.</p>
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {sheetMetalFeatures.map(f => (
+      <div class="grid md:grid-cols-2 gap-6">
+        {featuredCalculators.map(calc => (
+          <a href={calc.href} class="block bg-surface-card border border-border rounded-xl p-6 sm:p-8 hover:border-primary/50 transition-colors">
+            <h3 class="text-xl sm:text-2xl font-bold mb-3">{calc.title}</h3>
+            <p class="text-text-muted mb-5">{calc.description}</p>
+            <div class="grid grid-cols-2 gap-2 mb-5">
+              {calc.features.map(f => (
                 <span class="flex items-center gap-2 text-sm"><span class="text-success font-bold">✓</span>{f}</span>
               ))}
             </div>
-          </div>
-          <div class="shrink-0">
             <span class="inline-flex items-center gap-2 bg-primary hover:bg-primary-hover text-white font-semibold px-6 py-3 rounded-lg transition-colors text-base shadow-lg shadow-primary/25">Open Calculator →</span>
-          </div>
-        </div>
-      </a>
+          </a>
+        ))}
+      </div>
     </div>
   </section>
 

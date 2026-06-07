@@ -1,4 +1,4 @@
-import{c}from"./material-dropdown.Dm-6Fo-H.js";import{c as u}from"./coil-visualization.CxT7kRNK.js";const m=document.getElementById("app");m.innerHTML=`
+import{c}from"./material-dropdown.aTjvk9ij.js";import{c as u}from"./coil-visualization.CxT7kRNK.js";const m=document.getElementById("app");m.innerHTML=`
       <div class="grid lg:grid-cols-[1fr_340px] gap-6 mb-8">
         <div class="space-y-4">
           <div class="bg-surface-card border border-border rounded-xl p-4 flex items-center justify-center"><div id="coilVis" class="w-full"></div></div>
