@@ -4,7 +4,9 @@ import sitemap from '@astrojs/sitemap';
 
 export default defineConfig({
   site: 'https://mfgcal.com',
-  integrations: [sitemap()],
+  integrations: [sitemap({
+    filter: (page) => !['/403/', '/500/', '/maintenance/'].some(p => page.includes(p)),
+  })],
   vite: {
     plugins: [tailwindcss()],
   },

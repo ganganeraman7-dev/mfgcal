@@ -26,6 +26,15 @@ html.theme-transition *::after {
   transition: background-color 0.3s ease, border-color 0.3s ease, color 0.3s ease !important;
 }
 
+/* Result fade-in animation */
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.result-fade-in {
+  animation: fadeInUp 0.4s ease-out;
+}
+
 /* Light theme overrides */
 html.light {
   --color-primary: #1a73e8;
@@ -41,3 +50,5 @@ html.light {
   --color-warning: #bf8700;
   --color-danger: #cf222e;
 }
+
+

@@ -288,6 +288,10 @@ const structuredData = {
       const best = rec === 'A' ? a : b;
       const results = $('results');
       results.classList.remove('hidden');
+      results.classList.remove('result-fade-in');
+      void results.offsetWidth;
+      results.classList.add('result-fade-in');
+      setTimeout(() => results.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
 
       const fmt = (n: number, d = 2) => n.toFixed(d);
       const card = (title: string, content: string) => `<div class="bg-surface-card border border-border rounded-xl p-5"><h3 class="text-sm font-semibold text-text-muted uppercase tracking-wider mb-3">${title}</h3>${content}</div>`;

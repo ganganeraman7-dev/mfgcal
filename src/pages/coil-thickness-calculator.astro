@@ -94,11 +94,7 @@ const structuredData = {
       <div class="grid lg:grid-cols-[1fr_340px] gap-6 mb-8">
         <div class="space-y-4">
           <div class="bg-surface-card border border-border rounded-xl p-4 flex items-center justify-center"><div id="coilVis" class="w-full"></div></div>
-          <div id="resultCard" class="hidden bg-surface-card border-2 border-primary rounded-xl p-6">
-            <p class="text-sm text-text-muted uppercase tracking-wider mb-1">Coil Thickness</p>
-            <p id="resultValue" class="text-4xl font-bold text-primary">—</p>
-            <div id="resultDetails" class="mt-4 grid sm:grid-cols-2 gap-3 text-sm"></div>
-          </div>
+          <div id="resultCardDesktop" class="hidden lg:block"></div>
         </div>
         <div class="space-y-4">
           <div class="bg-surface-card border border-border rounded-xl p-5 space-y-4">
@@ -112,6 +108,11 @@ const structuredData = {
             <label class="block"><span class="text-sm text-text-muted">Strip Width (mm)</span><input id="width" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1250" /></label>
           </div>
           <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white font-semibold py-3 rounded-lg transition-colors">Calculate Thickness</button>
+          <div id="resultCard" class="hidden bg-surface-card border-2 border-primary rounded-xl p-6">
+            <p class="text-sm text-text-muted uppercase tracking-wider mb-1">Coil Thickness</p>
+            <p id="resultValue" class="text-4xl font-bold text-primary">—</p>
+            <div id="resultDetails" class="mt-4 grid sm:grid-cols-2 gap-3 text-sm"></div>
+          </div>
         </div>
       </div>
       <details class="bg-surface-card border border-border rounded-xl p-5 mb-8">
@@ -144,9 +145,14 @@ const structuredData = {
       const thickness = wt*4e9 / (Math.PI*(od*od-id*id)*w*density);
       if(!isFinite(thickness)||thickness<=0) return;
       coilVis.update({ thickness });
-      $('resultCard').classList.remove('hidden');
+      const card = $('resultCard');
+      card.classList.remove('hidden');
+      card.classList.remove('result-fade-in');
+      void card.offsetWidth;
+      card.classList.add('result-fade-in');
       $('resultValue').textContent = `${thickness.toFixed(3)} mm`;
       $('resultDetails').innerHTML = `<p class="text-text-muted">Weight: ${wt} kg</p><p class="text-text-muted">OD: ${od} mm</p><p class="text-text-muted">ID: ${id} mm</p><p class="text-text-muted">Width: ${w} mm</p><p class="text-text-muted">Density: ${density} kg/m³</p><p class="text-text-muted">≈ ${(thickness*1000).toFixed(0)} microns</p>`;
+      setTimeout(() => card.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
     }
 
     $('calcBtn').addEventListener('click', calculate);
