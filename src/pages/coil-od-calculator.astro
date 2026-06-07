@@ -1,0 +1,154 @@
+---
+import Layout from '../layouts/Layout.astro';
+import '../styles/global.css';
+
+const faqs = [
+  { q: "How do you calculate coil outer diameter?", a: "OD = √((4 × Weight) ÷ (π × Width × Density) × 1e9 + ID²). Rearranges the weight formula to solve for OD from known weight, ID, width, and density." },
+  { q: "Can I calculate OD from strip length and thickness?", a: "Yes. OD = √((4 × Length × Thickness ÷ π) + ID²) with appropriate unit conversions. Available when length is known instead of weight." },
+  { q: "What is a standard coil outer diameter?", a: "HR coils: 1200–2100 mm. CR coils: 1000–1800 mm. Maximum depends on mill capability, handling equipment, and transport constraints." },
+  { q: "Why does coil OD matter for storage and transport?", a: "OD determines stacking height, pallet saddle size, truck clearance, and warehouse rack spacing. Exceeding equipment diameter limits creates safety hazards." },
+  { q: "How does OD relate to coil weight?", a: "Weight increases with OD² (minus ID²). Small OD increases add significant weight at larger diameters due to the squared relationship." },
+  { q: "What is the maximum OD my decoiler can handle?", a: "Check specifications—common capacities are 1200, 1500, 1800, or 2100 mm. Pre-calculate OD before ordering to avoid equipment incompatibility." },
+  { q: "How do I measure coil OD accurately?", a: "Wrap tape around circumference and divide by π (3.14159). Or measure diameter directly with a straight edge. Average two perpendicular measurements for irregular coils." },
+  { q: "Does coil OD change during processing?", a: "Yes, decreases as strip is consumed. Monitor OD reduction to estimate remaining material and prevent unexpected coil exhaustion." },
+  { q: "How do I calculate OD for a target weight?", a: "Enter desired weight, strip width, density, and mandrel ID. The calculator outputs the resulting OD for equipment verification." },
+  { q: "What causes OD to exceed specifications?", a: "Extra material wound to meet weight guarantees, or thickness above nominal. Pre-calculating expected OD prevents decoiler oversize issues." }
+];
+
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    { "@type": "WebPage", "name": "Coil OD Calculator", "url": "https://mfgcal.com/coil-od-calculator", "description": "Calculate coil outer diameter from weight, ID, width, and density. Free online coil OD calculator for equipment sizing and logistics.", "isPartOf": { "@type": "WebSite", "url": "https://mfgcal.com" }, "breadcrumb": { "@type": "BreadcrumbList", "itemListElement": [{ "@type": "ListItem", "position": 1, "name": "Home", "item": "https://mfgcal.com" },{ "@type": "ListItem", "position": 2, "name": "Coil OD Calculator", "item": "https://mfgcal.com/coil-od-calculator" }] } },
+    { "@type": "WebApplication", "name": "Coil OD Calculator", "url": "https://mfgcal.com/coil-od-calculator", "applicationCategory": "Engineering", "operatingSystem": "All", "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" } },
+    { "@type": "FAQPage", "mainEntity": faqs.map(f => ({ "@type": "Question", "name": f.q, "acceptedAnswer": { "@type": "Answer", "text": f.a } })) }
+  ]
+};
+---
+
+<Layout title="Coil OD Calculator – Calculate Outer Diameter from Weight & ID | MfgCal" description="Calculate coil outer diameter from weight, ID, width, and material density. Free online coil OD calculator for decoiler sizing, transport planning, and storage." ogTitle="Coil OD Calculator – Outer Diameter from Weight & ID" ogDescription="Free coil OD calculator. Predict outer diameter for equipment compatibility and logistics planning." breadcrumbs={[{label: 'Home', href: '/'}, {label: 'Coil OD Calculator'}]}>
+
+  <section class="max-w-6xl mx-auto px-4 py-6 sm:py-8">
+    <h1 class="text-2xl sm:text-3xl font-bold tracking-tight mb-1">Coil OD Calculator</h1>
+    <p class="text-text-muted text-sm sm:text-base mb-6">Calculate coil outer diameter from weight, inner diameter, strip width, and material density. Verify decoiler capacity and plan transport before ordering.</p>
+    <div id="app"></div>
+  </section>
+
+  <!-- Related Coil Calculators -->
+  <section class="max-w-6xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="text-2xl font-bold mb-6">Related Coil Calculators</h2>
+    <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <a href="/coil-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil Calculator</h3><p class="text-sm text-text-muted mt-1">All-in-one coil calculation tool</p></a>
+      <a href="/coil-weight-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil Weight Calculator</h3><p class="text-sm text-text-muted mt-1">Calculate weight from OD, ID, width & density</p></a>
+      <a href="/coil-thickness-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil Thickness Calculator</h3><p class="text-sm text-text-muted mt-1">Back-calculate strip gauge from coil data</p></a>
+      <a href="/coil-length-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil Length Calculator</h3><p class="text-sm text-text-muted mt-1">Determine strip meters from weight or OD/ID</p></a>
+      <a href="/coil-id-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil ID Calculator</h3><p class="text-sm text-text-muted mt-1">Determine inner diameter for mandrel sizing</p></a>
+      <a href="/coil-width-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil Width Calculator</h3><p class="text-sm text-text-muted mt-1">Calculate strip width from weight and dimensions</p></a>
+    </div>
+  </section>
+
+  <!-- SEO Content -->
+  <section class="max-w-4xl mx-auto px-4 py-12 space-y-10 border-t border-border">
+    <div>
+      <h2 class="text-2xl font-bold mb-4">How to Calculate Coil Outer Diameter</h2>
+      <p class="text-text-muted leading-relaxed">The <strong>coil OD calculator</strong> determines outer diameter from: <strong>OD = √((4 × Weight × 1e9) ÷ (π × Width × Density) + ID²)</strong>. This predicts the physical size of a coil before delivery, ensuring compatibility with decoilers, coil cars, and storage systems. For example, a 15-ton coil of 1.2 mm × 1000 mm steel on 508 mm ID mandrel has OD ≈ 1730 mm.</p>
+      <p class="text-text-muted leading-relaxed mt-3">Procurement teams use this to verify that ordered coils fit existing equipment. If your decoiler maximum is 1500 mm OD, calculating expected OD prevents ordering coils that cannot be processed upon arrival.</p>
+    </div>
+    <div>
+      <h2 class="text-2xl font-bold mb-4">OD for Equipment and Transport Planning</h2>
+      <p class="text-text-muted leading-relaxed">Every decoiler has a maximum OD capacity (1200, 1500, 1800, or 2100 mm typical). Coil cars, upenders, and crane C-hooks also have OD limits. Transport regulations limit total height—a 2000 mm OD coil on a 1200 mm trailer bed reaches 3200 mm, within the 4.3 m bridge clearance. Pre-calculating OD eliminates costly delivery rejections.</p>
+      <p class="text-text-muted leading-relaxed mt-3">Service centers calculate maximum weight that fits within customer's OD constraints for each gauge and width combination, optimizing shipment sizes without exceeding equipment limits.</p>
+    </div>
+    <div>
+      <h2 class="text-2xl font-bold mb-4">OD Monitoring During Processing</h2>
+      <p class="text-text-muted leading-relaxed">During stamping, OD decreases as material is consumed. Measuring current OD and back-calculating remaining weight/length helps operators determine if enough material remains to complete the current production order without mid-run coil changes. This is particularly valuable near end-of-coil where running out mid-part wastes material and adds 5–15 minutes changeover time.</p>
+    </div>
+  </section>
+
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="text-2xl font-bold mb-8">Frequently Asked Questions</h2>
+    <div class="space-y-4">
+      {faqs.map(faq => (
+        <details class="bg-surface-card border border-border rounded-xl p-5 group">
+          <summary class="font-medium cursor-pointer list-none flex items-center justify-between"><span>{faq.q}</span><span class="text-text-muted group-open:rotate-180 transition-transform">▼</span></summary>
+          <p class="mt-3 text-text-muted leading-relaxed">{faq.a}</p>
+        </details>
+      ))}
+    </div>
+  </section>
+
+  <!-- Related Manufacturing Calculators -->
+  <section class="max-w-6xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="text-2xl font-bold mb-6">Related Manufacturing Calculators</h2>
+    <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <a href="/blanks-per-sheet-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Blanks Per Sheet Calculator</h3><p class="text-sm text-text-muted mt-1">Calculate blanks per sheet, utilization & scrap</p></a>
+    </div>
+  </section>
+
+  <script>
+    import { createMaterialDropdown } from '../lib/material-dropdown';
+    import { createCoilVisualization } from '../lib/coil-visualization';
+
+    const app = document.getElementById('app')!;
+    app.innerHTML = `
+      <div class="grid lg:grid-cols-[1fr_340px] gap-6 mb-8">
+        <div class="space-y-4">
+          <div class="bg-surface-card border border-border rounded-xl p-4 flex items-center justify-center"><div id="coilVis" class="w-full"></div></div>
+          <div id="resultCard" class="hidden bg-surface-card border-2 border-primary rounded-xl p-6">
+            <p class="text-sm text-text-muted uppercase tracking-wider mb-1">Coil OD</p>
+            <p id="resultValue" class="text-4xl font-bold text-primary">—</p>
+            <div id="resultDetails" class="mt-4 grid sm:grid-cols-2 gap-3 text-sm"></div>
+          </div>
+        </div>
+        <div class="space-y-4">
+          <div class="bg-surface-card border border-border rounded-xl p-5 space-y-4">
+            <label class="block text-sm text-text-muted font-medium">Material</label>
+            <div id="matDropdown"></div>
+          </div>
+          <div class="bg-surface-card border border-border rounded-xl p-5 space-y-3">
+            <label class="block"><span class="text-sm text-text-muted">Weight (kg)</span><input id="weight" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 10000" /></label>
+            <label class="block"><span class="text-sm text-text-muted">Inner Diameter – ID (mm)</span><input id="id" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 508" /></label>
+            <label class="block"><span class="text-sm text-text-muted">Strip Width (mm)</span><input id="width" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1250" /></label>
+          </div>
+          <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white font-semibold py-3 rounded-lg transition-colors">Calculate OD</button>
+        </div>
+      </div>
+      <details class="bg-surface-card border border-border rounded-xl p-5 mb-8">
+        <summary class="font-medium cursor-pointer list-none flex items-center justify-between"><span>Formula</span><span class="text-text-muted">▼</span></summary>
+        <div class="mt-4 text-sm text-text-muted"><p><strong>OD = √((4 × Weight × 10⁹) ÷ (π × Width × Density) + ID²)</strong></p><p class="mt-2">Weight in kg. Width, ID in mm. Density in kg/m³. Result in mm.</p></div>
+      </details>`;
+
+    const $ = (id:string) => document.getElementById(id) as HTMLInputElement;
+
+    const coilVis = createCoilVisualization({
+      container: document.getElementById('coilVis')!,
+      highlight: 'od'
+    });
+
+    const matDropdown = createMaterialDropdown({
+      container: document.getElementById('matDropdown')!,
+      onSelect: (density, name) => { coilVis.update({ material: name }); }
+    });
+
+    function getDensity() { return matDropdown.getDensity(); }
+    function getV(id:string) { return parseFloat($(id).value)||0; }
+
+    function updateVis() {
+      coilVis.update({ id: getV('id'), width: getV('width') });
+    }
+
+    function calculate() {
+      const density=getDensity(), wt=getV('weight'), id=getV('id'), w=getV('width');
+      if(!density||!wt||!id||!w) return;
+      const od = Math.sqrt(4*wt*1e9/(Math.PI*w*density) + id*id);
+      if(!isFinite(od)||od<=0) return;
+      coilVis.update({ od });
+      $('resultCard').classList.remove('hidden');
+      $('resultValue').textContent = `${od.toFixed(1)} mm`;
+      $('resultDetails').innerHTML = `<p class="text-text-muted">Weight: ${wt} kg</p><p class="text-text-muted">ID: ${id} mm</p><p class="text-text-muted">Width: ${w} mm</p><p class="text-text-muted">Density: ${density} kg/m³</p><p class="text-text-muted">≈ ${(od/25.4).toFixed(1)} inches</p><p class="text-text-muted">Radius: ${(od/2).toFixed(0)} mm</p>`;
+    }
+
+    $('calcBtn').addEventListener('click', calculate);
+    ['id','width'].forEach(id => $(id).addEventListener('input', updateVis));
+  </script>
+  <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
+</Layout>

@@ -1,0 +1,153 @@
+---
+import Layout from '../layouts/Layout.astro';
+import '../styles/global.css';
+
+const faqs = [
+  { q: "How do I calculate coil length from weight?", a: "Length = Weight ÷ (Width × Thickness × Density). For a 10,000 kg steel coil, 1250 mm wide, 1.0 mm thick: Length = 10000 ÷ (1.25 × 0.001 × 7850) = 1019 meters." },
+  { q: "How many meters are in a steel coil?", a: "Typically 200–2000 meters depending on thickness, width, and weight. Thinner gauges yield more length per ton—0.5 mm has twice the length of 1.0 mm at the same weight." },
+  { q: "Does thickness affect coil length?", a: "Yes, inversely. Halving thickness doubles length at same weight and width. A 5-ton, 1000 mm wide coil has ~637 m at 1.0 mm but ~1274 m at 0.5 mm." },
+  { q: "How do I calculate length from OD and ID?", a: "Length = π × (OD² − ID²) ÷ (4 × Thickness). This geometric formula uses annular cross-section divided by strip thickness." },
+  { q: "Why is coil length important for production planning?", a: "Coil length ÷ feed pitch = number of press strokes per coil. This determines production run time and coil change frequency." },
+  { q: "How accurate is calculated vs actual length?", a: "Within 2–3% typically. Discrepancies from thickness variations, first/last wrap geometry, and trimmed ends." },
+  { q: "Can I calculate length for partial coils?", a: "Yes. Measure current OD of the partial coil, keep same ID (mandrel size), enter thickness, and calculate remaining length." },
+  { q: "How does length relate to production run time?", a: "Run time = Coil Length ÷ (Feed Pitch × Strokes Per Minute). A 1000 m coil at 200 mm pitch and 40 SPM = 125 minutes." },
+  { q: "Does material type affect length calculation?", a: "Density affects length when calculating from weight. When using OD/ID/thickness method, density is not needed—it's purely geometric." },
+  { q: "What about length for slitting operations?", a: "Slitting doesn't change length—a 1000 m master coil slit into narrower mults produces mults each with ~1000 m (minus any trim)." }
+];
+
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    { "@type": "WebPage", "name": "Coil Length Calculator", "url": "https://mfgcal.com/coil-length-calculator", "description": "Calculate coil strip length from weight, thickness, width, and density. Free online coil length calculator for production planning.", "isPartOf": { "@type": "WebSite", "url": "https://mfgcal.com" }, "breadcrumb": { "@type": "BreadcrumbList", "itemListElement": [{ "@type": "ListItem", "position": 1, "name": "Home", "item": "https://mfgcal.com" },{ "@type": "ListItem", "position": 2, "name": "Coil Length Calculator", "item": "https://mfgcal.com/coil-length-calculator" }] } },
+    { "@type": "WebApplication", "name": "Coil Length Calculator", "url": "https://mfgcal.com/coil-length-calculator", "applicationCategory": "Engineering", "operatingSystem": "All", "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" } },
+    { "@type": "FAQPage", "mainEntity": faqs.map(f => ({ "@type": "Question", "name": f.q, "acceptedAnswer": { "@type": "Answer", "text": f.a } })) }
+  ]
+};
+---
+
+<Layout title="Coil Length Calculator – Calculate Strip Length from Weight or OD/ID | MfgCal" description="Calculate coil strip length from weight, thickness, width, and density. Free online coil length calculator for production planning and scheduling." ogTitle="Coil Length Calculator – Meters of Strip from Weight" ogDescription="Free coil length calculator. Determine meters of strip in a metal coil for production planning." breadcrumbs={[{label: 'Home', href: '/'}, {label: 'Coil Length Calculator'}]}>
+
+  <section class="max-w-6xl mx-auto px-4 py-6 sm:py-8">
+    <h1 class="text-2xl sm:text-3xl font-bold tracking-tight mb-1">Coil Length Calculator</h1>
+    <p class="text-text-muted text-sm sm:text-base mb-6">Calculate total strip length in a coil from weight, thickness, width, and material density. Essential for production run planning and scheduling coil changes.</p>
+    <div id="app"></div>
+  </section>
+
+  <!-- Related Coil Calculators -->
+  <section class="max-w-6xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="text-2xl font-bold mb-6">Related Coil Calculators</h2>
+    <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <a href="/coil-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil Calculator</h3><p class="text-sm text-text-muted mt-1">All-in-one coil calculation tool</p></a>
+      <a href="/coil-weight-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil Weight Calculator</h3><p class="text-sm text-text-muted mt-1">Calculate weight from OD, ID, width & density</p></a>
+      <a href="/coil-thickness-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil Thickness Calculator</h3><p class="text-sm text-text-muted mt-1">Back-calculate strip gauge from coil data</p></a>
+      <a href="/coil-od-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil OD Calculator</h3><p class="text-sm text-text-muted mt-1">Calculate outer diameter from weight and ID</p></a>
+      <a href="/coil-id-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil ID Calculator</h3><p class="text-sm text-text-muted mt-1">Determine inner diameter for mandrel sizing</p></a>
+      <a href="/coil-width-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil Width Calculator</h3><p class="text-sm text-text-muted mt-1">Calculate strip width from weight and dimensions</p></a>
+    </div>
+  </section>
+
+  <!-- SEO Content -->
+  <section class="max-w-4xl mx-auto px-4 py-12 space-y-10 border-t border-border">
+    <div>
+      <h2 class="text-2xl font-bold mb-4">How to Calculate Coil Length</h2>
+      <p class="text-text-muted leading-relaxed">The <strong>coil length calculator</strong> uses: <strong>Length = Weight ÷ (Width × Thickness × Density)</strong>. This treats the coil as a flat strip and converts the mass into linear meters. For a 7500 kg CRCA coil, 1250 mm wide, 0.8 mm thick: Length = 7500 ÷ (1.25 × 0.0008 × 7850) = 956 meters. At 150 mm feed pitch, this yields ~6373 press strokes.</p>
+      <p class="text-text-muted leading-relaxed mt-3">The alternative geometric method uses OD and ID: Length = π × (OD² − ID²) ÷ (4 × Thickness). Both methods produce identical results when input data is consistent. The weight method is preferred when scale weight is available; the OD/ID method works for partial coils.</p>
+    </div>
+    <div>
+      <h2 class="text-2xl font-bold mb-4">Production Planning with Coil Length</h2>
+      <p class="text-text-muted leading-relaxed">Parts per coil = Coil Length ÷ Feed Pitch. Run time = Parts ÷ Strokes Per Minute. For a 1200 m coil at 250 mm pitch, 35 SPM: 4800 parts in 137 minutes. This enables precise scheduling of coil changes, breaks, and shift handovers around natural pause points.</p>
+      <p class="text-text-muted leading-relaxed mt-3">Knowing remaining length on a partially used coil prevents unexpected mid-part exhaustion. Apply a 2–3% safety factor to account for trim loss, leader/tail scrap, and thickness variation that reduce usable length below theoretical calculations.</p>
+    </div>
+    <div>
+      <h2 class="text-2xl font-bold mb-4">Length for Cut-to-Length and Slitting</h2>
+      <p class="text-text-muted leading-relaxed">CTL lines divide length into sheets: a 1000 m coil cut at 2000 mm produces 500 sheets. Slitting preserves length—a 1250 mm coil slit into five 250 mm mults yields five coils each with the same ~1000 m length. Understanding these relationships helps planners order correct coil weights to fulfill downstream requirements.</p>
+    </div>
+  </section>
+
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="text-2xl font-bold mb-8">Frequently Asked Questions</h2>
+    <div class="space-y-4">
+      {faqs.map(faq => (
+        <details class="bg-surface-card border border-border rounded-xl p-5 group">
+          <summary class="font-medium cursor-pointer list-none flex items-center justify-between"><span>{faq.q}</span><span class="text-text-muted group-open:rotate-180 transition-transform">▼</span></summary>
+          <p class="mt-3 text-text-muted leading-relaxed">{faq.a}</p>
+        </details>
+      ))}
+    </div>
+  </section>
+
+  <!-- Related Manufacturing Calculators -->
+  <section class="max-w-6xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="text-2xl font-bold mb-6">Related Manufacturing Calculators</h2>
+    <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <a href="/blanks-per-sheet-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Blanks Per Sheet Calculator</h3><p class="text-sm text-text-muted mt-1">Calculate blanks per sheet, utilization & scrap</p></a>
+    </div>
+  </section>
+
+  <script>
+    import { createMaterialDropdown } from '../lib/material-dropdown';
+    import { createCoilVisualization } from '../lib/coil-visualization';
+
+    const app = document.getElementById('app')!;
+    app.innerHTML = `
+      <div class="grid lg:grid-cols-[1fr_340px] gap-6 mb-8">
+        <div class="space-y-4">
+          <div class="bg-surface-card border border-border rounded-xl p-4 flex items-center justify-center"><div id="coilVis" class="w-full"></div></div>
+          <div id="resultCard" class="hidden bg-surface-card border-2 border-primary rounded-xl p-6">
+            <p class="text-sm text-text-muted uppercase tracking-wider mb-1">Coil Length</p>
+            <p id="resultValue" class="text-4xl font-bold text-primary">—</p>
+            <div id="resultDetails" class="mt-4 grid sm:grid-cols-2 gap-3 text-sm"></div>
+          </div>
+        </div>
+        <div class="space-y-4">
+          <div class="bg-surface-card border border-border rounded-xl p-5 space-y-4">
+            <label class="block text-sm text-text-muted font-medium">Material</label>
+            <div id="matDropdown"></div>
+          </div>
+          <div class="bg-surface-card border border-border rounded-xl p-5 space-y-3">
+            <label class="block"><span class="text-sm text-text-muted">Weight (kg)</span><input id="weight" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 10000" /></label>
+            <label class="block"><span class="text-sm text-text-muted">Thickness (mm)</span><input id="thickness" type="number" step="0.01" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1.6" /></label>
+            <label class="block"><span class="text-sm text-text-muted">Strip Width (mm)</span><input id="width" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1250" /></label>
+          </div>
+          <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white font-semibold py-3 rounded-lg transition-colors">Calculate Length</button>
+        </div>
+      </div>
+      <details class="bg-surface-card border border-border rounded-xl p-5 mb-8">
+        <summary class="font-medium cursor-pointer list-none flex items-center justify-between"><span>Formula</span><span class="text-text-muted">▼</span></summary>
+        <div class="mt-4 text-sm text-text-muted"><p><strong>Length (m) = Weight (kg) ÷ (Width (m) × Thickness (m) × Density (kg/m³))</strong></p><p class="mt-2">Enter width and thickness in mm—the calculator converts internally.</p></div>
+      </details>`;
+
+    const $ = (id:string) => document.getElementById(id) as HTMLInputElement;
+
+    const coilVis = createCoilVisualization({
+      container: document.getElementById('coilVis')!,
+      highlight: 'none'
+    });
+
+    const matDropdown = createMaterialDropdown({
+      container: document.getElementById('matDropdown')!,
+      onSelect: (density, name) => { coilVis.update({ material: name }); }
+    });
+
+    function getDensity() { return matDropdown.getDensity(); }
+    function getV(id:string) { return parseFloat($(id).value)||0; }
+
+    function updateVis() {
+      coilVis.update({ width: getV('width'), thickness: getV('thickness') });
+    }
+
+    function calculate() {
+      const density=getDensity(), wt=getV('weight'), t=getV('thickness'), w=getV('width');
+      if(!density||!wt||!t||!w) return;
+      const length = wt / (w/1000 * t/1000 * density);
+      if(!isFinite(length)||length<=0) return;
+      $('resultCard').classList.remove('hidden');
+      $('resultValue').textContent = `${length.toFixed(1)} m`;
+      $('resultDetails').innerHTML = `<p class="text-text-muted">Weight: ${wt} kg</p><p class="text-text-muted">Thickness: ${t} mm</p><p class="text-text-muted">Width: ${w} mm</p><p class="text-text-muted">Density: ${density} kg/m³</p><p class="text-text-muted">≈ ${(length/1000).toFixed(3)} km</p><p class="text-text-muted">≈ ${(length*3.281).toFixed(0)} feet</p>`;
+    }
+
+    $('calcBtn').addEventListener('click', calculate);
+    ['width','thickness'].forEach(id => $(id).addEventListener('input', updateVis));
+  </script>
+  <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
+</Layout>

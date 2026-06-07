@@ -113,30 +113,7 @@ const structuredData = {
 
   <script>
     // === MATERIALS DATA ===
-    const materials = [
-      { group: 'Carbon Steel', items: [
-        { name: 'CRCA', density: 7850 }, { name: 'HRPO', density: 7850 },
-        { name: 'HR', density: 7850 }, { name: 'MS', density: 7850 }, { name: 'IS2062', density: 7850 }
-      ]},
-      { group: 'Galvanized Steel', items: [
-        { name: 'GI', density: 7850 }, { name: 'Electro Galvanized', density: 7850 }
-      ]},
-      { group: 'Stainless Steel', items: [
-        { name: 'SS202', density: 7930 }, { name: 'SS304', density: 8000 },
-        { name: 'SS304L', density: 8000 }, { name: 'SS316', density: 8000 },
-        { name: 'SS316L', density: 8000 }, { name: 'SS430', density: 7750 }
-      ]},
-      { group: 'Aluminium', items: [
-        { name: 'Aluminium 1050', density: 2700 }, { name: 'Aluminium 5052', density: 2680 },
-        { name: 'Aluminium 6061', density: 2700 }, { name: 'Aluminium 6082', density: 2700 }
-      ]},
-      { group: 'Copper', items: [{ name: 'Copper', density: 8960 }] },
-      { group: 'Brass', items: [{ name: 'Brass', density: 8500 }] },
-      { group: 'Other Materials', items: [
-        { name: 'Zinc', density: 7140 }, { name: 'Titanium', density: 4500 }, { name: 'Nickel', density: 8900 }
-      ]},
-      { group: 'Custom', items: [{ name: 'Custom Density', density: 0 }] }
-    ];
+    import { createMaterialDropdown } from '../lib/material-dropdown';
 
     // === RENDER UI ===
     const app = document.getElementById('app')!;
@@ -173,12 +150,7 @@ const structuredData = {
 
           <div class="bg-surface-card border border-border rounded-xl p-6 space-y-5">
             <h2 class="text-sm font-semibold text-text-muted uppercase tracking-wider">Material</h2>
-            <select id="material" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary">
-              ${materials.map(g => `<optgroup label="${g.group}">${g.items.map(i => `<option value="${i.density}" data-name="${i.name}">${i.name} (${i.density || '?'} kg/m³)</option>`).join('')}</optgroup>`).join('')}
-            </select>
-            <label id="customDensityWrap" class="hidden block"><span class="text-sm text-text-muted">Custom Density (kg/m³)</span>
-              <input id="customDensity" type="number" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 7850" />
-            </label>
+            <div id="matDropdown"></div>
           </div>
 
           <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white font-medium py-3 rounded-lg transition-colors">Calculate</button>
@@ -191,13 +163,9 @@ const structuredData = {
 
     // === LOGIC ===
     const $ = (id: string) => document.getElementById(id) as HTMLInputElement;
-    const matSelect = $('material') as unknown as HTMLSelectElement;
-    const customWrap = $('customDensityWrap');
-
-    matSelect.addEventListener('change', () => {
-      const selected = matSelect.options[matSelect.selectedIndex];
-      customWrap.classList.toggle('hidden', selected.dataset.name !== 'Custom Density');
-      customWrap.classList.toggle('block', selected.dataset.name === 'Custom Density');
+    const matDropdown = createMaterialDropdown({
+      container: document.getElementById('matDropdown')!,
+      onSelect: () => {}
     });
 
     function calcOption(sheetL: number, sheetW: number, blankL: number, blankW: number, thickness: number, density: number) {
@@ -279,9 +247,8 @@ const structuredData = {
       const thickness = +$('thickness').value;
       const blankL = +$('blankL').value;
       const blankW = +$('blankW').value;
-      const selected = matSelect.options[matSelect.selectedIndex];
-      let density = +selected.value;
-      if (selected.dataset.name === 'Custom Density') density = +$('customDensity').value;
+      const selected = matDropdown.getName();
+      let density = matDropdown.getDensity();
 
       if (!sheetL || !sheetW || !thickness || !blankL || !blankW || !density) {
         alert('Please fill in all fields.'); return;
@@ -289,6 +256,30 @@ const structuredData = {
 
       const a = calcOption(sheetL, sheetW, blankL, blankW, thickness, density);
       const b = calcOption(sheetL, sheetW, blankW, blankL, thickness, density);
+
+      // Scrap geometry metrics
+      const scrapArea = (pieces: typeof a.scrapPieces) => pieces.reduce((max, p) => Math.max(max, p.length * p.width), 0);
+      const largestScrapDims = (pieces: typeof a.scrapPieces) => {
+        if (!pieces.length) return { length: 0, width: 0 };
+        return pieces.reduce((best, p) => p.length * p.width > best.length * best.width ? p : best, pieces[0]);
+      };
+      const aScrapCount = a.scrapPieces.length;
+      const bScrapCount = b.scrapPieces.length;
+      const aLargestScrap = scrapArea(a.scrapPieces);
+      const bLargestScrap = scrapArea(b.scrapPieces);
+      const aDims = largestScrapDims(a.scrapPieces);
+      const bDims = largestScrapDims(b.scrapPieces);
+
+      // Reusable Scrap Recommendation (only when utilization is equal)
+      let reusableWinner: 'A' | 'B' | 'TIE' = 'TIE';
+      if (a.yieldPct === b.yieldPct) {
+        if (aScrapCount < bScrapCount) reusableWinner = 'A';
+        else if (bScrapCount < aScrapCount) reusableWinner = 'B';
+        else if (Math.max(aDims.length, aDims.width) > Math.max(bDims.length, bDims.width)) reusableWinner = 'A';
+        else if (Math.max(bDims.length, bDims.width) > Math.max(aDims.length, aDims.width)) reusableWinner = 'B';
+        else if (aLargestScrap > bLargestScrap) reusableWinner = 'A';
+        else if (bLargestScrap > aLargestScrap) reusableWinner = 'B';
+      }
 
       let rec = 'A';
       if (b.totalBlanks > a.totalBlanks) rec = 'B';
@@ -325,6 +316,12 @@ const structuredData = {
             ${row('Output Weight', `${fmt(best.outputWeight)} kg`)}
             ${row('Scrap Weight', `${fmt(best.scrapWeight)} kg`)}
             ${row('Blank Weight', `${fmt(best.blankWeight, 4)} kg`)}
+          `)}
+          ${card('Scrap Geometry', `
+            ${row('Scrap Pieces — A', `${aScrapCount}`)}
+            ${row('Scrap Pieces — B', `${bScrapCount}`)}
+            ${row('Largest Scrap — A', `${aLargestScrap > 0 ? fmt(aLargestScrap / 1e6, 4) + ' m²' : '—'}`)}
+            ${row('Largest Scrap — B', `${bLargestScrap > 0 ? fmt(bLargestScrap / 1e6, 4) + ' m²' : '—'}`)}
           `)}
           ${card('Scrap Pieces — Option A', `
             ${a.scrapPieces.map((p: any) => row(`${p.label} (×${p.qty})`, `${fmt(p.length, 1)} × ${fmt(p.width, 1)} mm`)).join('')}

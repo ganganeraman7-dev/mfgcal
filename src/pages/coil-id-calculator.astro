@@ -1,0 +1,155 @@
+---
+import Layout from '../layouts/Layout.astro';
+import '../styles/global.css';
+
+const faqs = [
+  { q: "How do you calculate coil inner diameter?", a: "ID = √(OD² − (4 × Weight × 1e9) ÷ (π × Width × Density)). Rearranges the weight formula to solve for ID from OD, weight, width, and density." },
+  { q: "What are standard coil inner diameters?", a: "Standard IDs: 405 mm (16\"), 508 mm (20\"), and 610 mm (24\"). The 508 mm is most common—approximately 70% of cold-rolled coils use this size." },
+  { q: "Why does coil ID matter for decoiler selection?", a: "The decoiler mandrel must match the coil ID. A 508 mm ID coil can't mount on a 610 mm mandrel. Expandable mandrels typically cover 450–530 mm or 490–610 mm ranges." },
+  { q: "Can I calculate ID from coil weight and OD?", a: "Yes. Enter weight, OD, strip width, and material density. The calculator solves for ID without needing bore access." },
+  { q: "How does ID affect coil weight?", a: "Larger ID = less material for same OD. A 610 mm ID coil weighs less than 508 mm ID at identical OD, width, and gauge because the bore displaces metal volume." },
+  { q: "What happens if I use wrong ID in calculations?", a: "ID appears as a squared term—100 mm error on a 1800 mm OD coil causes 5–8% weight miscalculation. Always verify ID from purchase orders or mandrel specs." },
+  { q: "How do I measure coil ID?", a: "Insert caliper or folding rule into bore. For banded coils where bore is inaccessible, use mandrel spec from mill certificate or purchase order." },
+  { q: "Does coil ID affect strip quality?", a: "Yes. Smaller IDs create tighter curvature, increasing coil set (residual curve) on inner wraps. 405 mm ID coils need more leveling than 610 mm ID." },
+  { q: "Can different IDs be used on same line?", a: "Yes, with expandable mandrels. But switching requires adjustment and verification. Many plants standardize on 508 mm to avoid changeovers." },
+  { q: "What ID should I specify when ordering?", a: "Match your decoiler mandrel spec. If mandrel expands 490–530 mm, order 508 mm ID. Mismatched ID means coil cannot be loaded." }
+];
+
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    { "@type": "WebPage", "name": "Coil ID Calculator", "url": "https://mfgcal.com/coil-id-calculator", "description": "Calculate coil inner diameter from weight, OD, width, and density. Free online coil ID calculator for mandrel sizing and decoiler compatibility.", "isPartOf": { "@type": "WebSite", "url": "https://mfgcal.com" }, "breadcrumb": { "@type": "BreadcrumbList", "itemListElement": [{ "@type": "ListItem", "position": 1, "name": "Home", "item": "https://mfgcal.com" },{ "@type": "ListItem", "position": 2, "name": "Coil ID Calculator", "item": "https://mfgcal.com/coil-id-calculator" }] } },
+    { "@type": "WebApplication", "name": "Coil ID Calculator", "url": "https://mfgcal.com/coil-id-calculator", "applicationCategory": "Engineering", "operatingSystem": "All", "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" } },
+    { "@type": "FAQPage", "mainEntity": faqs.map(f => ({ "@type": "Question", "name": f.q, "acceptedAnswer": { "@type": "Answer", "text": f.a } })) }
+  ]
+};
+---
+
+<Layout title="Coil ID Calculator – Calculate Inner Diameter from Weight & OD | MfgCal" description="Calculate coil inner diameter from weight, OD, strip width, and material density. Free online coil ID calculator for mandrel sizing and decoiler compatibility." ogTitle="Coil ID Calculator – Inner Diameter from Weight & OD" ogDescription="Free coil ID calculator. Determine bore diameter for mandrel compatibility without physical measurement." breadcrumbs={[{label: 'Home', href: '/'}, {label: 'Coil ID Calculator'}]}>
+
+  <section class="max-w-6xl mx-auto px-4 py-6 sm:py-8">
+    <h1 class="text-2xl sm:text-3xl font-bold tracking-tight mb-1">Coil ID Calculator</h1>
+    <p class="text-text-muted text-sm sm:text-base mb-6">Calculate coil inner diameter (bore) from weight, OD, strip width, and material density. Verify mandrel compatibility before loading coils on your decoiler.</p>
+    <div id="app"></div>
+  </section>
+
+  <!-- Related Coil Calculators -->
+  <section class="max-w-6xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="text-2xl font-bold mb-6">Related Coil Calculators</h2>
+    <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <a href="/coil-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil Calculator</h3><p class="text-sm text-text-muted mt-1">All-in-one coil calculation tool</p></a>
+      <a href="/coil-weight-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil Weight Calculator</h3><p class="text-sm text-text-muted mt-1">Calculate weight from OD, ID, width & density</p></a>
+      <a href="/coil-thickness-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil Thickness Calculator</h3><p class="text-sm text-text-muted mt-1">Back-calculate strip gauge from coil data</p></a>
+      <a href="/coil-length-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil Length Calculator</h3><p class="text-sm text-text-muted mt-1">Determine strip meters from weight or OD/ID</p></a>
+      <a href="/coil-od-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil OD Calculator</h3><p class="text-sm text-text-muted mt-1">Calculate outer diameter from weight and ID</p></a>
+      <a href="/coil-width-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil Width Calculator</h3><p class="text-sm text-text-muted mt-1">Calculate strip width from weight and dimensions</p></a>
+    </div>
+  </section>
+
+  <!-- SEO Content -->
+  <section class="max-w-4xl mx-auto px-4 py-12 space-y-10 border-t border-border">
+    <div>
+      <h2 class="text-2xl font-bold mb-4">How to Calculate Coil Inner Diameter</h2>
+      <p class="text-text-muted leading-relaxed">The <strong>coil ID calculator</strong> determines bore diameter from: <strong>ID = √(OD² − (4 × Weight × 1e9) ÷ (π × Width × Density))</strong>. This is essential when incoming coils are banded and the bore is inaccessible for direct measurement. By weighing the coil and measuring OD externally, you can verify that the ID matches your decoiler mandrel before committing crane time to loading.</p>
+      <p class="text-text-muted leading-relaxed mt-3">A coil with unexpected ID means it cannot mount on the intended mandrel—508 mm ID won't fit a 610 mm mandrel, and vice versa. Early detection through calculation prevents failed loading attempts that waste crane availability and operator time.</p>
+    </div>
+    <div>
+      <h2 class="text-2xl font-bold mb-4">Standard IDs and Mandrel Compatibility</h2>
+      <p class="text-text-muted leading-relaxed">Industry uses three standard IDs: <strong>405 mm (16")</strong> for narrow strip, <strong>508 mm (20")</strong> for most cold-rolled automotive and general manufacturing (70% market share), and <strong>610 mm (24")</strong> for heavy-gauge hot-rolled. Expandable mandrels cover a range—a "508 mm mandrel" typically grips 490–530 mm. Confirm your mandrel's expansion range covers the supplier's actual ID spec.</p>
+    </div>
+    <div>
+      <h2 class="text-2xl font-bold mb-4">ID Effect on Strip Quality</h2>
+      <p class="text-text-muted leading-relaxed">Smaller IDs create tighter inner-wrap curvature, causing <strong>coil set</strong> (residual curve). Bending strain = Thickness ÷ ID. A 2.0 mm strip on 405 mm ID reaches 0.5% strain—near yield for mild steel, causing permanent set on inner wraps. For gauges above 2.0 mm, specifying 610 mm ID reduces leveling requirements and minimizes scrap wraps from coil interiors.</p>
+    </div>
+  </section>
+
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="text-2xl font-bold mb-8">Frequently Asked Questions</h2>
+    <div class="space-y-4">
+      {faqs.map(faq => (
+        <details class="bg-surface-card border border-border rounded-xl p-5 group">
+          <summary class="font-medium cursor-pointer list-none flex items-center justify-between"><span>{faq.q}</span><span class="text-text-muted group-open:rotate-180 transition-transform">▼</span></summary>
+          <p class="mt-3 text-text-muted leading-relaxed">{faq.a}</p>
+        </details>
+      ))}
+    </div>
+  </section>
+
+  <!-- Related Manufacturing Calculators -->
+  <section class="max-w-6xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="text-2xl font-bold mb-6">Related Manufacturing Calculators</h2>
+    <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <a href="/blanks-per-sheet-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Blanks Per Sheet Calculator</h3><p class="text-sm text-text-muted mt-1">Calculate blanks per sheet, utilization & scrap</p></a>
+    </div>
+  </section>
+
+  <script>
+    import { createMaterialDropdown } from '../lib/material-dropdown';
+    import { createCoilVisualization } from '../lib/coil-visualization';
+
+    const app = document.getElementById('app')!;
+    app.innerHTML = `
+      <div class="grid lg:grid-cols-[1fr_340px] gap-6 mb-8">
+        <div class="space-y-4">
+          <div class="bg-surface-card border border-border rounded-xl p-4 flex items-center justify-center"><div id="coilVis" class="w-full"></div></div>
+          <div id="resultCard" class="hidden bg-surface-card border-2 border-primary rounded-xl p-6">
+            <p class="text-sm text-text-muted uppercase tracking-wider mb-1">Coil ID</p>
+            <p id="resultValue" class="text-4xl font-bold text-primary">—</p>
+            <div id="resultDetails" class="mt-4 grid sm:grid-cols-2 gap-3 text-sm"></div>
+          </div>
+        </div>
+        <div class="space-y-4">
+          <div class="bg-surface-card border border-border rounded-xl p-5 space-y-4">
+            <label class="block text-sm text-text-muted font-medium">Material</label>
+            <div id="matDropdown"></div>
+          </div>
+          <div class="bg-surface-card border border-border rounded-xl p-5 space-y-3">
+            <label class="block"><span class="text-sm text-text-muted">Weight (kg)</span><input id="weight" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 10000" /></label>
+            <label class="block"><span class="text-sm text-text-muted">Outer Diameter – OD (mm)</span><input id="od" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1800" /></label>
+            <label class="block"><span class="text-sm text-text-muted">Strip Width (mm)</span><input id="width" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1250" /></label>
+          </div>
+          <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white font-semibold py-3 rounded-lg transition-colors">Calculate ID</button>
+        </div>
+      </div>
+      <details class="bg-surface-card border border-border rounded-xl p-5 mb-8">
+        <summary class="font-medium cursor-pointer list-none flex items-center justify-between"><span>Formula</span><span class="text-text-muted">▼</span></summary>
+        <div class="mt-4 text-sm text-text-muted"><p><strong>ID = √(OD² − (4 × Weight × 10⁹) ÷ (π × Width × Density))</strong></p><p class="mt-2">Weight in kg. OD, Width in mm. Density in kg/m³. Result in mm.</p></div>
+      </details>`;
+
+    const $ = (id:string) => document.getElementById(id) as HTMLInputElement;
+
+    const coilVis = createCoilVisualization({
+      container: document.getElementById('coilVis')!,
+      highlight: 'id'
+    });
+
+    const matDropdown = createMaterialDropdown({
+      container: document.getElementById('matDropdown')!,
+      onSelect: (density, name) => { coilVis.update({ material: name }); }
+    });
+
+    function getDensity() { return matDropdown.getDensity(); }
+    function getV(id:string) { return parseFloat($(id).value)||0; }
+
+    function updateVis() {
+      coilVis.update({ od: getV('od'), width: getV('width') });
+    }
+
+    function calculate() {
+      const density=getDensity(), wt=getV('weight'), od=getV('od'), w=getV('width');
+      if(!density||!wt||!od||!w) return;
+      const idSq = od*od - 4*wt*1e9/(Math.PI*w*density);
+      if(idSq<=0) return;
+      const id = Math.sqrt(idSq);
+      if(!isFinite(id)||id<=0) return;
+      coilVis.update({ id });
+      $('resultCard').classList.remove('hidden');
+      $('resultValue').textContent = `${id.toFixed(1)} mm`;
+      $('resultDetails').innerHTML = `<p class="text-text-muted">Weight: ${wt} kg</p><p class="text-text-muted">OD: ${od} mm</p><p class="text-text-muted">Width: ${w} mm</p><p class="text-text-muted">Density: ${density} kg/m³</p><p class="text-text-muted">≈ ${(id/25.4).toFixed(1)} inches</p><p class="text-text-muted">Nearest std: ${id<456?'405':id<559?'508':'610'} mm</p>`;
+    }
+
+    $('calcBtn').addEventListener('click', calculate);
+    ['od','width'].forEach(id => $(id).addEventListener('input', updateVis));
+  </script>
+  <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
+</Layout>

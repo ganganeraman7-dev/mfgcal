@@ -3,16 +3,16 @@ import Layout from '../layouts/Layout.astro';
 import '../styles/global.css';
 
 const faqs = [
-  { q: "What is a Sheet Metal Calculator?", a: "A Sheet Metal Calculator helps engineers and manufacturers calculate blanks per sheet, material utilization, yield percentage, scrap percentage, and material weights for production planning and cost optimization." },
-  { q: "Why is material utilization important in manufacturing?", a: "Higher material utilization means more parts are produced from each sheet, reducing waste, lowering material costs, and improving manufacturing efficiency." },
-  { q: "What is scrap percentage?", a: "Scrap percentage represents the portion of material that cannot be used for production after blanks are cut from a sheet." },
-  { q: "How can manufacturers reduce sheet metal scrap?", a: "Manufacturers can reduce scrap by optimizing blank layouts, improving nesting strategies, selecting suitable sheet sizes, and monitoring material utilization." },
-  { q: "What is sheet metal yield?", a: "Yield is the percentage of usable material converted into finished parts compared to the total sheet material available." },
-  { q: "What industries use sheet metal calculators?", a: "Automotive, aerospace, electrical, fabrication, appliance manufacturing, and industrial equipment industries commonly use sheet metal calculators." },
-  { q: "What is nesting optimization?", a: "Nesting optimization is the process of arranging parts on a sheet to maximize material utilization and minimize scrap." },
-  { q: "How does yield affect manufacturing costs?", a: "Improved yield reduces material waste, lowers production costs, and increases profitability." },
-  { q: "Why is scrap analysis important?", a: "Scrap analysis helps identify waste sources and improve manufacturing efficiency through better material planning." },
-  { q: "Can sheet metal calculators improve production planning?", a: "Yes. They provide quick calculations that support costing, material procurement, and production scheduling." }
+  { q: "What manufacturing calculators are available on MfgCal?", a: "MfgCal offers a comprehensive suite of manufacturing calculators including a Sheet Metal Calculator (blanks per sheet, material utilization, scrap percentage, sheet weight, blank weight, scrap weight, yield analysis, and scrap geometry analysis) and seven dedicated Coil Calculators (Coil Calculator, Coil Weight Calculator, Coil Thickness Calculator, Coil Length Calculator, Coil OD Calculator, Coil ID Calculator, and Coil Width Calculator). All tools are free, require no sign-up, and deliver instant results." },
+  { q: "Does MfgCal support coil calculations?", a: "Yes. MfgCal provides seven specialized coil calculators covering every common coil engineering calculation: weight from OD/ID/width/density, strip thickness from coil parameters, strip length from weight and dimensions, outside diameter, inside diameter and mandrel compatibility, and strip width. Each calculator is purpose-built for coil processing professionals in slitting lines, press shops, and steel service centers." },
+  { q: "Can I calculate material utilization?", a: "Absolutely. The Sheet Metal Calculator on MfgCal calculates material utilization as a percentage, showing how efficiently blanks are arranged on a sheet. It evaluates both standard and rotated orientations to find the layout with the highest utilization. Industry benchmarks suggest utilization above 85% is acceptable and above 90% is excellent — MfgCal helps you achieve and exceed these targets." },
+  { q: "Can I calculate sheet weight and blank weight?", a: "Yes. The Sheet Metal Calculator computes sheet weight, individual blank weight, total blank weight, and scrap weight using your sheet dimensions, thickness, and material density. It supports common materials including Mild Steel, Stainless Steel, Aluminum, Copper, Brass, and allows custom density input for specialty alloys." },
+  { q: "Can I calculate coil weight?", a: "Yes. The dedicated Coil Weight Calculator computes coil weight from outside diameter, inside diameter, strip width, and material density. It's widely used by steel service centers, slitting lines, warehouse teams, and procurement engineers to verify supplier weights, plan logistics, and estimate material costs." },
+  { q: "Are the calculators free?", a: "All calculators on MfgCal are completely free to use with no registration, no sign-up, and no usage limits. Results are calculated instantly in your browser. MfgCal is designed to be a reliable daily tool for manufacturing professionals without any barriers to access." },
+  { q: "Are these calculators suitable for press shops?", a: "Yes. MfgCal calculators are designed specifically for press shop environments. The Sheet Metal Calculator helps press shop engineers plan blanking operations, estimate material requirements, and optimize die layouts. Coil calculators support slitting, decoiling, and feed-line operations common in progressive and transfer press setups." },
+  { q: "Can MfgCal be used for production planning?", a: "Yes. Manufacturing and production planners use MfgCal to calculate material requirements, estimate blanks per sheet for order quantities, determine coil specifications for procurement, and plan production runs. The calculators provide the foundational data needed for accurate production scheduling and material procurement." },
+  { q: "Which materials are supported?", a: "MfgCal supports all common engineering materials including Mild Steel (7,850 kg/m³), Stainless Steel (8,000 kg/m³), Aluminum (2,710 kg/m³), Copper (8,960 kg/m³), Brass (8,530 kg/m³), and Galvanized Steel (7,850 kg/m³). A custom density option is available for specialty alloys, composites, or non-standard materials." },
+  { q: "What is scrap geometry analysis?", a: "Scrap geometry analysis is a feature of MfgCal's Sheet Metal Calculator that breaks down the unusable material into specific scrap zones — such as edge trim along length, edge trim along width, and the corner remnant. This helps manufacturing engineers understand exactly where waste occurs, enabling targeted optimization through sheet size changes, blank reorientation, or tooling adjustments." }
 ];
 
 const structuredData = {
@@ -23,21 +23,20 @@ const structuredData = {
       "name": "MfgCal",
       "url": "https://mfgcal.com",
       "logo": "https://mfgcal.com/favicon-96x96.png",
-      "description": "Free online manufacturing calculators and engineering tools for sheet metal professionals.",
-      "sameAs": []
+      "description": "Free online manufacturing calculators and engineering tools for sheet metal and coil processing professionals."
     },
     {
       "@type": "WebSite",
       "name": "MfgCal",
       "url": "https://mfgcal.com",
-      "description": "Free online manufacturing calculators for sheet metal professionals.",
+      "description": "Free online manufacturing calculators for sheet metal and coil processing professionals.",
       "potentialAction": { "@type": "SearchAction", "target": "https://mfgcal.com/?q={search_term_string}", "query-input": "required name=search_term_string" }
     },
     {
       "@type": "WebPage",
-      "name": "Sheet Metal Calculator – Blanks Per Sheet, Yield & Scrap",
+      "name": "Manufacturing Calculators – Sheet Metal & Coil Engineering Tools | MfgCal",
       "url": "https://mfgcal.com",
-      "description": "Calculate blanks per sheet, material utilization, scrap percentage, sheet weight, blank weight, and yield. Free online sheet metal calculator for manufacturing engineers.",
+      "description": "Free manufacturing calculators for sheet metal yield, blanks per sheet, material utilization, coil weight, coil thickness, coil length, and production planning.",
       "isPartOf": { "@type": "WebSite", "url": "https://mfgcal.com" },
       "breadcrumb": { "@type": "BreadcrumbList", "itemListElement": [{ "@type": "ListItem", "position": 1, "name": "Home", "item": "https://mfgcal.com" }] }
     },
@@ -56,22 +55,25 @@ const structuredData = {
   ]
 };
 
-const features = [
-  { icon: "📐", title: "Blanks Per Sheet Calculator", desc: "Calculate the maximum number of blanks you can cut from any sheet size with optimal layout." },
-  { icon: "📊", title: "Material Utilization Calculator", desc: "Measure the percentage of sheet metal that becomes usable blanks for your production." },
-  { icon: "♻️", title: "Scrap Percentage Calculator", desc: "Determine exactly how much material goes to waste and identify cost reduction opportunities." },
-  { icon: "⚖️", title: "Sheet Weight Calculator", desc: "Calculate the weight of any sheet based on dimensions, thickness, and material density." },
-  { icon: "🔩", title: "Blank Weight Calculator", desc: "Find the weight of individual blanks and total blank weight per sheet for costing." },
-  { icon: "📈", title: "Yield Calculator", desc: "Optimize your production yield by comparing different sheet and blank size combinations." }
+const coilCalcs = [
+  { icon: "🔄", title: "Coil Calculator", desc: "Central hub for all coil engineering calculations.", href: "/coil-calculator/" },
+  { icon: "⚖️", title: "Coil Weight Calculator", desc: "Calculate coil weight from OD, ID, width, and density.", href: "/coil-weight-calculator/" },
+  { icon: "📏", title: "Coil Thickness Calculator", desc: "Calculate strip thickness from coil parameters.", href: "/coil-thickness-calculator/" },
+  { icon: "📐", title: "Coil Length Calculator", desc: "Calculate strip length from weight and dimensions.", href: "/coil-length-calculator/" },
+  { icon: "⭕", title: "Coil OD Calculator", desc: "Calculate outside diameter using coil data.", href: "/coil-od-calculator/" },
+  { icon: "🔘", title: "Coil ID Calculator", desc: "Calculate inside diameter and mandrel compatibility.", href: "/coil-id-calculator/" },
+  { icon: "↔️", title: "Coil Width Calculator", desc: "Calculate strip width from coil dimensions.", href: "/coil-width-calculator/" }
 ];
 
-const users = [
-  { icon: "🏭", title: "Manufacturing Engineers", desc: "Optimize production layouts and material usage." },
-  { icon: "⚙️", title: "Production Engineers", desc: "Plan production runs and calculate output quantities." },
-  { icon: "🔧", title: "Tool Room Engineers", desc: "Design tooling based on blank layout calculations." },
-  { icon: "💰", title: "Estimation Engineers", desc: "Accurately estimate material costs for quotations." },
-  { icon: "📋", title: "Costing Engineers", desc: "Calculate per-part material costs and reduce waste." },
-  { icon: "🛠️", title: "Sheet Metal Fabricators", desc: "Maximize output and minimize scrap on every job." }
+const sheetMetalFeatures = [
+  "Blanks Per Sheet",
+  "Material Utilization",
+  "Scrap Percentage",
+  "Sheet Weight",
+  "Blank Weight",
+  "Scrap Weight",
+  "Yield Analysis",
+  "Scrap Geometry Analysis"
 ];
 
 const benefits = [
@@ -82,29 +84,10 @@ const benefits = [
   { icon: "✅", text: "Improve Material Utilization" },
   { icon: "💸", text: "Reduce Scrap Cost" }
 ];
-
-const relatedCalcs = [
-  { title: "Sheet Metal Calculator", href: "/sheet-metal-calculator", desc: "Calculate blanks per sheet, sheet weight, blank weight, scrap weight, scrap percentage, material utilization, and yield percentage.", status: "available" },
-  { title: "Coil Weight Calculator", href: null, desc: "Calculate weight of metal coils and strips based on dimensions and material.", status: "coming-soon" },
-  { title: "Steel Weight Calculator", href: null, desc: "Find weight of steel plates, bars, and structural sections.", status: "coming-soon" },
-  { title: "Press Tonnage Calculator", href: null, desc: "Calculate required press force for blanking, bending, and forming operations.", status: "coming-soon" },
-  { title: "Bending Allowance Calculator", href: null, desc: "Determine bend allowance, K-factor, and flat pattern length for sheet metal bending.", status: "coming-soon" },
-  { title: "BOM Cost Calculator", href: null, desc: "Estimate bill of materials cost for assemblies and production runs.", status: "coming-soon" },
-  { title: "Material Cost Calculator", href: null, desc: "Calculate per-part material costs based on sheet price and yield.", status: "coming-soon" }
-];
-
-const includedCalcs = [
-  "Blanks Per Sheet",
-  "Sheet Weight",
-  "Blank Weight",
-  "Scrap Weight",
-  "Scrap Percentage",
-  "Material Utilization",
-  "Yield Percentage"
-];
 ---
 
-<Layout title="Sheet Metal Calculator – Yield, Scrap & Blanks | MfgCal" description="Calculate blanks per sheet, material utilization, scrap percentage, sheet weight, blank weight, and yield instantly. Free online manufacturing calculator for engineers.">
+
+<Layout title="Manufacturing Calculators – Sheet Metal & Coil Engineering Tools | MfgCal" description="Free manufacturing calculators for sheet metal yield, blanks per sheet, material utilization, scrap percentage, coil weight, coil thickness, and production planning. Engineering tools for manufacturing professionals.">
 
   <!-- HERO SECTION -->
   <section class="relative py-12 sm:py-14 text-center border-b border-border overflow-hidden">
@@ -114,70 +97,77 @@ const includedCalcs = [
     <div class="absolute top-10 left-10 w-72 h-72 bg-primary/10 rounded-full blur-3xl"></div>
     <div class="absolute bottom-10 right-10 w-96 h-96 bg-primary/5 rounded-full blur-3xl"></div>
     <div class="relative max-w-2xl mx-auto px-4">
-      <span class="inline-block text-xs font-semibold uppercase tracking-widest text-primary mb-3 sm:mb-2 bg-primary/10 px-3 py-1 rounded-full">Free Manufacturing Tool</span>
-      <h1 class="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight mb-3 sm:mb-2 leading-tight">Sheet Metal Calculator</h1>
-      <p class="text-base sm:text-lg text-text-muted max-w-xl mx-auto mb-4 sm:mb-3">Calculate blanks per sheet, material utilization, scrap percentage, sheet weight, blank weight, scrap weight, and production yield instantly.</p>
+      <span class="inline-block text-xs font-semibold uppercase tracking-widest text-primary mb-3 sm:mb-2 bg-primary/10 px-3 py-1 rounded-full">Free Manufacturing Tools</span>
+      <h1 class="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight mb-3 sm:mb-2 leading-tight">Manufacturing Calculators for Sheet Metal & Coil Processing</h1>
+      <p class="text-base sm:text-lg text-text-muted max-w-xl mx-auto mb-4 sm:mb-3">Free engineering calculators for sheet metal manufacturing, coil processing, material utilization, yield optimization, scrap analysis, weight calculation, costing, and production planning.</p>
       <div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-sm text-text-muted mb-5 sm:mb-4">
         <span>✓ Free to Use</span>
         <span>✓ No Sign-Up Required</span>
         <span>✓ Instant Results</span>
         <span>✓ Manufacturing Grade Calculations</span>
+        <span>✓ Sheet Metal & Coil Engineering Tools</span>
       </div>
       <div class="flex flex-col sm:flex-row items-center justify-center gap-3">
-        <a href="/sheet-metal-calculator" class="inline-flex items-center gap-2 bg-primary hover:bg-primary-hover text-white font-semibold px-8 py-3.5 rounded-lg transition-colors text-lg shadow-lg shadow-primary/25">Open Calculator →</a>
-        <a href="#how-it-works" class="inline-flex items-center gap-2 border border-border hover:border-primary text-text font-medium px-8 py-3.5 rounded-lg transition-colors">How It Works</a>
+        <a href="/blanks-per-sheet-calculator/" class="inline-flex items-center gap-2 bg-primary hover:bg-primary-hover text-white font-semibold px-8 py-3.5 rounded-lg transition-colors text-lg shadow-lg shadow-primary/25">Open Sheet Metal Calculator →</a>
+        <a href="/coil-calculator/" class="inline-flex items-center gap-2 bg-coil hover:bg-coil-hover text-white font-semibold px-8 py-3.5 rounded-lg transition-colors text-lg shadow-lg shadow-coil/25">Open Coil Calculators →</a>
       </div>
     </div>
   </section>
 
-  <!-- FEATURES SECTION -->
+  <!-- SHEET METAL CALCULATOR (Single Consolidated Card) -->
   <section class="py-20 border-b border-border">
     <div class="max-w-6xl mx-auto px-4">
-      <div class="text-center mb-14">
-        <h2 class="text-3xl sm:text-4xl font-bold mb-4">All-in-One Sheet Metal Calculator</h2>
-        <p class="text-text-muted text-lg max-w-2xl mx-auto">Everything you need to calculate yield, optimize material usage, and reduce manufacturing waste.</p>
+      <div class="mb-8">
+        <h2 class="text-2xl sm:text-3xl font-bold flex items-center gap-3">
+          <span class="text-xs font-semibold uppercase tracking-wider bg-primary/10 text-primary px-3 py-1 rounded-full">Sheet Metal</span>
+          Sheet Metal Calculator
+        </h2>
+      </div>
+      <a href="/blanks-per-sheet-calculator/" class="block bg-surface-card border border-border rounded-xl p-6 sm:p-8 hover:border-primary/50 transition-colors">
+        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+          <div class="flex-1">
+            <h3 class="text-xl sm:text-2xl font-bold mb-3">Sheet Metal Calculator</h3>
+            <p class="text-text-muted mb-5">Calculate blanks per sheet, material utilization, scrap percentage, sheet weight, blank weight, scrap weight, manufacturing yield, and scrap geometry using one integrated calculator.</p>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {sheetMetalFeatures.map(f => (
+                <span class="flex items-center gap-2 text-sm"><span class="text-success font-bold">✓</span>{f}</span>
+              ))}
+            </div>
+          </div>
+          <div class="shrink-0">
+            <span class="inline-flex items-center gap-2 bg-primary hover:bg-primary-hover text-white font-semibold px-6 py-3 rounded-lg transition-colors text-base shadow-lg shadow-primary/25">Open Calculator →</span>
+          </div>
+        </div>
+      </a>
+    </div>
+  </section>
+
+  <!-- COIL CALCULATORS -->
+  <section class="py-20 border-b border-border bg-surface-elevated">
+    <div class="max-w-6xl mx-auto px-4">
+      <div class="mb-8">
+        <h2 class="text-2xl sm:text-3xl font-bold flex items-center gap-3">
+          <span class="text-xs font-semibold uppercase tracking-wider bg-success/10 text-success px-3 py-1 rounded-full">Coil Processing</span>
+          Coil Calculators
+        </h2>
+        <p class="text-text-muted mt-2">Seven dedicated calculators for coil weight, thickness, length, OD, ID, and width calculations.</p>
       </div>
       <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
-        {features.map(f => (
-          <div class="bg-surface-card border border-border rounded-xl p-6 hover:border-primary/50 transition-colors">
-            <div class="text-3xl mb-3">{f.icon}</div>
-            <h3 class="text-lg font-semibold mb-2">{f.title}</h3>
-            <p class="text-text-muted text-sm">{f.desc}</p>
-          </div>
+        {coilCalcs.map(c => (
+          <a href={c.href} class="bg-surface-card border border-border rounded-xl p-6 hover:border-primary/50 transition-colors block">
+            <div class="text-3xl mb-3">{c.icon}</div>
+            <h3 class="text-lg font-semibold mb-2">{c.title}</h3>
+            <p class="text-text-muted text-sm">{c.desc}</p>
+            <span class="inline-block mt-3 text-primary text-sm font-medium">Open Calculator →</span>
+          </a>
         ))}
       </div>
     </div>
   </section>
 
-  <!-- HOW IT WORKS -->
-  <section id="how-it-works" class="py-20 border-b border-border bg-surface-elevated">
-    <div class="max-w-6xl mx-auto px-4">
-      <div class="text-center mb-14">
-        <h2 class="text-3xl sm:text-4xl font-bold mb-4">How It Works</h2>
-        <p class="text-text-muted text-lg">Get accurate results in three simple steps.</p>
-      </div>
-      <div class="grid sm:grid-cols-3 gap-8">
-        <div class="text-center">
-          <div class="w-16 h-16 bg-primary/10 border border-primary/30 rounded-full flex items-center justify-center mx-auto mb-4 text-2xl font-bold text-primary">1</div>
-          <h3 class="text-lg font-semibold mb-2">Enter Sheet Dimensions</h3>
-          <p class="text-text-muted text-sm">Input your sheet length, width, thickness, and material type.</p>
-        </div>
-        <div class="text-center">
-          <div class="w-16 h-16 bg-primary/10 border border-primary/30 rounded-full flex items-center justify-center mx-auto mb-4 text-2xl font-bold text-primary">2</div>
-          <h3 class="text-lg font-semibold mb-2">Enter Blank Dimensions</h3>
-          <p class="text-text-muted text-sm">Specify your blank length and width for the parts you need to cut.</p>
-        </div>
-        <div class="text-center">
-          <div class="w-16 h-16 bg-primary/10 border border-primary/30 rounded-full flex items-center justify-center mx-auto mb-4 text-2xl font-bold text-primary">3</div>
-          <h3 class="text-lg font-semibold mb-2">Get Yield, Scrap & Weight</h3>
-          <p class="text-text-muted text-sm">Instantly see blanks per sheet, utilization, scrap percentage, and weights.</p>
-        </div>
-      </div>
-    </div>
-  </section>
 
   <!-- SAMPLE CALCULATION -->
-  <section id="sample-calculation" class="py-20 border-b border-border">
+  <section class="py-20 border-b border-border">
     <div class="max-w-6xl mx-auto px-4">
       <div class="text-center mb-14">
         <h2 class="text-3xl sm:text-4xl font-bold mb-4">Sample Calculation</h2>
@@ -205,37 +195,46 @@ const includedCalcs = [
           </div>
         </div>
         <div class="border-t border-border p-4 text-center">
-          <a href="/sheet-metal-calculator" class="text-primary hover:text-primary-hover font-medium transition-colors">Try your own calculation →</a>
+          <a href="/blanks-per-sheet-calculator/" class="text-primary hover:text-primary-hover font-medium transition-colors">Try your own calculation →</a>
         </div>
       </div>
     </div>
   </section>
 
-  <!-- WHO USES THIS TOOL -->
+  <!-- HOW IT WORKS -->
   <section class="py-20 border-b border-border bg-surface-elevated">
     <div class="max-w-6xl mx-auto px-4">
       <div class="text-center mb-14">
-        <h2 class="text-3xl sm:text-4xl font-bold mb-4">Who Uses This Tool</h2>
-        <p class="text-text-muted text-lg">Trusted by manufacturing professionals across industries.</p>
+        <h2 class="text-3xl sm:text-4xl font-bold mb-4">How It Works</h2>
+        <p class="text-text-muted text-lg">Get accurate manufacturing calculations in three simple steps.</p>
       </div>
-      <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
-        {users.map(u => (
-          <div class="bg-surface-card border border-border rounded-xl p-6 hover:border-primary/50 transition-colors">
-            <div class="text-3xl mb-3">{u.icon}</div>
-            <h3 class="text-lg font-semibold mb-1">{u.title}</h3>
-            <p class="text-text-muted text-sm">{u.desc}</p>
-          </div>
-        ))}
+      <div class="grid sm:grid-cols-3 gap-8">
+        <div class="text-center">
+          <div class="w-16 h-16 bg-primary/10 border border-primary/30 rounded-full flex items-center justify-center mx-auto mb-4 text-2xl font-bold text-primary">1</div>
+          <h3 class="text-lg font-semibold mb-2">Select Your Calculator</h3>
+          <p class="text-text-muted text-sm">Choose from sheet metal or coil calculators based on your engineering requirement.</p>
+        </div>
+        <div class="text-center">
+          <div class="w-16 h-16 bg-primary/10 border border-primary/30 rounded-full flex items-center justify-center mx-auto mb-4 text-2xl font-bold text-primary">2</div>
+          <h3 class="text-lg font-semibold mb-2">Enter Parameters</h3>
+          <p class="text-text-muted text-sm">Input dimensions, material properties, and specifications for your calculation.</p>
+        </div>
+        <div class="text-center">
+          <div class="w-16 h-16 bg-primary/10 border border-primary/30 rounded-full flex items-center justify-center mx-auto mb-4 text-2xl font-bold text-primary">3</div>
+          <h3 class="text-lg font-semibold mb-2">Get Instant Results</h3>
+          <p class="text-text-muted text-sm">Receive accurate calculations for yield, weight, utilization, scrap, and more — instantly.</p>
+        </div>
       </div>
     </div>
   </section>
 
-  <!-- BENEFITS SECTION -->
+
+  <!-- WHY USE MANUFACTURING CALCULATORS -->
   <section class="py-20 border-b border-border">
     <div class="max-w-6xl mx-auto px-4">
       <div class="text-center mb-14">
-        <h2 class="text-3xl sm:text-4xl font-bold mb-4">Why Use a Sheet Metal Calculator?</h2>
-        <p class="text-text-muted text-lg">Optimize your manufacturing process and reduce costs.</p>
+        <h2 class="text-3xl sm:text-4xl font-bold mb-4">Why Use Manufacturing Calculators?</h2>
+        <p class="text-text-muted text-lg">Optimize your manufacturing process, reduce waste, and improve profitability.</p>
       </div>
       <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
         {benefits.map(b => (
@@ -248,114 +247,89 @@ const includedCalcs = [
     </div>
   </section>
 
-  <!-- CALCULATIONS INCLUDED -->
+  <!-- FEATURES INCLUDED -->
   <section class="py-20 border-b border-border bg-surface-elevated">
     <div class="max-w-6xl mx-auto px-4">
       <div class="text-center mb-14">
-        <h2 class="text-3xl sm:text-4xl font-bold mb-4">Everything Included in the Sheet Metal Calculator</h2>
-        <p class="text-text-muted text-lg max-w-3xl mx-auto">One calculator provides all essential sheet metal planning calculations required by manufacturing, production, tooling, costing, and estimation engineers.</p>
+        <h2 class="text-3xl sm:text-4xl font-bold mb-4">All Calculators on MfgCal</h2>
+        <p class="text-text-muted text-lg max-w-3xl mx-auto">A complete manufacturing engineering calculator platform for sheet metal and coil processing professionals.</p>
       </div>
       <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {includedCalcs.map(calc => (
-          <div class="flex items-center gap-3 bg-surface-card border border-border rounded-xl p-4">
-            <span class="text-success text-lg font-bold">✓</span>
-            <span class="font-semibold text-sm">{calc}</span>
-          </div>
-        ))}
+        <a href="/blanks-per-sheet-calculator/" class="flex items-center gap-3 bg-surface-card border border-border rounded-xl p-4 hover:border-primary/50 transition-colors">
+          <span class="text-primary text-lg font-bold">✓</span>
+          <span class="font-semibold text-sm">Sheet Metal Calculator</span>
+        </a>
+        <a href="/coil-calculator/" class="flex items-center gap-3 bg-surface-card border border-border rounded-xl p-4 hover:border-primary/50 transition-colors">
+          <span class="text-primary text-lg font-bold">✓</span>
+          <span class="font-semibold text-sm">Coil Calculator</span>
+        </a>
+        <a href="/coil-weight-calculator/" class="flex items-center gap-3 bg-surface-card border border-border rounded-xl p-4 hover:border-primary/50 transition-colors">
+          <span class="text-primary text-lg font-bold">✓</span>
+          <span class="font-semibold text-sm">Coil Weight Calculator</span>
+        </a>
+        <a href="/coil-thickness-calculator/" class="flex items-center gap-3 bg-surface-card border border-border rounded-xl p-4 hover:border-primary/50 transition-colors">
+          <span class="text-primary text-lg font-bold">✓</span>
+          <span class="font-semibold text-sm">Coil Thickness Calculator</span>
+        </a>
+        <a href="/coil-length-calculator/" class="flex items-center gap-3 bg-surface-card border border-border rounded-xl p-4 hover:border-primary/50 transition-colors">
+          <span class="text-primary text-lg font-bold">✓</span>
+          <span class="font-semibold text-sm">Coil Length Calculator</span>
+        </a>
+        <a href="/coil-od-calculator/" class="flex items-center gap-3 bg-surface-card border border-border rounded-xl p-4 hover:border-primary/50 transition-colors">
+          <span class="text-primary text-lg font-bold">✓</span>
+          <span class="font-semibold text-sm">Coil OD Calculator</span>
+        </a>
+        <a href="/coil-id-calculator/" class="flex items-center gap-3 bg-surface-card border border-border rounded-xl p-4 hover:border-primary/50 transition-colors">
+          <span class="text-primary text-lg font-bold">✓</span>
+          <span class="font-semibold text-sm">Coil ID Calculator</span>
+        </a>
+        <a href="/coil-width-calculator/" class="flex items-center gap-3 bg-surface-card border border-border rounded-xl p-4 hover:border-primary/50 transition-colors">
+          <span class="text-primary text-lg font-bold">✓</span>
+          <span class="font-semibold text-sm">Coil Width Calculator</span>
+        </a>
       </div>
     </div>
   </section>
 
-  <!-- RELATED MANUFACTURING CALCULATORS -->
-  <section class="py-20 border-b border-border">
-    <div class="max-w-6xl mx-auto px-4">
-      <div class="text-center mb-14">
-        <h2 class="text-3xl sm:text-4xl font-bold mb-4">Related Manufacturing Calculators</h2>
-        <p class="text-text-muted text-lg max-w-3xl mx-auto">Explore current and upcoming engineering calculators designed for manufacturing, costing, tooling, and production planning.</p>
-        <p class="text-text-muted text-sm mt-2 max-w-2xl mx-auto">MfgCal is expanding into a complete suite of manufacturing and sheet metal engineering calculators.</p>
-      </div>
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-        {relatedCalcs.map(c => {
-          const isAvailable = c.status === "available";
-          const Tag = isAvailable ? "a" : "div";
-          return (
-            <Tag
-              {...(isAvailable ? { href: c.href } : {})}
-              class={`relative flex flex-col justify-between rounded-xl p-5 sm:p-5 lg:p-6 min-h-[150px] sm:min-h-[160px] lg:min-h-[170px] border bg-surface-card ${isAvailable ? "border-primary/30 shadow-md shadow-primary/5 hover:border-primary/50 transition-colors" : "border-border opacity-70"}`}
-            >
-              <div>
-                <div class="flex items-start justify-between gap-3 mb-2">
-                  <h3 class={`font-semibold leading-tight ${isAvailable ? "text-base sm:text-lg" : "text-sm sm:text-base"}`}>{c.title}</h3>
-                  <span
-                    class={`shrink-0 inline-flex items-center justify-center min-w-[120px] h-9 px-4 rounded-full text-xs font-semibold uppercase whitespace-nowrap ${isAvailable ? "bg-success/10 text-success" : "bg-warning/10 text-warning"}`}
-                  >
-                    {isAvailable ? "Available" : "Coming Soon"}
-                  </span>
-                </div>
-                <p class="text-text-muted text-xs sm:text-sm leading-relaxed">{c.desc}</p>
-              </div>
-              <div class="mt-3">
-                {isAvailable
-                  ? <span class="text-primary text-sm font-medium">Open Calculator →</span>
-                  : <span class="text-text-muted text-xs">Coming Soon</span>
-                }
-              </div>
-            </Tag>
-          );
-        })}
-      </div>
-    </div>
-  </section>
 
   <!-- SEO CONTENT SECTION -->
   <section class="py-20 border-b border-border">
     <div class="max-w-4xl mx-auto px-4 prose-custom">
-      <h2 class="text-3xl font-bold mb-8">The Complete Guide to Sheet Metal Calculators</h2>
+      <h2 class="text-3xl font-bold mb-8">MfgCal: The Complete Manufacturing Calculator Platform</h2>
 
-      <h3 class="text-xl font-semibold mt-8 mb-3">What is a Sheet Metal Calculator?</h3>
-      <p class="text-text-muted mb-4">A sheet metal calculator is an engineering tool designed to help manufacturing professionals determine how many blanks can be cut from a given sheet size, calculate material utilization percentages, and compute weights for production planning and cost estimation. Unlike manual calculations that are time-consuming and error-prone, a digital sheet metal calculator provides instant, accurate results that directly impact your bottom line.</p>
-      <p class="text-text-muted mb-4">Manufacturing engineers, production planners, and estimation teams rely on sheet metal calculators daily to optimize material purchasing decisions, plan production runs efficiently, and minimize costly material waste. Whether you're working with mild steel, stainless steel, aluminum, or any other sheet material, a reliable yield calculator is essential for competitive manufacturing operations.</p>
+      <h3 class="text-xl font-semibold mt-8 mb-3">Engineering Calculators Built for Manufacturing Professionals</h3>
+      <p class="text-text-muted mb-4">MfgCal is a free online platform of manufacturing calculators designed for engineers, estimators, production planners, tooling engineers, costing engineers, and manufacturing professionals working in sheet metal fabrication and coil processing. Every calculator on MfgCal delivers instant, accurate results directly in your browser — no downloads, no sign-ups, no limitations. Whether you need to calculate blanks per sheet, determine coil weight, compute material utilization, or analyze scrap geometry, MfgCal provides the engineering tools you need for daily manufacturing decisions.</p>
+      <p class="text-text-muted mb-4">The platform combines a comprehensive sheet metal calculator with seven dedicated coil calculators, covering the full spectrum of calculations required in press shops, steel service centers, fabrication workshops, and manufacturing plants. Each tool is purpose-built with manufacturing engineers in mind — using industry-standard formulas, supporting common material databases, and presenting results in formats that integrate directly into production planning workflows.</p>
 
-      <h3 class="text-xl font-semibold mt-8 mb-3">How to Calculate Blanks Per Sheet</h3>
-      <p class="text-text-muted mb-4">Calculating blanks per sheet is the foundation of sheet metal yield optimization. The process involves dividing the sheet dimensions by the blank dimensions to determine the maximum number of parts that can be cut. For a sheet of length L and width W, with a blank of length l and width w, the formula is:</p>
-      <p class="text-text-muted mb-4"><strong class="text-text">Blanks Per Sheet = floor(L ÷ l) × floor(W ÷ w)</strong></p>
-      <p class="text-text-muted mb-4">However, optimal nesting requires checking both orientations. By rotating the blank 90 degrees and recalculating, you may find a configuration that yields more blanks per sheet. Our blanks per sheet calculator automatically evaluates both orientations and presents the best result, saving you time and ensuring maximum yield.</p>
+      <h3 class="text-xl font-semibold mt-8 mb-3">Sheet Metal Calculator: One Tool, Complete Results</h3>
+      <p class="text-text-muted mb-4">The MfgCal <a href="/blanks-per-sheet-calculator/" class="text-primary hover:text-primary-hover font-medium">Sheet Metal Calculator</a> is an integrated engineering tool that calculates blanks per sheet, material utilization, scrap percentage, sheet weight, blank weight, scrap weight, yield percentage, and scrap geometry analysis from a single set of inputs. Unlike scattered tools that require multiple pages to get complete data, MfgCal's sheet metal calculator evaluates both standard and rotated blank orientations, selects the optimal layout automatically, and presents all results together — enabling faster decisions and more efficient production planning.</p>
+      <p class="text-text-muted mb-4">Material utilization and yield optimization are critical metrics for any sheet metal operation. Every percentage point of improvement in material utilization directly reduces per-part costs. The scrap percentage calculator component quantifies waste precisely, while the scrap geometry analysis breaks down exactly where material is lost — edge trims along length, edge trims along width, and corner remnants. This granular analysis enables targeted optimization: changing sheet sizes, rotating blanks, or adjusting trim allowances to achieve measurable savings.</p>
+      <p class="text-text-muted mb-4">The sheet weight calculator and blank weight calculator components support logistics planning, material procurement by weight, crane capacity checks, and cost estimation. With built-in support for Mild Steel, Stainless Steel, Aluminum, Copper, Brass, Galvanized Steel, and custom density input, the tool serves manufacturing operations across materials and industries.</p>
 
-      <h3 class="text-xl font-semibold mt-8 mb-3">Material Utilization Calculation</h3>
-      <p class="text-text-muted mb-4">Material utilization measures the efficiency of your blank layout on the sheet. It is expressed as a percentage and calculated using the formula:</p>
-      <p class="text-text-muted mb-4"><strong class="text-text">Material Utilization (%) = (Number of Blanks × Blank Area ÷ Sheet Area) × 100</strong></p>
-      <p class="text-text-muted mb-4">A material utilization calculator helps manufacturing engineers identify whether their current layout is optimal or if alternative sheet sizes or blank orientations could improve efficiency. Industry benchmarks suggest that material utilization above 85% is acceptable, while above 90% is considered excellent. Our calculator makes it easy to compare different configurations and find the most cost-effective combination.</p>
+      <h3 class="text-xl font-semibold mt-8 mb-3">Coil Calculators: Specialized Tools for Coil Processing</h3>
+      <p class="text-text-muted mb-4">MfgCal provides seven dedicated coil calculators, each designed for a specific engineering calculation in coil processing operations. The <a href="/coil-calculator/" class="text-primary hover:text-primary-hover font-medium">Coil Calculator</a> serves as the central hub for all coil engineering calculations. The <a href="/coil-weight-calculator/" class="text-primary hover:text-primary-hover font-medium">Coil Weight Calculator</a> computes weight from outside diameter, inside diameter, strip width, and material density — essential for procurement verification, logistics planning, and inventory management at steel service centers and slitting operations.</p>
+      <p class="text-text-muted mb-4">The <a href="/coil-thickness-calculator/" class="text-primary hover:text-primary-hover font-medium">Coil Thickness Calculator</a> determines strip gauge from coil parameters, useful when physical measurement is impractical. The <a href="/coil-length-calculator/" class="text-primary hover:text-primary-hover font-medium">Coil Length Calculator</a> computes total strip length from weight and dimensions — critical for production scheduling on press lines and slitting operations. The <a href="/coil-od-calculator/" class="text-primary hover:text-primary-hover font-medium">Coil OD Calculator</a> and <a href="/coil-id-calculator/" class="text-primary hover:text-primary-hover font-medium">Coil ID Calculator</a> handle outside and inside diameter calculations for mandrel compatibility and storage planning. The <a href="/coil-width-calculator/" class="text-primary hover:text-primary-hover font-medium">Coil Width Calculator</a> determines strip width from coil dimensions.</p>
 
-      <h3 class="text-xl font-semibold mt-8 mb-3">Scrap Percentage Calculation</h3>
-      <p class="text-text-muted mb-4">Scrap percentage is the inverse of material utilization and represents the proportion of sheet metal that becomes waste after cutting. The formula is straightforward:</p>
-      <p class="text-text-muted mb-4"><strong class="text-text">Scrap Percentage (%) = 100 – Material Utilization (%)</strong></p>
-      <p class="text-text-muted mb-4">Understanding your scrap percentage is critical for cost control. High scrap rates directly increase material costs per part and reduce profitability. A scrap percentage calculator enables you to quantify waste, set improvement targets, and track progress toward lean manufacturing goals. By systematically reducing scrap percentage, manufacturers can achieve significant cost savings without capital investment.</p>
+      <h3 class="text-xl font-semibold mt-8 mb-3">Production Planning and Press Shop Applications</h3>
+      <p class="text-text-muted mb-4">Manufacturing calculators are foundational tools for production planning in press shops and fabrication facilities. Production planners use MfgCal to determine material requirements for production orders, calculate how many sheets or coils to procure, estimate blanks per sheet for order quantity planning, and validate material specifications before ordering. Press shop engineers rely on the platform for die design input data, blanking operation planning, and scrap rate monitoring against targets.</p>
+      <p class="text-text-muted mb-4">Costing engineers and estimation teams use MfgCal calculators to build accurate quotations. Material cost typically represents 40-60% of total part cost in sheet metal fabrication — accurate yield calculations directly determine quote competitiveness and margin protection. The platform provides the calculation backbone for estimators working on new part quotations, annual contract renewals, and cost-reduction programs.</p>
 
-      <h3 class="text-xl font-semibold mt-8 mb-3">Yield Calculation in Manufacturing</h3>
-      <p class="text-text-muted mb-4">Yield in sheet metal manufacturing refers to the productive output from raw material input. The sheet metal yield calculator combines blank count, orientation optimization, and utilization metrics to give you a comprehensive view of production efficiency. High yield means more parts per sheet, lower cost per part, and reduced material ordering requirements.</p>
-      <p class="text-text-muted mb-4">Manufacturing yield optimization involves analyzing multiple variables: sheet size selection, blank orientation, edge trim allowances, and inter-blank spacing. Even small improvements in yield — just 2-3% — can translate to thousands of dollars in annual savings for medium-volume production operations. A yield calculator makes this optimization process fast and data-driven rather than relying on trial and error.</p>
+      <h3 class="text-xl font-semibold mt-8 mb-3">Industries and Applications</h3>
+      <p class="text-text-muted mb-4">MfgCal's manufacturing engineering tools serve professionals across automotive manufacturing, aerospace fabrication, appliance production, electrical enclosure manufacturing, HVAC ductwork, structural steel fabrication, and general sheet metal job shops. The calculators apply to any operation involving flat sheet cutting, blanking, or coil processing — regardless of industry, material, or production volume.</p>
+      <p class="text-text-muted mb-4">Whether you're a tooling engineer designing progressive dies, a production planner scheduling press lines, a costing engineer building quotations, or a manufacturing engineer optimizing material utilization, MfgCal provides free, instant, and accurate engineering calculations. The platform is built to be a reliable daily tool — available whenever you need it, delivering consistent results your team can depend on for manufacturing decisions.</p>
 
-      <h3 class="text-xl font-semibold mt-8 mb-3">Sheet Weight Calculation</h3>
-      <p class="text-text-muted mb-4">Sheet weight calculation is essential for logistics planning, material handling, and cost estimation. The sheet weight calculator uses the formula:</p>
-      <p class="text-text-muted mb-4"><strong class="text-text">Sheet Weight (kg) = Length (m) × Width (m) × Thickness (mm) × Density (kg/m³) ÷ 1000</strong></p>
-      <p class="text-text-muted mb-4">Common material densities include: Mild Steel (7,850 kg/m³), Stainless Steel (8,000 kg/m³), Aluminum (2,710 kg/m³), and Copper (8,960 kg/m³). Accurate weight calculations are necessary for transportation cost estimation, crane and hoist capacity planning, and raw material procurement by weight.</p>
-
-      <h3 class="text-xl font-semibold mt-8 mb-3">Benefits of Yield Optimization</h3>
-      <p class="text-text-muted mb-4">Systematic yield optimization using a manufacturing calculator delivers measurable benefits across the production chain. Reduced raw material consumption directly lowers purchasing costs. Less scrap means lower disposal costs and reduced environmental impact. Better yield enables more accurate quotations, improving win rates on competitive bids while maintaining healthy margins.</p>
-      <p class="text-text-muted mb-4">Companies that implement data-driven yield optimization typically see 5-15% reduction in material costs within the first year. The sheet metal yield calculator makes this accessible to operations of any size — from small job shops to large-scale manufacturing plants.</p>
-
-      <h3 class="text-xl font-semibold mt-8 mb-3">Reducing Manufacturing Costs with Better Planning</h3>
-      <p class="text-text-muted mb-4">Material costs typically represent 40-60% of total manufacturing costs in sheet metal fabrication. Using a manufacturing calculator to optimize sheet selection and blank layout is one of the highest-impact, lowest-investment improvements available. By calculating blanks per sheet accurately before ordering material, engineers can select the most economical sheet sizes, reduce over-ordering, and minimize warehouse costs.</p>
-      <p class="text-text-muted mb-4">Modern manufacturing demands precision at every step. A sheet metal calculator eliminates guesswork from the planning process, ensures consistent and repeatable calculations across your team, and provides documentation for quality management systems. Start optimizing your sheet metal yield today with MfgCal's free online calculator.</p>
+      <h3 class="text-xl font-semibold mt-8 mb-3">Why Choose MfgCal for Manufacturing Calculations?</h3>
+      <p class="text-text-muted mb-4">MfgCal stands apart as a manufacturing calculator platform built by engineers for engineers. All calculations use industry-standard formulas and support real-world material databases. Results are computed entirely in your browser with zero data sent to servers — your specifications remain private. The platform loads instantly, works on any device including shop-floor tablets and mobile phones, and requires no installation or account creation. Every calculator is free and unlimited, making MfgCal accessible to operations of any size — from small job shops to large manufacturing enterprises seeking reliable production planning tools.</p>
     </div>
   </section>
+
 
   <!-- FAQ SECTION -->
   <section class="py-20 border-b border-border bg-surface-elevated">
     <div class="max-w-4xl mx-auto px-4">
       <div class="text-center mb-14">
         <h2 class="text-3xl sm:text-4xl font-bold mb-4">Frequently Asked Questions</h2>
-        <p class="text-text-muted text-lg">Common questions about sheet metal calculations.</p>
+        <p class="text-text-muted text-lg">Common questions about MfgCal manufacturing calculators.</p>
       </div>
       <div class="space-y-4">
         {faqs.map(faq => (
@@ -375,8 +349,11 @@ const includedCalcs = [
   <section class="py-20">
     <div class="max-w-3xl mx-auto px-4 text-center">
       <h2 class="text-3xl sm:text-4xl font-bold mb-4">Start Calculating Now</h2>
-      <p class="text-text-muted text-lg mb-8">Optimize your sheet metal yield and reduce manufacturing waste with our free calculator.</p>
-      <a href="/sheet-metal-calculator" class="inline-flex items-center gap-2 bg-primary hover:bg-primary-hover text-white font-semibold px-8 py-4 rounded-lg transition-colors text-lg shadow-lg shadow-primary/25">Open Sheet Metal Calculator →</a>
+      <p class="text-text-muted text-lg mb-8">Optimize your sheet metal yield, coil processing, and reduce manufacturing waste with free engineering calculators.</p>
+      <div class="flex flex-col sm:flex-row items-center justify-center gap-3">
+        <a href="/blanks-per-sheet-calculator/" class="inline-flex items-center gap-2 bg-primary hover:bg-primary-hover text-white font-semibold px-8 py-4 rounded-lg transition-colors text-lg shadow-lg shadow-primary/25">Open Sheet Metal Calculator →</a>
+        <a href="/coil-calculator/" class="inline-flex items-center gap-2 bg-coil hover:bg-coil-hover text-white font-semibold px-8 py-4 rounded-lg transition-colors text-lg shadow-lg shadow-coil/25">Open Coil Calculators →</a>
+      </div>
     </div>
   </section>
 

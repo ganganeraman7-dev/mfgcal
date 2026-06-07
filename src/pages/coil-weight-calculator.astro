@@ -1,0 +1,155 @@
+---
+import Layout from '../layouts/Layout.astro';
+import '../styles/global.css';
+
+const faqs = [
+  { q: "How do you calculate coil weight?", a: "Coil weight is calculated using the formula: Weight = π × (OD² − ID²) × Width × Density ÷ 4. You need the outer diameter, inner diameter, strip width, and material density." },
+  { q: "What is the formula for steel coil weight?", a: "For steel coils: Weight (kg) = π × ((OD/1000)² − (ID/1000)²) × (Width/1000) × 7850 ÷ 4, where dimensions are in mm and density is 7850 kg/m³ for carbon steel." },
+  { q: "Does coil density affect weight?", a: "Yes, material density directly impacts coil weight. Steel is 7850 kg/m³, stainless steel 7750–8000 kg/m³, and aluminum approximately 2700 kg/m³. Same-size coils weigh nearly 3× more in steel than aluminum." },
+  { q: "How accurate is coil weight estimation?", a: "Mathematical estimation is typically accurate within 2–5% of actual weighed values. Variations arise from air gaps between wraps, edge wave, thickness tolerances, and strip flatness." },
+  { q: "Can I calculate stainless steel coil weight?", a: "Yes. Select stainless steel grade—SS304/SS316 uses 8000 kg/m³, SS430 uses 7750 kg/m³. The formula is identical; only density changes." },
+  { q: "What units does the calculator support?", a: "Dimensions in millimeters (mm), output in kilograms (kg). Divide by 1000 for metric tons or multiply by 2.205 for pounds." },
+  { q: "How do I calculate weight from length and thickness?", a: "Use: Weight = Length × Width × Thickness × Density. This alternative formula works when OD and ID are unavailable." },
+  { q: "Why is coil weight important in manufacturing?", a: "Coil weight determines crane capacity needs, truck payload limits, decoiler load ratings, raw material costs, and production planning quantities." },
+  { q: "What is a typical steel coil weight?", a: "Hot-rolled coils: 5–25 metric tons (OD 1200–2100 mm). Cold-rolled coils: 3–15 metric tons with tighter tolerances." },
+  { q: "Can I use this for aluminum or copper coils?", a: "Yes. Select the material or enter custom density. Aluminum (2700 kg/m³), copper (8960 kg/m³), brass (8500 kg/m³) are all supported." }
+];
+
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    { "@type": "WebPage", "name": "Coil Weight Calculator", "url": "https://mfgcal.com/coil-weight-calculator", "description": "Calculate steel coil weight from OD, ID, width, and material density. Free online coil weight calculator for manufacturing engineers.", "isPartOf": { "@type": "WebSite", "url": "https://mfgcal.com" }, "breadcrumb": { "@type": "BreadcrumbList", "itemListElement": [{ "@type": "ListItem", "position": 1, "name": "Home", "item": "https://mfgcal.com" },{ "@type": "ListItem", "position": 2, "name": "Coil Weight Calculator", "item": "https://mfgcal.com/coil-weight-calculator" }] } },
+    { "@type": "WebApplication", "name": "Coil Weight Calculator", "url": "https://mfgcal.com/coil-weight-calculator", "applicationCategory": "Engineering", "operatingSystem": "All", "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" } },
+    { "@type": "FAQPage", "mainEntity": faqs.map(f => ({ "@type": "Question", "name": f.q, "acceptedAnswer": { "@type": "Answer", "text": f.a } })) }
+  ]
+};
+---
+
+<Layout title="Coil Weight Calculator – Calculate Steel & Metal Coil Weight Online | MfgCal" description="Calculate steel coil weight, stainless steel coil weight, and aluminum coil weight instantly using OD, ID, width, and material density. Free online calculator for manufacturing." ogTitle="Coil Weight Calculator – Steel, SS & Aluminum" ogDescription="Free coil weight calculator. Enter OD, ID, width, and density to get instant weight results." breadcrumbs={[{label: 'Home', href: '/'}, {label: 'Coil Weight Calculator'}]}>
+
+  <section class="max-w-6xl mx-auto px-4 py-6 sm:py-8">
+    <h1 class="text-2xl sm:text-3xl font-bold tracking-tight mb-1">Coil Weight Calculator</h1>
+    <p class="text-text-muted text-sm sm:text-base mb-6">Calculate coil weight from outer diameter, inner diameter, strip width, and material density. For steel, stainless steel, aluminum, and other metals.</p>
+    <div id="app"></div>
+  </section>
+
+  <!-- Related Coil Calculators -->
+  <section class="max-w-6xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="text-2xl font-bold mb-6">Related Coil Calculators</h2>
+    <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <a href="/coil-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil Calculator</h3><p class="text-sm text-text-muted mt-1">All-in-one coil calculation tool</p></a>
+      <a href="/coil-thickness-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil Thickness Calculator</h3><p class="text-sm text-text-muted mt-1">Back-calculate strip thickness from coil parameters</p></a>
+      <a href="/coil-length-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil Length Calculator</h3><p class="text-sm text-text-muted mt-1">Determine strip meters from weight or OD/ID</p></a>
+      <a href="/coil-od-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil OD Calculator</h3><p class="text-sm text-text-muted mt-1">Calculate outer diameter from weight and ID</p></a>
+      <a href="/coil-id-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil ID Calculator</h3><p class="text-sm text-text-muted mt-1">Determine inner diameter for mandrel compatibility</p></a>
+      <a href="/coil-width-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Coil Width Calculator</h3><p class="text-sm text-text-muted mt-1">Calculate strip width from weight and dimensions</p></a>
+    </div>
+  </section>
+
+  <!-- SEO Content -->
+  <section class="max-w-4xl mx-auto px-4 py-12 space-y-10 border-t border-border">
+    <div>
+      <h2 class="text-2xl font-bold mb-4">How to Calculate Coil Weight</h2>
+      <p class="text-text-muted leading-relaxed">Calculating <strong>coil weight</strong> is fundamental in metal processing, logistics, and procurement. The standard formula uses the annular cross-sectional area: <strong>Weight = π × (OD² − ID²) × Width × Density ÷ 4</strong>. This treats the coil as a hollow cylinder, giving results accurate within 2–5% of scale weight. Our calculator accepts OD, ID, width, and density, outputting weight in kilograms instantly.</p>
+      <p class="text-text-muted leading-relaxed mt-3">Press shops rely on coil weight to plan decoiler loading, schedule production runs, and verify supplier invoices. Logistics teams use it for crane selection and truck payload planning. A 1500 mm wide HR coil at 1800 mm OD on 508 mm ID weighs approximately 21 metric tons—critical information for material handling safety.</p>
+    </div>
+    <div>
+      <h2 class="text-2xl font-bold mb-4">Steel Coil Weight Formula</h2>
+      <p class="text-text-muted leading-relaxed">The <strong>steel coil weight formula</strong> derives from hollow cylinder geometry. Volume = π/4 × (OD² − ID²) × Width. Multiply by density (7850 kg/m³ for carbon steel) to get mass. For a coil with OD 1800 mm, ID 508 mm, width 1250 mm: Weight = π/4 × (1.8² − 0.508²) × 1.25 × 7850 ≈ 21,600 kg. Real coils weigh 2–4% less due to inter-wrap air gaps.</p>
+      <p class="text-text-muted leading-relaxed mt-3">This formula applies equally to all materials—only density changes. Aluminum coils at 2700 kg/m³ weigh roughly one-third of equivalent steel coils, while stainless steel at 8000 kg/m³ weighs slightly more than carbon steel.</p>
+    </div>
+    <div>
+      <h2 class="text-2xl font-bold mb-4">Manufacturing Applications</h2>
+      <p class="text-text-muted leading-relaxed">In <strong>press shop operations</strong>, coil weight determines decoiler capacity requirements—exceeding limits risks equipment damage. Production planners divide coil weight by part weight to estimate parts per coil and schedule changeovers. Procurement teams verify quoted weights against calculations to catch invoicing errors. Logistics departments confirm crane ratings exceed individual coil weights and plan flatbed loading (20–24 ton capacity) to maximize shipment efficiency.</p>
+      <p class="text-text-muted leading-relaxed mt-3">Different industries handle different ranges: automotive stamping (8–20 tons), HVAC fabrication (2–5 tons), construction roofing (5–12 tons), and electrical lamination (1–4 tons). Our calculator serves all these applications with support for every common engineering material.</p>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="text-2xl font-bold mb-8">Frequently Asked Questions</h2>
+    <div class="space-y-4">
+      {faqs.map(faq => (
+        <details class="bg-surface-card border border-border rounded-xl p-5 group">
+          <summary class="font-medium cursor-pointer list-none flex items-center justify-between"><span>{faq.q}</span><span class="text-text-muted group-open:rotate-180 transition-transform">▼</span></summary>
+          <p class="mt-3 text-text-muted leading-relaxed">{faq.a}</p>
+        </details>
+      ))}
+    </div>
+  </section>
+
+  <!-- Related Manufacturing Calculators -->
+  <section class="max-w-6xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="text-2xl font-bold mb-6">Related Manufacturing Calculators</h2>
+    <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <a href="/blanks-per-sheet-calculator" class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary transition-colors group"><h3 class="font-semibold group-hover:text-primary transition-colors">Blanks Per Sheet Calculator</h3><p class="text-sm text-text-muted mt-1">Calculate blanks per sheet, utilization & scrap</p></a>
+    </div>
+  </section>
+
+  <script>
+    import { createMaterialDropdown } from '../lib/material-dropdown';
+    import { createCoilVisualization } from '../lib/coil-visualization';
+
+    const app = document.getElementById('app')!;
+    app.innerHTML = `
+      <div class="grid lg:grid-cols-[1fr_340px] gap-6 mb-8">
+        <div class="space-y-4">
+          <div class="bg-surface-card border border-border rounded-xl p-4 flex items-center justify-center"><div id="coilVis" class="w-full"></div></div>
+          <div id="resultCard" class="hidden bg-surface-card border-2 border-primary rounded-xl p-6">
+            <p class="text-sm text-text-muted uppercase tracking-wider mb-1">Coil Weight</p>
+            <p id="resultValue" class="text-4xl font-bold text-primary">—</p>
+            <div id="resultDetails" class="mt-4 grid sm:grid-cols-2 gap-3 text-sm"></div>
+          </div>
+        </div>
+        <div class="space-y-4">
+          <div class="bg-surface-card border border-border rounded-xl p-5 space-y-4">
+            <label class="block text-sm text-text-muted font-medium">Material</label>
+            <div id="matDropdown"></div>
+          </div>
+          <div class="bg-surface-card border border-border rounded-xl p-5 space-y-3">
+            <label class="block"><span class="text-sm text-text-muted">Outer Diameter – OD (mm)</span><input id="od" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1800" /></label>
+            <label class="block"><span class="text-sm text-text-muted">Inner Diameter – ID (mm)</span><input id="id" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 508" /></label>
+            <label class="block"><span class="text-sm text-text-muted">Strip Width (mm)</span><input id="width" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1250" /></label>
+          </div>
+          <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white font-semibold py-3 rounded-lg transition-colors">Calculate Weight</button>
+        </div>
+      </div>
+      <details class="bg-surface-card border border-border rounded-xl p-5 mb-8">
+        <summary class="font-medium cursor-pointer list-none flex items-center justify-between"><span>Formula</span><span class="text-text-muted">▼</span></summary>
+        <div class="mt-4 text-sm text-text-muted"><p><strong>Weight = π × (OD² − ID²) × Width × Density ÷ 4</strong></p><p class="mt-2">OD, ID, Width in mm. Density in kg/m³. Result in kg.</p></div>
+      </details>`;
+
+    const $ = (id:string) => document.getElementById(id) as HTMLInputElement;
+
+    const coilVis = createCoilVisualization({
+      container: document.getElementById('coilVis')!,
+      highlight: 'weight'
+    });
+
+    const matDropdown = createMaterialDropdown({
+      container: document.getElementById('matDropdown')!,
+      onSelect: (density, name) => { coilVis.update({ material: name }); }
+    });
+
+    function getDensity() { return matDropdown.getDensity(); }
+    function getV(id:string) { return parseFloat($(id).value)||0; }
+
+    function updateVis() {
+      coilVis.update({ od: getV('od'), id: getV('id'), width: getV('width') });
+    }
+
+    function calculate() {
+      const density=getDensity(), od=getV('od'), id=getV('id'), w=getV('width');
+      if(!density||!od||!id||!w) return;
+      const weight = Math.PI*(od*od-id*id)*w*density/4e9;
+      if(!isFinite(weight)||weight<=0) return;
+      $('resultCard').classList.remove('hidden');
+      $('resultValue').textContent = `${weight.toFixed(1)} kg`;
+      $('resultDetails').innerHTML = `<p class="text-text-muted">OD: ${od} mm</p><p class="text-text-muted">ID: ${id} mm</p><p class="text-text-muted">Width: ${w} mm</p><p class="text-text-muted">Density: ${density} kg/m³</p><p class="text-text-muted">≈ ${(weight/1000).toFixed(2)} metric tons</p><p class="text-text-muted">≈ ${(weight*2.205).toFixed(0)} lbs</p>`;
+    }
+
+    $('calcBtn').addEventListener('click', calculate);
+    ['od','id','width'].forEach(id => $(id).addEventListener('input', updateVis));
+  </script>
+  <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
+</Layout>

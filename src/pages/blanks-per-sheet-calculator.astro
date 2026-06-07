@@ -1,0 +1,468 @@
+---
+import Layout from '../layouts/Layout.astro';
+import '../styles/global.css';
+import fs from 'node:fs';
+
+const relatedCalcs = [
+  { label: 'Material Utilization Calculator', href: '/material-utilization-calculator' },
+  { label: 'Scrap Percentage Calculator', href: '/scrap-percentage-calculator' },
+  { label: 'Sheet Weight Calculator', href: '/sheet-weight-calculator' },
+  { label: 'Blank Weight Calculator', href: '/blank-weight-calculator' },
+  { label: 'Press Tonnage Calculator', href: '/press-tonnage-calculator' },
+  { label: 'Coil Weight Calculator', href: '/coil-weight-calculator' },
+];
+
+const existingLinks = relatedCalcs.filter(c => {
+  const filePath = `src/pages${c.href}.astro`;
+  try { return fs.existsSync(filePath); } catch { return false; }
+});
+
+const faqs = [
+  { q: "How does this Sheet Metal Calculator work?", a: "The calculator uses sheet dimensions, blank dimensions, thickness, and material density to calculate blanks per sheet, yield, utilization, and material weights." },
+  { q: "What dimensions should I enter?", a: "Enter sheet length, sheet width, blank length, blank width, and material thickness in millimeters." },
+  { q: "How are blanks per sheet calculated?", a: "The calculator determines how many blanks fit within the available sheet area based on the entered dimensions." },
+  { q: "How is sheet weight calculated?", a: "Sheet weight is calculated using sheet dimensions, thickness, material density, and volume formulas." },
+  { q: "How is blank weight calculated?", a: "Blank weight is calculated using blank dimensions, thickness, and material density." },
+  { q: "How is scrap weight calculated?", a: "Scrap weight is determined by subtracting the total blank weight from the sheet weight." },
+  { q: "How is material utilization calculated?", a: "Material utilization is calculated as the percentage of sheet area occupied by usable blanks." },
+  { q: "How is yield percentage calculated?", a: "Yield percentage is calculated by comparing usable material area to total sheet area." },
+  { q: "Which materials are supported?", a: "The calculator supports common engineering materials such as steel, stainless steel, aluminum, and other sheet metals." },
+  { q: "Is this Sheet Metal Calculator free?", a: "Yes. The calculator is completely free to use with no registration required." }
+];
+
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebPage",
+      "name": "Blanks Per Sheet Calculator | Material Utilization, Yield & Scrap Percentage",
+      "url": "https://mfgcal.com/blanks-per-sheet-calculator",
+      "description": "Calculate blanks per sheet, material utilization, scrap percentage, sheet yield, sheet weight, blank weight, and scrap weight instantly for sheet metal manufacturing and press shop operations.",
+      "isPartOf": { "@type": "WebSite", "url": "https://mfgcal.com" },
+      "about": { "@type": "Thing", "name": "Sheet Metal Manufacturing Calculations" }
+    },
+    {
+      "@type": "WebApplication",
+      "name": "Blanks Per Sheet Calculator",
+      "url": "https://mfgcal.com/blanks-per-sheet-calculator",
+      "applicationCategory": "Engineering",
+      "operatingSystem": "All",
+      "description": "Calculate blanks per sheet, material utilization, material yield, scrap percentage, sheet weight, blank weight, scrap weight, and manufacturing yield instantly.",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "browserRequirements": "Requires JavaScript",
+      "featureList": "Blanks per sheet calculation, Material utilization percentage, Material yield, Scrap percentage, Sheet weight, Blank weight, Scrap weight, Nesting visualization, Multi-material support"
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": faqs.map(f => ({
+        "@type": "Question",
+        "name": f.q,
+        "acceptedAnswer": { "@type": "Answer", "text": f.a }
+      }))
+    }
+  ]
+};
+---
+
+<Layout title="Blanks Per Sheet Calculator | Material Utilization, Yield & Scrap Percentage" description="Calculate blanks per sheet, material utilization, scrap percentage, sheet yield, sheet weight, blank weight, and scrap weight instantly for sheet metal manufacturing and press shop operations." ogTitle="Blanks Per Sheet Calculator | Material Utilization, Yield & Scrap Percentage" ogDescription="Calculate blanks per sheet, material utilization, scrap percentage, sheet yield, sheet weight, blank weight, and scrap weight instantly for sheet metal manufacturing and press shop operations." breadcrumbs={[{label: 'Home', href: '/'}, {label: 'Blanks Per Sheet Calculator'}]}>
+  <!-- Calculator -->
+  <section class="max-w-6xl mx-auto px-4 py-8 sm:py-10">
+    <h1 class="text-3xl sm:text-4xl font-bold tracking-tight mb-2">Calculate Blanks Per Sheet, Material Utilization & Scrap Percentage</h1>
+    <p class="text-text-muted mb-6">Calculate blanks per sheet, material utilization, scrap percentage, sheet yield, sheet weight, blank weight, and scrap weight instantly for sheet metal manufacturing and press shop operations.</p>
+    {existingLinks.length > 0 && (
+      <nav class="flex flex-wrap gap-2 mb-6" aria-label="Related calculators">
+        {existingLinks.map(link => (
+          <a href={link.href} class="text-sm text-primary hover:text-primary-hover underline">{link.label}</a>
+        ))}
+      </nav>
+    )}
+    <div id="app"></div>
+  </section>
+
+  <!-- SEO Content Sections -->
+  <section class="max-w-4xl mx-auto px-4 py-12 space-y-10 border-t border-border">
+    <div>
+      <h2 class="text-2xl font-bold mb-4">Sheet Yield Calculator</h2>
+      <p class="text-text-muted leading-relaxed">A <strong>sheet yield calculator</strong> is an essential engineering tool used in sheet metal manufacturing to determine how many rectangular blanks can be optimally cut from a standard sheet. By analyzing both nesting orientations—normal and rotated—it identifies the layout that maximizes material utilization and minimizes waste. Manufacturing engineers, production planners, and tool room professionals rely on yield calculators daily to make procurement decisions, estimate production costs, and optimize cutting plans. MfgCal provides instant results with visual nesting diagrams, supporting over 20 materials including CRCA, SS304, Aluminium, and custom density inputs.</p>
+    </div>
+
+    <div>
+      <h2 class="text-2xl font-bold mb-4">Material Utilization Calculator</h2>
+      <p class="text-text-muted leading-relaxed"><strong>Material utilization</strong> represents the percentage of a sheet that becomes usable output. It is calculated as the total area of all blanks cut divided by the total sheet area, multiplied by 100. In sheet metal manufacturing, typical utilization ranges from 60% to 90% depending on blank dimensions relative to sheet size. Even a small improvement—say from 78% to 82%—can translate to thousands of dollars in annual material savings at production volumes. Our material utilization calculator evaluates multiple nesting strategies automatically, including secondary nesting in leftover strips, to push utilization as high as physically possible for rectangular blanks.</p>
+    </div>
+
+    <div>
+      <h2 class="text-2xl font-bold mb-4">Scrap Percentage Calculator</h2>
+      <p class="text-text-muted leading-relaxed">The <strong>scrap percentage</strong> is the inverse of material utilization: it measures what fraction of your input sheet becomes waste. Calculated as (sheet area − total blank area) ÷ sheet area × 100, scrap percentage directly impacts your cost per piece and environmental footprint. Our scrap percentage calculator not only computes the overall scrap but also identifies individual scrap pieces with their exact dimensions—helping you determine if offcuts can be reused for smaller parts or secondary operations, further reducing effective waste.</p>
+    </div>
+
+    <div>
+      <h2 class="text-2xl font-bold mb-4">Sheet Weight Calculator</h2>
+      <p class="text-text-muted leading-relaxed">Knowing the exact <strong>sheet weight</strong> is critical for procurement, logistics, and machine capacity planning. Sheet weight is calculated using the formula: Length × Width × Thickness × Material Density. Different materials have vastly different densities—steel at 7,850 kg/m³ versus aluminium at 2,700 kg/m³—making accurate density data essential. Our sheet weight calculator includes pre-loaded densities for all common engineering materials so you get accurate weights without manual lookup. Simply enter your sheet dimensions, select the material, and get instant results in kilograms.</p>
+    </div>
+
+    <div>
+      <h2 class="text-2xl font-bold mb-4">Blank Weight Calculator</h2>
+      <p class="text-text-muted leading-relaxed">The <strong>blank weight</strong> determines the per-piece material cost and is fundamental to production costing. Calculated identically to sheet weight but using blank dimensions, it tells you exactly how much material each finished blank consumes. When combined with the number of blanks per sheet, you can quickly compute total output weight, scrap weight, and material cost per piece. This data feeds directly into BOM (Bill of Materials) preparation, quotation generation, and production planning workflows that manufacturing engineers handle daily.</p>
+    </div>
+
+    <div>
+      <h2 class="text-2xl font-bold mb-4">Sheet Metal Yield Optimization</h2>
+      <p class="text-text-muted leading-relaxed"><strong>Yield optimization</strong> in sheet metal manufacturing means maximizing the number of usable parts from each sheet while minimizing scrap. This involves evaluating multiple blank orientations, testing different sheet sizes, and nesting blanks into leftover strips after the primary cut. At production scale, raw material often represents 40–60% of total part cost, making yield optimization one of the most impactful cost reduction strategies available. MfgCal compares both nesting orientations side-by-side with visual layouts, recommends the optimal option, and quantifies the exact scrap pieces—enabling engineers to make data-driven decisions that reduce waste and improve profitability.</p>
+    </div>
+
+    <div>
+      <h2 class="text-2xl font-bold mb-4">Benefits of Using MfgCal</h2>
+      <p class="text-text-muted leading-relaxed">MfgCal is purpose-built for manufacturing professionals who need fast, accurate sheet metal calculations without complex CAD software. It supports all common engineering materials with correct densities, evaluates both nesting orientations automatically, nests blanks into secondary strips for maximum yield, provides clear visual nesting diagrams, and identifies exact scrap piece dimensions for reuse planning. Whether you are a production engineer optimizing a cutting plan, a procurement team estimating material requirements, or a tool room engineer validating blank layouts, MfgCal delivers the data you need in seconds—completely free, with no registration required.</p>
+    </div>
+  </section>
+
+  <!-- FAQ Section -->
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="text-2xl font-bold mb-8">Frequently Asked Questions</h2>
+    <div class="space-y-4">
+      {faqs.map(faq => (
+        <details class="bg-surface-card border border-border rounded-xl p-5 group">
+          <summary class="font-medium cursor-pointer list-none flex items-center justify-between">
+            <span>{faq.q}</span>
+            <span class="text-text-muted group-open:rotate-180 transition-transform">▼</span>
+          </summary>
+          <p class="mt-3 text-text-muted leading-relaxed">{faq.a}</p>
+        </details>
+      ))}
+    </div>
+  </section>
+
+  <script>
+    // === MATERIALS DATA ===
+    import { createMaterialDropdown } from '../lib/material-dropdown';
+
+    // === RENDER UI ===
+    const app = document.getElementById('app')!;
+    app.innerHTML = `
+      <div class="grid lg:grid-cols-[380px_1fr] gap-8">
+        <!-- Inputs Panel -->
+        <div class="space-y-6">
+          <div class="bg-surface-card border border-border rounded-xl p-6 space-y-5">
+            <h2 class="text-sm font-semibold text-text-muted uppercase tracking-wider">Sheet Details</h2>
+            <div class="space-y-3">
+              <label class="block"><span class="text-sm text-text-muted">Sheet Length (mm)</span>
+                <input id="sheetL" type="number" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 2500" />
+              </label>
+              <label class="block"><span class="text-sm text-text-muted">Sheet Width (mm)</span>
+                <input id="sheetW" type="number" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1250" />
+              </label>
+              <label class="block"><span class="text-sm text-text-muted">Thickness (mm)</span>
+                <input id="thickness" type="number" step="0.1" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1.6" />
+              </label>
+            </div>
+          </div>
+
+          <div class="bg-surface-card border border-border rounded-xl p-6 space-y-5">
+            <h2 class="text-sm font-semibold text-text-muted uppercase tracking-wider">Blank Details</h2>
+            <div class="space-y-3">
+              <label class="block"><span class="text-sm text-text-muted">Blank Length (mm)</span>
+                <input id="blankL" type="number" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 300" />
+              </label>
+              <label class="block"><span class="text-sm text-text-muted">Blank Width (mm)</span>
+                <input id="blankW" type="number" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 200" />
+              </label>
+            </div>
+          </div>
+
+          <div class="bg-surface-card border border-border rounded-xl p-6 space-y-5">
+            <h2 class="text-sm font-semibold text-text-muted uppercase tracking-wider">Material</h2>
+            <div id="matDropdown"></div>
+          </div>
+
+          <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white font-medium py-3 rounded-lg transition-colors">Calculate</button>
+        </div>
+
+        <!-- Results Panel -->
+        <div id="results" class="hidden space-y-8"></div>
+      </div>
+    `;
+
+    // === LOGIC ===
+    const $ = (id: string) => document.getElementById(id) as HTMLInputElement;
+    const matDropdown = createMaterialDropdown({
+      container: document.getElementById('matDropdown')!,
+      onSelect: () => {}
+    });
+
+    function calcOption(sheetL: number, sheetW: number, blankL: number, blankW: number, thickness: number, density: number) {
+      const along = Math.floor(sheetL / blankL);
+      const across = Math.floor(sheetW / blankW);
+      const primaryBlanks = along * across;
+
+      const rightW = sheetL - along * blankL;
+      const rightH = sheetW;
+      const bottomW = along * blankL;
+      const bottomH = sheetW - across * blankW;
+
+      const r1 = Math.floor(rightW / blankL) * Math.floor(rightH / blankW);
+      const r2 = Math.floor(rightW / blankW) * Math.floor(rightH / blankL);
+      const rightBlanks = Math.max(r1, r2);
+      const rightRotated = r2 > r1;
+
+      const b1 = Math.floor(bottomW / blankL) * Math.floor(bottomH / blankW);
+      const b2 = Math.floor(bottomW / blankW) * Math.floor(bottomH / blankL);
+      const bottomBlanks = Math.max(b1, b2);
+      const bottomRotated = b2 > b1;
+
+      const totalBlanks = primaryBlanks + rightBlanks + bottomBlanks;
+
+      const scrapPieces: { label: string; length: number; width: number; qty: number }[] = [];
+
+      if (rightW > 0) {
+        if (rightBlanks > 0) {
+          const rbL = rightRotated ? blankW : blankL;
+          const rbW2 = rightRotated ? blankL : blankW;
+          const rCols = Math.floor(rightW / rbL);
+          const rRows = Math.floor(rightH / rbW2);
+          const usedWidth = rCols * rbL;
+          const usedHeight = rRows * rbW2;
+          const remainWidth = rightW - usedWidth;
+          const remainHeight = sheetW - usedHeight;
+          if (remainWidth > 0) scrapPieces.push({ label: 'Right Side Piece', length: remainWidth, width: usedHeight, qty: 1 });
+          if (remainHeight > 0) scrapPieces.push({ label: 'Right Bottom Strip', length: rightW, width: remainHeight, qty: 1 });
+        } else {
+          scrapPieces.push({ label: 'Right Strip', length: rightW, width: sheetW, qty: 1 });
+        }
+      }
+
+      if (bottomH > 0) {
+        if (bottomBlanks > 0) {
+          const bbL = bottomRotated ? blankW : blankL;
+          const bbW2 = bottomRotated ? blankL : blankW;
+          const bCols = Math.floor(bottomW / bbL);
+          const bRows = Math.floor(bottomH / bbW2);
+          const usedLength = bCols * bbL;
+          const usedHeight = bRows * bbW2;
+          const remainLength = bottomW - usedLength;
+          const remainHeight = bottomH - usedHeight;
+          if (remainHeight > 0) scrapPieces.push({ label: 'Bottom Strip', length: bottomW, width: remainHeight, qty: 1 });
+          if (remainLength > 0) scrapPieces.push({ label: 'Bottom End Piece', length: remainLength, width: usedHeight, qty: 1 });
+        } else {
+          scrapPieces.push({ label: 'Bottom Strip', length: bottomW, width: bottomH, qty: 1 });
+        }
+      }
+
+      const sheetWeight = (sheetL * sheetW * thickness / 1e9) * density;
+      const blankWeight = (blankL * blankW * thickness / 1e9) * density;
+      const outputWeight = totalBlanks * blankWeight;
+      const scrapWeight = sheetWeight - outputWeight;
+      const yieldPct = (outputWeight / sheetWeight) * 100;
+      const scrapPct = 100 - yieldPct;
+
+      return {
+        totalBlanks, primaryBlanks, rightBlanks, bottomBlanks,
+        sheetWeight, blankWeight, outputWeight, scrapWeight,
+        yieldPct, scrapPct, scrapPieces,
+        layout: { along, across, blankL, blankW, rightW, rightH, bottomW, bottomH, rightBlanks, bottomBlanks, rightRotated, bottomRotated }
+      };
+    }
+
+    $('calcBtn').addEventListener('click', () => {
+      const sheetL = +$('sheetL').value;
+      const sheetW = +$('sheetW').value;
+      const thickness = +$('thickness').value;
+      const blankL = +$('blankL').value;
+      const blankW = +$('blankW').value;
+      const selected = matDropdown.getName();
+      let density = matDropdown.getDensity();
+
+      if (!sheetL || !sheetW || !thickness || !blankL || !blankW || !density) {
+        alert('Please fill in all fields.'); return;
+      }
+
+      const a = calcOption(sheetL, sheetW, blankL, blankW, thickness, density);
+      const b = calcOption(sheetL, sheetW, blankW, blankL, thickness, density);
+
+      // Scrap geometry metrics
+      const scrapArea = (pieces: typeof a.scrapPieces) => pieces.reduce((max, p) => Math.max(max, p.length * p.width), 0);
+      const largestScrapDims = (pieces: typeof a.scrapPieces) => {
+        if (!pieces.length) return { length: 0, width: 0 };
+        return pieces.reduce((best, p) => p.length * p.width > best.length * best.width ? p : best, pieces[0]);
+      };
+      const aScrapCount = a.scrapPieces.length;
+      const bScrapCount = b.scrapPieces.length;
+      const aLargestScrap = scrapArea(a.scrapPieces);
+      const bLargestScrap = scrapArea(b.scrapPieces);
+      const aDims = largestScrapDims(a.scrapPieces);
+      const bDims = largestScrapDims(b.scrapPieces);
+
+      // Reusable Scrap Recommendation (only when utilization is equal)
+      let reusableWinner: 'A' | 'B' | 'TIE' = 'TIE';
+      if (a.yieldPct === b.yieldPct) {
+        if (aScrapCount < bScrapCount) reusableWinner = 'A';
+        else if (bScrapCount < aScrapCount) reusableWinner = 'B';
+        else if (Math.max(aDims.length, aDims.width) > Math.max(bDims.length, bDims.width)) reusableWinner = 'A';
+        else if (Math.max(bDims.length, bDims.width) > Math.max(aDims.length, aDims.width)) reusableWinner = 'B';
+        else if (aLargestScrap > bLargestScrap) reusableWinner = 'A';
+        else if (bLargestScrap > aLargestScrap) reusableWinner = 'B';
+      }
+
+      let rec: 'A' | 'B' | 'TIE' = 'TIE';
+      let recReason = 'Both layouts are equivalent.';
+
+      // Primary criteria
+      if (a.yieldPct > b.yieldPct) { rec = 'A'; recReason = 'Option A provides better material utilization.'; }
+      else if (b.yieldPct > a.yieldPct) { rec = 'B'; recReason = 'Option B provides better material utilization.'; }
+      else if (a.scrapPct < b.scrapPct) { rec = 'A'; recReason = 'Option A produces less scrap.'; }
+      else if (b.scrapPct < a.scrapPct) { rec = 'B'; recReason = 'Option B produces less scrap.'; }
+      else if (a.totalBlanks > b.totalBlanks) { rec = 'A'; recReason = 'Option A produces more blanks.'; }
+      else if (b.totalBlanks > a.totalBlanks) { rec = 'B'; recReason = 'Option B produces more blanks.'; }
+      // Scrap geometry tie-breakers
+      else if (aScrapCount < bScrapCount) { rec = 'A'; recReason = 'Option A generates fewer scrap pieces and better scrap recovery.'; }
+      else if (bScrapCount < aScrapCount) { rec = 'B'; recReason = 'Option B generates fewer scrap pieces and better scrap recovery.'; }
+      else if (aLargestScrap > bLargestScrap) { rec = 'A'; recReason = 'Option A produces larger reusable remnants.'; }
+      else if (bLargestScrap > aLargestScrap) { rec = 'B'; recReason = 'Option B produces larger reusable remnants.'; }
+
+      const recSubtitle = rec === 'TIE' ? '' : (rec === 'A' || rec === 'B') && (aScrapCount !== bScrapCount || aLargestScrap !== bLargestScrap) && a.yieldPct === b.yieldPct && a.totalBlanks === b.totalBlanks ? ' — Better Scrap Recovery' : '';
+
+      const best = rec === 'B' ? b : a;
+      const results = $('results');
+      results.classList.remove('hidden');
+
+      const fmt = (n: number, d = 2) => n.toFixed(d);
+      const card = (title: string, content: string) => `<div class="bg-surface-card border border-border rounded-xl p-5"><h3 class="text-sm font-semibold text-text-muted uppercase tracking-wider mb-3">${title}</h3>${content}</div>`;
+      const row = (label: string, val: string) => `<div class="flex justify-between py-1.5 border-b border-border last:border-0"><span class="text-text-muted text-sm">${label}</span><span class="font-medium text-sm">${val}</span></div>`;
+
+      const recBanner = rec === 'TIE'
+        ? `<div class="bg-blue-500/10 border border-blue-500/30 rounded-xl p-5 flex items-start gap-3">
+            <span class="text-2xl">⭐</span>
+            <div>
+              <p class="font-semibold text-blue-400">Both Layouts Are Equally Efficient</p>
+              <p class="text-sm text-text-muted mt-1">${recReason}</p>
+            </div>
+          </div>`
+        : `<div class="bg-success/10 border border-success/30 rounded-xl p-5 flex items-start gap-3">
+            <span class="text-2xl">✅</span>
+            <div>
+              <p class="font-semibold text-success">Recommended: Option ${rec}${recSubtitle}</p>
+              <p class="text-sm text-text-muted mt-1">${recReason}</p>
+            </div>
+          </div>`;
+
+      results.innerHTML = `
+        ${recBanner}
+
+        <div class="grid sm:grid-cols-2 gap-4">
+          ${card('Production Summary', `
+            ${row('Recommended Layout', rec === 'TIE' ? 'Equal Efficiency' : `Option ${rec}`)}
+            ${row('Total Blanks', `${best.totalBlanks}`)}
+          `)}
+          ${card('Yield Analysis', `
+            ${row('Material Utilization', `${fmt(best.yieldPct)}%`)}
+            ${row('Scrap', `${fmt(best.scrapPct)}%`)}
+          `)}
+          ${card('Weight Analysis', `
+            ${row('Input Weight', `${fmt(best.sheetWeight)} kg`)}
+            ${row('Output Weight', `${fmt(best.outputWeight)} kg`)}
+            ${row('Scrap Weight', `${fmt(best.scrapWeight)} kg`)}
+            ${row('Blank Weight', `${fmt(best.blankWeight, 4)} kg`)}
+          `)}
+          ${card('Scrap Geometry', `
+            ${row('Scrap Pieces — A', `${aScrapCount}`)}
+            ${row('Scrap Pieces — B', `${bScrapCount}`)}
+            ${row('Largest Scrap — A', `${aLargestScrap > 0 ? fmt(aLargestScrap / 1e6, 4) + ' m²' : '—'}`)}
+            ${row('Largest Scrap — B', `${bLargestScrap > 0 ? fmt(bLargestScrap / 1e6, 4) + ' m²' : '—'}`)}
+          `)}
+          ${card('Scrap Pieces — Option A', `
+            ${a.scrapPieces.map((p: any) => row(`${p.label} (×${p.qty})`, `${fmt(p.length, 1)} × ${fmt(p.width, 1)} mm`)).join('')}
+            ${a.scrapPieces.length === 0 ? '<p class="text-sm text-text-muted">No measurable scrap</p>' : ''}
+          `)}
+          ${card('Scrap Pieces — Option B', `
+            ${b.scrapPieces.map((p: any) => row(`${p.label} (×${p.qty})`, `${fmt(p.length, 1)} × ${fmt(p.width, 1)} mm`)).join('')}
+            ${b.scrapPieces.length === 0 ? '<p class="text-sm text-text-muted">No measurable scrap</p>' : ''}
+          `)}
+        </div>
+
+        <div class="bg-surface-card border border-border rounded-xl p-5">
+          <h3 class="text-sm font-semibold text-text-muted uppercase tracking-wider mb-4">Option Comparison</h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+              <thead><tr class="border-b border-border text-left text-text-muted">
+                <th class="py-2 pr-4">Metric</th><th class="py-2 pr-4">Option A</th><th class="py-2">Option B</th>
+              </tr></thead>
+              <tbody>
+                <tr class="border-b border-border"><td class="py-2 pr-4 text-text-muted">Total Blanks</td><td class="py-2 pr-4 ${rec === 'A' ? 'text-success font-semibold' : ''}">${a.totalBlanks}</td><td class="py-2 ${rec === 'B' ? 'text-success font-semibold' : ''}">${b.totalBlanks}</td></tr>
+                <tr class="border-b border-border"><td class="py-2 pr-4 text-text-muted">Yield</td><td class="py-2 pr-4 ${rec === 'A' ? 'text-success font-semibold' : ''}">${fmt(a.yieldPct)}%</td><td class="py-2 ${rec === 'B' ? 'text-success font-semibold' : ''}">${fmt(b.yieldPct)}%</td></tr>                <tr class="border-b border-border"><td class="py-2 pr-4 text-text-muted">Scrap</td><td class="py-2 pr-4">${fmt(a.scrapPct)}%</td><td class="py-2">${fmt(b.scrapPct)}%</td></tr>
+                <tr><td class="py-2 pr-4 text-text-muted">Scrap Weight</td><td class="py-2 pr-4">${fmt(a.scrapWeight)} kg</td><td class="py-2">${fmt(b.scrapWeight)} kg</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="grid md:grid-cols-2 gap-4">
+          <div class="bg-surface-card border ${rec === 'A' ? 'border-success' : 'border-border'} rounded-xl p-5">
+            <h3 class="text-sm font-semibold text-text-muted uppercase tracking-wider mb-3">Option A ${rec === 'A' ? '<span class="text-success ml-2">★ Recommended</span>' : rec === 'TIE' ? '<span class="text-blue-400 ml-2">Equal Efficiency</span>' : ''}</h3>
+            <div class="aspect-[4/3] relative">${renderNesting(sheetL, sheetW, a.layout.blankL, a.layout.blankW, a.layout.along, a.layout.across, a.layout)}</div>
+          </div>
+          <div class="bg-surface-card border ${rec === 'B' ? 'border-success' : 'border-border'} rounded-xl p-5">
+            <h3 class="text-sm font-semibold text-text-muted uppercase tracking-wider mb-3">Option B ${rec === 'B' ? '<span class="text-success ml-2">★ Recommended</span>' : rec === 'TIE' ? '<span class="text-blue-400 ml-2">Equal Efficiency</span>' : ''}</h3>
+            <div class="aspect-[4/3] relative">${renderNesting(sheetL, sheetW, b.layout.blankL, b.layout.blankW, b.layout.along, b.layout.across, b.layout)}</div>
+          </div>
+        </div>
+      `;
+    });
+
+    function renderNesting(sheetL: number, sheetW: number, blankL: number, blankW: number, along: number, across: number, layout: any): string {
+      const svgW = 100;
+      const svgH = (sheetW / sheetL) * svgW;
+      const bw = (blankL / sheetL) * svgW;
+      const bh = (blankW / sheetL) * svgW;
+
+      let blanks = '';
+      for (let i = 0; i < along; i++) {
+        for (let j = 0; j < across; j++) {
+          blanks += `<rect x="${i * bw}" y="${j * bh}" width="${bw}" height="${bh}" fill="#00c853" fill-opacity="0.25" stroke="#00c853" stroke-width="0.3"/>`;
+        }
+      }
+
+      const rStartX = along * bw;
+      if (layout.rightBlanks > 0) {
+        const rbL = layout.rightRotated ? blankW : blankL;
+        const rbW = layout.rightRotated ? blankL : blankW;
+        const rbw = (rbL / sheetL) * svgW;
+        const rbh = (rbW / sheetL) * svgW;
+        const rAlong = Math.floor(layout.rightW / rbL);
+        const rAcross = Math.floor(layout.rightH / rbW);
+        for (let i = 0; i < rAlong; i++) {
+          for (let j = 0; j < rAcross; j++) {
+            blanks += `<rect x="${rStartX + i * rbw}" y="${j * rbh}" width="${rbw}" height="${rbh}" fill="#00c853" fill-opacity="0.25" stroke="#00c853" stroke-width="0.3"/>`;
+          }
+        }
+      }
+
+      const bStartY = across * bh;
+      if (layout.bottomBlanks > 0) {
+        const bbL = layout.bottomRotated ? blankW : blankL;
+        const bbW = layout.bottomRotated ? blankL : blankW;
+        const bbw = (bbL / sheetL) * svgW;
+        const bbh = (bbW / sheetL) * svgW;
+        const bAlong = Math.floor(layout.bottomW / bbL);
+        const bAcross = Math.floor(layout.bottomH / bbW);
+        for (let i = 0; i < bAlong; i++) {
+          for (let j = 0; j < bAcross; j++) {
+            blanks += `<rect x="${i * bbw}" y="${bStartY + j * bbh}" width="${bbw}" height="${bbh}" fill="#00c853" fill-opacity="0.25" stroke="#00c853" stroke-width="0.3"/>`;
+          }
+        }
+      }
+
+      const scrapRight = svgW - rStartX;
+      const scrapBottom = svgH - bStartY;
+
+      return `<svg viewBox="0 0 ${svgW} ${svgH}" class="w-full h-full" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Sheet metal nesting layout visualization showing blank arrangement on sheet">
+        <rect x="0" y="0" width="${svgW}" height="${svgH}" fill="none" stroke="#444" stroke-width="0.5"/>
+        ${blanks}
+        ${scrapRight > 0.5 ? `<rect x="${rStartX}" y="0" width="${scrapRight}" height="${svgH}" fill="#f44336" fill-opacity="0.08" stroke="#f44336" stroke-width="0.2" stroke-dasharray="1"/>` : ''}
+        ${scrapBottom > 0.5 ? `<rect x="0" y="${bStartY}" width="${along * bw}" height="${scrapBottom}" fill="#ff9800" fill-opacity="0.08" stroke="#ff9800" stroke-width="0.2" stroke-dasharray="1"/>` : ''}
+      </svg>`;
+    }
+  </script>
+
+  <!-- JSON-LD Structured Data -->
+  <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
+</Layout>
