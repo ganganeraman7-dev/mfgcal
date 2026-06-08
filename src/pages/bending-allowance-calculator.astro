@@ -1,0 +1,712 @@
+---
+import Layout from '../layouts/Layout.astro';
+import RelatedCalculators from '../components/RelatedCalculators.astro';
+import '../styles/global.css';
+
+const faqs = [
+  { q: "What is bend allowance?", a: "Bend allowance (BA) is the arc length of the neutral axis through the bend zone. It represents how much material is consumed by the bend itself. When calculating the flat pattern length for a bent part, bend allowance tells you the exact length to add for each bend so your finished part achieves the correct dimensions after forming." },
+  { q: "What is bend deduction?", a: "Bend deduction (BD) is the amount subtracted from the total of the two flange lengths (measured to the outside mold line) to obtain the correct flat pattern length. It accounts for the fact that the outside of the bend stretches while the inside compresses. BD = 2 × Outside Setback − Bend Allowance." },
+  { q: "What is K-factor in sheet metal bending?", a: "K-factor is the ratio of the neutral axis location (measured from the inside of the bend) to the material thickness. It ranges from 0 to 0.5, with typical values between 0.3 and 0.5. A K-factor of 0.33 means the neutral axis is located at 33% of the thickness from the inner surface. The value depends on material type, bend radius, thickness, and bending method." },
+  { q: "How is flat length calculated?", a: "Flat length (flat pattern length) is calculated as: Flat Length = Leg A + Leg B + Bend Allowance − 2 × Outside Setback, or equivalently: Flat Length = Leg A + Leg B − Bend Deduction. Both legs are measured from the bend apex to the edge of the flange. This gives you the exact blank size needed before bending." },
+  { q: "What K-factor should I use for air bending?", a: "For air bending, K-factor typically ranges from 0.33 to 0.50. A common starting value is 0.44 for mild steel. Softer materials like aluminum may use 0.33–0.40, while harder materials like stainless steel may use 0.40–0.45. Always verify with test bends when precision is critical, as K-factor varies with radius-to-thickness ratio." },
+  { q: "What is air bending?", a: "Air bending is the most common press brake forming method. The punch presses the sheet into the die without bottoming out, leaving an air gap. The bend angle is determined by punch depth, not die angle. Air bending requires less tonnage (about 60% less than bottom bending), allows multiple angles from one die, but has slightly less angular accuracy due to springback." },
+  { q: "What is bottom bending?", a: "Bottom bending (bottoming) presses the sheet metal fully against the die surface at the bottom of the stroke. It produces more accurate and repeatable angles than air bending with less springback. However, it requires 3–5× more tonnage than air bending, dedicated tooling for each angle, and K-factor is typically lower (0.40–0.42) because material is forced more tightly against the punch." },
+  { q: "What is coining?", a: "Coining is a high-pressure bending method where the punch penetrates the material, plastically deforming it throughout the thickness. It virtually eliminates springback and produces extremely accurate angles. Coining requires 5–8× the tonnage of air bending, uses a K-factor around 0.33, and is used when tight angular tolerances are critical, such as precision brackets or electrical contacts." },
+  { q: "How does material thickness affect bend allowance?", a: "Thicker materials produce larger bend allowances because the neutral axis arc is longer. Bend allowance increases linearly with thickness (via the K×T term in the formula). Thicker sheets also tend to have the neutral axis shift further inward (lower K-factor), require larger inside radii to avoid cracking, and need more tonnage for forming." },
+  { q: "Can I use imperial units in this calculator?", a: "Yes. This calculator supports metric (mm, cm) and imperial (inch) units. Select your preferred unit system and all dimensional inputs and outputs will be in that unit. If you switch units after entering values, all values are automatically converted to maintain accuracy without re-entering data." },
+  { q: "What is outside setback (OSSB)?", a: "Outside setback is the distance from the bend tangent line to the apex (outside mold line) of the bend. For angles ≤ 180°, OSSB = tan(bend angle / 2) × (inside radius + material thickness). It is used to calculate bend deduction and to determine where the bend tangent lines intersect the flanges." },
+  { q: "How does inside bend radius affect calculations?", a: "A larger inside radius produces a longer bend allowance (larger arc), a larger outside setback, and a different K-factor. The radius-to-thickness ratio (R/T) is a key factor: when R/T < 1, the neutral axis shifts inward (lower K-factor); when R/T > 2, the neutral axis approaches the geometric center (K-factor closer to 0.5). Minimum bend radius also depends on material ductility." },
+  { q: "Why do my flat pattern dimensions not match after bending?", a: "Common causes include: incorrect K-factor for your specific material and tooling setup, measuring flange length from the wrong reference point (always measure to the outside mold line/apex), not accounting for springback in air bending, material thickness variation, or using the wrong inside radius. Test bends with your actual tooling are the most reliable way to calibrate your calculations." },
+  { q: "What is the difference between bend allowance and bend deduction?", a: "Bend allowance is the arc length of the neutral axis—it tells you how much material the bend consumes. Bend deduction is how much to subtract from the sum of outside flange dimensions to get the flat length. They are related: BD = 2 × OSSB − BA. Use bend allowance when building up flat length from individual segments, and bend deduction when starting from overall outside dimensions." },
+];
+
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebPage",
+      "name": "Bending Allowance Calculator | Bend Deduction, Flat Length & K-Factor",
+      "url": "https://mfgcal.com/bending-allowance-calculator/",
+      "description": "Calculate bend allowance, bend deduction, flat length, setback, and K-factor for sheet metal bending. Free manufacturing engineering calculator.",
+      "isPartOf": { "@type": "WebSite", "url": "https://mfgcal.com" },
+      "about": { "@type": "Thing", "name": "Sheet Metal Bend Allowance Calculation" }
+    },
+    {
+      "@type": "WebApplication",
+      "name": "Bending Allowance Calculator",
+      "url": "https://mfgcal.com/bending-allowance-calculator/",
+      "applicationCategory": "Engineering",
+      "operatingSystem": "All",
+      "description": "Calculate bend allowance, bend deduction, outside setback, flat length, and K-factor for sheet metal bending operations.",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "browserRequirements": "Requires JavaScript",
+      "featureList": "Bend allowance calculation, Bend deduction, Outside setback, Flat length, K-factor presets, Unit conversion, SVG visualization, Material database"
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://mfgcal.com" },
+        { "@type": "ListItem", "position": 2, "name": "Bending Allowance Calculator", "item": "https://mfgcal.com/bending-allowance-calculator" }
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": faqs.map(f => ({
+        "@type": "Question",
+        "name": f.q,
+        "acceptedAnswer": { "@type": "Answer", "text": f.a }
+      }))
+    }
+  ]
+};
+---
+
+<Layout title="Bending Allowance Calculator | Bend Deduction, Flat Length & K-Factor" description="Calculate bend allowance, bend deduction, flat length, setback, and K-factor for sheet metal bending. Free manufacturing engineering calculator." breadcrumbs={[{label: 'Home', href: '/'}, {label: 'Bending Allowance Calculator'}]}>
+  <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
+
+  <section class="max-w-6xl mx-auto px-4 py-8 sm:py-10">
+    <h1 class="text-3xl sm:text-4xl font-bold tracking-tight mb-2">Bending Allowance Calculator</h1>
+    <p class="text-text-muted mb-8">Calculate bend allowance, bend deduction, outside setback, and flat length for sheet metal bending. Select material, bend method, and units for accurate manufacturing calculations.</p>
+
+    <div class="max-w-2xl space-y-6">
+        <!-- Inputs Card -->
+        <div class="bg-surface-card border border-border rounded-xl p-5 sm:p-6">
+          <h2 class="text-lg font-semibold mb-4">Inputs</h2>
+
+          <!-- Unit & Bend Method Row -->
+          <div class="grid sm:grid-cols-2 gap-4 mb-4">
+            <div>
+              <label for="unitSelect" class="block text-sm text-text-muted mb-1">Unit System</label>
+              <select id="unitSelect" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary">
+                <option value="mm" selected>Metric (mm)</option>
+                <option value="cm">Metric (cm)</option>
+                <option value="inch">Imperial (inch)</option>
+              </select>
+            </div>
+            <div>
+              <label for="bendMethod" class="block text-sm text-text-muted mb-1">Bend Method</label>
+              <select id="bendMethod" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary">
+                <option value="air" selected>Air Bending</option>
+                <option value="bottom">Bottom Bending</option>
+                <option value="coining">Coining</option>
+                <option value="custom">Custom</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Material -->
+          <div class="mb-4">
+            <label class="block text-sm text-text-muted mb-1">Material</label>
+            <div id="materialContainer"></div>
+          </div>
+
+          <!-- Core Inputs -->
+          <div class="grid sm:grid-cols-2 gap-4 mb-4">
+            <div>
+              <label for="thickness" class="block text-sm text-text-muted mb-1">Thickness <span id="thicknessUnit" class="text-xs">(mm)</span></label>
+              <input id="thickness" type="number" step="any" min="0.01" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 2" />
+            </div>
+            <div>
+              <label for="bendAngle" class="block text-sm text-text-muted mb-1">Bend Angle <span class="text-xs">(°)</span></label>
+              <input id="bendAngle" type="number" step="any" min="0.1" max="180" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 90" />
+            </div>
+            <div>
+              <label for="insideRadius" class="block text-sm text-text-muted mb-1">Inside Radius <span id="radiusUnit" class="text-xs">(mm)</span></label>
+              <input id="insideRadius" type="number" step="any" min="0" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 2" />
+            </div>
+            <div>
+              <label for="kFactor" class="block text-sm text-text-muted mb-1">K-Factor</label>
+              <input id="kFactor" type="number" step="any" min="0" max="0.5" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 0.44" />
+            </div>
+          </div>
+
+          <!-- Flat Length Inputs -->
+          <div class="border-t border-border pt-4 mt-4">
+            <p class="text-sm font-medium mb-1">Calculate Flat Length <span class="text-text-muted font-normal">(Optional)</span></p>
+            <p class="text-xs text-text-muted mb-3">Enter Leg A and Leg B dimensions if you want the calculator to determine flat pattern length.</p>
+            <div class="grid sm:grid-cols-2 gap-4">
+              <div>
+                <label for="legA" class="block text-sm text-text-muted mb-1">Leg A – Flange Length <span id="legAUnit" class="text-xs">(mm)</span></label>
+                <input id="legA" type="number" step="any" min="0" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 50" />
+              </div>
+              <div>
+                <label for="legB" class="block text-sm text-text-muted mb-1">Leg B – Flange Length <span id="legBUnit" class="text-xs">(mm)</span></label>
+                <input id="legB" type="number" step="any" min="0" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 30" />
+              </div>
+            </div>
+            <button id="legHelpBtn" type="button" class="mt-3 text-xs text-primary hover:text-primary-hover transition-colors flex items-center gap-1">
+              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+              What are Leg A and Leg B?
+            </button>
+            <!-- Expandable help -->
+            <div id="legHelpPanel" class="hidden mt-3 bg-surface border border-border rounded-lg p-4">
+              <div class="flex flex-col sm:flex-row gap-4">
+                <svg viewBox="0 0 200 160" class="w-full sm:w-48 shrink-0" aria-label="Diagram explaining Leg A and Leg B flange dimensions">
+                  <!-- Vertical leg (A) -->
+                  <line x1="60" y1="16" x2="60" y2="90" stroke="currentColor" stroke-width="2" class="text-text"/>
+                  <line x1="72" y1="16" x2="72" y2="90" stroke="currentColor" stroke-width="2" class="text-text"/>
+                  <!-- Bend zone -->
+                  <path d="M 60 90 Q 60 120 80 130 L 170 130" stroke="currentColor" stroke-width="2" fill="none" class="text-text"/>
+                  <path d="M 72 90 Q 72 110 86 118 L 170 118" stroke="currentColor" stroke-width="2" fill="none" class="text-text"/>
+                  <!-- Leg A dimension -->
+                  <line x1="40" y1="16" x2="40" y2="90" stroke="#3b82f6" stroke-width="1.5"/>
+                  <line x1="36" y1="16" x2="44" y2="16" stroke="#3b82f6" stroke-width="1"/>
+                  <line x1="36" y1="90" x2="44" y2="90" stroke="#3b82f6" stroke-width="1"/>
+                  <text x="24" y="58" font-size="11" fill="#3b82f6" font-weight="bold" font-family="sans-serif">A</text>
+                  <!-- Leg B dimension -->
+                  <line x1="80" y1="142" x2="170" y2="142" stroke="#3b82f6" stroke-width="1.5"/>
+                  <line x1="80" y1="138" x2="80" y2="146" stroke="#3b82f6" stroke-width="1"/>
+                  <line x1="170" y1="138" x2="170" y2="146" stroke="#3b82f6" stroke-width="1"/>
+                  <text x="120" y="155" font-size="11" fill="#3b82f6" font-weight="bold" text-anchor="middle" font-family="sans-serif">B</text>
+                  <!-- Bend angle -->
+                  <path d="M 60 70 A 20 20 0 0 1 76 82" stroke="#8b5cf6" stroke-width="1" fill="none"/>
+                  <text x="76" y="74" font-size="10" fill="#8b5cf6" font-family="sans-serif">θ</text>
+                  <!-- Apex mark -->
+                  <circle cx="60" cy="90" r="2" fill="#ef4444"/>
+                  <text x="46" y="100" font-size="8" fill="#ef4444" font-family="sans-serif">Apex</text>
+                </svg>
+                <div class="text-xs text-text-muted space-y-2">
+                  <p><strong class="text-text">Leg A</strong> and <strong class="text-text">Leg B</strong> are the straight flange lengths measured from the outside mold line (apex) to the edge of each flange.</p>
+                  <p>The apex is the virtual intersection point where the two flanges would meet if the bend had zero radius.</p>
+                  <p>On engineering drawings, flange dimensions are typically given to the outside surface — those are your Leg A and Leg B values.</p>
+                  <p class="pt-1"><strong class="text-text">Example:</strong> For a 90° bend with Leg A = 50 mm, Leg B = 30 mm, BA = 3.46 mm, and BD = 3.54 mm:<br/>Flat Length = 50 + 30 − 3.54 = <strong class="text-text">76.46 mm</strong></p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Calculate Button -->
+          <div class="mt-6 flex gap-3">
+            <button id="calcBtn" type="button" class="flex-1 bg-primary hover:bg-primary-hover text-white font-semibold py-3 px-6 rounded-lg transition-colors">Calculate Bend Values</button>
+            <button id="resetBtn" type="button" class="px-4 py-3 border border-border hover:border-border-hover rounded-lg text-text-muted hover:text-text transition-colors text-sm">Reset</button>
+          </div>
+        </div>
+
+        <!-- Results Card -->
+        <div id="resultsCard" class="bg-surface-card border border-border rounded-xl p-5 sm:p-6 hidden">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-lg font-semibold">Results</h2>
+            <button id="copyBtn" type="button" class="text-sm text-primary hover:text-primary-hover transition-colors flex items-center gap-1">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+              <span id="copyText">Copy Results</span>
+            </button>
+          </div>
+
+          <!-- Primary Results -->
+          <div class="grid sm:grid-cols-3 gap-4 mb-4">
+            <div class="bg-surface border border-border rounded-lg p-4 text-center">
+              <p class="text-xs text-text-muted mb-1">Bend Allowance</p>
+              <p id="resBA" class="text-xl font-bold text-primary">—</p>
+            </div>
+            <div class="bg-surface border border-border rounded-lg p-4 text-center">
+              <p class="text-xs text-text-muted mb-1">Bend Deduction</p>
+              <p id="resBD" class="text-xl font-bold text-primary">—</p>
+            </div>
+            <div id="resFLCard" class="bg-surface border border-border rounded-lg p-4 text-center hidden">
+              <p class="text-xs text-text-muted mb-1">Flat Length</p>
+              <p id="resFL" class="text-xl font-bold text-primary">—</p>
+            </div>
+          </div>
+
+          <!-- Secondary Results -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
+            <div class="bg-surface border border-border rounded-lg p-3">
+              <p class="text-xs text-text-muted">Outside Setback</p>
+              <p id="resOSSB" class="font-semibold mt-1">—</p>
+            </div>
+            <div class="bg-surface border border-border rounded-lg p-3">
+              <p class="text-xs text-text-muted">K-Factor Used</p>
+              <p id="resK" class="font-semibold mt-1">—</p>
+            </div>
+            <div class="bg-surface border border-border rounded-lg p-3">
+              <p class="text-xs text-text-muted">Material</p>
+              <p id="resMat" class="font-semibold mt-1">—</p>
+            </div>
+            <div class="bg-surface border border-border rounded-lg p-3">
+              <p class="text-xs text-text-muted">Bend Angle</p>
+              <p id="resAngle" class="font-semibold mt-1">—</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Formulas Section -->
+  <section class="max-w-6xl mx-auto px-4 py-10 border-t border-border">
+    <h2 class="text-2xl font-bold mb-6">Formulas Used</h2>
+    <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="font-semibold mb-2">Bend Allowance</h3>
+        <p class="text-sm font-mono text-primary bg-surface rounded-lg p-3">BA = (π / 180) × θ × (R + K × T)</p>
+        <p class="text-xs text-text-muted mt-2">θ = bend angle (°), R = inside radius, K = K-factor, T = thickness</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="font-semibold mb-2">Outside Setback</h3>
+        <p class="text-sm font-mono text-primary bg-surface rounded-lg p-3">OSSB = tan(θ / 2) × (R + T)</p>
+        <p class="text-xs text-text-muted mt-2">Distance from bend tangent to the outside mold line apex</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="font-semibold mb-2">Bend Deduction</h3>
+        <p class="text-sm font-mono text-primary bg-surface rounded-lg p-3">BD = 2 × OSSB − BA</p>
+        <p class="text-xs text-text-muted mt-2">Amount to subtract from total outside dimensions for flat pattern</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5 sm:col-span-2 lg:col-span-3">
+        <h3 class="font-semibold mb-2">Flat Length</h3>
+        <p class="text-sm font-mono text-primary bg-surface rounded-lg p-3">Flat Length = Leg A + Leg B + BA − 2 × OSSB = Leg A + Leg B − BD</p>
+        <p class="text-xs text-text-muted mt-2">Total blank length before bending. Legs measured from bend apex to edge.</p>
+      </div>
+    </div>
+  </section>
+
+  <RelatedCalculators currentPath="/bending-allowance-calculator" />
+
+  <!-- Understanding Bend Allowance - Engineering Diagrams -->
+  <section class="max-w-5xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="text-2xl sm:text-3xl font-bold mb-2">Understanding Bend Allowance</h2>
+    <p class="text-text-muted mb-10">Professional engineering diagrams explaining bend allowance, K-factor, and flat length calculations for sheet metal bending.</p>
+
+    <!-- Diagram 1: Bend Allowance -->
+    <div class="mb-14">
+      <div class="bg-surface-card border border-border rounded-xl p-4 sm:p-6 mb-6">
+        <svg viewBox="0 0 560 320" class="w-full max-w-xl mx-auto" aria-label="Bend allowance engineering diagram showing bend angle, inside radius, material thickness, neutral axis, and bend allowance arc">
+          <!-- Background grid (subtle) -->
+          <defs>
+            <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+              <path d="M 20 0 L 0 0 0 20" fill="none" stroke="currentColor" stroke-opacity="0.04" stroke-width="0.5"/>
+            </pattern>
+          </defs>
+          <rect width="560" height="320" fill="url(#grid)"/>
+
+          <!-- Sheet metal - left leg -->
+          <path d="M 80 60 L 80 200" stroke="currentColor" stroke-width="2.5" fill="none" class="text-text"/>
+          <path d="M 96 60 L 96 200" stroke="currentColor" stroke-width="2.5" fill="none" class="text-text"/>
+
+          <!-- Sheet metal - right leg (bent) -->
+          <path d="M 80 200 Q 80 260 120 280 L 320 280" stroke="currentColor" stroke-width="2.5" fill="none" class="text-text"/>
+          <path d="M 96 200 Q 96 244 128 264 L 320 264" stroke="currentColor" stroke-width="2.5" fill="none" class="text-text"/>
+
+          <!-- Inside radius arc -->
+          <path d="M 80 200 Q 80 260 120 280" stroke="#f59e0b" stroke-width="1.5" fill="none" stroke-dasharray="4 3"/>
+          <!-- Center mark for inside radius -->
+          <circle cx="140" cy="200" r="3" fill="#f59e0b"/>
+          <line x1="140" y1="200" x2="80" y2="200" stroke="#f59e0b" stroke-width="1" stroke-dasharray="3 2"/>
+          <line x1="140" y1="200" x2="112" y2="252" stroke="#f59e0b" stroke-width="1" stroke-dasharray="3 2"/>
+
+          <!-- Neutral axis (dashed) -->
+          <path d="M 88 200 Q 88 252 124 272" stroke="#10b981" stroke-width="2" fill="none" stroke-dasharray="6 4"/>
+          <text x="58" y="258" font-size="10" fill="#10b981" font-family="monospace">Neutral</text>
+          <text x="66" y="270" font-size="10" fill="#10b981" font-family="monospace">Axis</text>
+
+          <!-- Bend Allowance Arc highlight -->
+          <path d="M 88 200 Q 88 252 124 272" stroke="#6366f1" stroke-width="3.5" fill="none" stroke-opacity="0.6"/>
+          <text x="28" y="240" font-size="11" fill="#6366f1" font-weight="bold" font-family="sans-serif">BA</text>
+
+          <!-- Thickness dimension -->
+          <line x1="80" y1="80" x2="96" y2="80" stroke="#ef4444" stroke-width="1.5"/>
+          <line x1="80" y1="75" x2="80" y2="85" stroke="#ef4444" stroke-width="1"/>
+          <line x1="96" y1="75" x2="96" y2="85" stroke="#ef4444" stroke-width="1"/>
+          <text x="82" y="72" font-size="10" fill="#ef4444" font-weight="bold" font-family="monospace">T</text>
+
+          <!-- Inside Radius label -->
+          <text x="98" y="218" font-size="10" fill="#f59e0b" font-weight="bold" font-family="monospace">R</text>
+
+          <!-- Bend Angle arc -->
+          <path d="M 140 160 A 40 40 0 0 1 172 192" stroke="#8b5cf6" stroke-width="1.5" fill="none"/>
+          <text x="158" y="170" font-size="11" fill="#8b5cf6" font-weight="bold" font-family="monospace">θ</text>
+
+          <!-- Legend -->
+          <g transform="translate(340, 60)">
+            <text x="0" y="0" font-size="12" fill="currentColor" font-weight="bold" class="text-text" font-family="sans-serif">Legend</text>
+            <line x1="0" y1="16" x2="24" y2="16" stroke="#ef4444" stroke-width="2"/>
+            <text x="30" y="20" font-size="10" fill="currentColor" class="text-text-muted" font-family="sans-serif">T — Material Thickness</text>
+            <line x1="0" y1="36" x2="24" y2="36" stroke="#f59e0b" stroke-width="2" stroke-dasharray="4 3"/>
+            <text x="30" y="40" font-size="10" fill="currentColor" class="text-text-muted" font-family="sans-serif">R — Inside Radius</text>
+            <line x1="0" y1="56" x2="24" y2="56" stroke="#10b981" stroke-width="2" stroke-dasharray="6 4"/>
+            <text x="30" y="60" font-size="10" fill="currentColor" class="text-text-muted" font-family="sans-serif">Neutral Axis</text>
+            <line x1="0" y1="76" x2="24" y2="76" stroke="#6366f1" stroke-width="3"/>
+            <text x="30" y="80" font-size="10" fill="currentColor" class="text-text-muted" font-family="sans-serif">BA — Bend Allowance Arc</text>
+            <path d="M 0 96 A 12 12 0 0 1 20 96" stroke="#8b5cf6" stroke-width="1.5" fill="none"/>
+            <text x="30" y="100" font-size="10" fill="currentColor" class="text-text-muted" font-family="sans-serif">θ — Bend Angle</text>
+          </g>
+
+          <!-- Formula callout -->
+          <g transform="translate(340, 200)">
+            <rect x="0" y="0" width="200" height="50" rx="6" fill="currentColor" fill-opacity="0.05" stroke="currentColor" stroke-opacity="0.15" stroke-width="1"/>
+            <text x="14" y="22" font-size="10" fill="currentColor" class="text-text-muted" font-family="sans-serif">Formula:</text>
+            <text x="14" y="40" font-size="11" fill="#6366f1" font-weight="bold" font-family="monospace">BA = (π/180) × θ × (R + K×T)</text>
+          </g>
+        </svg>
+      </div>
+      <h3 class="text-xl font-semibold mb-3">What Is Bend Allowance?</h3>
+      <p class="text-text-muted leading-relaxed">Bend allowance is the arc length of the <strong>neutral axis</strong> through the bend zone—the exact length of material consumed by the bend. When a sheet is bent, the outer surface stretches while the inner surface compresses. The neutral axis is the plane between them that stays the same length. Knowing this arc length is essential for calculating the flat blank size that produces correct formed dimensions after bending.</p>
+    </div>
+
+    <!-- Diagram 2: K-Factor -->
+    <div class="mb-14">
+      <div class="bg-surface-card border border-border rounded-xl p-4 sm:p-6 mb-6">
+        <svg viewBox="0 0 560 280" class="w-full max-w-xl mx-auto" aria-label="K-factor engineering diagram showing neutral axis position within material thickness">
+          <defs>
+            <pattern id="grid2" width="20" height="20" patternUnits="userSpaceOnUse">
+              <path d="M 20 0 L 0 0 0 20" fill="none" stroke="currentColor" stroke-opacity="0.04" stroke-width="0.5"/>
+            </pattern>
+          </defs>
+          <rect width="560" height="280" fill="url(#grid2)"/>
+
+          <!-- Cross-section of material at bend -->
+          <rect x="80" y="60" width="200" height="160" rx="2" fill="currentColor" fill-opacity="0.06" stroke="currentColor" stroke-width="2" class="text-text"/>
+
+          <!-- Inner surface label -->
+          <text x="150" y="50" font-size="10" fill="currentColor" class="text-text-muted" text-anchor="middle" font-family="sans-serif">Inside of Bend</text>
+          <path d="M 80 58 L 280 58" stroke="currentColor" stroke-opacity="0.3" stroke-width="0.5" stroke-dasharray="2 2"/>
+
+          <!-- Outer surface label -->
+          <text x="150" y="240" font-size="10" fill="currentColor" class="text-text-muted" text-anchor="middle" font-family="sans-serif">Outside of Bend</text>
+          <path d="M 80 228 L 280 228" stroke="currentColor" stroke-opacity="0.3" stroke-width="0.5" stroke-dasharray="2 2"/>
+
+          <!-- Neutral axis line -->
+          <line x1="80" y1="113" x2="280" y2="113" stroke="#10b981" stroke-width="2.5" stroke-dasharray="8 4"/>
+          <text x="290" y="117" font-size="10" fill="#10b981" font-weight="bold" font-family="sans-serif">Neutral Axis</text>
+
+          <!-- Full thickness dimension (right side) -->
+          <line x1="295" y1="60" x2="295" y2="220" stroke="#ef4444" stroke-width="1.5"/>
+          <line x1="290" y1="60" x2="300" y2="60" stroke="#ef4444" stroke-width="1.5"/>
+          <line x1="290" y1="220" x2="300" y2="220" stroke="#ef4444" stroke-width="1.5"/>
+          <text x="305" y="144" font-size="12" fill="#ef4444" font-weight="bold" font-family="monospace">T</text>
+
+          <!-- t dimension (inner surface to neutral axis) -->
+          <line x1="60" y1="60" x2="60" y2="113" stroke="#6366f1" stroke-width="1.5"/>
+          <line x1="55" y1="60" x2="65" y2="60" stroke="#6366f1" stroke-width="1.5"/>
+          <line x1="55" y1="113" x2="65" y2="113" stroke="#6366f1" stroke-width="1.5"/>
+          <text x="47" y="90" font-size="12" fill="#6366f1" font-weight="bold" font-family="monospace">t</text>
+
+          <!-- K-factor equation box -->
+          <g transform="translate(360, 60)">
+            <rect x="0" y="0" width="180" height="100" rx="6" fill="currentColor" fill-opacity="0.05" stroke="currentColor" stroke-opacity="0.15" stroke-width="1"/>
+            <text x="14" y="24" font-size="11" fill="currentColor" font-weight="bold" class="text-text" font-family="sans-serif">K-Factor</text>
+            <text x="14" y="48" font-size="13" fill="#6366f1" font-weight="bold" font-family="monospace">K = t / T</text>
+            <text x="14" y="70" font-size="10" fill="currentColor" class="text-text-muted" font-family="sans-serif">t = inner surface to neutral axis</text>
+            <text x="14" y="86" font-size="10" fill="currentColor" class="text-text-muted" font-family="sans-serif">T = total material thickness</text>
+          </g>
+
+          <!-- Typical values -->
+          <g transform="translate(360, 180)">
+            <text x="0" y="0" font-size="10" fill="currentColor" font-weight="bold" class="text-text" font-family="sans-serif">Typical K-Factor Values</text>
+            <text x="0" y="20" font-size="10" fill="currentColor" class="text-text-muted" font-family="sans-serif">Air bending: 0.33 – 0.50</text>
+            <text x="0" y="38" font-size="10" fill="currentColor" class="text-text-muted" font-family="sans-serif">Bottom bending: 0.40 – 0.42</text>
+            <text x="0" y="56" font-size="10" fill="currentColor" class="text-text-muted" font-family="sans-serif">Coining: 0.33</text>
+          </g>
+
+          <!-- Compression/Tension indicators -->
+          <text x="150" y="80" font-size="9" fill="#f59e0b" text-anchor="middle" font-family="sans-serif">← Compression →</text>
+          <text x="150" y="200" font-size="9" fill="#f59e0b" text-anchor="middle" font-family="sans-serif">← Tension →</text>
+        </svg>
+      </div>
+      <h3 class="text-xl font-semibold mb-3">What Is K-Factor?</h3>
+      <p class="text-text-muted leading-relaxed">K-factor defines where the neutral axis sits within the material thickness. It is the ratio <strong>K = t / T</strong>, where <em>t</em> is the distance from the inside bend surface to the neutral axis and <em>T</em> is the total material thickness. A K-factor of 0.33 means the neutral axis is located one-third of the way from the inner surface. Softer materials and larger bend radii push the neutral axis toward the center (higher K), while harder materials and tight bends shift it inward (lower K). Choosing the correct K-factor is the single most important variable for accurate bend calculations.</p>
+    </div>
+
+    <!-- Diagram 3: Flat Length -->
+    <div class="mb-6">
+      <div class="bg-surface-card border border-border rounded-xl p-4 sm:p-6 mb-6">
+        <svg viewBox="0 0 560 300" class="w-full max-w-xl mx-auto" aria-label="Flat length calculation diagram showing Leg A, Leg B, bend allowance, and total flat length">
+          <defs>
+            <pattern id="grid3" width="20" height="20" patternUnits="userSpaceOnUse">
+              <path d="M 20 0 L 0 0 0 20" fill="none" stroke="currentColor" stroke-opacity="0.04" stroke-width="0.5"/>
+            </pattern>
+          </defs>
+          <rect width="560" height="300" fill="url(#grid3)"/>
+
+          <!-- Flat pattern (unfolded) -->
+          <rect x="40" y="110" width="480" height="24" rx="2" fill="currentColor" fill-opacity="0.06" stroke="currentColor" stroke-width="2" class="text-text"/>
+
+          <!-- Leg A section -->
+          <line x1="40" y1="155" x2="180" y2="155" stroke="#3b82f6" stroke-width="2.5"/>
+          <line x1="40" y1="150" x2="40" y2="160" stroke="#3b82f6" stroke-width="1.5"/>
+          <line x1="180" y1="150" x2="180" y2="160" stroke="#3b82f6" stroke-width="1.5"/>
+          <text x="100" y="172" font-size="12" fill="#3b82f6" font-weight="bold" text-anchor="middle" font-family="monospace">Leg A</text>
+
+          <!-- Bend Allowance section -->
+          <rect x="180" y="108" width="80" height="28" rx="0" fill="#6366f1" fill-opacity="0.12" stroke="#6366f1" stroke-width="1.5" stroke-dasharray="4 2"/>
+          <text x="220" y="100" font-size="11" fill="#6366f1" font-weight="bold" text-anchor="middle" font-family="monospace">BA</text>
+
+          <!-- Leg B section -->
+          <line x1="260" y1="155" x2="520" y2="155" stroke="#3b82f6" stroke-width="2.5"/>
+          <line x1="260" y1="150" x2="260" y2="160" stroke="#3b82f6" stroke-width="1.5"/>
+          <line x1="520" y1="150" x2="520" y2="160" stroke="#3b82f6" stroke-width="1.5"/>
+          <text x="390" y="172" font-size="12" fill="#3b82f6" font-weight="bold" text-anchor="middle" font-family="monospace">Leg B</text>
+
+          <!-- Total flat length dimension -->
+          <line x1="40" y1="80" x2="520" y2="80" stroke="#10b981" stroke-width="2"/>
+          <line x1="40" y1="74" x2="40" y2="86" stroke="#10b981" stroke-width="1.5"/>
+          <line x1="520" y1="74" x2="520" y2="86" stroke="#10b981" stroke-width="1.5"/>
+          <text x="280" y="72" font-size="12" fill="#10b981" font-weight="bold" text-anchor="middle" font-family="sans-serif">Flat Length</text>
+
+          <!-- Bent form (below) -->
+          <text x="280" y="210" font-size="10" fill="currentColor" class="text-text-muted" text-anchor="middle" font-family="sans-serif">↓ After bending ↓</text>
+
+          <!-- Bent shape representation -->
+          <path d="M 100 230 L 100 270" stroke="currentColor" stroke-width="2.5" class="text-text" fill="none"/>
+          <path d="M 116 230 L 116 270" stroke="currentColor" stroke-width="2.5" class="text-text" fill="none"/>
+          <path d="M 100 270 Q 100 290 120 290 L 260 290" stroke="currentColor" stroke-width="2.5" class="text-text" fill="none"/>
+          <path d="M 116 270 Q 116 280 128 280 L 260 280" stroke="currentColor" stroke-width="2.5" class="text-text" fill="none"/>
+
+          <!-- Leg labels on bent form -->
+          <text x="78" y="255" font-size="9" fill="#3b82f6" font-family="monospace">A</text>
+          <text x="200" y="275" font-size="9" fill="#3b82f6" font-family="monospace">B</text>
+
+          <!-- Formulas -->
+          <g transform="translate(310, 220)">
+            <rect x="0" y="0" width="230" height="65" rx="6" fill="currentColor" fill-opacity="0.05" stroke="currentColor" stroke-opacity="0.15" stroke-width="1"/>
+            <text x="12" y="20" font-size="10" fill="currentColor" class="text-text-muted" font-family="sans-serif">Flat Length Formulas:</text>
+            <text x="12" y="38" font-size="10" fill="#10b981" font-weight="bold" font-family="monospace">FL = Leg A + Leg B + BA − 2×OSSB</text>
+            <text x="12" y="54" font-size="10" fill="#10b981" font-weight="bold" font-family="monospace">FL = Leg A + Leg B − BD</text>
+          </g>
+        </svg>
+      </div>
+      <h3 class="text-xl font-semibold mb-3">How Is Flat Length Calculated?</h3>
+      <p class="text-text-muted leading-relaxed">Flat length is the total blank size needed before bending. It is the sum of all straight segments (legs) plus the bend allowance for each bend. For a single 90° bend: <strong>Flat Length = Leg A + Leg B + BA − 2 × OSSB</strong>, which simplifies to <strong>Leg A + Leg B − BD</strong>. Each leg is measured from the outside mold line (the virtual intersection point of the flanges) to the edge. Getting this right means your formed part hits the exact dimensions on the drawing—no trial-and-error, no scrap.</p>
+    </div>
+  </section>
+
+  <!-- Educational Content -->
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="text-2xl font-bold mb-4">Bending Allowance Calculator for Sheet Metal Engineering</h2>
+    <p class="text-text-muted leading-relaxed mb-6">Bend allowance is a fundamental calculation in sheet metal fabrication. It determines the arc length of material consumed by each bend, enabling engineers to calculate the exact flat blank size needed to achieve desired formed dimensions. Without accurate bend allowance calculations, parts come out too long or too short after bending—leading to scrap, rework, and missed tolerances.</p>
+
+    <h3 class="text-xl font-semibold mb-3 mt-8">What Is Bend Allowance?</h3>
+    <p class="text-text-muted leading-relaxed mb-4">When sheet metal is bent, the outer surface stretches and the inner surface compresses. Somewhere between these surfaces lies the <strong>neutral axis</strong>—a theoretical plane that neither stretches nor compresses. Bend allowance is the arc length of this neutral axis through the bend zone. It represents the actual length of material used to form the bend.</p>
+    <p class="text-text-muted leading-relaxed mb-6">The position of the neutral axis within the material thickness is defined by the K-factor. For a material with K=0.33, the neutral axis sits at 33% of the thickness from the inner surface. This position shifts based on material properties, bend radius, and forming method.</p>
+
+    <h3 class="text-xl font-semibold mb-3 mt-8">Bend Allowance Formula</h3>
+    <p class="text-text-muted leading-relaxed mb-4">The bend allowance formula calculates the neutral axis arc length:</p>
+    <div class="bg-surface-card border border-border rounded-lg p-4 mb-4 font-mono text-sm text-primary">BA = (π / 180) × θ × (R + K × T)</div>
+    <p class="text-text-muted leading-relaxed mb-6">Where θ is the bend angle in degrees, R is the inside bend radius, K is the K-factor (typically 0.33–0.50), and T is the material thickness. This formula works for any bend angle from 1° to 180° and any material thickness.</p>
+
+    <h3 class="text-xl font-semibold mb-3 mt-8">Bend Deduction Formula</h3>
+    <p class="text-text-muted leading-relaxed mb-4">Bend deduction tells you how much to subtract from the total outside dimensions to get the flat pattern length:</p>
+    <div class="bg-surface-card border border-border rounded-lg p-4 mb-4 font-mono text-sm text-primary">BD = 2 × OSSB − BA</div>
+    <p class="text-text-muted leading-relaxed mb-6">Where OSSB (Outside Setback) = tan(θ/2) × (R + T). This is the preferred method when working from outside dimensions on engineering drawings, which is the most common scenario in manufacturing.</p>
+
+    <h3 class="text-xl font-semibold mb-3 mt-8">K-Factor Explained</h3>
+    <p class="text-text-muted leading-relaxed mb-4">K-factor is the ratio of the neutral axis position to the material thickness: K = t / T, where t is the distance from the inner bend surface to the neutral axis. Key points about K-factor:</p>
+    <ul class="list-disc list-inside text-text-muted space-y-2 mb-6 ml-2">
+      <li>Range: 0.25 to 0.50 (never exceeds 0.50 for standard bending)</li>
+      <li>Air bending: typically 0.33–0.50 (use 0.44 as a starting value for mild steel)</li>
+      <li>Bottom bending: typically 0.40–0.42</li>
+      <li>Coining: typically 0.33</li>
+      <li>Sharp bends (R/T &lt; 1): K-factor is lower (0.25–0.35)</li>
+      <li>Large radius bends (R/T &gt; 2): K-factor approaches 0.50</li>
+    </ul>
+
+    <h3 class="text-xl font-semibold mb-3 mt-8">How To Calculate Flat Length</h3>
+    <p class="text-text-muted leading-relaxed mb-4">Flat length (flat pattern length) is the total size of the blank before bending. For a single-bend part with two legs:</p>
+    <div class="bg-surface-card border border-border rounded-lg p-4 mb-4 font-mono text-sm text-primary">Flat Length = Leg A + Leg B − BD</div>
+    <p class="text-text-muted leading-relaxed mb-6">Where Leg A and Leg B are measured from the bend apex (outside mold line intersection) to the edge of each flange. For multi-bend parts, apply this calculation for each bend and sum the segments.</p>
+
+    <h3 class="text-xl font-semibold mb-3 mt-8">Air Bending vs Bottom Bending</h3>
+    <p class="text-text-muted leading-relaxed mb-4"><strong>Air bending</strong> is the most common press brake method. The punch pushes the sheet into the V-die without contacting the bottom. Advantages: lower tonnage (about 60% less), one die makes multiple angles, faster setup. Disadvantages: less accurate angles due to springback, requires angle measurement.</p>
+    <p class="text-text-muted leading-relaxed mb-6"><strong>Bottom bending</strong> forces the sheet to conform to the die angle. It eliminates most springback, produces consistent angles, and requires less operator skill. However, it needs 3–5× more tonnage and dedicated tooling for each angle. The K-factor is slightly lower than air bending because the material is compressed more uniformly.</p>
+
+    <h3 class="text-xl font-semibold mb-3 mt-8">Common Sheet Metal Bending Mistakes</h3>
+    <ul class="list-disc list-inside text-text-muted space-y-2 mb-6 ml-2">
+      <li>Using incorrect K-factor for the specific material and tooling combination</li>
+      <li>Measuring leg length from the wrong reference point (should be from outside mold line)</li>
+      <li>Not accounting for springback in air bending operations</li>
+      <li>Using bend radius smaller than the minimum for the material (causes cracking)</li>
+      <li>Ignoring grain direction—bending perpendicular to grain is stronger</li>
+      <li>Not including bend relief at intersecting bends (causes tearing)</li>
+      <li>Confusing inside dimension with outside dimension on drawings</li>
+      <li>Using the same K-factor for all materials regardless of properties</li>
+    </ul>
+
+    <h3 class="text-xl font-semibold mb-3 mt-8">How Material Affects Bend Allowance</h3>
+    <p class="text-text-muted leading-relaxed mb-6">Material properties directly affect the K-factor and therefore the bend allowance. Softer, more ductile materials (annealed aluminum, copper) have higher K-factors because the neutral axis stays closer to the center. Harder materials (stainless steel, HSLA steel) tend to shift the neutral axis inward, producing lower K-factors. Material thickness-to-radius ratio also matters—as the bend becomes tighter relative to thickness, the neutral axis shifts further inward regardless of material type.</p>
+  </section>
+
+  <!-- FAQ Section -->
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="text-2xl font-bold mb-6">Frequently Asked Questions</h2>
+    <div class="space-y-4">
+      {faqs.map(faq => (
+        <details class="group bg-surface-card border border-border rounded-xl overflow-hidden">
+          <summary class="px-5 py-4 cursor-pointer flex items-center justify-between text-sm font-medium hover:text-primary transition-colors">
+            <span>{faq.q}</span>
+            <svg class="w-4 h-4 shrink-0 ml-2 transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M19 9l-7 7-7-7"/></svg>
+          </summary>
+          <div class="px-5 pb-4 text-sm text-text-muted leading-relaxed">{faq.a}</div>
+        </details>
+      ))}
+    </div>
+  </section>
+
+  <!-- Calculator Script -->
+  <script>
+    import { createMaterialDropdown } from '../lib/material-dropdown';
+
+    // State
+    let currentUnit = 'mm';
+    let materialName = 'CRCA';
+    let lastResults: { ba: number; bd: number; ossb: number; flat: number | null; k: number; angle: number; thickness: number; radius: number } | null = null;
+
+    // DOM
+    const unitSelect = document.getElementById('unitSelect') as HTMLSelectElement;
+    const bendMethod = document.getElementById('bendMethod') as HTMLSelectElement;
+    const thicknessInput = document.getElementById('thickness') as HTMLInputElement;
+    const bendAngleInput = document.getElementById('bendAngle') as HTMLInputElement;
+    const insideRadiusInput = document.getElementById('insideRadius') as HTMLInputElement;
+    const kFactorInput = document.getElementById('kFactor') as HTMLInputElement;
+    const legAInput = document.getElementById('legA') as HTMLInputElement;
+    const legBInput = document.getElementById('legB') as HTMLInputElement;
+    const calcBtn = document.getElementById('calcBtn') as HTMLButtonElement;
+    const resetBtn = document.getElementById('resetBtn') as HTMLButtonElement;
+    const resultsCard = document.getElementById('resultsCard') as HTMLDivElement;
+    const copyBtn = document.getElementById('copyBtn') as HTMLButtonElement;
+    const copyText = document.getElementById('copyText') as HTMLSpanElement;
+
+    // Unit labels
+    const unitLabels = [
+      document.getElementById('thicknessUnit')!,
+      document.getElementById('radiusUnit')!,
+      document.getElementById('legAUnit')!,
+      document.getElementById('legBUnit')!
+    ];
+
+    // Material dropdown
+    const matContainer = document.getElementById('materialContainer')!;
+    const matDropdown = createMaterialDropdown({
+      container: matContainer,
+      onSelect: (_density, name) => { materialName = name; }
+    });
+
+    // K-factor presets
+    const kPresets: Record<string, number> = { air: 0.44, bottom: 0.42, coining: 0.33, custom: 0 };
+
+    bendMethod.addEventListener('change', () => {
+      const preset = kPresets[bendMethod.value];
+      if (preset) kFactorInput.value = String(preset);
+      else kFactorInput.value = '';
+    });
+
+    // Initialize K-factor
+    kFactorInput.value = '0.44';
+
+    // Unit conversion
+    const conversionFactors: Record<string, number> = { mm: 1, cm: 0.1, inch: 0.03937007874 };
+
+    unitSelect.addEventListener('change', () => {
+      const newUnit = unitSelect.value;
+      const fromFactor = conversionFactors[currentUnit];
+      const toFactor = conversionFactors[newUnit];
+      const ratio = toFactor / fromFactor;
+
+      [thicknessInput, insideRadiusInput, legAInput, legBInput].forEach(input => {
+        const v = parseFloat(input.value);
+        if (!isNaN(v) && v > 0) input.value = String(+(v * ratio).toPrecision(6));
+      });
+
+      const unitLabel = newUnit === 'inch' ? '(in)' : `(${newUnit})`;
+      unitLabels.forEach(el => el.textContent = unitLabel);
+      currentUnit = newUnit;
+    });
+
+    // Calculate
+    function calculate() {
+      const T = parseFloat(thicknessInput.value);
+      const angle = parseFloat(bendAngleInput.value);
+      const R = parseFloat(insideRadiusInput.value);
+      const K = parseFloat(kFactorInput.value);
+
+      if (!T || !angle || isNaN(R) || !K || T <= 0 || angle <= 0 || R < 0 || K <= 0 || K > 0.5) {
+        alert('Please enter valid values for all required fields.\nK-Factor must be between 0 and 0.5.');
+        return;
+      }
+
+      const theta = angle;
+      const ba = (Math.PI / 180) * theta * (R + K * T);
+      const ossb = Math.tan((theta * Math.PI / 180) / 2) * (R + T);
+      const bd = 2 * ossb - ba;
+
+      const legA = parseFloat(legAInput.value);
+      const legB = parseFloat(legBInput.value);
+      let flat: number | null = null;
+      if (legA > 0 && legB > 0) flat = legA + legB - bd;
+
+      lastResults = { ba, bd, ossb, flat, k: K, angle, thickness: T, radius: R };
+      displayResults();
+    }
+
+    function displayResults() {
+      if (!lastResults) return;
+      const { ba, bd, ossb, flat, k, angle } = lastResults;
+      const unit = currentUnit === 'inch' ? ' in' : ` ${currentUnit}`;
+
+      resultsCard.classList.remove('hidden');
+
+      const resBA = document.getElementById('resBA')!;
+      const resBD = document.getElementById('resBD')!;
+      const resFL = document.getElementById('resFL')!;
+      const resOSSB = document.getElementById('resOSSB')!;
+      const resK = document.getElementById('resK')!;
+      const resMat = document.getElementById('resMat')!;
+      const resAngle = document.getElementById('resAngle')!;
+
+      resBA.textContent = ba.toFixed(4) + unit;
+      resBD.textContent = bd.toFixed(4) + unit;
+      const resFLCard = document.getElementById('resFLCard')!;
+      if (flat !== null) {
+        resFL.textContent = flat.toFixed(4) + unit;
+        resFLCard.classList.remove('hidden');
+      } else {
+        resFLCard.classList.add('hidden');
+      }
+      resOSSB.textContent = ossb.toFixed(4) + unit;
+      resK.textContent = String(k);
+      resMat.textContent = materialName;
+      resAngle.textContent = angle + '°';
+
+      // Animate results
+      [resBA, resBD, resFL, resOSSB].forEach(el => {
+        el.classList.remove('result-updated');
+        void el.offsetWidth;
+        el.classList.add('result-updated');
+      });
+
+      // Scroll to results if needed
+      setTimeout(() => {
+        resultsCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 50);
+    }
+
+    calcBtn.addEventListener('click', calculate);
+    resetBtn.addEventListener('click', () => {
+      [thicknessInput, bendAngleInput, insideRadiusInput, kFactorInput, legAInput, legBInput].forEach(i => i.value = '');
+      bendMethod.value = 'air';
+      kFactorInput.value = '0.44';
+      resultsCard.classList.add('hidden');
+      lastResults = null;
+    });
+
+    // Copy results
+    copyBtn.addEventListener('click', () => {
+      if (!lastResults) return;
+      const { ba, bd, ossb, flat, k, angle, thickness, radius } = lastResults;
+      const unit = currentUnit === 'inch' ? 'in' : currentUnit;
+      let text = `Material: ${materialName}\nThickness: ${thickness} ${unit}\nBend Angle: ${angle}°\nInside Radius: ${radius} ${unit}\nK-Factor: ${k}\n\nBend Allowance: ${ba.toFixed(4)} ${unit}\nBend Deduction: ${bd.toFixed(4)} ${unit}\nOutside Setback: ${ossb.toFixed(4)} ${unit}`;
+      if (flat !== null) text += `\nFlat Length: ${flat.toFixed(4)} ${unit}`;
+      text += '\n\nCalculated with MfgCal.com';
+
+      navigator.clipboard.writeText(text).then(() => {
+        copyText.textContent = 'Copied!';
+        setTimeout(() => { copyText.textContent = 'Copy Results'; }, 2000);
+      });
+    });
+
+    // Draw initial state - no diagram needed
+
+    // Leg help toggle
+    document.getElementById('legHelpBtn')!.addEventListener('click', () => {
+      document.getElementById('legHelpPanel')!.classList.toggle('hidden');
+    });
+  </script>
+</Layout>

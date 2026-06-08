@@ -179,7 +179,7 @@ import{c as X}from"./material-dropdown.aTjvk9ij.js";const H={basic:{label:"Basic
           <div class="grid sm:grid-cols-3 gap-4">
             <div class="bg-surface-card border-2 border-primary/40 rounded-xl p-6 text-center shadow-lg shadow-primary/5">
               <p class="text-xs text-text-muted uppercase tracking-wider font-semibold">${_}</p>
-              <p class="text-4xl sm:text-5xl font-bold text-primary mt-2"><span class="countup" data-target="${s.toFixed(2)}">0</span></p>
+              <p class="text-4xl sm:text-5xl font-bold text-primary mt-2 result-updated"><span class="countup" data-target="${s.toFixed(2)}">0</span></p>
               <p class="text-sm text-text-muted mt-1">Ton</p>
               <p class="text-xs text-text-muted mt-2">Theoretical minimum tonnage required based on perimeter, material, thickness and cutting force.</p>
             </div>

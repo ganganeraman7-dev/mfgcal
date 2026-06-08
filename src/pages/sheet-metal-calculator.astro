@@ -312,7 +312,7 @@ const structuredData = {
         <div class="grid sm:grid-cols-2 gap-4">
           ${card('Production Summary', `
             ${row('Recommended Layout', `Option ${rec}`)}
-            ${row('Total Blanks', `${best.totalBlanks}`)}
+            ${row('Total Blanks', `<span class="result-updated">${best.totalBlanks}</span>`)}
           `)}
           ${card('Yield Analysis', `
             ${row('Material Utilization', `${fmt(best.yieldPct)}%`)}

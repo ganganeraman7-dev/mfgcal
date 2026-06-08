@@ -1,0 +1,718 @@
+---
+import Layout from '../layouts/Layout.astro';
+import RelatedCalculators from '../components/RelatedCalculators.astro';
+import '../styles/global.css';
+
+const faqs = [
+  { q: "What is the formula for steel weight?", a: "Steel weight is calculated using: Weight = Volume × Density. First calculate the volume of the shape in cubic meters, then multiply by the material density in kg/m³. For a plate: Volume = Length × Width × Thickness." },
+  { q: "How do I calculate plate weight?", a: "Plate weight = Length × Width × Thickness × Density. For example, a 2500mm × 1250mm × 3mm mild steel plate: 2.5 × 1.25 × 0.003 × 7850 = 73.59 kg." },
+  { q: "How do I calculate pipe weight?", a: "Pipe weight = π × (OD - Wall Thickness) × Wall Thickness × Length × Density. This formula calculates the cross-sectional area of the annular ring and multiplies by length and density." },
+  { q: "What density is used for mild steel?", a: "Mild steel (MS, CRCA, HR) uses a density of 7,850 kg/m³ (7.85 g/cm³ or 0.284 lb/in³). This is the standard value used across the industry for carbon steel weight calculations." },
+  { q: "Can I calculate stainless steel weight?", a: "Yes. Select any stainless steel grade from the material dropdown (SS304, SS316, SS430, etc.). Austenitic grades like SS304 use 8,000 kg/m³ while ferritic grades like SS430 use 7,750 kg/m³." },
+  { q: "Can I calculate aluminium weight?", a: "Yes. The calculator includes aluminium alloys (Al 1050, 3003, 5052, 6061, etc.) with densities ranging from 2,670 to 2,730 kg/m³. Select any aluminium grade from the material dropdown." },
+  { q: "Can I use imperial units?", a: "Yes. Every dimension field has its own unit selector supporting mm, cm, m, inch, and ft. You can mix units freely — for example, length in feet and thickness in mm." },
+  { q: "What is unit weight?", a: "Unit weight is the weight per unit length (kg/m or lb/ft) for linear shapes like bars, pipes, and structural sections. It tells you how much one meter or one foot of the section weighs." },
+  { q: "What is the difference between total weight and unit weight?", a: "Total weight is the complete weight of the piece at the specified length. Unit weight is the weight per meter (or per foot), useful for comparing sections or calculating weight for any length." },
+  { q: "Why is my calculated weight different from supplier weight?", a: "Supplier weights may differ due to manufacturing tolerances (±5-10% on wall thickness), actual vs nominal dimensions, coating weight (galvanizing adds ~5%), and rounding in weight tables. This calculator uses nominal dimensions." },
+  { q: "Can I use custom density?", a: "Yes. Toggle 'Use Custom Density' to enter any density value in kg/m³, g/cm³, or lb/in³. This is useful for non-standard alloys, composites, or materials not in the database." },
+  { q: "How do I calculate I-beam weight?", a: "I-beam weight = (2 × Flange Width × Flange Thickness + (Height - 2 × Flange Thickness) × Web Thickness) × Length × Density. The calculator handles this automatically — just enter the beam dimensions." }
+];
+
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebPage",
+      "name": "Steel Weight Calculator | Plate, Bar, Pipe, Tube & Structural Shapes",
+      "url": "https://mfgcal.com/steel-weight-calculator",
+      "description": "Calculate steel weight for plates, sheets, bars, pipes, tubes, angles, channels, and beams. Supports metric and imperial units with instant results.",
+      "isPartOf": { "@type": "WebSite", "url": "https://mfgcal.com" },
+      "about": { "@type": "Thing", "name": "Steel Weight Calculation" }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://mfgcal.com" },
+        { "@type": "ListItem", "position": 2, "name": "Steel Weight Calculator", "item": "https://mfgcal.com/steel-weight-calculator" }
+      ]
+    },
+    {
+      "@type": "WebApplication",
+      "name": "Steel Weight Calculator",
+      "url": "https://mfgcal.com/steel-weight-calculator",
+      "applicationCategory": "Engineering",
+      "operatingSystem": "All",
+      "description": "Calculate steel weight for 15 shapes including plates, bars, pipes, tubes, angles, channels, I-beams, and T-beams. Mixed unit support with instant results.",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "browserRequirements": "Requires JavaScript",
+      "featureList": "15 shape calculations, Mixed unit support, 50+ materials, Custom density, Instant results, Copy results, Unit weight, Volume calculation"
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": faqs.map(f => ({
+        "@type": "Question",
+        "name": f.q,
+        "acceptedAnswer": { "@type": "Answer", "text": f.a }
+      }))
+    }
+  ]
+};
+---
+
+<Layout title="Steel Weight Calculator | Plate, Bar, Pipe, Tube & Structural Shapes" description="Calculate steel weight for plates, sheets, bars, pipes, tubes, angles, channels, and beams. Supports metric and imperial units with instant results." breadcrumbs={[{label: 'Home', href: '/'}, {label: 'Steel Weight Calculator'}]}>
+  <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
+
+  <section class="max-w-6xl mx-auto px-4 py-8 sm:py-10">
+    <h1 class="text-3xl sm:text-4xl font-bold tracking-tight mb-2">Steel Weight Calculator</h1>
+    <p class="text-text-muted mb-6">Calculate weight for plates, sheets, bars, pipes, tubes, angles, channels, and beams. Supports 50+ materials with mixed metric and imperial units.</p>
+    <div id="app"></div>
+  </section>
+
+  <!-- Mobile sticky summary bar -->
+  <div id="mobileStickyBar" class="fixed bottom-0 left-0 right-0 z-50 lg:hidden bg-surface-card border-t border-border px-4 py-3 flex items-center justify-between cursor-pointer" aria-label="Scroll to results">
+    <p class="text-xs text-text-muted uppercase tracking-wide">Total Weight</p>
+    <p id="mobileStickyWeight" class="text-lg font-bold text-primary">—</p>
+  </div>
+
+  <RelatedCalculators currentPath="/steel-weight-calculator" />
+
+  <!-- SEO Content -->
+  <section class="max-w-4xl mx-auto px-4 py-12 space-y-10 border-t border-border">
+    <div>
+      <h2 class="text-2xl font-bold mb-4">What Is Steel Weight?</h2>
+      <p class="text-text-muted leading-relaxed">Steel weight refers to the mass of a steel component, calculated from its geometric volume and material density. Every steel product — whether a flat plate, round bar, pipe, or structural beam — has a specific weight determined by its dimensions and the density of the steel grade used. Knowing the exact weight is fundamental to manufacturing, fabrication, logistics, structural design, and cost estimation. Different steel grades have different densities: carbon steel is 7,850 kg/m³, austenitic stainless steel is 8,000 kg/m³, and ferritic stainless steel is 7,750 kg/m³.</p>
+    </div>
+
+    <div>
+      <h2 class="text-2xl font-bold mb-4">Why Weight Calculation Matters In Manufacturing</h2>
+      <p class="text-text-muted leading-relaxed">Accurate weight calculation is critical across the manufacturing value chain. <strong>Purchasing teams</strong> need weights to verify supplier invoices and calculate material costs per piece. <strong>Estimators</strong> use weight data for quotations and BOM costing. <strong>Production planners</strong> need weights for crane capacity planning, fixture design, and transport logistics. <strong>Fabrication shops</strong> calculate weights to determine machine capacity requirements and shipping costs. <strong>Structural engineers</strong> need exact component weights for load calculations. In all cases, an error of even 5% can mean over-ordering material, under-specifying equipment, or mis-quoting jobs — all with direct financial impact.</p>
+    </div>
+
+    <div>
+      <h2 class="text-2xl font-bold mb-4">Steel Weight Formula</h2>
+      <p class="text-text-muted leading-relaxed">The universal formula for calculating steel weight is: <strong>Weight = Volume × Density</strong>. Volume depends on the cross-sectional shape. For a rectangular plate: V = L × W × T. For a round bar: V = π/4 × D² × L. For a pipe: V = π/4 × (OD² - ID²) × L. For structural shapes like I-beams, the volume is calculated by summing the volumes of individual elements (flanges + web). The density value comes from the specific steel grade — 7,850 kg/m³ is the standard for carbon steel, while stainless and aluminium differ significantly.</p>
+    </div>
+
+    <div>
+      <h2 class="text-2xl font-bold mb-4">How To Calculate Steel Weight</h2>
+      <p class="text-text-muted leading-relaxed">To calculate steel weight: (1) Identify the cross-sectional shape of your component. (2) Measure or obtain all required dimensions — length, width, thickness, diameter, wall thickness, flange width, etc. (3) Calculate the volume using the appropriate geometric formula. (4) Look up the density for your steel grade. (5) Multiply volume by density to get weight. This calculator automates all five steps — simply select a shape, enter dimensions in any unit combination, choose your material, and get instant results.</p>
+    </div>
+
+    <div>
+      <h2 class="text-2xl font-bold mb-4">Weight Formulas For Different Shapes</h2>
+      <div class="text-text-muted leading-relaxed space-y-2">
+        <p><strong>Plate / Sheet:</strong> Weight = Length × Width × Thickness × Density</p>
+        <p><strong>Round Bar:</strong> Weight = π/4 × Diameter² × Length × Density</p>
+        <p><strong>Square Bar:</strong> Weight = Side² × Length × Density</p>
+        <p><strong>Hex Bar:</strong> Weight = (√3/2) × AcrossFlats² × Length × Density</p>
+        <p><strong>Pipe / Round Tube:</strong> Weight = π/4 × (OD² - ID²) × Length × Density</p>
+        <p><strong>Square Tube:</strong> Weight = (Width × Height - (Width-2t) × (Height-2t)) × Length × Density</p>
+        <p><strong>Angle:</strong> Weight = (LegA + LegB - Thickness) × Thickness × Length × Density</p>
+        <p><strong>Channel:</strong> Weight = (WebHeight × Thickness + 2 × (FlangeWidth - Thickness) × Thickness) × Length × Density</p>
+        <p><strong>I-Beam:</strong> Weight = (2 × FlangeWidth × FlangeThickness + (Height - 2×FlangeThickness) × WebThickness) × Length × Density</p>
+      </div>
+    </div>
+
+    <div>
+      <h2 class="text-2xl font-bold mb-4">Material Density Reference</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Density is the single most important factor after geometry in weight calculation. Using the wrong density value can cause 2-10% weight errors. This calculator uses verified density values from the MfgCal material database.</p>
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm border border-border rounded-lg overflow-hidden">
+          <thead class="bg-surface-card">
+            <tr><th class="px-4 py-2 text-left font-semibold">Material</th><th class="px-4 py-2 text-left font-semibold">Density (kg/m³)</th><th class="px-4 py-2 text-left font-semibold">Common Use</th></tr>
+          </thead>
+          <tbody class="divide-y divide-border text-text-muted">
+            <tr><td class="px-4 py-2">Mild Steel / CRCA / HR</td><td class="px-4 py-2">7,850</td><td class="px-4 py-2">General fabrication, structural, automotive</td></tr>
+            <tr><td class="px-4 py-2">SS304 / SS316</td><td class="px-4 py-2">8,000</td><td class="px-4 py-2">Food equipment, chemical plants, marine</td></tr>
+            <tr><td class="px-4 py-2">SS430 / SS409</td><td class="px-4 py-2">7,750</td><td class="px-4 py-2">Automotive exhaust, kitchen sinks, trim</td></tr>
+            <tr><td class="px-4 py-2">Aluminium 6061</td><td class="px-4 py-2">2,700</td><td class="px-4 py-2">Aerospace, automotive, machine parts</td></tr>
+            <tr><td class="px-4 py-2">Aluminium 5052</td><td class="px-4 py-2">2,680</td><td class="px-4 py-2">Sheet metal work, marine, fuel tanks</td></tr>
+            <tr><td class="px-4 py-2">Copper</td><td class="px-4 py-2">8,960</td><td class="px-4 py-2">Electrical busbars, heat exchangers</td></tr>
+            <tr><td class="px-4 py-2">Brass</td><td class="px-4 py-2">8,500</td><td class="px-4 py-2">Fittings, decorative, electrical</td></tr>
+            <tr><td class="px-4 py-2">Titanium</td><td class="px-4 py-2">4,500</td><td class="px-4 py-2">Aerospace, medical implants, marine</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div>
+      <h2 class="text-2xl font-bold mb-4">Common Mistakes When Calculating Weight</h2>
+      <p class="text-text-muted leading-relaxed">The most common errors in steel weight calculation are: (1) <strong>Using wrong units</strong> — mixing mm and meters without conversion leads to weight errors of 1000x or more. (2) <strong>Using wrong density</strong> — using carbon steel density (7,850) for stainless (8,000) gives 2% error. (3) <strong>Ignoring wall thickness</strong> — for pipes and tubes, using OD alone instead of the annular cross-section. (4) <strong>Nominal vs actual dimensions</strong> — manufacturing tolerances mean actual dimensions differ from nominal, especially for tubes and structural sections. (5) <strong>Forgetting coating weight</strong> — galvanized steel weighs 3-5% more than bare steel due to the zinc layer.</p>
+    </div>
+
+    <div>
+      <h2 class="text-2xl font-bold mb-4">Metric vs Imperial Calculations</h2>
+      <p class="text-text-muted leading-relaxed">This calculator supports both metric (mm, cm, m) and imperial (inch, ft) units with full mixing capability. Internally, all dimensions are converted to meters before volume calculation. Density is always in kg/m³ internally. Results can be displayed in kg, g, lb, or metric tonnes. For reference: 1 inch = 25.4 mm, 1 ft = 304.8 mm, 1 kg = 2.20462 lb, 1 lb/in³ = 27,679.9 kg/m³. The ability to mix units is essential for manufacturing professionals who work with material specifications in metric but machine dimensions in imperial, or vice versa.</p>
+    </div>
+  </section>
+
+  <!-- FAQ Section -->
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="text-2xl font-bold mb-6">Frequently Asked Questions</h2>
+    <div class="space-y-4">
+      {faqs.map(faq => (
+        <details class="group border border-border rounded-lg">
+          <summary class="flex items-center justify-between px-5 py-4 cursor-pointer font-medium hover:text-primary transition-colors">
+            <span>{faq.q}</span>
+            <svg class="w-5 h-5 shrink-0 ml-2 transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+          </summary>
+          <p class="px-5 pb-4 text-text-muted leading-relaxed">{faq.a}</p>
+        </details>
+      ))}
+    </div>
+  </section>
+
+  <script>
+    import { materials } from '../lib/materials';
+    import { createMaterialDropdown } from '../lib/material-dropdown';
+
+    // Unit conversion to meters
+    const toMeters: Record<string, number> = { mm: 0.001, cm: 0.01, m: 1, inch: 0.0254, ft: 0.3048 };
+
+    // Weight conversion from kg
+    const fromKg: Record<string, number> = { kg: 1, g: 1000, lb: 2.20462, ton: 0.001 };
+
+    // Volume conversion from m³
+    const fromM3: Record<string, number> = { 'mm³': 1e9, 'cm³': 1e6, 'm³': 1, 'in³': 61023.7 };
+
+    // Density conversion to kg/m³
+    const toKgM3: Record<string, number> = { 'kg/m³': 1, 'g/cm³': 1000, 'lb/in³': 27679.9 };
+
+    // Shape definitions
+    type ShapeId = 'plate'|'sheet'|'flat-bar'|'round-bar'|'square-bar'|'hex-bar'|'pipe'|'round-tube'|'square-tube'|'rect-tube'|'equal-angle'|'unequal-angle'|'channel'|'i-beam'|'t-beam';
+
+    interface FieldDef { id: string; label: string; placeholder: string; defaultUnit: string; }
+
+    const shapeGroups: { name: string; shapes: { id: ShapeId; label: string; icon: string }[] }[] = [
+      { name: 'Flat Products', shapes: [
+        { id: 'plate', label: 'Plate', icon: '▬' },
+        { id: 'sheet', label: 'Sheet', icon: '▭' },
+        { id: 'flat-bar', label: 'Flat Bar', icon: '▬' },
+      ]},
+      { name: 'Bar Products', shapes: [
+        { id: 'round-bar', label: 'Round Bar', icon: '●' },
+        { id: 'square-bar', label: 'Square Bar', icon: '■' },
+        { id: 'hex-bar', label: 'Hex Bar', icon: '⬡' },
+      ]},
+      { name: 'Tubular Products', shapes: [
+        { id: 'pipe', label: 'Pipe', icon: '◎' },
+        { id: 'round-tube', label: 'Round Tube', icon: '◎' },
+        { id: 'square-tube', label: 'Square Tube', icon: '▣' },
+        { id: 'rect-tube', label: 'Rect Tube', icon: '▣' },
+      ]},
+      { name: 'Structural Products', shapes: [
+        { id: 'equal-angle', label: 'Equal Angle', icon: '∟' },
+        { id: 'unequal-angle', label: 'Unequal Angle', icon: '∟' },
+        { id: 'channel', label: 'Channel', icon: 'ᑕ' },
+        { id: 'i-beam', label: 'I Beam', icon: 'Ꮋ' },
+        { id: 't-beam', label: 'T Beam', icon: '⊤' },
+      ]},
+    ];
+
+    const shapeFields: Record<ShapeId, FieldDef[]> = {
+      'plate': [{ id: 'length', label: 'Length', placeholder: 'e.g. 2500', defaultUnit: 'mm' }, { id: 'width', label: 'Width', placeholder: 'e.g. 1250', defaultUnit: 'mm' }, { id: 'thickness', label: 'Thickness', placeholder: 'e.g. 3', defaultUnit: 'mm' }],
+      'sheet': [{ id: 'length', label: 'Length', placeholder: 'e.g. 2500', defaultUnit: 'mm' }, { id: 'width', label: 'Width', placeholder: 'e.g. 1250', defaultUnit: 'mm' }, { id: 'thickness', label: 'Thickness', placeholder: 'e.g. 1.2', defaultUnit: 'mm' }],
+      'flat-bar': [{ id: 'width', label: 'Width', placeholder: 'e.g. 50', defaultUnit: 'mm' }, { id: 'thickness', label: 'Thickness', placeholder: 'e.g. 6', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 1000', defaultUnit: 'mm' }],
+      'round-bar': [{ id: 'diameter', label: 'Diameter', placeholder: 'e.g. 25', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 1000', defaultUnit: 'mm' }],
+      'square-bar': [{ id: 'side', label: 'Side Length', placeholder: 'e.g. 20', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 1000', defaultUnit: 'mm' }],
+      'hex-bar': [{ id: 'af', label: 'Across Flats', placeholder: 'e.g. 25', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 1000', defaultUnit: 'mm' }],
+      'pipe': [{ id: 'od', label: 'Outer Diameter', placeholder: 'e.g. 50', defaultUnit: 'mm' }, { id: 'wt', label: 'Wall Thickness', placeholder: 'e.g. 3', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 1000', defaultUnit: 'mm' }],
+      'round-tube': [{ id: 'od', label: 'Outer Diameter', placeholder: 'e.g. 50', defaultUnit: 'mm' }, { id: 'wt', label: 'Wall Thickness', placeholder: 'e.g. 2', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 6000', defaultUnit: 'mm' }],
+      'square-tube': [{ id: 'width', label: 'Width', placeholder: 'e.g. 40', defaultUnit: 'mm' }, { id: 'height', label: 'Height', placeholder: 'e.g. 40', defaultUnit: 'mm' }, { id: 'wt', label: 'Wall Thickness', placeholder: 'e.g. 2', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 6000', defaultUnit: 'mm' }],
+      'rect-tube': [{ id: 'width', label: 'Width', placeholder: 'e.g. 60', defaultUnit: 'mm' }, { id: 'height', label: 'Height', placeholder: 'e.g. 40', defaultUnit: 'mm' }, { id: 'wt', label: 'Wall Thickness', placeholder: 'e.g. 2', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 6000', defaultUnit: 'mm' }],
+      'equal-angle': [{ id: 'leg', label: 'Leg Size', placeholder: 'e.g. 50', defaultUnit: 'mm' }, { id: 'thickness', label: 'Thickness', placeholder: 'e.g. 5', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 6000', defaultUnit: 'mm' }],
+      'unequal-angle': [{ id: 'legA', label: 'Leg A', placeholder: 'e.g. 75', defaultUnit: 'mm' }, { id: 'legB', label: 'Leg B', placeholder: 'e.g. 50', defaultUnit: 'mm' }, { id: 'thickness', label: 'Thickness', placeholder: 'e.g. 6', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 6000', defaultUnit: 'mm' }],
+      'channel': [{ id: 'webH', label: 'Web Height', placeholder: 'e.g. 100', defaultUnit: 'mm' }, { id: 'flangeW', label: 'Flange Width', placeholder: 'e.g. 50', defaultUnit: 'mm' }, { id: 'thickness', label: 'Thickness', placeholder: 'e.g. 5', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 6000', defaultUnit: 'mm' }],
+      'i-beam': [{ id: 'height', label: 'Overall Height', placeholder: 'e.g. 200', defaultUnit: 'mm' }, { id: 'flangeW', label: 'Flange Width', placeholder: 'e.g. 100', defaultUnit: 'mm' }, { id: 'webT', label: 'Web Thickness', placeholder: 'e.g. 6', defaultUnit: 'mm' }, { id: 'flangeT', label: 'Flange Thickness', placeholder: 'e.g. 10', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 6000', defaultUnit: 'mm' }],
+      't-beam': [{ id: 'height', label: 'Overall Height', placeholder: 'e.g. 100', defaultUnit: 'mm' }, { id: 'flangeW', label: 'Flange Width', placeholder: 'e.g. 100', defaultUnit: 'mm' }, { id: 'webT', label: 'Web Thickness', placeholder: 'e.g. 6', defaultUnit: 'mm' }, { id: 'flangeT', label: 'Flange Thickness', placeholder: 'e.g. 10', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 6000', defaultUnit: 'mm' }],
+    };
+
+    // Calculate cross-sectional area in m² given dimensions in meters
+    function calcVolume(shape: ShapeId, dims: Record<string, number>): number {
+      switch (shape) {
+        case 'plate':
+        case 'sheet':
+          return dims.length * dims.width * dims.thickness;
+        case 'flat-bar':
+          return dims.width * dims.thickness * dims.length;
+        case 'round-bar':
+          return Math.PI / 4 * dims.diameter ** 2 * dims.length;
+        case 'square-bar':
+          return dims.side ** 2 * dims.length;
+        case 'hex-bar':
+          return (Math.sqrt(3) / 2) * dims.af ** 2 * dims.length;
+        case 'pipe':
+        case 'round-tube': {
+          const id = dims.od - 2 * dims.wt;
+          return Math.PI / 4 * (dims.od ** 2 - id ** 2) * dims.length;
+        }
+        case 'square-tube':
+        case 'rect-tube': {
+          const outer = dims.width * dims.height;
+          const inner = (dims.width - 2 * dims.wt) * (dims.height - 2 * dims.wt);
+          return (outer - inner) * dims.length;
+        }
+        case 'equal-angle':
+          return (2 * dims.leg - dims.thickness) * dims.thickness * dims.length;
+        case 'unequal-angle':
+          return (dims.legA + dims.legB - dims.thickness) * dims.thickness * dims.length;
+        case 'channel':
+          return (dims.webH * dims.thickness + 2 * (dims.flangeW - dims.thickness) * dims.thickness) * dims.length;
+        case 'i-beam': {
+          const flangeArea = 2 * dims.flangeW * dims.flangeT;
+          const webArea = (dims.height - 2 * dims.flangeT) * dims.webT;
+          return (flangeArea + webArea) * dims.length;
+        }
+        case 't-beam': {
+          const fArea = dims.flangeW * dims.flangeT;
+          const wArea = (dims.height - dims.flangeT) * dims.webT;
+          return (fArea + wArea) * dims.length;
+        }
+      }
+      return 0;
+    }
+
+    // Validation
+    function validate(shape: ShapeId, dims: Record<string, number>): string | null {
+      for (const [key, val] of Object.entries(dims)) {
+        if (val <= 0) return `${key} must be greater than zero`;
+      }
+      if ((shape === 'pipe' || shape === 'round-tube') && dims.wt >= dims.od / 2) {
+        return 'Wall thickness must be less than half the outer diameter';
+      }
+      if ((shape === 'square-tube' || shape === 'rect-tube')) {
+        if (dims.wt >= dims.width / 2 || dims.wt >= dims.height / 2) return 'Wall thickness must be less than half the smallest side';
+      }
+      if (shape === 'i-beam' && dims.flangeT * 2 >= dims.height) return 'Flange thickness × 2 must be less than overall height';
+      if (shape === 't-beam' && dims.flangeT >= dims.height) return 'Flange thickness must be less than overall height';
+      return null;
+    }
+
+    // State
+    let currentShape: ShapeId = 'plate';
+    let density = 7850;
+    let materialName = 'CRCA';
+    let useCustomDensity = false;
+    let customDensityValue = 7850;
+    let customDensityUnit = 'kg/m³';
+    let weightUnit = 'kg';
+    let volumeUnit = 'mm³';
+    let allowMixedUnits = false;
+
+    // DOM
+    const app = document.getElementById('app')!;
+
+    function render() {
+      app.innerHTML = `
+        <div class="grid lg:grid-cols-[1fr_340px] gap-6">
+          <!-- Left: Inputs -->
+          <div class="space-y-6">
+            <!-- Shape Selector -->
+            <div class="bg-surface-card border border-border rounded-xl p-5">
+              <h2 class="font-semibold mb-3">Select Shape</h2>
+              <div class="space-y-3">
+                ${shapeGroups.map(g => `
+                  <div>
+                    <p class="text-xs font-medium text-text-muted uppercase tracking-wide mb-1.5">${g.name}</p>
+                    <div class="flex flex-wrap gap-2">
+                      ${g.shapes.map(s => `
+                        <button data-shape="${s.id}" class="shape-btn px-3 py-2 text-sm rounded-lg border transition-colors ${currentShape === s.id ? 'bg-primary/10 border-primary text-primary font-medium' : 'border-border hover:border-border-hover hover:bg-surface-elevated'}" aria-label="Select ${s.label}">
+                          <span class="mr-1">${s.icon}</span>${s.label}
+                        </button>
+                      `).join('')}
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+
+            <!-- Material -->
+            <div id="materialSection" class="bg-surface-card border border-border rounded-xl p-5">
+              <h2 class="font-semibold mb-3">Material</h2>
+              <div id="materialContainer"></div>
+              <!-- Custom Density Toggle -->
+              <label class="flex items-center gap-2 mt-4 cursor-pointer text-sm">
+                <input type="checkbox" id="customDensityToggle" class="w-4 h-4 accent-primary" ${useCustomDensity ? 'checked' : ''} />
+                <span>Use Custom Density</span>
+              </label>
+              <div id="customDensityFields" class="${useCustomDensity ? '' : 'hidden'} mt-3 flex gap-2">
+                <input id="customDensityVal" type="number" value="${customDensityValue}" class="flex-1 bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary text-sm" placeholder="Density" />
+                <select id="customDensityUnitSel" class="bg-surface border border-border rounded-lg px-2 py-2 text-sm text-text focus:outline-none focus:border-primary">
+                  ${['kg/m³', 'g/cm³', 'lb/in³'].map(u => `<option value="${u}" ${customDensityUnit === u ? 'selected' : ''}>${u}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+
+            <!-- Dimensions -->
+            <div class="bg-surface-card border border-border rounded-xl p-5">
+              <div class="flex items-center justify-between mb-3">
+                <h2 class="font-semibold">Dimensions</h2>
+                <label class="flex items-center gap-1.5 cursor-pointer text-xs text-text-muted">
+                  <input type="checkbox" id="mixedUnitsToggle" class="w-3.5 h-3.5 accent-primary" ${allowMixedUnits ? 'checked' : ''} />
+                  <span>Allow Mixed Units</span>
+                </label>
+              </div>
+              <div id="mixedUnitsWarning" class="${allowMixedUnits ? '' : 'hidden'} mb-3 px-3 py-2 bg-warning/10 border border-warning/30 rounded-lg text-xs text-warning">⚠ Using multiple units can increase the risk of input errors.</div>
+              <div class="space-y-3" id="dimensionFields">
+                ${shapeFields[currentShape].map(f => `
+                  <div>
+                    <label class="text-sm text-text-muted mb-1 block">${f.label}</label>
+                    <div class="flex gap-2">
+                      <input type="number" data-field="${f.id}" class="dim-input flex-1 bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="${f.placeholder}" min="0" step="any" />
+                      <select data-field-unit="${f.id}" class="dim-unit bg-surface border border-border rounded-lg px-2 py-2 text-sm text-text focus:outline-none focus:border-primary">
+                        ${['mm', 'cm', 'm', 'inch', 'ft'].map(u => `<option value="${u}" ${f.defaultUnit === u ? 'selected' : ''}>${u}</option>`).join('')}
+                      </select>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+              <div id="validationMsg" class="mt-3 text-sm text-danger hidden"></div>
+
+              <!-- Quantity -->
+              <div class="mt-4 pt-4 border-t border-border">
+                <label class="text-sm text-text-muted mb-1 block">Quantity</label>
+                <input type="number" id="quantity" value="1" min="1" step="1" class="w-32 bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" />
+                <p class="text-xs text-text-muted mt-1.5">Total Weight = Unit Weight × Quantity</p>
+              </div>
+            </div>
+
+            <!-- Calculate Button -->
+            <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white font-semibold py-3 rounded-lg transition-colors">Calculate Weight</button>
+
+            <!-- Reset -->
+            <button id="resetBtn" class="text-sm text-text-muted hover:text-primary transition-colors underline underline-offset-2">Reset Calculator</button>
+          </div>
+
+          <!-- Right: Results (Sticky) -->
+          <div class="lg:self-start lg:sticky lg:top-20">
+            <div id="resultsCard" class="bg-surface-card border border-border rounded-xl p-5 space-y-4">
+              <h2 class="font-semibold">Results</h2>
+
+              <!-- Weight Unit -->
+              <div class="flex items-center gap-2 text-sm">
+                <span class="text-text-muted">Weight unit:</span>
+                <select id="weightUnitSel" class="bg-surface border border-border rounded-lg px-2 py-1 text-sm text-text focus:outline-none focus:border-primary">
+                  ${['kg', 'g', 'lb', 'ton'].map(u => `<option value="${u}" ${weightUnit === u ? 'selected' : ''}>${u}</option>`).join('')}
+                </select>
+              </div>
+
+              <!-- Weight per Piece (shown when qty > 1) -->
+              <div id="perPieceBlock" class="hidden bg-surface rounded-lg p-3 border border-border">
+                <p class="text-xs text-text-muted uppercase tracking-wide">Weight per Piece</p>
+                <p id="perPieceWeight" class="text-lg font-semibold mt-0.5">—</p>
+              </div>
+
+              <!-- Quantity display (shown when qty > 1) -->
+              <div id="qtyDisplayBlock" class="hidden bg-surface rounded-lg p-3 border border-border">
+                <p class="text-xs text-text-muted uppercase tracking-wide">Quantity</p>
+                <p id="qtyDisplay" class="text-lg font-semibold mt-0.5">—</p>
+              </div>
+
+              <!-- Total Weight -->
+              <div class="bg-surface rounded-lg p-4 border border-border">
+                <p class="text-xs text-text-muted uppercase tracking-wide">Total Weight</p>
+                <p id="totalWeight" class="text-3xl font-bold text-primary mt-1">—</p>
+              </div>
+
+              <!-- Unit Weight -->
+              <div class="bg-surface rounded-lg p-3 border border-border">
+                <p class="text-xs text-text-muted uppercase tracking-wide">Unit Weight (per m)</p>
+                <p id="unitWeight" class="text-lg font-semibold mt-0.5">—</p>
+              </div>
+
+              <!-- Volume -->
+              <div class="bg-surface rounded-lg p-3 border border-border">
+                <div class="flex items-center justify-between">
+                  <p class="text-xs text-text-muted uppercase tracking-wide">Volume</p>
+                  <select id="volumeUnitSel" class="bg-surface border border-border rounded px-1.5 py-0.5 text-xs text-text focus:outline-none focus:border-primary">
+                    ${['mm³', 'cm³', 'm³', 'in³'].map(u => `<option value="${u}" ${volumeUnit === u ? 'selected' : ''}>${u}</option>`).join('')}
+                  </select>
+                </div>
+                <p id="volumeResult" class="text-lg font-semibold mt-0.5">—</p>
+              </div>
+
+              <!-- Density Used -->
+              <div class="bg-surface rounded-lg p-3 border border-border">
+                <p class="text-xs text-text-muted uppercase tracking-wide">Density Used</p>
+                <p id="densityUsed" class="text-sm font-medium mt-0.5">—</p>
+              </div>
+
+              <!-- Material Name -->
+              <div class="bg-surface rounded-lg p-3 border border-border">
+                <p class="text-xs text-text-muted uppercase tracking-wide">Material</p>
+                <p id="materialResult" class="text-sm font-medium mt-0.5">—</p>
+              </div>
+
+              <!-- Copy -->
+              <button id="copyBtn" class="w-full py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Copy Results</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      // Init material dropdown
+      const matContainer = document.getElementById('materialContainer')!;
+      const dropdown = createMaterialDropdown({
+        container: matContainer,
+        onSelect: (d, name) => {
+          density = d;
+          materialName = name;
+        }
+      });
+
+      bindEvents();
+    }
+
+    function bindEvents() {
+      // Shape selection
+      app.querySelectorAll('.shape-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          currentShape = (btn as HTMLElement).dataset.shape as ShapeId;
+          render();
+          document.getElementById('materialSection')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          const firstInput = app.querySelector('.dim-input') as HTMLInputElement | null;
+          if (firstInput) setTimeout(() => firstInput.focus(), 300);
+        });
+      });
+
+      // Dimension unit selectors — synchronized by default
+      app.querySelectorAll('.dim-unit').forEach(el => {
+        el.addEventListener('change', (e) => {
+          const changedSelect = e.target as HTMLSelectElement;
+          const newUnit = changedSelect.value;
+
+          if (!allowMixedUnits) {
+            // Convert all fields to the new unit
+            const allUnits = app.querySelectorAll('.dim-unit') as NodeListOf<HTMLSelectElement>;
+            const allInputs = app.querySelectorAll('.dim-input') as NodeListOf<HTMLInputElement>;
+
+            allUnits.forEach((unitSel, i) => {
+              const oldUnit = unitSel.value;
+              if (unitSel === changedSelect) return; // already set
+              const input = allInputs[i];
+              const rawVal = parseFloat(input.value) || 0;
+              // Convert: value in oldUnit → meters → newUnit
+              const meters = rawVal * toMeters[oldUnit];
+              const converted = meters / toMeters[newUnit];
+              input.value = parseFloat(converted.toPrecision(6)).toString();
+              unitSel.value = newUnit;
+            });
+          }
+        });
+      });
+
+      // Mixed units toggle
+      document.getElementById('mixedUnitsToggle')!.addEventListener('change', (e) => {
+        allowMixedUnits = (e.target as HTMLInputElement).checked;
+        document.getElementById('mixedUnitsWarning')!.classList.toggle('hidden', !allowMixedUnits);
+      });
+
+      // Custom density
+      document.getElementById('customDensityToggle')!.addEventListener('change', (e) => {
+        useCustomDensity = (e.target as HTMLInputElement).checked;
+        document.getElementById('customDensityFields')!.classList.toggle('hidden', !useCustomDensity);
+      });
+      document.getElementById('customDensityVal')!.addEventListener('input', (e) => {
+        customDensityValue = parseFloat((e.target as HTMLInputElement).value) || 0;
+      });
+      document.getElementById('customDensityUnitSel')!.addEventListener('change', (e) => {
+        customDensityUnit = (e.target as HTMLSelectElement).value;
+      });
+
+      // Weight unit
+      document.getElementById('weightUnitSel')!.addEventListener('change', (e) => {
+        weightUnit = (e.target as HTMLSelectElement).value;
+      });
+
+      // Volume unit
+      document.getElementById('volumeUnitSel')!.addEventListener('change', (e) => {
+        volumeUnit = (e.target as HTMLSelectElement).value;
+      });
+
+      // Calculate button with smart scroll + highlight
+      document.getElementById('calcBtn')!.addEventListener('click', () => {
+        calculate();
+        const resultsCard = document.getElementById('resultsCard')!;
+        const totalWeight = document.getElementById('totalWeight')!;
+        if (totalWeight.textContent === '—') return;
+
+        // Smart scroll: only if results card is not in viewport
+        const rect = resultsCard.getBoundingClientRect();
+        const inView = rect.top >= 0 && rect.bottom <= window.innerHeight;
+        if (!inView) {
+          setTimeout(() => resultsCard.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
+        }
+
+        // Highlight result values
+        setTimeout(() => {
+          resultsCard.querySelectorAll('.text-3xl, .text-lg.font-semibold').forEach(el => {
+            el.classList.remove('result-updated');
+            void (el as HTMLElement).offsetWidth;
+            el.classList.add('result-updated');
+          });
+        }, 100);
+      });
+
+      // Reset
+      document.getElementById('resetBtn')!.addEventListener('click', () => {
+        currentShape = 'plate';
+        useCustomDensity = false;
+        customDensityValue = 7850;
+        customDensityUnit = 'kg/m³';
+        weightUnit = 'kg';
+        volumeUnit = 'mm³';
+        allowMixedUnits = false;
+        render();
+      });
+
+      // Copy
+      document.getElementById('copyBtn')!.addEventListener('click', copyResults);
+    }
+
+    function calculate() {
+      const fields = shapeFields[currentShape];
+      const dims: Record<string, number> = {};
+      let hasEmpty = false;
+
+      for (const f of fields) {
+        const input = app.querySelector(`[data-field="${f.id}"]`) as HTMLInputElement;
+        const unitSel = app.querySelector(`[data-field-unit="${f.id}"]`) as HTMLSelectElement;
+        if (input.value === '') { hasEmpty = true; continue; }
+        const rawVal = parseFloat(input.value) || 0;
+        const unit = unitSel.value;
+        dims[f.id] = rawVal * toMeters[unit];
+      }
+
+      const validationMsg = document.getElementById('validationMsg')!;
+
+      if (hasEmpty) {
+        validationMsg.classList.add('hidden');
+        setResults('—', '—', '—', '—', '—');
+        return;
+      }
+
+      const error = validate(currentShape, dims);
+      if (error) {
+        validationMsg.textContent = error;
+        validationMsg.classList.remove('hidden');
+        setResults('—', '—', '—', '—', '—');
+        return;
+      }
+      validationMsg.classList.add('hidden');
+
+      // Get effective density in kg/m³
+      let effectiveDensity: number;
+      let densityLabel: string;
+      if (useCustomDensity) {
+        effectiveDensity = customDensityValue * toKgM3[customDensityUnit];
+        densityLabel = `${customDensityValue} ${customDensityUnit}`;
+      } else {
+        effectiveDensity = density;
+        densityLabel = `${density.toLocaleString()} kg/m³`;
+      }
+
+      if (effectiveDensity <= 0) {
+        setResults('—', '—', '—', '—', '—');
+        return;
+      }
+
+      const volume = calcVolume(currentShape, dims); // m³
+      const qty = Math.max(1, parseInt((document.getElementById('quantity') as HTMLInputElement).value) || 1);
+      const weightKg = volume * effectiveDensity * qty;
+      const pieceWeightKg = volume * effectiveDensity;
+
+      // Unit weight: weight per meter of length
+      const lengthField = fields.find(f => f.id === 'length');
+      let unitWeightStr = '—';
+      if (lengthField) {
+        const lengthInput = app.querySelector(`[data-field="length"]`) as HTMLInputElement;
+        const lengthUnit = (app.querySelector(`[data-field-unit="length"]`) as HTMLSelectElement).value;
+        const lengthM = (parseFloat(lengthInput.value) || 0) * toMeters[lengthUnit];
+        if (lengthM > 0) {
+          const wPerM = (volume * effectiveDensity) / lengthM; // kg/m for single piece
+          const displayWPerM = wPerM * fromKg[weightUnit];
+          unitWeightStr = `${formatNum(displayWPerM)} ${weightUnit}/m`;
+        }
+      }
+
+      const displayWeight = weightKg * fromKg[weightUnit];
+      const displayVolume = volume * qty * fromM3[volumeUnit];
+      const displayPieceWeight = pieceWeightKg * fromKg[weightUnit];
+
+      // Show/hide per-piece and quantity blocks
+      const perPieceBlock = document.getElementById('perPieceBlock')!;
+      const qtyDisplayBlock = document.getElementById('qtyDisplayBlock')!;
+      if (qty > 1) {
+        perPieceBlock.classList.remove('hidden');
+        qtyDisplayBlock.classList.remove('hidden');
+        document.getElementById('perPieceWeight')!.textContent = `${formatNum(displayPieceWeight)} ${weightUnit}`;
+        document.getElementById('qtyDisplay')!.textContent = String(qty);
+      } else {
+        perPieceBlock.classList.add('hidden');
+        qtyDisplayBlock.classList.add('hidden');
+      }
+
+      setResults(
+        `${formatNum(displayWeight)} ${weightUnit}`,
+        unitWeightStr,
+        `${formatNum(displayVolume)} ${volumeUnit}`,
+        densityLabel,
+        useCustomDensity ? 'Custom' : materialName
+      );
+    }
+
+    function setResults(weight: string, unitW: string, vol: string, dens: string, mat: string) {
+      document.getElementById('totalWeight')!.textContent = weight;
+      document.getElementById('unitWeight')!.textContent = unitW;
+      document.getElementById('volumeResult')!.textContent = vol;
+      document.getElementById('densityUsed')!.textContent = dens;
+      document.getElementById('materialResult')!.textContent = mat;
+      // Update mobile sticky bar
+      const stickyEl = document.getElementById('mobileStickyWeight')!;
+      stickyEl.textContent = weight;
+      stickyEl.classList.remove('sticky-weight-updated');
+      void stickyEl.offsetWidth;
+      stickyEl.classList.add('sticky-weight-updated');
+    }
+
+    function formatNum(n: number): string {
+      if (n === 0) return '0';
+      if (Math.abs(n) >= 1000) return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+      if (Math.abs(n) >= 1) return n.toFixed(2);
+      if (Math.abs(n) >= 0.001) return n.toFixed(4);
+      return n.toExponential(3);
+    }
+
+    function copyResults() {
+      const shape = shapeGroups.flatMap(g => g.shapes).find(s => s.id === currentShape)!;
+      const fields = shapeFields[currentShape];
+      const dimLines = fields.map(f => {
+        const input = app.querySelector(`[data-field="${f.id}"]`) as HTMLInputElement;
+        const unit = (app.querySelector(`[data-field-unit="${f.id}"]`) as HTMLSelectElement).value;
+        return `${f.label}: ${input.value} ${unit}`;
+      }).join('\n');
+
+      const text = `Material: ${document.getElementById('materialResult')!.textContent}
+Shape: ${shape.label}
+${dimLines}
+Weight: ${document.getElementById('totalWeight')!.textContent}
+Unit Weight: ${document.getElementById('unitWeight')!.textContent}
+Volume: ${document.getElementById('volumeResult')!.textContent}
+Density: ${document.getElementById('densityUsed')!.textContent}`;
+
+      navigator.clipboard.writeText(text).then(() => {
+        const btn = document.getElementById('copyBtn')!;
+        btn.textContent = '✓ Copied';
+        setTimeout(() => btn.textContent = 'Copy Results', 2000);
+      });
+    }
+
+    // Mobile sticky bar: scroll to results on tap
+    document.getElementById('mobileStickyBar')!.addEventListener('click', () => {
+      document.getElementById('totalWeight')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+
+    // Initialize
+    render();
+  </script>
+</Layout>

@@ -58,7 +58,7 @@ import{c as L}from"./material-dropdown.aTjvk9ij.js";const N=document.getElementB
         <div class="grid sm:grid-cols-2 gap-4">
           ${d("Production Summary",`
             ${r("Recommended Layout",t==="TIE"?"Equal Efficiency":`Option ${t}`)}
-            ${r("Total Blanks",`${u.totalBlanks}`)}
+            ${r("Total Blanks",`<span class="result-updated">${u.totalBlanks}</span>`)}
           `)}
           ${d("Yield Analysis",`
             ${r("Material Utilization",`${a(u.yieldPct)}%`)}

@@ -71,6 +71,13 @@ const structuredData = {
       "featureList": "Cutting force calculation, Press tonnage estimation, Safety factor application, Multi-operation support, Material database with shear strength"
     },
     {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://mfgcal.com" },
+        { "@type": "ListItem", "position": 2, "name": "Press Tonnage Calculator", "item": "https://mfgcal.com/press-tonnage-calculator" }
+      ]
+    },
+    {
       "@type": "FAQPage",
       "mainEntity": faqs.map(f => ({
         "@type": "Question",
@@ -823,7 +830,7 @@ const structuredData = {
           <div class="grid sm:grid-cols-3 gap-4">
             <div class="bg-surface-card border-2 border-primary/40 rounded-xl p-6 text-center shadow-lg shadow-primary/5">
               <p class="text-xs text-text-muted uppercase tracking-wider font-semibold">${primaryTitle}</p>
-              <p class="text-4xl sm:text-5xl font-bold text-primary mt-2"><span class="countup" data-target="${tonnage.toFixed(2)}">0</span></p>
+              <p class="text-4xl sm:text-5xl font-bold text-primary mt-2 result-updated"><span class="countup" data-target="${tonnage.toFixed(2)}">0</span></p>
               <p class="text-sm text-text-muted mt-1">Ton</p>
               <p class="text-xs text-text-muted mt-2">Theoretical minimum tonnage required based on perimeter, material, thickness and cutting force.</p>
             </div>

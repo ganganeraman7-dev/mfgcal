@@ -19,9 +19,32 @@ const faqs = [
 const structuredData = {
   "@context": "https://schema.org",
   "@graph": [
-    { "@type": "WebPage", "name": "Coil Thickness Calculator", "url": "https://mfgcal.com/coil-thickness-calculator", "description": "Calculate coil strip thickness from weight, OD, ID, width, and material density. Free online coil thickness and gauge calculator.", "isPartOf": { "@type": "WebSite", "url": "https://mfgcal.com" }, "breadcrumb": { "@type": "BreadcrumbList", "itemListElement": [{ "@type": "ListItem", "position": 1, "name": "Home", "item": "https://mfgcal.com" },{ "@type": "ListItem", "position": 2, "name": "Coil Thickness Calculator", "item": "https://mfgcal.com/coil-thickness-calculator" }] } },
-    { "@type": "WebApplication", "name": "Coil Thickness Calculator", "url": "https://mfgcal.com/coil-thickness-calculator", "applicationCategory": "Engineering", "operatingSystem": "All", "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" } },
-    { "@type": "FAQPage", "mainEntity": faqs.map(f => ({ "@type": "Question", "name": f.q, "acceptedAnswer": { "@type": "Answer", "text": f.a } })) }
+    {
+      "@type": "WebPage",
+      "name": "Coil Thickness Calculator",
+      "url": "https://mfgcal.com/coil-thickness-calculator",
+      "description": "Calculate coil strip thickness from weight, OD, ID, width, and material density. Free online coil thickness and gauge calculator.",
+      "isPartOf": { "@type": "WebSite", "url": "https://mfgcal.com" }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://mfgcal.com" },
+        { "@type": "ListItem", "position": 2, "name": "Coil Thickness Calculator", "item": "https://mfgcal.com/coil-thickness-calculator" }
+      ]
+    },
+    {
+      "@type": "WebApplication",
+      "name": "Coil Thickness Calculator",
+      "url": "https://mfgcal.com/coil-thickness-calculator",
+      "applicationCategory": "Engineering",
+      "operatingSystem": "All",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": faqs.map(f => ({ "@type": "Question", "name": f.q, "acceptedAnswer": { "@type": "Answer", "text": f.a } }))
+    }
   ]
 };
 ---
@@ -133,7 +156,7 @@ const structuredData = {
       card.classList.remove('result-fade-in');
       void card.offsetWidth;
       card.classList.add('result-fade-in');
-      $('resultValue').textContent = `${thickness.toFixed(3)} mm`;
+      const rv = $('resultValue'); rv.textContent = `${thickness.toFixed(3)} mm`; rv.classList.remove('result-updated'); void rv.offsetWidth; rv.classList.add('result-updated');
       $('resultDetails').innerHTML = `<p class="text-text-muted">Weight: ${wt} kg</p><p class="text-text-muted">OD: ${od} mm</p><p class="text-text-muted">ID: ${id} mm</p><p class="text-text-muted">Width: ${w} mm</p><p class="text-text-muted">Density: ${density} kg/m³</p><p class="text-text-muted">≈ ${(thickness*1000).toFixed(0)} microns</p>`;
       setTimeout(() => card.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
     }

@@ -19,9 +19,32 @@ const faqs = [
 const structuredData = {
   "@context": "https://schema.org",
   "@graph": [
-    { "@type": "WebPage", "name": "Coil ID Calculator", "url": "https://mfgcal.com/coil-id-calculator", "description": "Calculate coil inner diameter from weight, OD, width, and density. Free online coil ID calculator for mandrel sizing and decoiler compatibility.", "isPartOf": { "@type": "WebSite", "url": "https://mfgcal.com" }, "breadcrumb": { "@type": "BreadcrumbList", "itemListElement": [{ "@type": "ListItem", "position": 1, "name": "Home", "item": "https://mfgcal.com" },{ "@type": "ListItem", "position": 2, "name": "Coil ID Calculator", "item": "https://mfgcal.com/coil-id-calculator" }] } },
-    { "@type": "WebApplication", "name": "Coil ID Calculator", "url": "https://mfgcal.com/coil-id-calculator", "applicationCategory": "Engineering", "operatingSystem": "All", "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" } },
-    { "@type": "FAQPage", "mainEntity": faqs.map(f => ({ "@type": "Question", "name": f.q, "acceptedAnswer": { "@type": "Answer", "text": f.a } })) }
+    {
+      "@type": "WebPage",
+      "name": "Coil ID Calculator",
+      "url": "https://mfgcal.com/coil-id-calculator",
+      "description": "Calculate coil inner diameter from weight, OD, width, and density. Free online coil ID calculator for mandrel sizing and decoiler compatibility.",
+      "isPartOf": { "@type": "WebSite", "url": "https://mfgcal.com" }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://mfgcal.com" },
+        { "@type": "ListItem", "position": 2, "name": "Coil ID Calculator", "item": "https://mfgcal.com/coil-id-calculator" }
+      ]
+    },
+    {
+      "@type": "WebApplication",
+      "name": "Coil ID Calculator",
+      "url": "https://mfgcal.com/coil-id-calculator",
+      "applicationCategory": "Engineering",
+      "operatingSystem": "All",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": faqs.map(f => ({ "@type": "Question", "name": f.q, "acceptedAnswer": { "@type": "Answer", "text": f.a } }))
+    }
   ]
 };
 ---
@@ -132,7 +155,7 @@ const structuredData = {
       card.classList.remove('result-fade-in');
       void card.offsetWidth;
       card.classList.add('result-fade-in');
-      $('resultValue').textContent = `${id.toFixed(1)} mm`;
+      const rv = $('resultValue'); rv.textContent = `${id.toFixed(1)} mm`; rv.classList.remove('result-updated'); void rv.offsetWidth; rv.classList.add('result-updated');
       $('resultDetails').innerHTML = `<p class="text-text-muted">Weight: ${wt} kg</p><p class="text-text-muted">OD: ${od} mm</p><p class="text-text-muted">Width: ${w} mm</p><p class="text-text-muted">Density: ${density} kg/m³</p><p class="text-text-muted">≈ ${(id/25.4).toFixed(1)} inches</p><p class="text-text-muted">Nearest std: ${id<456?'405':id<559?'508':'610'} mm</p>`;
       setTimeout(() => card.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
     }
