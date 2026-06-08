@@ -69,7 +69,7 @@ const structuredData = {
   </section>
 
   <!-- Mobile sticky summary bar -->
-  <div id="mobileStickyBar" class="fixed bottom-0 left-0 right-0 z-50 lg:hidden bg-surface-card border-t border-border px-4 py-3 flex items-center justify-between cursor-pointer" aria-label="Scroll to results">
+  <div id="mobileStickyBar" class="fixed bottom-0 left-0 right-0 z-50 lg:hidden bg-surface-card border-t border-border px-4 py-3 flex items-center justify-between cursor-pointer hidden" aria-label="Scroll to results">
     <p class="text-xs text-text-muted uppercase tracking-wide">Total Weight</p>
     <p id="mobileStickyWeight" class="text-lg font-bold text-primary">—</p>
   </div>
@@ -536,6 +536,9 @@ const structuredData = {
         const totalWeight = document.getElementById('totalWeight')!;
         if (totalWeight.textContent === '—') return;
 
+        // Show sticky bar
+        document.getElementById('mobileStickyBar')!.classList.remove('hidden');
+
         // Smart scroll: only if results card is not in viewport
         const rect = resultsCard.getBoundingClientRect();
         const inView = rect.top >= 0 && rect.bottom <= window.innerHeight;
@@ -562,6 +565,7 @@ const structuredData = {
         weightUnit = 'kg';
         volumeUnit = 'mm³';
         allowMixedUnits = false;
+        document.getElementById('mobileStickyBar')!.classList.add('hidden');
         render();
       });
 
