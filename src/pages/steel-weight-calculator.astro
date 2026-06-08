@@ -457,6 +457,7 @@ const structuredData = {
         onSelect: (d, name) => {
           density = d;
           materialName = name;
+          invalidateResults();
         }
       });
 
@@ -476,6 +477,9 @@ const structuredData = {
       });
 
       // Dimension unit selectors — synchronized by default
+      app.querySelectorAll('.dim-input').forEach(el => {
+        el.addEventListener('input', invalidateResults);
+      });
       app.querySelectorAll('.dim-unit').forEach(el => {
         el.addEventListener('change', (e) => {
           const changedSelect = e.target as HTMLSelectElement;
@@ -498,6 +502,7 @@ const structuredData = {
               unitSel.value = newUnit;
             });
           }
+          invalidateResults();
         });
       });
 
@@ -511,23 +516,31 @@ const structuredData = {
       document.getElementById('customDensityToggle')!.addEventListener('change', (e) => {
         useCustomDensity = (e.target as HTMLInputElement).checked;
         document.getElementById('customDensityFields')!.classList.toggle('hidden', !useCustomDensity);
+        invalidateResults();
       });
       document.getElementById('customDensityVal')!.addEventListener('input', (e) => {
         customDensityValue = parseFloat((e.target as HTMLInputElement).value) || 0;
+        invalidateResults();
       });
       document.getElementById('customDensityUnitSel')!.addEventListener('change', (e) => {
         customDensityUnit = (e.target as HTMLSelectElement).value;
+        invalidateResults();
       });
 
       // Weight unit
       document.getElementById('weightUnitSel')!.addEventListener('change', (e) => {
         weightUnit = (e.target as HTMLSelectElement).value;
+        invalidateResults();
       });
 
       // Volume unit
       document.getElementById('volumeUnitSel')!.addEventListener('change', (e) => {
         volumeUnit = (e.target as HTMLSelectElement).value;
+        invalidateResults();
       });
+
+      // Quantity
+      document.getElementById('quantity')!.addEventListener('input', invalidateResults);
 
       // Calculate button with smart scroll + highlight
       document.getElementById('calcBtn')!.addEventListener('click', () => {
@@ -663,6 +676,15 @@ const structuredData = {
         densityLabel,
         useCustomDensity ? 'Custom' : materialName
       );
+    }
+
+    function invalidateResults() {
+      setResults('—', '—', '—', '—', '—');
+      document.getElementById('mobileStickyBar')!.classList.add('hidden');
+      const perPieceBlock = document.getElementById('perPieceBlock');
+      const qtyDisplayBlock = document.getElementById('qtyDisplayBlock');
+      if (perPieceBlock) perPieceBlock.classList.add('hidden');
+      if (qtyDisplayBlock) qtyDisplayBlock.classList.add('hidden');
     }
 
     function setResults(weight: string, unitW: string, vol: string, dens: string, mat: string) {
