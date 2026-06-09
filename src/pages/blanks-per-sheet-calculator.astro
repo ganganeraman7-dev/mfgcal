@@ -124,6 +124,7 @@ const structuredData = {
   <script>
     // === MATERIALS DATA ===
     import { createMaterialDropdown } from '../lib/material-dropdown';
+    import { copyResults as copyAction, downloadPdf } from '../lib/result-actions';
 
     // === RENDER UI ===
     const app = document.getElementById('app')!;
@@ -134,13 +135,13 @@ const structuredData = {
           <div class="bg-surface-card border border-border rounded-xl p-6 space-y-5">
             <h2 class="text-sm font-semibold text-text-muted uppercase tracking-wider">Sheet Details</h2>
             <div class="space-y-3">
-              <label class="block"><span class="text-sm text-text-muted">Sheet Length (mm)</span>
+              <label for="sheetL" class="block"><span class="text-sm text-text-muted">Sheet Length (mm)</span>
                 <input id="sheetL" type="number" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 2500" />
               </label>
-              <label class="block"><span class="text-sm text-text-muted">Sheet Width (mm)</span>
+              <label for="sheetW" class="block"><span class="text-sm text-text-muted">Sheet Width (mm)</span>
                 <input id="sheetW" type="number" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1250" />
               </label>
-              <label class="block"><span class="text-sm text-text-muted">Thickness (mm)</span>
+              <label for="thickness" class="block"><span class="text-sm text-text-muted">Thickness (mm)</span>
                 <input id="thickness" type="number" step="0.1" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1.6" />
               </label>
             </div>
@@ -149,10 +150,10 @@ const structuredData = {
           <div class="bg-surface-card border border-border rounded-xl p-6 space-y-5">
             <h2 class="text-sm font-semibold text-text-muted uppercase tracking-wider">Blank Details</h2>
             <div class="space-y-3">
-              <label class="block"><span class="text-sm text-text-muted">Blank Length (mm)</span>
+              <label for="blankL" class="block"><span class="text-sm text-text-muted">Blank Length (mm)</span>
                 <input id="blankL" type="number" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 300" />
               </label>
-              <label class="block"><span class="text-sm text-text-muted">Blank Width (mm)</span>
+              <label for="blankW" class="block"><span class="text-sm text-text-muted">Blank Width (mm)</span>
                 <input id="blankW" type="number" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 200" />
               </label>
             </div>
@@ -397,7 +398,41 @@ const structuredData = {
             <div class="aspect-[4/3] relative">${renderNesting(sheetL, sheetW, b.layout.blankL, b.layout.blankW, b.layout.along, b.layout.across, b.layout)}</div>
           </div>
         </div>
+
+        <div class="flex gap-3">
+          <button id="copyBtn" class="flex-1 py-2.5 text-sm font-medium border border-border rounded-lg hover:border-primary hover:text-primary transition-colors flex items-center justify-center gap-2">
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            <span id="copyBtnText">Copy Results</span>
+          </button>
+          <button id="pdfBtn" class="flex-1 py-2.5 text-sm font-medium border border-border rounded-lg hover:border-primary hover:text-primary transition-colors flex items-center justify-center gap-2">
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span id="pdfBtnText">Download PDF</span>
+          </button>
+        </div>
       `;
+
+      const actionConfig = {
+        calculatorName: 'Blanks Per Sheet Calculator',
+        calculatorSlug: 'blanks-per-sheet-calculator',
+        inputs: [
+          { label: 'Sheet Size', value: `${sheetL} × ${sheetW} mm` },
+          { label: 'Thickness', value: `${thickness} mm` },
+          { label: 'Blank Size', value: `${blankL} × ${blankW} mm` },
+          { label: 'Material', value: selected },
+        ],
+        results: [
+          { label: 'Recommended', value: rec === 'TIE' ? 'Both Equal' : `Option ${rec}` },
+          { label: 'Total Blanks', value: String(best.totalBlanks) },
+          { label: 'Material Utilization', value: `${fmt(best.yieldPct)}%` },
+          { label: 'Scrap', value: `${fmt(best.scrapPct)}%` },
+          { label: 'Sheet Weight', value: `${fmt(best.sheetWeight)} kg` },
+          { label: 'Output Weight', value: `${fmt(best.outputWeight)} kg` },
+          { label: 'Scrap Weight', value: `${fmt(best.scrapWeight)} kg` },
+        ],
+      };
+
+      document.getElementById('copyBtn')!.addEventListener('click', () => copyAction(actionConfig));
+      document.getElementById('pdfBtn')!.addEventListener('click', () => downloadPdf(actionConfig));
     });
 
     function renderNesting(sheetL: number, sheetW: number, blankL: number, blankW: number, along: number, across: number, layout: any): string {

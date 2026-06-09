@@ -165,6 +165,7 @@ const structuredData = {
   <script>
     import { materials } from '../lib/materials';
     import { createMaterialDropdown } from '../lib/material-dropdown';
+    import { copyResults as copyAction, downloadPdf } from '../lib/result-actions';
 
     // Unit conversion to meters
     const toMeters: Record<string, number> = { mm: 0.001, cm: 0.01, m: 1, inch: 0.0254, ft: 0.3048 };
@@ -356,9 +357,9 @@ const structuredData = {
               <div class="space-y-3" id="dimensionFields">
                 ${shapeFields[currentShape].map(f => `
                   <div>
-                    <label class="text-sm text-text-muted mb-1 block">${f.label}</label>
+                    <label for="dim-${f.id}" class="text-sm text-text-muted mb-1 block">${f.label}</label>
                     <div class="flex gap-2">
-                      <input type="number" data-field="${f.id}" class="dim-input flex-1 bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="${f.placeholder}" min="0" step="any" />
+                      <input type="number" id="dim-${f.id}" data-field="${f.id}" class="dim-input flex-1 bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="${f.placeholder}" min="0" step="any" />
                       <select data-field-unit="${f.id}" class="dim-unit bg-surface border border-border rounded-lg px-2 py-2 text-sm text-text focus:outline-none focus:border-primary">
                         ${['mm', 'cm', 'm', 'inch', 'ft'].map(u => `<option value="${u}" ${f.defaultUnit === u ? 'selected' : ''}>${u}</option>`).join('')}
                       </select>
@@ -370,7 +371,7 @@ const structuredData = {
 
               <!-- Quantity -->
               <div class="mt-4 pt-4 border-t border-border">
-                <label class="text-sm text-text-muted mb-1 block">Quantity</label>
+                <label for="quantity" class="text-sm text-text-muted mb-1 block">Quantity</label>
                 <input type="number" id="quantity" value="1" min="1" step="1" class="w-32 bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" />
                 <p class="text-xs text-text-muted mt-1.5">Total Weight = Unit Weight × Quantity</p>
               </div>
@@ -443,8 +444,17 @@ const structuredData = {
                 <p id="materialResult" class="text-sm font-medium mt-0.5">—</p>
               </div>
 
-              <!-- Copy -->
-              <button id="copyBtn" class="w-full py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Copy Results</button>
+              <!-- Actions -->
+              <div class="flex gap-3">
+                <button id="copyBtn" class="flex-1 py-2.5 text-sm font-medium border border-border rounded-lg hover:border-primary hover:text-primary transition-colors flex items-center justify-center gap-2">
+                  <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  <span id="copyBtnText">Copy Results</span>
+                </button>
+                <button id="pdfBtn" class="flex-1 py-2.5 text-sm font-medium border border-border rounded-lg hover:border-primary hover:text-primary transition-colors flex items-center justify-center gap-2">
+                  <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  <span id="pdfBtnText">Download PDF</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -527,16 +537,16 @@ const structuredData = {
         invalidateResults();
       });
 
-      // Weight unit
+      // Weight unit (display-only: recalculate without hiding results)
       document.getElementById('weightUnitSel')!.addEventListener('change', (e) => {
         weightUnit = (e.target as HTMLSelectElement).value;
-        invalidateResults();
+        if (document.getElementById('totalWeight')!.textContent !== '—') calculate();
       });
 
-      // Volume unit
+      // Volume unit (display-only: recalculate without hiding results)
       document.getElementById('volumeUnitSel')!.addEventListener('change', (e) => {
         volumeUnit = (e.target as HTMLSelectElement).value;
-        invalidateResults();
+        if (document.getElementById('totalWeight')!.textContent !== '—') calculate();
       });
 
       // Quantity
@@ -584,6 +594,9 @@ const structuredData = {
 
       // Copy
       document.getElementById('copyBtn')!.addEventListener('click', copyResults);
+
+      // Download PDF
+      document.getElementById('pdfBtn')!.addEventListener('click', downloadPDF);
     }
 
     function calculate() {
@@ -710,27 +723,47 @@ const structuredData = {
     }
 
     function copyResults() {
+      if (document.getElementById('totalWeight')!.textContent === '—') return;
       const shape = shapeGroups.flatMap(g => g.shapes).find(s => s.id === currentShape)!;
       const fields = shapeFields[currentShape];
-      const dimLines = fields.map(f => {
-        const input = app.querySelector(`[data-field="${f.id}"]`) as HTMLInputElement;
-        const unit = (app.querySelector(`[data-field-unit="${f.id}"]`) as HTMLSelectElement).value;
-        return `${f.label}: ${input.value} ${unit}`;
-      }).join('\n');
+      const inputs = [
+        { label: 'Material', value: document.getElementById('materialResult')!.textContent! },
+        { label: 'Shape', value: shape.label },
+        ...fields.map(f => {
+          const input = app.querySelector(`[data-field="${f.id}"]`) as HTMLInputElement;
+          const unit = (app.querySelector(`[data-field-unit="${f.id}"]`) as HTMLSelectElement).value;
+          return { label: f.label, value: `${input.value} ${unit}` };
+        })
+      ];
+      const results = [
+        { label: 'Weight', value: document.getElementById('totalWeight')!.textContent! },
+        { label: 'Unit Weight', value: document.getElementById('unitWeight')!.textContent! },
+        { label: 'Volume', value: document.getElementById('volumeResult')!.textContent! },
+        { label: 'Density', value: document.getElementById('densityUsed')!.textContent! },
+      ];
+      copyAction({ calculatorName: 'Steel Weight Calculator', calculatorSlug: 'steel-weight-calculator', inputs, results });
+    }
 
-      const text = `Material: ${document.getElementById('materialResult')!.textContent}
-Shape: ${shape.label}
-${dimLines}
-Weight: ${document.getElementById('totalWeight')!.textContent}
-Unit Weight: ${document.getElementById('unitWeight')!.textContent}
-Volume: ${document.getElementById('volumeResult')!.textContent}
-Density: ${document.getElementById('densityUsed')!.textContent}`;
-
-      navigator.clipboard.writeText(text).then(() => {
-        const btn = document.getElementById('copyBtn')!;
-        btn.textContent = '✓ Copied';
-        setTimeout(() => btn.textContent = 'Copy Results', 2000);
-      });
+    function downloadPDF() {
+      if (document.getElementById('totalWeight')!.textContent === '—') return;
+      const shape = shapeGroups.flatMap(g => g.shapes).find(s => s.id === currentShape)!;
+      const fields = shapeFields[currentShape];
+      const inputs = [
+        { label: 'Material', value: document.getElementById('materialResult')!.textContent! },
+        { label: 'Shape', value: shape.label },
+        ...fields.map(f => {
+          const input = app.querySelector(`[data-field="${f.id}"]`) as HTMLInputElement;
+          const unit = (app.querySelector(`[data-field-unit="${f.id}"]`) as HTMLSelectElement).value;
+          return { label: f.label, value: `${input.value} ${unit}` };
+        })
+      ];
+      const results = [
+        { label: 'Weight', value: document.getElementById('totalWeight')!.textContent! },
+        { label: 'Unit Weight', value: document.getElementById('unitWeight')!.textContent! },
+        { label: 'Volume', value: document.getElementById('volumeResult')!.textContent! },
+        { label: 'Density', value: document.getElementById('densityUsed')!.textContent! },
+      ];
+      downloadPdf({ calculatorName: 'Steel Weight Calculator', calculatorSlug: 'steel-weight-calculator', inputs, results, formula: 'Weight = Volume × Density' });
     }
 
     // Mobile sticky bar: scroll to results on tap

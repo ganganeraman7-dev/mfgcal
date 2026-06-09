@@ -1,0 +1,752 @@
+---
+import Layout from '../layouts/Layout.astro';
+import RelatedCalculators from '../components/RelatedCalculators.astro';
+import '../styles/global.css';
+
+const faqs = [
+  { q: "What is a Material Cost Calculator?", a: "A Material Cost Calculator is a manufacturing tool that determines the total raw material cost for producing parts. It accounts for weight per piece, quantity, scrap percentage, and material rate to give you cost per piece, batch cost, and scrap cost — essential for estimation, procurement, and production planning." },
+  { q: "How do you calculate material cost?", a: "Material cost is calculated as: Required Material Weight × Material Rate. Required Material Weight = Finished Weight × (1 + Scrap%). For example, if finished weight is 250 kg and scrap is 8%, required material = 250 × 1.08 = 270 kg. At ₹75/kg, total cost = 270 × 75 = ₹20,250." },
+  { q: "What is the material cost formula?", a: "The core formulas are: Finished Weight = Weight Per Piece × Quantity. Required Material = Finished Weight × (1 + Scrap%/100). Total Material Cost = Required Material Weight × Material Rate. Cost Per Piece = Total Cost ÷ Quantity. Scrap Cost = Scrap Weight × Material Rate." },
+  { q: "How do you calculate cost per kg?", a: "Cost per kg is simply the material rate you pay per kilogram of raw material. If you buy a coil at ₹75,000 per tonne, cost per kg = 75,000 ÷ 1000 = ₹75/kg. This calculator accepts rates in per kg, per tonne, per gram, or per pound and converts internally." },
+  { q: "How do you calculate cost per part?", a: "Cost per part = Total Material Cost ÷ Quantity. Total Material Cost includes scrap allowance. For example, 100 parts with total material cost of ₹20,250 gives cost per part = ₹202.50. This accounts for the proportional scrap generated during manufacturing." },
+  { q: "How does scrap percentage affect cost?", a: "Scrap percentage increases the amount of raw material you need to purchase. At 8% scrap, you need 8% more material than the finished weight. This extra material is wasted during cutting, punching, or forming. Higher scrap means higher cost per piece. Reducing scrap from 15% to 8% can save 6-7% on material costs." },
+  { q: "What is the difference between finished weight and required material weight?", a: "Finished weight is the total weight of all good parts (Weight Per Piece × Quantity). Required material weight includes the scrap allowance: Finished Weight × (1 + Scrap%/100). The difference between them is the scrap weight — material lost during manufacturing." },
+  { q: "How do I calculate steel material cost?", a: "Select a steel grade (CRCA, HR, SS304, etc.) from the material dropdown. Enter dimensions or weight per piece, enter the steel rate per kg, set quantity and scrap percentage. The calculator computes total steel cost including scrap allowance automatically." },
+  { q: "How do I calculate sheet metal material cost?", a: "For sheet metal, select your material grade, enter sheet thickness and blank dimensions (or directly enter weight per piece), set the material rate from your supplier quotation, enter production quantity and expected scrap percentage from your nesting layout. The calculator gives you total material cost for the batch." },
+  { q: "Can I calculate material cost using inches and pounds?", a: "Yes. The calculator supports both metric (mm, cm, m, kg) and imperial (inch, ft, lb) units. You can enter dimensions in inches, weight in pounds, and rate per pound. All conversions are handled automatically." },
+  { q: "How do manufacturers estimate raw material costs?", a: "Manufacturers estimate raw material costs by: (1) Calculating net weight per part from CAD models or drawings, (2) Adding scrap allowance based on process type (laser cutting 5-10%, blanking 10-20%, deep drawing 15-30%), (3) Multiplying total required weight by current material rate, (4) Adding buffer for market price fluctuation." },
+  { q: "How does material density affect cost?", a: "Denser materials weigh more for the same volume, directly increasing cost. A stainless steel part (8,000 kg/m³) weighs ~2% more than the same part in mild steel (7,850 kg/m³), and SS is also more expensive per kg. Aluminium (2,700 kg/m³) parts weigh ~65% less than steel equivalents." },
+  { q: "Why is scrap percentage important?", a: "Scrap percentage determines how much extra raw material you must purchase beyond the net finished weight. It directly impacts material cost, procurement quantity, inventory planning, and profitability. Accurate scrap estimation prevents under-ordering (production delays) and over-ordering (cash flow impact)." },
+  { q: "How can I reduce material cost in manufacturing?", a: "Reduce material cost by: (1) Optimizing nesting layouts to reduce scrap, (2) Using correct material grades — don't over-specify, (3) Buying in bulk for volume discounts, (4) Reducing thickness where design allows, (5) Improving process yield through better tooling, (6) Selling scrap at market rates to recover value." }
+];
+
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebPage",
+      "name": "Material Cost Calculator | Raw Material Cost Estimator",
+      "url": "https://mfgcal.com/material-cost-calculator",
+      "description": "Calculate material cost, raw material cost, cost per kg, cost per part, scrap cost, and total batch cost. Free Material Cost Calculator for manufacturing, fabrication, and engineering applications.",
+      "isPartOf": { "@type": "WebSite", "url": "https://mfgcal.com" },
+      "about": { "@type": "Thing", "name": "Material Cost Calculation" }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://mfgcal.com" },
+        { "@type": "ListItem", "position": 2, "name": "Material Cost Calculator", "item": "https://mfgcal.com/material-cost-calculator" }
+      ]
+    },
+    {
+      "@type": "WebApplication",
+      "name": "Material Cost Calculator",
+      "url": "https://mfgcal.com/material-cost-calculator",
+      "applicationCategory": "Engineering",
+      "operatingSystem": "All",
+      "description": "Calculate raw material cost, cost per part, scrap cost, and total batch cost for manufacturing. Supports 50+ materials, multiple shapes, metric and imperial units.",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "browserRequirements": "Requires JavaScript",
+      "featureList": "Material cost calculation, Cost per part, Scrap cost, Batch costing, 50+ materials, Weight from dimensions, Multiple currencies, Metric and imperial units"
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": faqs.map(f => ({
+        "@type": "Question",
+        "name": f.q,
+        "acceptedAnswer": { "@type": "Answer", "text": f.a }
+      }))
+    }
+  ]
+};
+---
+
+<Layout title="Material Cost Calculator | Raw Material Cost Estimator" description="Calculate material cost, raw material cost, cost per kg, cost per part, scrap cost, and total batch cost. Free Material Cost Calculator for manufacturing, fabrication, and engineering applications." breadcrumbs={[{label: 'Home', href: '/'}, {label: 'Material Cost Calculator'}]}>
+  <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
+
+  <section class="max-w-6xl mx-auto px-4 py-8 sm:py-10">
+    <h1 class="text-3xl sm:text-4xl font-bold tracking-tight mb-2">Material Cost Calculator</h1>
+    <p class="text-text-muted mb-6">Calculate raw material cost, cost per part, scrap cost, and total batch cost for manufacturing, fabrication, and engineering applications.</p>
+    <div id="app"></div>
+  </section>
+
+  <!-- Mobile sticky summary bar -->
+  <div id="mobileStickyBar" class="fixed bottom-0 left-0 right-0 z-50 lg:hidden bg-surface-card border-t border-border px-4 py-3 flex items-center justify-between cursor-pointer hidden" aria-label="Scroll to results">
+    <p class="text-xs text-text-muted uppercase tracking-wide">Total Cost</p>
+    <p id="mobileStickyValue" class="text-lg font-bold text-primary">—</p>
+  </div>
+
+  <!-- Educational Content -->
+  <section class="max-w-4xl mx-auto px-4 py-12 space-y-10 border-t border-border">
+    <div>
+      <h2 class="text-2xl font-bold mb-4">How Material Cost Is Calculated</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Material cost in manufacturing is determined by four key factors: <strong>weight per piece</strong>, <strong>material rate</strong>, <strong>production quantity</strong>, and <strong>scrap percentage</strong>. Unlike simple weight × rate calculations, manufacturing cost estimation must account for material lost during processing — the scrap that occurs during cutting, punching, bending, and forming operations.</p>
+      <p class="text-text-muted leading-relaxed mb-4">The calculation follows this sequence:</p>
+      <div class="text-text-muted leading-relaxed space-y-2 mb-4">
+        <p><strong>1. Finished Weight</strong> = Weight Per Piece × Quantity</p>
+        <p><strong>2. Required Material Weight</strong> = Finished Weight × (1 + Scrap% ÷ 100)</p>
+        <p><strong>3. Scrap Weight</strong> = Required Material Weight − Finished Weight</p>
+        <p><strong>4. Total Material Cost</strong> = Required Material Weight × Material Rate</p>
+        <p><strong>5. Cost Per Piece</strong> = Total Material Cost ÷ Quantity</p>
+        <p><strong>6. Scrap Cost</strong> = Scrap Weight × Material Rate</p>
+      </div>
+      <p class="text-text-muted leading-relaxed">The scrap percentage varies by manufacturing process: laser cutting typically generates 5–10% scrap, blanking operations 10–20%, and deep drawing 15–30%. Accurate scrap estimation is critical for procurement planning and job costing. Under-estimating scrap leads to material shortages mid-production; over-estimating ties up working capital in excess inventory.</p>
+    </div>
+  </section>
+
+  <RelatedCalculators currentPath="/material-cost-calculator" />
+
+  <section class="max-w-4xl mx-auto px-4 py-12 space-y-10 border-t border-border">
+    <div>
+      <h2 class="text-2xl font-bold mb-4">What Is a Material Cost Calculator?</h2>
+      <p class="text-text-muted leading-relaxed">A Material Cost Calculator is a manufacturing estimation tool that computes the total raw material expenditure for producing a batch of parts. It goes beyond simple weight multiplication by incorporating production realities like scrap generation, batch quantities, and rate conversions. Engineers, estimators, and purchasers use it to prepare quotations, validate supplier invoices, plan procurement quantities, and control production costs. In sheet metal fabrication, CNC machining, and metal forming operations, material typically accounts for 40–70% of total manufacturing cost — making accurate material costing essential for competitive pricing and profitability.</p>
+    </div>
+
+    <div>
+      <h2 class="text-2xl font-bold mb-4">Material Cost Formula</h2>
+      <p class="text-text-muted leading-relaxed mb-4">The fundamental material cost formulas used in manufacturing estimation:</p>
+      <div class="text-text-muted leading-relaxed space-y-3">
+        <p><strong>Material Cost = Material Weight × Material Rate</strong><br/>Where Material Weight includes scrap allowance, not just net finished weight.</p>
+        <p><strong>Required Material = Finished Weight × (1 + Scrap% ÷ 100)</strong><br/>Finished Weight is the net weight of all good parts. Scrap% accounts for process losses.</p>
+        <p><strong>Cost Per Piece = Total Cost ÷ Quantity</strong><br/>This gives the material cost allocated to each individual part, including its share of scrap.</p>
+      </div>
+      <p class="text-text-muted leading-relaxed mt-4">Each variable plays a specific role: <em>Weight Per Piece</em> comes from part geometry and material density. <em>Material Rate</em> is the purchase price per unit weight. <em>Quantity</em> is the production batch size. <em>Scrap Percentage</em> represents the unavoidable material loss during the manufacturing process.</p>
+    </div>
+
+    <div>
+      <h2 class="text-2xl font-bold mb-4">How to Calculate Material Cost</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Follow this step-by-step process to calculate material cost for any manufacturing job:</p>
+      <div class="text-text-muted leading-relaxed space-y-2">
+        <p><strong>Step 1:</strong> Select the material grade (CRCA, SS304, Aluminium, etc.) to get the correct density.</p>
+        <p><strong>Step 2:</strong> Enter the weight per piece — either directly if known, or calculate it from dimensions by selecting a shape (plate, round bar, pipe, etc.).</p>
+        <p><strong>Step 3:</strong> Enter the material rate from your supplier quotation (per kg, per tonne, etc.).</p>
+        <p><strong>Step 4:</strong> Enter the production quantity — how many pieces you need to manufacture.</p>
+        <p><strong>Step 5:</strong> Enter the expected scrap percentage based on your manufacturing process and nesting efficiency.</p>
+        <p><strong>Step 6:</strong> Click Calculate to get total material cost, cost per piece, scrap cost, and full breakdown.</p>
+      </div>
+    </div>
+
+    <div>
+      <h2 class="text-2xl font-bold mb-4">Material Cost Calculation Example</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Let's calculate the material cost for a production batch:</p>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
+        <p><strong>Material:</strong> CRCA (density 7,850 kg/m³)</p>
+        <p><strong>Weight Per Piece:</strong> 2.5 kg</p>
+        <p><strong>Material Rate:</strong> ₹75/kg</p>
+        <p><strong>Quantity:</strong> 100 pieces</p>
+        <p><strong>Scrap Percentage:</strong> 8%</p>
+      </div>
+      <div class="text-text-muted leading-relaxed space-y-2">
+        <p><strong>Finished Weight</strong> = 2.5 × 100 = 250 kg</p>
+        <p><strong>Required Material Weight</strong> = 250 × (1 + 0.08) = 270 kg</p>
+        <p><strong>Scrap Weight</strong> = 270 − 250 = 20 kg</p>
+        <p><strong>Total Material Cost</strong> = 270 × ₹75 = <strong>₹20,250</strong></p>
+        <p><strong>Cost Per Piece</strong> = ₹20,250 ÷ 100 = <strong>₹202.50</strong></p>
+        <p><strong>Scrap Cost</strong> = 20 × ₹75 = <strong>₹1,500</strong></p>
+      </div>
+      <p class="text-text-muted leading-relaxed mt-4">Without accounting for 8% scrap, you'd estimate ₹18,750 — under-estimating actual material cost by ₹1,500 (8%). On large production runs, this gap becomes significant.</p>
+    </div>
+
+    <div>
+      <h2 class="text-2xl font-bold mb-4">Factors Affecting Material Cost</h2>
+      <p class="text-text-muted leading-relaxed">Several factors influence the final material cost in manufacturing:</p>
+      <div class="text-text-muted leading-relaxed space-y-2 mt-3">
+        <p><strong>Material Grade:</strong> Higher-grade materials (SS316 vs CRCA) cost significantly more per kg. Grade selection directly impacts cost.</p>
+        <p><strong>Material Density:</strong> Denser materials produce heavier parts for the same geometry, increasing cost proportionally.</p>
+        <p><strong>Thickness:</strong> Thicker sheets and plates cost more per piece due to increased weight. Thickness optimization can reduce costs.</p>
+        <p><strong>Market Price:</strong> Steel and metal prices fluctuate with commodity markets. Lock in rates for large orders.</p>
+        <p><strong>Quantity:</strong> Larger quantities often qualify for volume discounts and better utilization ratios.</p>
+        <p><strong>Scrap Percentage:</strong> Higher scrap means more raw material purchased per good part. Optimized nesting reduces scrap.</p>
+        <p><strong>Manufacturing Yield:</strong> Process-specific losses (edge trim, slugs, runners) vary by operation type and tooling design.</p>
+      </div>
+    </div>
+
+    <div>
+      <h2 class="text-2xl font-bold mb-4">Material Cost in Manufacturing</h2>
+      <p class="text-text-muted leading-relaxed">Material cost is the single largest cost component in most metal manufacturing operations. Understanding how it applies across different processes:</p>
+      <div class="text-text-muted leading-relaxed space-y-2 mt-3">
+        <p><strong>Sheet Metal Fabrication:</strong> Material accounts for 50–70% of part cost. Scrap ranges from 5% (optimized laser nesting) to 25% (complex blanking layouts).</p>
+        <p><strong>Laser Cutting:</strong> Excellent material utilization (90–95%) due to tight nesting. Scrap is mainly skeleton waste between parts.</p>
+        <p><strong>Press Brake Operations:</strong> Net-shape bending has minimal scrap (&lt;2%), but the blank itself was cut from sheet with associated scrap.</p>
+        <p><strong>Procurement:</strong> Purchasers calculate required material weight (including scrap) to determine order quantities and negotiate pricing.</p>
+        <p><strong>Production Planning:</strong> Planners use material cost data to schedule jobs, allocate resources, and manage inventory levels.</p>
+        <p><strong>Estimation & Quotation:</strong> Estimators combine material cost with process cost, tooling cost, and overheads to prepare competitive quotations.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- FAQ Section -->
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="text-2xl font-bold mb-6">Frequently Asked Questions</h2>
+    <div class="space-y-4">
+      {faqs.map(faq => (
+        <details class="group border border-border rounded-lg">
+          <summary class="flex items-center justify-between px-5 py-4 cursor-pointer font-medium hover:text-primary transition-colors">
+            <span>{faq.q}</span>
+            <svg class="w-5 h-5 shrink-0 ml-2 transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+          </summary>
+          <p class="px-5 pb-4 text-text-muted leading-relaxed">{faq.a}</p>
+        </details>
+      ))}
+    </div>
+  </section>
+
+  <script>
+    import { materials } from '../lib/materials';
+    import { createMaterialDropdown } from '../lib/material-dropdown';
+    import { copyResults as copyAction, downloadPdf } from '../lib/result-actions';
+
+    // Unit conversions — identical to Steel Weight Calculator
+    const toMeters: Record<string, number> = { mm: 0.001, cm: 0.01, m: 1, inch: 0.0254, ft: 0.3048 };
+    const fromKg: Record<string, number> = { kg: 1, g: 1000, ton: 0.001, lb: 2.20462 };
+    const toKg: Record<string, number> = { kg: 1, g: 0.001, ton: 1000, lb: 0.453592 };
+    const rateToPerKg: Record<string, number> = { 'Per Kg': 1, 'Per Ton': 0.001, 'Per Gram': 1000, 'Per Pound': 2.20462 };
+
+    // Shape definitions — complete library from Steel Weight Calculator
+    type ShapeId = 'plate'|'sheet'|'flat-bar'|'round-bar'|'square-bar'|'hex-bar'|'pipe'|'round-tube'|'square-tube'|'rect-tube'|'equal-angle'|'unequal-angle'|'channel'|'i-beam'|'t-beam';
+    interface FieldDef { id: string; label: string; placeholder: string; defaultUnit: string; }
+
+    const shapeGroups: { name: string; shapes: { id: ShapeId; label: string; icon: string }[] }[] = [
+      { name: 'Flat Products', shapes: [
+        { id: 'plate', label: 'Plate', icon: '▬' },
+        { id: 'sheet', label: 'Sheet', icon: '▭' },
+        { id: 'flat-bar', label: 'Flat Bar', icon: '▬' },
+      ]},
+      { name: 'Bar Products', shapes: [
+        { id: 'round-bar', label: 'Round Bar', icon: '●' },
+        { id: 'square-bar', label: 'Square Bar', icon: '■' },
+        { id: 'hex-bar', label: 'Hex Bar', icon: '⬡' },
+      ]},
+      { name: 'Tubular Products', shapes: [
+        { id: 'pipe', label: 'Pipe', icon: '◎' },
+        { id: 'round-tube', label: 'Round Tube', icon: '◎' },
+        { id: 'square-tube', label: 'Square Tube', icon: '▣' },
+        { id: 'rect-tube', label: 'Rect Tube', icon: '▣' },
+      ]},
+      { name: 'Structural Products', shapes: [
+        { id: 'equal-angle', label: 'Equal Angle', icon: '∟' },
+        { id: 'unequal-angle', label: 'Unequal Angle', icon: '∟' },
+        { id: 'channel', label: 'Channel', icon: 'ᑕ' },
+        { id: 'i-beam', label: 'I Beam', icon: 'Ꮋ' },
+        { id: 't-beam', label: 'T Beam', icon: '⊤' },
+      ]},
+    ];
+
+    const shapeFields: Record<ShapeId, FieldDef[]> = {
+      'plate': [{ id: 'length', label: 'Length', placeholder: 'e.g. 2500', defaultUnit: 'mm' }, { id: 'width', label: 'Width', placeholder: 'e.g. 1250', defaultUnit: 'mm' }, { id: 'thickness', label: 'Thickness', placeholder: 'e.g. 3', defaultUnit: 'mm' }],
+      'sheet': [{ id: 'length', label: 'Length', placeholder: 'e.g. 2500', defaultUnit: 'mm' }, { id: 'width', label: 'Width', placeholder: 'e.g. 1250', defaultUnit: 'mm' }, { id: 'thickness', label: 'Thickness', placeholder: 'e.g. 1.2', defaultUnit: 'mm' }],
+      'flat-bar': [{ id: 'width', label: 'Width', placeholder: 'e.g. 50', defaultUnit: 'mm' }, { id: 'thickness', label: 'Thickness', placeholder: 'e.g. 6', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 1000', defaultUnit: 'mm' }],
+      'round-bar': [{ id: 'diameter', label: 'Diameter', placeholder: 'e.g. 25', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 1000', defaultUnit: 'mm' }],
+      'square-bar': [{ id: 'side', label: 'Side Length', placeholder: 'e.g. 20', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 1000', defaultUnit: 'mm' }],
+      'hex-bar': [{ id: 'af', label: 'Across Flats', placeholder: 'e.g. 25', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 1000', defaultUnit: 'mm' }],
+      'pipe': [{ id: 'od', label: 'Outer Diameter', placeholder: 'e.g. 50', defaultUnit: 'mm' }, { id: 'wt', label: 'Wall Thickness', placeholder: 'e.g. 3', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 1000', defaultUnit: 'mm' }],
+      'round-tube': [{ id: 'od', label: 'Outer Diameter', placeholder: 'e.g. 50', defaultUnit: 'mm' }, { id: 'wt', label: 'Wall Thickness', placeholder: 'e.g. 2', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 6000', defaultUnit: 'mm' }],
+      'square-tube': [{ id: 'width', label: 'Width', placeholder: 'e.g. 40', defaultUnit: 'mm' }, { id: 'height', label: 'Height', placeholder: 'e.g. 40', defaultUnit: 'mm' }, { id: 'wt', label: 'Wall Thickness', placeholder: 'e.g. 2', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 6000', defaultUnit: 'mm' }],
+      'rect-tube': [{ id: 'width', label: 'Width', placeholder: 'e.g. 60', defaultUnit: 'mm' }, { id: 'height', label: 'Height', placeholder: 'e.g. 40', defaultUnit: 'mm' }, { id: 'wt', label: 'Wall Thickness', placeholder: 'e.g. 2', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 6000', defaultUnit: 'mm' }],
+      'equal-angle': [{ id: 'leg', label: 'Leg Size', placeholder: 'e.g. 50', defaultUnit: 'mm' }, { id: 'thickness', label: 'Thickness', placeholder: 'e.g. 5', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 6000', defaultUnit: 'mm' }],
+      'unequal-angle': [{ id: 'legA', label: 'Leg A', placeholder: 'e.g. 75', defaultUnit: 'mm' }, { id: 'legB', label: 'Leg B', placeholder: 'e.g. 50', defaultUnit: 'mm' }, { id: 'thickness', label: 'Thickness', placeholder: 'e.g. 6', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 6000', defaultUnit: 'mm' }],
+      'channel': [{ id: 'webH', label: 'Web Height', placeholder: 'e.g. 100', defaultUnit: 'mm' }, { id: 'flangeW', label: 'Flange Width', placeholder: 'e.g. 50', defaultUnit: 'mm' }, { id: 'thickness', label: 'Thickness', placeholder: 'e.g. 5', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 6000', defaultUnit: 'mm' }],
+      'i-beam': [{ id: 'height', label: 'Overall Height', placeholder: 'e.g. 200', defaultUnit: 'mm' }, { id: 'flangeW', label: 'Flange Width', placeholder: 'e.g. 100', defaultUnit: 'mm' }, { id: 'webT', label: 'Web Thickness', placeholder: 'e.g. 6', defaultUnit: 'mm' }, { id: 'flangeT', label: 'Flange Thickness', placeholder: 'e.g. 10', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 6000', defaultUnit: 'mm' }],
+      't-beam': [{ id: 'height', label: 'Overall Height', placeholder: 'e.g. 100', defaultUnit: 'mm' }, { id: 'flangeW', label: 'Flange Width', placeholder: 'e.g. 100', defaultUnit: 'mm' }, { id: 'webT', label: 'Web Thickness', placeholder: 'e.g. 6', defaultUnit: 'mm' }, { id: 'flangeT', label: 'Flange Thickness', placeholder: 'e.g. 10', defaultUnit: 'mm' }, { id: 'length', label: 'Length', placeholder: 'e.g. 6000', defaultUnit: 'mm' }],
+    };
+
+    // Volume calculation — identical formulas to Steel Weight Calculator
+    function calcVolume(shape: ShapeId, dims: Record<string, number>): number {
+      switch (shape) {
+        case 'plate':
+        case 'sheet':
+          return dims.length * dims.width * dims.thickness;
+        case 'flat-bar':
+          return dims.width * dims.thickness * dims.length;
+        case 'round-bar':
+          return Math.PI / 4 * dims.diameter ** 2 * dims.length;
+        case 'square-bar':
+          return dims.side ** 2 * dims.length;
+        case 'hex-bar':
+          return (Math.sqrt(3) / 2) * dims.af ** 2 * dims.length;
+        case 'pipe':
+        case 'round-tube': {
+          const id = dims.od - 2 * dims.wt;
+          return Math.PI / 4 * (dims.od ** 2 - id ** 2) * dims.length;
+        }
+        case 'square-tube':
+        case 'rect-tube': {
+          const outer = dims.width * dims.height;
+          const inner = (dims.width - 2 * dims.wt) * (dims.height - 2 * dims.wt);
+          return (outer - inner) * dims.length;
+        }
+        case 'equal-angle':
+          return (2 * dims.leg - dims.thickness) * dims.thickness * dims.length;
+        case 'unequal-angle':
+          return (dims.legA + dims.legB - dims.thickness) * dims.thickness * dims.length;
+        case 'channel':
+          return (dims.webH * dims.thickness + 2 * (dims.flangeW - dims.thickness) * dims.thickness) * dims.length;
+        case 'i-beam': {
+          const flangeArea = 2 * dims.flangeW * dims.flangeT;
+          const webArea = (dims.height - 2 * dims.flangeT) * dims.webT;
+          return (flangeArea + webArea) * dims.length;
+        }
+        case 't-beam': {
+          const fArea = dims.flangeW * dims.flangeT;
+          const wArea = (dims.height - dims.flangeT) * dims.webT;
+          return (fArea + wArea) * dims.length;
+        }
+      }
+      return 0;
+    }
+
+    // Validation — identical to Steel Weight Calculator
+    function validate(shape: ShapeId, dims: Record<string, number>): string | null {
+      for (const [key, val] of Object.entries(dims)) {
+        if (val <= 0) return `${key} must be greater than zero`;
+      }
+      if ((shape === 'pipe' || shape === 'round-tube') && dims.wt >= dims.od / 2) return 'Wall thickness must be less than half the outer diameter';
+      if ((shape === 'square-tube' || shape === 'rect-tube') && (dims.wt >= dims.width / 2 || dims.wt >= dims.height / 2)) return 'Wall thickness must be less than half the smallest side';
+      if (shape === 'i-beam' && dims.flangeT * 2 >= dims.height) return 'Flange thickness × 2 must be less than overall height';
+      if (shape === 't-beam' && dims.flangeT >= dims.height) return 'Flange thickness must be less than overall height';
+      return null;
+    }
+
+    // State
+    let density = 7850;
+    let materialName = 'CRCA';
+    let weightTab: 'direct' | 'calculate' = 'direct';
+    let currentShape: ShapeId = 'plate';
+    let scrapMethod: 'percentage' | 'weight' = 'percentage';
+    let results: any = null;
+
+    const app = document.getElementById('app')!;
+
+    function render() {
+      app.innerHTML = `
+        <div class="grid lg:grid-cols-[1fr_380px] gap-6">
+          <div class="space-y-6">
+            <!-- Material -->
+            <div class="bg-surface-card border border-border rounded-xl p-5">
+              <h2 class="font-semibold mb-3">Material Selection</h2>
+              <div id="materialContainer"></div>
+              <div class="mt-3 flex items-center gap-2 text-sm text-text-muted">
+                <span>Density:</span>
+                <span id="densityDisplay" class="font-medium text-text">${density.toLocaleString()} kg/m³</span>
+              </div>
+            </div>
+
+            <!-- Weight Input -->
+            <div class="bg-surface-card border border-border rounded-xl p-5">
+              <h2 class="font-semibold mb-3">Weight Per Piece</h2>
+              <div class="flex border border-border rounded-lg overflow-hidden mb-4">
+                <button id="tabDirect" class="flex-1 py-2 text-sm font-medium transition-colors ${weightTab === 'direct' ? 'bg-primary/10 text-primary' : 'hover:bg-surface-elevated'}" type="button">Direct Entry</button>
+                <button id="tabCalc" class="flex-1 py-2 text-sm font-medium transition-colors ${weightTab === 'calculate' ? 'bg-primary/10 text-primary' : 'hover:bg-surface-elevated'}" type="button">Calculate from Dimensions</button>
+              </div>
+
+              ${weightTab === 'direct' ? `
+                <div class="flex gap-2">
+                  <input type="number" id="directWeight" class="flex-1 bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 2.5" min="0" step="any" />
+                  <select id="directWeightUnit" class="bg-surface border border-border rounded-lg px-2 py-2 text-sm text-text focus:outline-none focus:border-primary">
+                    <option value="kg" selected>kg</option>
+                    <option value="g">g</option>
+                    <option value="ton">ton</option>
+                    <option value="lb">lb</option>
+                  </select>
+                </div>
+              ` : `
+                <!-- Shape Selector — grouped layout from Steel Weight Calculator -->
+                <div class="mb-4 space-y-3">
+                  ${shapeGroups.map(g => `
+                    <div>
+                      <p class="text-xs font-medium text-text-muted uppercase tracking-wide mb-1.5">${g.name}</p>
+                      <div class="flex flex-wrap gap-2">
+                        ${g.shapes.map(s => `
+                          <button data-shape="${s.id}" class="shape-btn px-3 py-1.5 text-sm rounded-lg border transition-colors ${currentShape === s.id ? 'bg-primary/10 border-primary text-primary font-medium' : 'border-border hover:border-border-hover hover:bg-surface-elevated'}">
+                            <span class="mr-1">${s.icon}</span>${s.label}
+                          </button>
+                        `).join('')}
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+                <!-- Dimension Fields with per-field units -->
+                <div class="space-y-3" id="dimFields">
+                  ${shapeFields[currentShape].map(f => `
+                    <div>
+                      <label for="dim-${f.id}" class="text-sm text-text-muted mb-1 block">${f.label}</label>
+                      <div class="flex gap-2">
+                        <input type="number" id="dim-${f.id}" data-field="${f.id}" class="dim-input flex-1 bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="${f.placeholder}" min="0" step="any" />
+                        <select data-field-unit="${f.id}" class="dim-unit bg-surface border border-border rounded-lg px-2 py-2 text-sm text-text focus:outline-none focus:border-primary">
+                          ${['mm', 'cm', 'm', 'inch', 'ft'].map(u => `<option value="${u}" ${f.defaultUnit === u ? 'selected' : ''}>${u}</option>`).join('')}
+                        </select>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+                <div id="validationMsg" class="mt-3 text-sm text-danger hidden"></div>
+                <div id="calcWeightDisplay" class="mt-3 px-3 py-2 bg-surface rounded-lg border border-border hidden">
+                  <p class="text-xs text-text-muted">Calculated Weight Per Piece</p>
+                  <p id="calcWeightValue" class="text-lg font-semibold text-primary mt-0.5">—</p>
+                </div>
+              `}
+            </div>
+
+            <!-- Cost Inputs -->
+            <div class="bg-surface-card border border-border rounded-xl p-5">
+              <h2 class="font-semibold mb-3">Cost Inputs</h2>
+              <div class="grid sm:grid-cols-2 gap-4">
+                <div>
+                  <label for="materialRate" class="text-sm text-text-muted mb-1 block">Material Rate <span class="text-danger">*</span></label>
+                  <input type="number" id="materialRate" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 75" min="0" step="any" />
+                </div>
+                <div>
+                  <label for="rateUnit" class="text-sm text-text-muted mb-1 block">Rate Unit</label>
+                  <select id="rateUnit" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary">
+                    <option value="Per Kg">Per Kg</option>
+                    <option value="Per Ton">Per Ton</option>
+                    <option value="Per Gram">Per Gram</option>
+                    <option value="Per Pound">Per Pound</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="currency" class="text-sm text-text-muted mb-1 block">Currency</label>
+                  <select id="currency" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary">
+                    <option value="₹">₹ INR</option>
+                    <option value="$">$ USD</option>
+                    <option value="€">€ EUR</option>
+                    <option value="£">£ GBP</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <!-- Production Inputs -->
+            <div class="bg-surface-card border border-border rounded-xl p-5">
+              <h2 class="font-semibold mb-3">Production Inputs</h2>
+              <div class="grid sm:grid-cols-2 gap-4">
+                <div>
+                  <label for="quantity" class="text-sm text-text-muted mb-1 block">Quantity</label>
+                  <input type="number" id="quantity" value="1" min="1" step="1" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" />
+                </div>
+                <div>
+                  <label for="scrapMethod" class="text-sm text-text-muted mb-1 block">Scrap Input Method</label>
+                  <select id="scrapMethod" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary">
+                    <option value="percentage" ${scrapMethod === 'percentage' ? 'selected' : ''}>Scrap Percentage (%)</option>
+                    <option value="weight" ${scrapMethod === 'weight' ? 'selected' : ''}>Scrap Weight</option>
+                  </select>
+                </div>
+                ${scrapMethod === 'percentage' ? `
+                <div class="sm:col-span-2">
+                  <label for="scrapPct" class="text-sm text-text-muted mb-1 block">Scrap Percentage (%)</label>
+                  <input type="number" id="scrapPct" value="0" min="0" max="100" step="any" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" />
+                </div>
+                ` : `
+                <div>
+                  <label for="scrapWt" class="text-sm text-text-muted mb-1 block">Scrap Weight</label>
+                  <input type="number" id="scrapWt" value="" min="0" step="any" placeholder="e.g. 20" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" />
+                </div>
+                <div>
+                  <label for="scrapWtUnit" class="text-sm text-text-muted mb-1 block">Scrap Weight Unit</label>
+                  <select id="scrapWtUnit" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary">
+                    <option value="kg">kg</option>
+                    <option value="g">g</option>
+                    <option value="ton">ton</option>
+                    <option value="lb">lb</option>
+                  </select>
+                </div>
+                `}
+              </div>
+            </div>
+
+            <!-- Calculate Button -->
+            <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white font-semibold py-3 rounded-lg transition-colors">Calculate Material Cost</button>
+            <button id="resetBtn" class="text-sm text-text-muted hover:text-primary transition-colors underline underline-offset-2">Reset Calculator</button>
+          </div>
+
+          <!-- Results -->
+          <div class="lg:self-start lg:sticky lg:top-20">
+            <div id="resultsCard" class="bg-surface-card border border-border rounded-xl p-5 space-y-5">
+              <h2 class="font-semibold">Results</h2>
+              ${results ? renderResults() : '<p class="text-sm text-text-muted">Enter inputs and click Calculate to see results.</p>'}
+            </div>
+          </div>
+        </div>
+      `;
+
+      // Init material dropdown
+      const matContainer = document.getElementById('materialContainer')!;
+      createMaterialDropdown({
+        container: matContainer,
+        onSelect: (d, name) => {
+          density = d;
+          materialName = name;
+          document.getElementById('densityDisplay')!.textContent = `${d.toLocaleString()} kg/m³`;
+          updateLiveWeight();
+        }
+      });
+
+      attachEvents();
+    }
+
+    function renderResults(): string {
+      if (!results) return '';
+      const r = results;
+      const fmt = (v: number) => v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      return `
+        <div>
+          <h3 class="text-sm font-medium text-text-muted uppercase tracking-wide mb-2">Material Summary</h3>
+          <div class="space-y-2 text-sm">
+            <div class="flex justify-between"><span class="text-text-muted">Material</span><span class="font-medium">${r.material}</span></div>
+            <div class="flex justify-between"><span class="text-text-muted">Density</span><span class="font-medium">${r.density.toLocaleString()} kg/m³</span></div>
+            <div class="flex justify-between"><span class="text-text-muted">Weight Per Piece</span><span class="font-medium">${r.weightPerPiece.toFixed(3)} kg</span></div>
+            <div class="flex justify-between"><span class="text-text-muted">Quantity</span><span class="font-medium">${r.quantity}</span></div>
+            <div class="flex justify-between"><span class="text-text-muted">Total Finished Weight</span><span class="font-medium">${r.finishedWeight.toFixed(3)} kg</span></div>
+            <div class="flex justify-between"><span class="text-text-muted">Scrap Percentage</span><span class="font-medium">${r.scrapPct.toFixed(2)}%</span></div>
+            <div class="flex justify-between"><span class="text-text-muted">Scrap Weight</span><span class="font-medium">${r.scrapWeight.toFixed(3)} kg</span></div>
+            <div class="flex justify-between"><span class="text-text-muted">Required Material</span><span class="font-medium">${r.requiredWeight.toFixed(3)} kg</span></div>
+          </div>
+        </div>
+        <hr class="border-border" />
+        <div>
+          <h3 class="text-sm font-medium text-text-muted uppercase tracking-wide mb-3">Cost Breakdown</h3>
+          <div class="space-y-3">
+            <div class="flex justify-between items-center text-sm"><span class="text-text-muted">Material Rate</span><span class="font-medium">${r.currency}${fmt(r.ratePerKg)}/kg</span></div>
+            <div class="bg-surface rounded-lg p-3 border border-border">
+              <p class="text-xs text-text-muted mb-0.5">Finished Material Cost</p>
+              <p class="text-xs text-text-muted">${r.finishedWeight.toFixed(3)} kg × ${r.currency}${fmt(r.ratePerKg)}/kg</p>
+              <p class="text-sm font-semibold mt-1">= ${r.currency}${fmt(r.finishedCost)}</p>
+            </div>
+            <div class="bg-surface rounded-lg p-3 border border-border">
+              <p class="text-xs text-text-muted mb-0.5">Scrap Cost</p>
+              <p class="text-xs text-text-muted">${r.scrapWeight.toFixed(3)} kg × ${r.currency}${fmt(r.ratePerKg)}/kg</p>
+              <p class="text-sm font-semibold mt-1">= ${r.currency}${fmt(r.scrapCost)}</p>
+            </div>
+          </div>
+        </div>
+        <hr class="border-border" />
+        <div>
+          <h3 class="text-sm font-medium text-text-muted uppercase tracking-wide mb-2">Final Cost</h3>
+          <div class="space-y-2 text-sm">
+            <div class="flex justify-between"><span class="text-text-muted">Cost Per Piece</span><span class="font-medium">${r.currency}${fmt(r.costPerPiece)}</span></div>
+            ${r.quantity > 1 ? `<div class="flex justify-between"><span class="text-text-muted">Cost Per Batch</span><span class="font-medium">${r.currency}${fmt(r.totalCost)}</span></div>` : ''}
+            <div class="flex justify-between border-t border-border pt-2 mt-2"><span class="font-semibold">Total Material Cost</span><span class="font-bold text-primary text-lg">${r.currency}${fmt(r.totalCost)}</span></div>
+          </div>
+        </div>
+        <div class="flex gap-3 mt-4">
+          <button id="copyBtn" class="flex-1 py-2 text-sm font-medium border border-border rounded-lg hover:border-primary hover:text-primary transition-colors">Copy Results</button>
+          <button id="downloadBtn" class="flex-1 py-2 text-sm font-medium border border-border rounded-lg hover:border-primary hover:text-primary transition-colors">Download PDF</button>
+        </div>
+      `;
+    }
+
+    function attachEvents() {
+      document.getElementById('tabDirect')?.addEventListener('click', () => { weightTab = 'direct'; render(); });
+      document.getElementById('tabCalc')?.addEventListener('click', () => { weightTab = 'calculate'; render(); });
+
+      // Shape selection
+      app.querySelectorAll('.shape-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          currentShape = (btn as HTMLElement).dataset.shape as ShapeId;
+          results = null;
+          render();
+          updateStickyBar();
+        });
+      });
+
+      // Scrap method toggle
+      document.getElementById('scrapMethod')?.addEventListener('change', (e) => {
+        scrapMethod = (e.target as HTMLSelectElement).value as 'percentage' | 'weight';
+        render();
+      });
+
+      // Live weight update on dimension/unit input
+      app.querySelectorAll('.dim-input').forEach(el => el.addEventListener('input', updateLiveWeight));
+      app.querySelectorAll('.dim-unit').forEach(el => el.addEventListener('change', updateLiveWeight));
+
+      // Calculate button
+      document.getElementById('calcBtn')?.addEventListener('click', calculate);
+
+      // Reset
+      document.getElementById('resetBtn')?.addEventListener('click', () => {
+        results = null;
+        weightTab = 'direct';
+        currentShape = 'plate';
+        render();
+        updateStickyBar();
+      });
+
+      // Copy & Download
+      document.getElementById('copyBtn')?.addEventListener('click', copyResults);
+      document.getElementById('downloadBtn')?.addEventListener('click', downloadPDF);
+    }
+
+    function updateLiveWeight() {
+      if (weightTab !== 'calculate') return;
+      const display = document.getElementById('calcWeightDisplay');
+      const valueEl = document.getElementById('calcWeightValue');
+      if (!display || !valueEl) return;
+
+      const weightKg = getWeightFromDimensions();
+      if (weightKg !== null && weightKg > 0) {
+        display.classList.remove('hidden');
+        valueEl.textContent = `${formatNum(weightKg)} kg`;
+      } else {
+        display.classList.add('hidden');
+      }
+    }
+
+    function getWeightFromDimensions(): number | null {
+      const fields = shapeFields[currentShape];
+      const dims: Record<string, number> = {};
+      for (const f of fields) {
+        const input = app.querySelector(`[data-field="${f.id}"]`) as HTMLInputElement;
+        const unitSel = app.querySelector(`[data-field-unit="${f.id}"]`) as HTMLSelectElement;
+        if (!input || !unitSel) return null;
+        const val = parseFloat(input.value);
+        if (!val || val <= 0) return null;
+        dims[f.id] = val * toMeters[unitSel.value];
+      }
+      const error = validate(currentShape, dims);
+      const validationMsg = document.getElementById('validationMsg');
+      if (error) {
+        if (validationMsg) { validationMsg.textContent = error; validationMsg.classList.remove('hidden'); }
+        return null;
+      }
+      if (validationMsg) validationMsg.classList.add('hidden');
+      return calcVolume(currentShape, dims) * density;
+    }
+
+    function getWeightInKg(): number | null {
+      if (weightTab === 'direct') {
+        const val = parseFloat((document.getElementById('directWeight') as HTMLInputElement)?.value);
+        const unit = (document.getElementById('directWeightUnit') as HTMLSelectElement)?.value || 'kg';
+        if (!val || val <= 0) return null;
+        return val * toKg[unit];
+      }
+      return getWeightFromDimensions();
+    }
+
+    function calculate() {
+      const weightPerPiece = getWeightInKg();
+      if (!weightPerPiece || weightPerPiece <= 0) {
+        alert('Please enter valid weight or dimensions.');
+        return;
+      }
+
+      const rate = parseFloat((document.getElementById('materialRate') as HTMLInputElement)?.value);
+      if (!rate || rate <= 0) {
+        alert('Please enter a valid material rate.');
+        return;
+      }
+
+      const rateUnit = (document.getElementById('rateUnit') as HTMLSelectElement)?.value || 'Per Kg';
+      const currency = (document.getElementById('currency') as HTMLSelectElement)?.value || '₹';
+      const quantity = Math.max(1, parseInt((document.getElementById('quantity') as HTMLInputElement)?.value) || 1);
+
+      const ratePerKg = rate * rateToPerKg[rateUnit];
+      const finishedWeight = weightPerPiece * quantity;
+
+      let scrapWeight: number;
+      let scrapPct: number;
+      if (scrapMethod === 'weight') {
+        const scrapWtVal = parseFloat((document.getElementById('scrapWt') as HTMLInputElement)?.value);
+        const scrapWtUnit = (document.getElementById('scrapWtUnit') as HTMLSelectElement)?.value || 'kg';
+        if (!scrapWtVal || scrapWtVal < 0) { alert('Please enter a valid scrap weight.'); return; }
+        scrapWeight = scrapWtVal * toKg[scrapWtUnit];
+        scrapPct = finishedWeight > 0 ? (scrapWeight / finishedWeight) * 100 : 0;
+      } else {
+        scrapPct = Math.max(0, Math.min(100, parseFloat((document.getElementById('scrapPct') as HTMLInputElement)?.value) || 0));
+        scrapWeight = finishedWeight * (scrapPct / 100);
+      }
+
+      const requiredWeight = finishedWeight + scrapWeight;
+      const totalCost = requiredWeight * ratePerKg;
+      const costPerPiece = totalCost / quantity;
+      const scrapCost = scrapWeight * ratePerKg;
+
+      results = { material: materialName, density, weightPerPiece, quantity, finishedWeight, scrapPct, scrapWeight, requiredWeight, ratePerKg, currency, costPerPiece, finishedCost: finishedWeight * ratePerKg, scrapCost, totalCost };
+
+      const card = document.getElementById('resultsCard');
+      if (card) {
+        card.innerHTML = `<h2 class="font-semibold">Results</h2>${renderResults()}`;
+        card.classList.add('result-fade-in');
+        document.getElementById('copyBtn')?.addEventListener('click', copyResults);
+        document.getElementById('downloadBtn')?.addEventListener('click', downloadPDF);
+        setTimeout(() => card.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+      }
+      updateStickyBar();
+    }
+
+    function updateStickyBar() {
+      const bar = document.getElementById('mobileStickyBar')!;
+      const val = document.getElementById('mobileStickyValue')!;
+      if (results) {
+        bar.classList.remove('hidden');
+        val.textContent = `${results.currency}${results.totalCost.toFixed(2)}`;
+      } else {
+        bar.classList.add('hidden');
+        val.textContent = '—';
+      }
+    }
+
+    function formatNum(n: number): string {
+      if (n === 0) return '0';
+      if (Math.abs(n) >= 1000) return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+      if (Math.abs(n) >= 1) return n.toFixed(3);
+      if (Math.abs(n) >= 0.001) return n.toFixed(4);
+      return n.toExponential(3);
+    }
+
+    function copyResults() {
+      if (!results) return;
+      const r = results;
+      const fmt = (v: number) => v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      copyAction({
+        calculatorName: 'Material Cost Calculator',
+        calculatorSlug: 'material-cost-calculator',
+        inputs: [
+          { label: 'Material', value: r.material },
+          { label: 'Density', value: `${r.density.toLocaleString()} kg/m³` },
+          { label: 'Weight/Piece', value: `${r.weightPerPiece.toFixed(3)} kg` },
+          { label: 'Quantity', value: String(r.quantity) },
+          { label: 'Scrap Weight', value: `${r.scrapWeight.toFixed(3)} kg` },
+          { label: 'Rate', value: `${r.currency}${fmt(r.ratePerKg)}/kg` },
+        ],
+        results: [
+          { label: 'Total Finished Weight', value: `${r.finishedWeight.toFixed(3)} kg` },
+          { label: 'Required Material', value: `${r.requiredWeight.toFixed(3)} kg` },
+          { label: 'Cost Per Piece', value: `${r.currency}${fmt(r.costPerPiece)}` },
+          { label: 'Total Material Cost', value: `${r.currency}${fmt(r.totalCost)}` },
+        ],
+      });
+    }
+
+    function downloadPDF() {
+      if (!results) return;
+      const r = results;
+      const fmt = (v: number) => v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      downloadPdf({
+        calculatorName: 'Material Cost Calculator',
+        calculatorSlug: 'material-cost-calculator',
+        inputs: [
+          { label: 'Material', value: r.material },
+          { label: 'Density', value: `${r.density.toLocaleString()} kg/m³` },
+          { label: 'Weight/Piece', value: `${r.weightPerPiece.toFixed(3)} kg` },
+          { label: 'Quantity', value: String(r.quantity) },
+          { label: 'Scrap Weight', value: `${r.scrapWeight.toFixed(3)} kg` },
+          { label: 'Required Material', value: `${r.requiredWeight.toFixed(3)} kg` },
+          { label: 'Rate', value: `${r.currency}${fmt(r.ratePerKg)}/kg` },
+        ],
+        results: [
+          { label: 'Finished Material Cost', value: `${r.currency}${fmt(r.finishedCost)}` },
+          { label: 'Scrap Cost', value: `${r.currency}${fmt(r.scrapCost)}` },
+          { label: 'Cost Per Piece', value: `${r.currency}${fmt(r.costPerPiece)}` },
+          { label: 'Total Material Cost', value: `${r.currency}${fmt(r.totalCost)}` },
+        ],
+      });
+    }
+
+    // Mobile sticky bar click scrolls to results
+    document.getElementById('mobileStickyBar')?.addEventListener('click', () => {
+      document.getElementById('resultsCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+
+    render();
+  </script>
+</Layout>

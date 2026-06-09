@@ -92,6 +92,8 @@ const structuredData = {
   <script>
     import { createMaterialDropdown } from '../lib/material-dropdown';
     import { createCoilVisualization } from '../lib/coil-visualization';
+    import { copyResults as copyAction, downloadPdf } from '../lib/result-actions';
+    import { validateCoilID, createValidationUI } from '../lib/coil-validation';
 
     const app = document.getElementById('app')!;
     app.innerHTML = `
@@ -102,15 +104,16 @@ const structuredData = {
         </div>
         <div class="space-y-4">
           <div class="bg-surface-card border border-border rounded-xl p-5 space-y-4">
-            <label class="block text-sm text-text-muted font-medium">Material</label>
+            <label for="matSearch" class="block text-sm text-text-muted font-medium">Material</label>
             <div id="matDropdown"></div>
           </div>
           <div class="bg-surface-card border border-border rounded-xl p-5 space-y-3">
-            <label class="block"><span class="text-sm text-text-muted">Weight (kg)</span><input id="weight" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 10000" /></label>
-            <label class="block"><span class="text-sm text-text-muted">Outer Diameter – OD (mm)</span><input id="od" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1800" /></label>
-            <label class="block"><span class="text-sm text-text-muted">Strip Width (mm)</span><input id="width" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1250" /></label>
+            <label for="weight" class="block"><span class="text-sm text-text-muted">Weight (kg)</span><input id="weight" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 10000" /></label>
+            <label for="od" class="block"><span class="text-sm text-text-muted">Outer Diameter – OD (mm)</span><input id="od" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1800" /></label>
+            <label for="width" class="block"><span class="text-sm text-text-muted">Strip Width (mm)</span><input id="width" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1250" /></label>
           </div>
           <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white font-semibold py-3 rounded-lg transition-colors">Calculate ID</button>
+          <div id="errorMsg" class="hidden bg-red-500/10 border border-red-500/30 rounded-xl p-4 text-red-400 text-sm"></div>
           <div id="resultCard" class="hidden bg-surface-card border-2 border-primary rounded-xl p-6">
             <p class="text-sm text-text-muted uppercase tracking-wider mb-1">Coil ID</p>
             <p id="resultValue" class="text-4xl font-bold text-primary">—</p>
@@ -132,7 +135,7 @@ const structuredData = {
 
     const matDropdown = createMaterialDropdown({
       container: document.getElementById('matDropdown')!,
-      onSelect: (density, name) => { coilVis.update({ material: name }); }
+      onSelect: (density, name) => { coilVis.update({ material: name }); setTimeout(validate, 0); }
     });
 
     function getDensity() { return matDropdown.getDensity(); }
@@ -142,13 +145,20 @@ const structuredData = {
       coilVis.update({ od: getV('od'), width: getV('width') });
     }
 
+    function showError(msg: string) {
+      const el = $('errorMsg'); el.textContent = msg; el.classList.remove('hidden');
+      $('resultCard').classList.add('hidden');
+    }
+    function hideError() { $('errorMsg').classList.add('hidden'); }
+
     function calculate() {
       const density=getDensity(), wt=getV('weight'), od=getV('od'), w=getV('width');
-      if(!density||!wt||!od||!w) return;
+      if(!density||!wt||!od||!w) { showError('Please fill in all fields and select a material.'); return; }
       const idSq = od*od - 4*wt*1e9/(Math.PI*w*density);
-      if(idSq<=0) return;
+      if(idSq<=0) { showError('Invalid inputs — the specified weight is too high for the given OD, width, and density. The coil cannot physically exist with these dimensions.'); return; }
       const id = Math.sqrt(idSq);
-      if(!isFinite(id)||id<=0) return;
+      if(!isFinite(id)||id<=0) { showError('Calculation produced an invalid result. Check your inputs.'); return; }
+      hideError();
       coilVis.update({ id });
       const card = $('resultCard');
       card.classList.remove('hidden');
@@ -156,12 +166,32 @@ const structuredData = {
       void card.offsetWidth;
       card.classList.add('result-fade-in');
       const rv = $('resultValue'); rv.textContent = `${id.toFixed(1)} mm`; rv.classList.remove('result-updated'); void rv.offsetWidth; rv.classList.add('result-updated');
-      $('resultDetails').innerHTML = `<p class="text-text-muted">Weight: ${wt} kg</p><p class="text-text-muted">OD: ${od} mm</p><p class="text-text-muted">Width: ${w} mm</p><p class="text-text-muted">Density: ${density} kg/m³</p><p class="text-text-muted">≈ ${(id/25.4).toFixed(1)} inches</p><p class="text-text-muted">Nearest std: ${id<456?'405':id<559?'508':'610'} mm</p>`;
+      $('resultDetails').innerHTML = `<p class="text-text-muted">Weight: ${wt} kg</p><p class="text-text-muted">OD: ${od} mm</p><p class="text-text-muted">Width: ${w} mm</p><p class="text-text-muted">Density: ${density} kg/m³</p><p class="text-text-muted">≈ ${(id/25.4).toFixed(1)} inches</p><p class="text-text-muted">Nearest std: ${id<456?'405':id<559?'508':'610'} mm</p>
+      <div class="col-span-full flex gap-3 mt-3 sm:col-span-2">
+        <button id="copyBtn" class="flex-1 py-2 text-sm font-medium border border-border rounded-lg hover:border-primary hover:text-primary transition-colors">Copy Results</button>
+        <button id="pdfBtn" class="flex-1 py-2 text-sm font-medium border border-border rounded-lg hover:border-primary hover:text-primary transition-colors">Download PDF</button>
+      </div>`;
+      const cfg = { calculatorName: 'Coil ID Calculator', calculatorSlug: 'coil-id-calculator',
+        inputs: [{ label: 'Coil Weight', value: `${wt} kg` }, { label: 'Outer Diameter (OD)', value: `${od} mm` }, { label: 'Strip Width', value: `${w} mm` }, { label: 'Material', value: matDropdown.getName() }, { label: 'Density', value: `${density} kg/m³` }],
+        results: [{ label: 'Inner Diameter (ID)', value: `${id.toFixed(1)} mm` }, { label: 'Inches', value: `${(id/25.4).toFixed(1)} in` }, { label: 'Nearest Standard', value: `${id<456?'405':id<559?'508':'610'} mm` }],
+        formula: 'ID = √(OD² − (4 × Weight) ÷ (π × Width × Density))' };
+      $('copyBtn').addEventListener('click', () => copyAction(cfg));
+      $('pdfBtn').addEventListener('click', () => downloadPdf(cfg));
       setTimeout(() => card.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
     }
 
+    // Real-time validation
+    const validation = createValidationUI({
+      container: $('calcBtn').parentElement!,
+      calcBtn: $('calcBtn') as HTMLButtonElement
+    });
+
+    function validate() {
+      validation.update(validateCoilID(getV('weight'), getV('od'), getV('width'), getDensity()));
+    }
+
     $('calcBtn').addEventListener('click', calculate);
-    ['od','width'].forEach(id => $(id).addEventListener('input', updateVis));
+    ['weight','od','width'].forEach(id => $(id).addEventListener('input', () => { updateVis(); validate(); }));
   </script>
   <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
 </Layout>

@@ -228,6 +228,20 @@ const structuredData = {
 
   <script>
     import { createMaterialDropdown } from '../lib/material-dropdown';
+    import { copyResults as copyAction, downloadPdf } from '../lib/result-actions';
+
+    // === UNIT CONVERSION SYSTEM ===
+    const units = [
+      { id: 'mm', label: 'mm (millimeter)', group: 'Metric', factor: 1 },
+      { id: 'cm', label: 'cm (centimeter)', group: 'Metric', factor: 10 },
+      { id: 'm', label: 'm (meter)', group: 'Metric', factor: 1000 },
+      { id: 'in', label: 'in (inch)', group: 'Imperial', factor: 25.4 },
+      { id: 'ft', label: 'ft (foot)', group: 'Imperial', factor: 304.8 },
+    ];
+    let currentUnit = 'mm';
+    function toMm(value: number): number { return value * units.find(u => u.id === currentUnit)!.factor; }
+    function fromMm(mm: number): number { return mm / units.find(u => u.id === currentUnit)!.factor; }
+    function unitLabel(): string { return currentUnit; }
 
     // === SHAPE DEFINITIONS ===
     interface ShapeDef {
@@ -601,22 +615,39 @@ const structuredData = {
             <details class="mt-2">
               <summary class="text-sm text-text-muted cursor-pointer hover:text-text select-none">Material Properties</summary>
               <div class="mt-3 space-y-3">
-                <label class="block"><span class="text-sm text-text-muted">Density (kg/m³)</span>
-                  <input id="density" type="number" step="1" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 7850" />
-                </label>
-                <label class="block"><span class="text-sm text-text-muted">Shear Strength (MPa)</span>
-                  <input id="shearStrength" type="number" step="1" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 340" />
-                </label>
+                <div>
+                  <span class="text-sm text-text-muted">Density (kg/m³)</span>
+                  <input id="density" type="number" step="1" aria-label="Density (kg/m³)" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 7850" />
+                </div>
+                <div>
+                  <span class="text-sm text-text-muted">Shear Strength (MPa)</span>
+                  <input id="shearStrength" type="number" step="1" aria-label="Shear Strength (MPa)" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 340" />
+                </div>
               </div>
             </details>
           </div>
 
           <div class="bg-surface-card border border-border rounded-xl p-6 space-y-5">
+            <h2 class="text-sm font-semibold text-text-muted uppercase tracking-wider">Unit</h2>
+            <select id="unitSelect" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" aria-label="Measurement unit">
+              <optgroup label="Metric">
+                <option value="mm" selected>mm (millimeter)</option>
+                <option value="cm">cm (centimeter)</option>
+                <option value="m">m (meter)</option>
+              </optgroup>
+              <optgroup label="Imperial">
+                <option value="in">in (inch)</option>
+                <option value="ft">ft (foot)</option>
+              </optgroup>
+            </select>
+          </div>
+
+          <div class="bg-surface-card border border-border rounded-xl p-6 space-y-5">
             <h2 class="text-sm font-semibold text-text-muted uppercase tracking-wider">Dimensions</h2>
-            <label class="block"><span class="text-sm text-text-muted">Thickness (mm)</span>
+            <label for="thickness" class="block"><span class="text-sm text-text-muted" id="thicknessLabel">Thickness (mm)</span>
               <input id="thickness" type="number" step="0.01" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 2.0" />
             </label>
-            <label class="block"><span class="text-sm text-text-muted">Shape Type</span>
+            <label for="shapeType" class="block"><span class="text-sm text-text-muted">Shape Type</span>
               <select id="shapeType" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary">
                 ${shapeOptions}
               </select>
@@ -635,29 +666,20 @@ const structuredData = {
 
           <div class="bg-surface-card border border-border rounded-xl p-6 space-y-5">
             <h2 class="text-sm font-semibold text-text-muted uppercase tracking-wider">Options</h2>
-            <label class="block"><span class="text-sm text-text-muted">Quantity of Cuts per Stroke</span>
+            <label for="qty" class="block"><span class="text-sm text-text-muted">Quantity of Cuts per Stroke</span>
               <span class="block text-xs text-text-muted/70 mt-0.5">Number of identical cuts performed in a single press stroke.</span>
               <input id="qty" type="number" value="1" min="1" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" />
             </label>
             <details class="mt-4">
               <summary class="text-sm text-text-muted cursor-pointer hover:text-text select-none">Advanced Settings</summary>
-              <label class="block mt-3"><span class="text-sm text-text-muted">Safety Factor (%)</span>
-                <input id="safety" type="number" value="25" min="0" step="1" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" />
-              </label>
+              <div class="mt-3">
+                <span class="text-sm text-text-muted">Safety Factor (%)</span>
+                <input id="safety" type="number" value="25" min="0" step="1" aria-label="Safety Factor (%)" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" />
+              </div>
             </details>
           </div>
 
-          <!-- Calculate Button with Press Ram Animation -->
-          <div class="relative">
-            <div id="pressRamWrap" class="overflow-hidden rounded-lg" style="height:0;transition:height 0.3s ease">
-              <svg id="pressRamSvg" viewBox="0 0 200 60" class="w-full h-[60px]">
-                <rect x="0" y="40" width="200" height="20" fill="var(--color-text-muted)" opacity="0.3" rx="2"/>
-                <rect id="ramRect" x="60" y="0" width="80" height="20" fill="var(--color-primary)" rx="3" opacity="0.9"/>
-                <rect x="85" y="38" width="30" height="6" fill="var(--color-text-muted)" opacity="0.2" rx="1"/>
-              </svg>
-            </div>
-            <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white font-medium py-3 rounded-lg transition-colors relative z-10">Calculate Tonnage</button>
-          </div>
+          <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white font-medium py-3 rounded-lg transition-colors">Calculate Tonnage</button>
         </div>
 
         <!-- Results Panel -->
@@ -704,9 +726,9 @@ const structuredData = {
       shapeSvg.innerHTML = def.svg(vals);
       const p = def.perimeter(vals);
       if (p > 0) {
-        animateCountUp(perimValue, p, 'mm', 400);
+        animateCountUp(perimValue, p, unitLabel(), 400);
       } else {
-        perimValue.textContent = '— mm';
+        perimValue.textContent = `— ${unitLabel()}`;
       }
       if (ready) liveCalc();
     }
@@ -714,9 +736,10 @@ const structuredData = {
     function renderShapeFields() {
       const def = getShapeDef();
       if (!def) return;
-      shapeFieldsEl.innerHTML = def.fields.map(f =>
-        `<label class="block"><span class="text-sm text-text-muted">${f.label}</span><input id="sf_${f.id}" type="number" step="0.1"${f.min ? ` min="${f.min}"` : ''} class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="${f.placeholder}" /></label>`
-      ).join('');
+      shapeFieldsEl.innerHTML = def.fields.map(f => {
+        const lbl = f.label.replace(/\(mm\)/, `(${unitLabel()})`);
+        return `<label for="sf_${f.id}" class="block"><span class="text-sm text-text-muted">${lbl}</span><input id="sf_${f.id}" type="number" step="0.1"${f.min ? ` min="${f.min}"` : ''} class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="${f.placeholder}" /></label>`;
+      }).join('');
       def.fields.forEach(f => {
         document.getElementById(`sf_${f.id}`)!.addEventListener('input', updatePreview);
       });
@@ -745,6 +768,49 @@ const structuredData = {
       document.getElementById(id)!.addEventListener('input', liveCalc);
     });
 
+    // === UNIT CHANGE HANDLER ===
+    const unitSelect = document.getElementById('unitSelect') as HTMLSelectElement;
+    const thicknessLabel = document.getElementById('thicknessLabel')!;
+    unitSelect.addEventListener('change', () => {
+      const oldFactor = units.find(u => u.id === currentUnit)!.factor;
+      const newUnit = unitSelect.value;
+      const newFactor = units.find(u => u.id === newUnit)!.factor;
+      const ratio = oldFactor / newFactor;
+
+      // Convert thickness input
+      const thicknessEl = document.getElementById('thickness') as HTMLInputElement;
+      if (thicknessEl.value) thicknessEl.value = String(parseFloat((parseFloat(thicknessEl.value) * ratio).toPrecision(6)));
+
+      // Convert shape field inputs
+      const def = getShapeDef();
+      if (def) {
+        def.fields.forEach(f => {
+          if (f.label.includes('(mm)') || f.label.includes(`(${currentUnit})`)) {
+            const el = document.getElementById(`sf_${f.id}`) as HTMLInputElement;
+            if (el && el.value) el.value = String(parseFloat((parseFloat(el.value) * ratio).toPrecision(6)));
+          }
+        });
+      }
+
+      currentUnit = newUnit;
+      thicknessLabel.textContent = `Thickness (${unitLabel()})`;
+      renderShapeFields_labelsOnly();
+      updatePreview();
+    });
+
+    function renderShapeFields_labelsOnly() {
+      const def = getShapeDef();
+      if (!def) return;
+      def.fields.forEach(f => {
+        const label = f.label.replace(/\(mm\)/, `(${unitLabel()})`);
+        const el = document.getElementById(`sf_${f.id}`);
+        if (el) {
+          const span = el.previousElementSibling || el.parentElement?.querySelector('span');
+          if (span) span.textContent = label;
+        }
+      });
+    }
+
     function getPerimeter(): number {
       const def = getShapeDef();
       if (!def) return 0;
@@ -768,26 +834,24 @@ const structuredData = {
     }
 
     function liveCalc() {
-      const thickness = parseFloat((document.getElementById('thickness') as HTMLInputElement).value) || 0;
-      const shearStrength = parseFloat(shearInput.value) || 0;
-      const perimeter = getPerimeter();
-      const qty = parseInt((document.getElementById('qty') as HTMLInputElement).value) || 1;
-      const safetyPct = parseFloat((document.getElementById('safety') as HTMLInputElement).value) || 0;
-
-      if (thickness <= 0 || shearStrength <= 0 || perimeter <= 0) return;
+      const results = document.getElementById('results')!;
+      if (results.classList.contains('hidden')) return;
       calculate();
     }
 
     function calculate() {
-      const thickness = parseFloat((document.getElementById('thickness') as HTMLInputElement).value) || 0;
+      const thicknessDisplay = parseFloat((document.getElementById('thickness') as HTMLInputElement).value) || 0;
+      const thickness = toMm(thicknessDisplay);
       const shearStrength = parseFloat(shearInput.value) || 0;
-      const perimeter = getPerimeter();
+      const perimeterDisplay = getPerimeter();
+      const perimeter = toMm(perimeterDisplay);
       const qty = parseInt((document.getElementById('qty') as HTMLInputElement).value) || 1;
       const safetyPct = parseFloat((document.getElementById('safety') as HTMLInputElement).value) || 0;
       const operation = (document.getElementById('operation') as HTMLSelectElement).value;
       const material = matDropdown.getName();
       const shapeDef = getShapeDef();
       const shapeLabel = shapeDef?.label || shapeSelect.value;
+      const unit = unitLabel();
 
       if (thickness <= 0 || shearStrength <= 0 || perimeter <= 0) {
         const results = document.getElementById('results')!;
@@ -858,7 +922,7 @@ const structuredData = {
           <!-- Perimeter Visualization -->
           <div class="bg-surface-card border border-border rounded-xl p-6 text-center">
             <p class="text-xs text-text-muted uppercase tracking-wider font-semibold">Total Cutting Perimeter</p>
-            <p class="text-3xl font-bold text-primary mt-2"><span class="countup" data-target="${perimeter.toFixed(2)}">0</span> <span class="text-base font-normal">mm</span></p>
+            <p class="text-3xl font-bold text-primary mt-2"><span class="countup" data-target="${perimeterDisplay.toFixed(2)}">0</span> <span class="text-base font-normal">${unit}</span></p>
           </div>
 
           <!-- Force Details -->
@@ -887,8 +951,8 @@ const structuredData = {
               <div class="flex justify-between py-2 border-b border-border"><span class="text-text-muted">Operation</span><span>${operation}</span></div>
               <div class="flex justify-between py-2 border-b border-border"><span class="text-text-muted">Material</span><span>${material}</span></div>
               <div class="flex justify-between py-2 border-b border-border"><span class="text-text-muted">Shape</span><span>${shapeLabel}</span></div>
-              <div class="flex justify-between py-2 border-b border-border"><span class="text-text-muted">Thickness</span><span>${thickness} mm</span></div>
-              <div class="flex justify-between py-2 border-b border-border"><span class="text-text-muted">Perimeter</span><span>${perimeter.toFixed(2)} mm</span></div>
+              <div class="flex justify-between py-2 border-b border-border"><span class="text-text-muted">Thickness</span><span>${thicknessDisplay} ${unit}</span></div>
+              <div class="flex justify-between py-2 border-b border-border"><span class="text-text-muted">Perimeter</span><span>${perimeterDisplay.toFixed(2)} ${unit}</span></div>
               <div class="flex justify-between py-2 border-b border-border"><span class="text-text-muted">Shear Strength</span><span>${shearStrength} MPa</span></div>
               <div class="flex justify-between py-2 border-b border-border"><span class="text-text-muted">Safety Factor</span><span>${safetyPct}%</span></div>
               <div class="flex justify-between py-2 border-b border-border"><span class="text-text-muted">Nearest Standard Press Size</span><span>${nearestPressLabel}</span></div>
@@ -901,10 +965,10 @@ const structuredData = {
             <h2 class="text-sm font-semibold text-text-muted uppercase tracking-wider mb-4">Calculation Steps</h2>
             <div class="space-y-3 text-sm font-mono bg-surface rounded-lg p-4 overflow-x-auto">
               <p><span class="text-text-muted">Step 1: Perimeter (${shapeLabel})</span></p>
-              <p class="pl-4">= <strong>${perimeter.toFixed(2)} mm</strong></p>
+              <p class="pl-4">= <strong>${perimeterDisplay.toFixed(2)} ${unit}</strong>${unit !== 'mm' ? ` = ${perimeter.toFixed(2)} mm` : ''}</p>
               <p class="mt-2"><span class="text-text-muted">Step 2: Cutting Force (N)</span></p>
               <p class="pl-4">= Perimeter × Thickness × Shear Strength${qty > 1 ? ' × Qty' : ''}</p>
-              <p class="pl-4">= ${perimeter.toFixed(2)} × ${thickness} × ${shearStrength}${qty > 1 ? ` × ${qty}` : ''}</p>
+              <p class="pl-4">= ${perimeter.toFixed(2)} mm × ${thickness.toFixed(2)} mm × ${shearStrength} MPa${qty > 1 ? ` × ${qty}` : ''}</p>
               <p class="pl-4">= <strong>${forceN.toFixed(0)} N</strong></p>
               <p class="mt-2"><span class="text-text-muted">Step 3: Force in kN</span></p>
               <p class="pl-4">= ${forceN.toFixed(0)} ÷ 1000 = <strong>${forceKN.toFixed(2)} kN</strong></p>
@@ -918,14 +982,14 @@ const structuredData = {
             </div>
           </div>
 
-          <div class="flex flex-wrap gap-3">
-            <button id="copyBtn" class="flex items-center gap-2 px-4 py-2 bg-surface-card border border-border rounded-lg text-sm hover:border-primary transition-colors">
-              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
-              Copy Results
+          <div class="flex gap-3">
+            <button id="copyBtn" class="flex-1 py-2.5 text-sm font-medium border border-border rounded-lg hover:border-primary hover:text-primary transition-colors flex items-center justify-center gap-2">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <span id="copyBtnText">Copy Results</span>
             </button>
-            <button id="shareBtn" class="flex items-center gap-2 px-4 py-2 bg-surface-card border border-border rounded-lg text-sm hover:border-primary transition-colors">
-              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 12v8a2 2 0 002 2h12a2 2 0 002-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
-              Share URL
+            <button id="pdfBtn" class="flex-1 py-2.5 text-sm font-medium border border-border rounded-lg hover:border-primary hover:text-primary transition-colors flex items-center justify-center gap-2">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span id="pdfBtnText">Download PDF</span>
             </button>
           </div>
         </div>
@@ -953,85 +1017,58 @@ const structuredData = {
       if (gaugeContainer) initGaugeTooltips(gaugeContainer);
 
       document.getElementById('copyBtn')!.addEventListener('click', () => {
-        const text = `Press Tonnage Calculation\n━━━━━━━━━━━━━━━━━━\nOperation: ${operation}\nMaterial: ${material}\nShape: ${shapeLabel}\nThickness: ${thickness} mm\nPerimeter: ${perimeter.toFixed(2)} mm\nShear Strength: ${shearStrength} MPa\n\nCutting Force: ${forceN.toFixed(0)} N (${forceKN.toFixed(2)} kN)\nRequired Press Tonnage: ${tonnage.toFixed(2)} Ton\nRecommended Capacity: ${recommended.toFixed(2)} Ton (${safetyPct}% safety)\nNearest Standard Press Size: ${nearestPressLabel}\n\nCalculated at mfgcal.com/press-tonnage-calculator`;
-        navigator.clipboard.writeText(text);
-        const btn = document.getElementById('copyBtn')!;
-        btn.textContent = '✓ Copied';
-        setTimeout(() => { btn.innerHTML = `<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>Copy Results`; }, 2000);
+        copyAction({
+          calculatorName: 'Press Tonnage Calculator',
+          calculatorSlug: 'press-tonnage-calculator',
+          inputs: [
+            { label: 'Operation', value: operation },
+            { label: 'Material', value: material },
+            { label: 'Shape', value: shapeLabel },
+            { label: 'Thickness', value: `${thicknessDisplay} ${unit}` },
+            { label: 'Perimeter', value: `${perimeterDisplay.toFixed(2)} ${unit}` },
+            { label: 'Shear Strength', value: `${shearStrength} MPa` },
+            { label: 'Safety Factor', value: `${safetyPct}%` },
+          ],
+          results: [
+            { label: 'Cutting Force', value: `${forceN.toFixed(0)} N (${forceKN.toFixed(2)} kN)` },
+            { label: 'Required Tonnage', value: `${tonnage.toFixed(2)} Ton` },
+            { label: 'Recommended Capacity', value: `${recommended.toFixed(2)} Ton` },
+            { label: 'Nearest Standard Press', value: nearestPressLabel },
+          ],
+        });
       });
 
-      document.getElementById('shareBtn')!.addEventListener('click', () => {
-        const params = new URLSearchParams({ op: operation, mat: material, ss: String(shearStrength), t: String(thickness), shape: shapeSelect.value, sf: String(safetyPct), qty: String(qty) });
-        const vals = getFieldValues();
-        Object.entries(vals).forEach(([k, v]) => params.set(k, String(v)));
-        const url = `${window.location.origin}${window.location.pathname}?${params.toString()}`;
-        navigator.clipboard.writeText(url);
-        const btn = document.getElementById('shareBtn')!;
-        btn.textContent = '✓ URL Copied';
-        setTimeout(() => { btn.innerHTML = `<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 12v8a2 2 0 002 2h12a2 2 0 002-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>Share URL`; }, 2000);
-      });
-    }
-
-    // === PRESS RAM ANIMATION ===
-    function playRamAnimation(): Promise<void> {
-      return new Promise(resolve => {
-        const wrap = document.getElementById('pressRamWrap')!;
-        const ram = document.getElementById('ramRect')!;
-        wrap.style.height = '60px';
-        ram.setAttribute('y', '0');
-
-        // Animate ram down
-        let start = performance.now();
-        const animDown = (now: number) => {
-          const t = Math.min((now - start) / 400, 1);
-          const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-          ram.setAttribute('y', String(eased * 22));
-          if (t < 1) { requestAnimationFrame(animDown); }
-          else {
-            // Hold briefly then return
-            setTimeout(() => {
-              start = performance.now();
-              const animUp = (now2: number) => {
-                const t2 = Math.min((now2 - start) / 300, 1);
-                ram.setAttribute('y', String((1 - t2) * 22));
-                if (t2 < 1) { requestAnimationFrame(animUp); }
-                else {
-                  setTimeout(() => { wrap.style.height = '0'; resolve(); }, 150);
-                }
-              };
-              requestAnimationFrame(animUp);
-            }, 150);
-          }
-        };
-        requestAnimationFrame(animDown);
+      document.getElementById('pdfBtn')!.addEventListener('click', () => {
+        downloadPdf({
+          calculatorName: 'Press Tonnage Calculator',
+          calculatorSlug: 'press-tonnage-calculator',
+          inputs: [
+            { label: 'Operation', value: operation },
+            { label: 'Material', value: material },
+            { label: 'Shape', value: shapeLabel },
+            { label: 'Thickness', value: `${thicknessDisplay} ${unit}` },
+            { label: 'Perimeter', value: `${perimeterDisplay.toFixed(2)} ${unit}` },
+            { label: 'Shear Strength', value: `${shearStrength} MPa` },
+            { label: 'Safety Factor', value: `${safetyPct}%` },
+          ],
+          results: [
+            { label: 'Cutting Force', value: `${forceN.toFixed(0)} N (${forceKN.toFixed(2)} kN)` },
+            { label: 'Required Tonnage', value: `${tonnage.toFixed(2)} Ton` },
+            { label: 'Recommended Capacity', value: `${recommended.toFixed(2)} Ton` },
+            { label: 'Nearest Standard Press', value: nearestPressLabel },
+          ],
+          formula: 'Tonnage = (Perimeter × Thickness × Shear Strength) ÷ 9810',
+        });
       });
     }
 
-    // === CALCULATE BUTTON WITH RAM ANIMATION + AUTO-SCROLL ===
-    document.getElementById('calcBtn')!.addEventListener('click', async () => {
-      // Play ram animation first
-      await playRamAnimation();
-
+    // === CALCULATE BUTTON WITH AUTO-SCROLL ===
+    document.getElementById('calcBtn')!.addEventListener('click', () => {
       calculate();
       const resultsEl = document.getElementById('results')!;
       if (resultsEl.classList.contains('hidden')) return;
 
-      // Smooth scroll to results
-      setTimeout(() => {
-        resultsEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 100);
-
-      // Highlight effect on the first card
-      setTimeout(() => {
-        const cards = resultsEl.querySelectorAll('.bg-surface-card');
-        const firstCard = cards[0] as HTMLElement;
-        if (firstCard) {
-          firstCard.style.transition = 'box-shadow 0.4s ease, border-color 0.4s ease';
-          firstCard.style.boxShadow = '0 0 0 3px rgba(26,115,232,0.25)';
-          firstCard.style.borderColor = 'var(--color-primary)';
-          setTimeout(() => { firstCard.style.boxShadow = ''; firstCard.style.borderColor = ''; }, 1500);
-        }
-      }, 200);
+      resultsEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
 
     document.getElementById('operation')!.addEventListener('change', () => { updateOpAnim(); liveCalc(); });

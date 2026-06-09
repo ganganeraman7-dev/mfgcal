@@ -95,6 +95,8 @@ const structuredData = {
   <script>
     import { createMaterialDropdown } from '../lib/material-dropdown';
     import { createCoilVisualization } from '../lib/coil-visualization';
+    import { copyResults as copyAction, downloadPdf } from '../lib/result-actions';
+    import { validateCoilWeight, createValidationUI } from '../lib/coil-validation';
 
     const app = document.getElementById('app')!;
     app.innerHTML = `
@@ -105,13 +107,13 @@ const structuredData = {
         </div>
         <div class="space-y-4">
           <div class="bg-surface-card border border-border rounded-xl p-5 space-y-4">
-            <label class="block text-sm text-text-muted font-medium">Material</label>
+            <label for="matSearch" class="block text-sm text-text-muted font-medium">Material</label>
             <div id="matDropdown"></div>
           </div>
           <div class="bg-surface-card border border-border rounded-xl p-5 space-y-3">
-            <label class="block"><span class="text-sm text-text-muted">Outer Diameter – OD (mm)</span><input id="od" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1800" /></label>
-            <label class="block"><span class="text-sm text-text-muted">Inner Diameter – ID (mm)</span><input id="id" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 508" /></label>
-            <label class="block"><span class="text-sm text-text-muted">Strip Width (mm)</span><input id="width" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1250" /></label>
+            <label for="od" class="block"><span class="text-sm text-text-muted">Outer Diameter – OD (mm)</span><input id="od" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1800" /></label>
+            <label for="id" class="block"><span class="text-sm text-text-muted">Inner Diameter – ID (mm)</span><input id="id" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 508" /></label>
+            <label for="width" class="block"><span class="text-sm text-text-muted">Strip Width (mm)</span><input id="width" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1250" /></label>
           </div>
           <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white font-semibold py-3 rounded-lg transition-colors">Calculate Weight</button>
           <div id="resultCard" class="hidden bg-surface-card border-2 border-primary rounded-xl p-6">
@@ -135,7 +137,7 @@ const structuredData = {
 
     const matDropdown = createMaterialDropdown({
       container: document.getElementById('matDropdown')!,
-      onSelect: (density, name) => { coilVis.update({ material: name }); }
+      onSelect: (density, name) => { coilVis.update({ material: name }); setTimeout(validate, 0); }
     });
 
     function getDensity() { return matDropdown.getDensity(); }
@@ -156,12 +158,30 @@ const structuredData = {
       void card.offsetWidth;
       card.classList.add('result-fade-in');
       const rv = $('resultValue'); rv.textContent = `${weight.toFixed(1)} kg`; rv.classList.remove('result-updated'); void rv.offsetWidth; rv.classList.add('result-updated');
-      $('resultDetails').innerHTML = `<p class="text-text-muted">OD: ${od} mm</p><p class="text-text-muted">ID: ${id} mm</p><p class="text-text-muted">Width: ${w} mm</p><p class="text-text-muted">Density: ${density} kg/m³</p><p class="text-text-muted">≈ ${(weight/1000).toFixed(2)} metric tons</p><p class="text-text-muted">≈ ${(weight*2.205).toFixed(0)} lbs</p>`;
+      $('resultDetails').innerHTML = `<p class="text-text-muted">OD: ${od} mm</p><p class="text-text-muted">ID: ${id} mm</p><p class="text-text-muted">Width: ${w} mm</p><p class="text-text-muted">Density: ${density} kg/m³</p><p class="text-text-muted">≈ ${(weight/1000).toFixed(2)} metric tons</p><p class="text-text-muted">≈ ${(weight*2.205).toFixed(0)} lbs</p>
+      <div class="col-span-full flex gap-3 mt-3 sm:col-span-2">
+        <button id="copyBtn" class="flex-1 py-2 text-sm font-medium border border-border rounded-lg hover:border-primary hover:text-primary transition-colors">Copy Results</button>
+        <button id="pdfBtn" class="flex-1 py-2 text-sm font-medium border border-border rounded-lg hover:border-primary hover:text-primary transition-colors">Download PDF</button>
+      </div>`;
+      const cfg = { calculatorName: 'Coil Weight Calculator', calculatorSlug: 'coil-weight-calculator',
+        inputs: [{ label: 'Outer Diameter (OD)', value: `${od} mm` }, { label: 'Inner Diameter (ID)', value: `${id} mm` }, { label: 'Strip Width', value: `${w} mm` }, { label: 'Material', value: matDropdown.getName() }, { label: 'Density', value: `${density} kg/m³` }],
+        results: [{ label: 'Coil Weight', value: `${weight.toFixed(1)} kg` }, { label: 'Metric Tons', value: `${(weight/1000).toFixed(2)} t` }, { label: 'Pounds', value: `${(weight*2.205).toFixed(0)} lbs` }],
+        formula: 'Weight = π × (OD² − ID²) × Width × Density ÷ 4' };
+      $('copyBtn').addEventListener('click', () => copyAction(cfg));
+      $('pdfBtn').addEventListener('click', () => downloadPdf(cfg));
       setTimeout(() => card.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
     }
 
+    const validation = createValidationUI({
+      container: $('calcBtn').parentElement!,
+      calcBtn: $('calcBtn') as HTMLButtonElement
+    });
+    function validate() {
+      validation.update(validateCoilWeight(getV('od'), getV('id'), getV('width'), getDensity()));
+    }
+
     $('calcBtn').addEventListener('click', calculate);
-    ['od','id','width'].forEach(id => $(id).addEventListener('input', updateVis));
+    ['od','id','width'].forEach(id => $(id).addEventListener('input', () => { updateVis(); validate(); }));
   </script>
   <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
 </Layout>
