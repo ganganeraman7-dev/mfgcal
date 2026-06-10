@@ -1,0 +1,60 @@
+globalThis.process ??= {}; globalThis.process.env ??= {};
+import { c as createAstro, a as createComponent, r as renderTemplate, e as renderHead } from '../../chunks/astro/server_CKlUuTrP.mjs';
+/* empty css                                  */
+import { g as getSessionIdFromCookie, v as validateSession, a as authenticateUser, b as createSession, d as getSessionCookie } from '../../chunks/auth_WYlVFFci.mjs';
+export { renderers } from '../../renderers.mjs';
+
+var __freeze = Object.freeze;
+var __defProp = Object.defineProperty;
+var __template = (cooked, raw) => __freeze(__defProp(cooked, "raw", { value: __freeze(cooked.slice()) }));
+var _a;
+const $$Astro = createAstro("https://mfgcal.com");
+const prerender = false;
+const $$Index = createComponent(async ($$result, $$props, $$slots) => {
+  const Astro2 = $$result.createAstro($$Astro, $$props, $$slots);
+  Astro2.self = $$Index;
+  let error = "";
+  const db = Astro2.locals.runtime.env.DB;
+  const sessionId = getSessionIdFromCookie(Astro2.request.headers.get("cookie"));
+  if (sessionId) {
+    const existing = await validateSession(db, sessionId);
+    if (existing) return Astro2.redirect("/workspace");
+  }
+  if (Astro2.request.method === "POST") {
+    const form = await Astro2.request.formData();
+    const email = form.get("email")?.toString() || "";
+    const password = form.get("password")?.toString() || "";
+    if (!email || !password) {
+      error = "Please fill in all fields.";
+    } else {
+      const user = await authenticateUser(db, email, password);
+      if (!user) {
+        error = "Invalid email or password.";
+      } else {
+        const session = await createSession(db, user.id);
+        return new Response(null, {
+          status: 302,
+          headers: { Location: "/workspace", "Set-Cookie": getSessionCookie(session.id) }
+        });
+      }
+    }
+  }
+  return renderTemplate(_a || (_a = __template([`<html lang="en"> <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><script>
+      (function() { if (localStorage.getItem('theme') === 'light') document.documentElement.classList.add('light'); })();
+    <\/script><link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin><title>Login \u2014 MfgCal Workspace</title><meta name="robots" content="noindex, nofollow"><link rel="icon" type="image/png" href="/favicon-96x96.png" sizes="96x96">`, '</head> <body class="bg-surface text-text font-sans antialiased min-h-screen flex items-center justify-center p-4"> <div class="w-full max-w-sm"> <div class="text-center mb-8"> <a href="/" class="text-2xl font-semibold tracking-tight">MfgCal</a> <p class="text-text-muted text-sm mt-1">Sign in to your workspace</p> </div> <div class="bg-surface-card border border-border rounded-xl p-6"> ', ' <form method="POST" class="space-y-4"> <div> <label for="email" class="block text-sm font-medium mb-1.5">Email</label> <input type="email" id="email" name="email" required autocomplete="email" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" placeholder="you@company.com"> </div> <div> <label for="password" class="block text-sm font-medium mb-1.5">Password</label> <input type="password" id="password" name="password" required autocomplete="current-password" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" placeholder="\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022"> </div> <button type="submit" class="w-full py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Sign In</button> </form> <div class="mt-4 flex items-center justify-between text-xs"> <a href="/workspace/forgot-password" class="text-primary hover:underline">Forgot password?</a> <a href="/workspace/signup" class="text-primary hover:underline">Create account</a> </div> </div> <p class="text-center text-xs text-text-muted mt-6"> <a href="/" class="hover:text-primary transition-colors">\u2190 Back to MfgCal</a> </p> </div> </body></html>'])), renderHead(), error && renderTemplate`<div class="mb-4 p-3 bg-danger/10 border border-danger/30 rounded-lg text-sm text-danger">${error}</div>`);
+}, "C:/Sheet Metal Calculator/src/pages/workspace/login/index.astro", void 0);
+
+const $$file = "C:/Sheet Metal Calculator/src/pages/workspace/login/index.astro";
+const $$url = "/workspace/login";
+
+const _page = /*#__PURE__*/Object.freeze(/*#__PURE__*/Object.defineProperty({
+  __proto__: null,
+  default: $$Index,
+  file: $$file,
+  prerender,
+  url: $$url
+}, Symbol.toStringTag, { value: 'Module' }));
+
+const page = () => _page;
+
+export { page };

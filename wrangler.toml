@@ -1,0 +1,15 @@
+name = "mfgcal"
+compatibility_date = "2024-12-01"
+pages_build_output_dir = "dist"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "mfgcal-workspace"
+database_id = "bbf44ce8-d6b0-444b-b13b-cb070f13fefb"
+
+[[kv_namespaces]]
+binding = "SESSION"
+id = "d30e124706494f85a4a853d62d7e92d8"
+
+# Secrets (set via `wrangler secret put RESEND_API_KEY`)
+# RESEND_API_KEY - Your Resend API key for transactional emails

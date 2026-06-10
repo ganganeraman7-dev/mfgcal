@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "include": [
+    "/_server-islands/*",
+    "/_image",
+    "/workspace/*"
+  ],
+  "exclude": [
+    "/",
+    "/_astro/*",
+    "/sheet-metal-calculator",
+    "/bending-allowance-calculator",
+    "/apple-touch-icon.png",
+    "/favicon-96x96.png",
+    "/robots.txt",
+    "/site.webmanifest",
+    "/sitemap.xml",
+    "/web-app-manifest-192x192.png",
+    "/web-app-manifest-512x512.png",
+    "/fonts/inter-latin-wght-normal.woff2",
+    "/403",
+    "/404",
+    "/500",
+    "/about-us",
+    "/bend-allowance-calculator",
+    "/blanks-per-sheet-calculator",
+    "/coil-calculator",
+    "/coil-id-calculator",
+    "/coil-length-calculator",
+    "/coil-od-calculator",
+    "/coil-thickness-calculator",
+    "/coil-weight-calculator",
+    "/coil-width-calculator",
+    "/contact-us",
+    "/maintenance",
+    "/material-cost-calculator",
+    "/privacy-policy",
+    "/steel-weight-calculator",
+    "/terms-and-conditions",
+    "/press-tonnage-calculator"
+  ]
+}

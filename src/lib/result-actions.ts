@@ -1,16 +1,54 @@
 /**
- * Shared utility for Copy Results and Download PDF across all MfgCal calculators.
+ * Shared utility for Copy Results, Download PDF, and Save to Workspace across all MfgCal calculators.
  */
 
 export interface ResultActionsConfig {
   calculatorName: string;
-  calculatorSlug: string; // e.g. "steel-weight-calculator"
+  calculatorSlug: string;
   inputs: { label: string; value: string }[];
   results: { label: string; value: string }[];
   formula?: string;
 }
 
-/** Renders the two action buttons HTML. Insert after result display. */
+// Store last config for save button
+let _lastConfig: ResultActionsConfig | null = null;
+let _injected = false;
+
+/** Inject Save to Workspace button once next to existing action buttons */
+function injectSaveButton() {
+  if (_injected) return;
+  const pdfBtn = document.getElementById('pdfBtn') || document.getElementById('downloadBtn') || document.getElementById('copyBtn2')?.parentElement?.querySelector('button:last-child');
+  const parent = pdfBtn?.parentElement;
+  if (!parent) return;
+  _injected = true;
+  const btn = document.createElement('button');
+  btn.id = 'saveToWorkspaceBtn';
+  btn.className = (pdfBtn as HTMLElement).className;
+  btn.innerHTML = `<svg class="w-4 h-4 inline mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg><span id="saveToWorkspaceText">Save to Workspace</span>`;
+  parent.appendChild(btn);
+  btn.addEventListener('click', () => {
+    if (!_lastConfig) {
+      // Trigger copy button to populate config, then save
+      const copyBtn = document.getElementById('copyBtn') || document.getElementById('copyBtn2');
+      if (copyBtn) copyBtn.click();
+    }
+    setTimeout(() => { if (_lastConfig) saveToWorkspace(_lastConfig); }, 100);
+  });
+}
+
+// Try to inject on module load, and watch for dynamic button creation
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', injectSaveButton);
+  } else {
+    injectSaveButton();
+  }
+  // Watch for dynamically created buttons (calculators that render results via JS)
+  const obs = new MutationObserver(() => { if (!_injected) injectSaveButton(); });
+  obs.observe(document.documentElement, { childList: true, subtree: true });
+}
+
+/** Renders the action buttons HTML. Insert after result display. */
 export function renderActionButtons(): string {
   return `<div id="resultActions" class="flex gap-3 mt-4">
     <button id="copyResultsBtn" class="flex-1 py-2.5 text-sm font-medium border border-border rounded-lg hover:border-primary hover:text-primary transition-colors flex items-center justify-center gap-2">
@@ -21,11 +59,17 @@ export function renderActionButtons(): string {
       <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
       <span id="downloadPdfText">Download PDF</span>
     </button>
+    <button id="saveToWorkspaceBtn" class="flex-1 py-2.5 text-sm font-medium border border-border rounded-lg hover:border-primary hover:text-primary transition-colors flex items-center justify-center gap-2">
+      <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+      <span id="saveToWorkspaceText">Save to Workspace</span>
+    </button>
   </div>`;
 }
 
 /** Copies formatted text to clipboard and shows toast */
 export function copyResults(config: ResultActionsConfig) {
+  _lastConfig = config;
+  injectSaveButton();
   const lines = [
     `MfgCal - ${config.calculatorName}`,
     '',
@@ -38,13 +82,15 @@ export function copyResults(config: ResultActionsConfig) {
   ];
   navigator.clipboard.writeText(lines.join('\n')).then(() => {
     showToast('Results copied to clipboard');
-    const txt = document.getElementById('copyResultsText');
-    if (txt) { txt.textContent = '✓ Copied'; setTimeout(() => txt.textContent = 'Copy Results', 2000); }
+    const txt = document.getElementById('copyResultsText') || document.getElementById('copyBtn2Text') || document.getElementById('copyText');
+    if (txt) { const orig = txt.textContent; txt.textContent = '✓ Copied'; setTimeout(() => txt.textContent = orig, 2000); }
   });
 }
 
 /** Opens a print-friendly PDF report */
 export function downloadPdf(config: ResultActionsConfig) {
+  _lastConfig = config;
+  injectSaveButton();
   const date = new Date().toLocaleString();
   const inputRows = config.inputs.map(i => `<tr><td>${i.label}</td><td>${i.value}</td></tr>`).join('');
   const resultRows = config.results.map(r => `<tr><td>${r.label}</td><td><strong>${r.value}</strong></td></tr>`).join('');
@@ -75,7 +121,7 @@ ${formulaSection}
     win.document.close();
     setTimeout(() => win.print(), 300);
   }
-  const txt = document.getElementById('downloadPdfText');
+  const txt = document.getElementById('downloadPdfText') || document.getElementById('pdfBtnText');
   if (txt) { txt.textContent = '✓ Opening...'; setTimeout(() => txt.textContent = 'Download PDF', 2000); }
 }
 
@@ -94,6 +140,34 @@ function showToast(message: string) {
   setTimeout(() => { toast!.classList.remove('opacity-100'); toast!.classList.add('opacity-0'); }, 2500);
 }
 
+/** Save calculation to workspace */
+export async function saveToWorkspace(config: ResultActionsConfig) {
+  const btn = document.getElementById('saveToWorkspaceText');
+  try {
+    const res = await fetch('/workspace/calculations/api/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        calculator_type: config.calculatorSlug,
+        inputs: config.inputs,
+        results: config.results,
+        name: `${config.calculatorName} - ${new Date().toLocaleDateString()}`,
+      }),
+    });
+    const data = await res.json();
+    if (data.redirect) { window.location.href = data.redirect; return; }
+    if (data.success) {
+      showToast('Saved to workspace');
+      if (btn) { btn.textContent = '✓ Saved'; setTimeout(() => btn.textContent = 'Save to Workspace', 2000); }
+    } else {
+      showToast(data.error || 'Failed to save');
+    }
+  } catch {
+    showToast('Login required to save');
+    if (btn) { btn.textContent = 'Login Required'; setTimeout(() => btn.textContent = 'Save to Workspace', 2000); }
+  }
+}
+
 /** Bind action buttons to handlers. Call after rendering result HTML. */
 export function bindActionButtons(getConfig: () => ResultActionsConfig | null) {
   document.getElementById('copyResultsBtn')?.addEventListener('click', () => {
@@ -103,5 +177,9 @@ export function bindActionButtons(getConfig: () => ResultActionsConfig | null) {
   document.getElementById('downloadPdfBtn')?.addEventListener('click', () => {
     const c = getConfig();
     if (c) downloadPdf(c);
+  });
+  document.getElementById('saveToWorkspaceBtn')?.addEventListener('click', () => {
+    const c = getConfig();
+    if (c) saveToWorkspace(c);
   });
 }

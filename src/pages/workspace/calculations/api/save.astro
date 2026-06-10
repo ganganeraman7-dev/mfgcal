@@ -1,0 +1,36 @@
+---
+export const prerender = false;
+import { validateSession, getSessionIdFromCookie } from '../../../../lib/auth';
+
+// POST /workspace/calculations/api/save
+if (Astro.request.method !== 'POST') {
+  return new Response(JSON.stringify({ error: 'Method not allowed' }), { status: 405, headers: { 'Content-Type': 'application/json' } });
+}
+
+const db = Astro.locals.runtime.env.DB;
+const sessionId = getSessionIdFromCookie(Astro.request.headers.get('cookie'));
+if (!sessionId) {
+  return new Response(JSON.stringify({ error: 'Not authenticated', redirect: '/workspace/login' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+}
+
+const result = await validateSession(db, sessionId);
+if (!result) {
+  return new Response(JSON.stringify({ error: 'Not authenticated', redirect: '/workspace/login' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+}
+
+const body = await Astro.request.json();
+const { calculator_type, inputs, results, name, project_id } = body;
+
+if (!calculator_type || !inputs || !results) {
+  return new Response(JSON.stringify({ error: 'Missing required fields' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+}
+
+const id = crypto.randomUUID();
+await db.prepare("INSERT INTO saved_calculations (id, user_id, project_id, calculator_type, inputs, results, name) VALUES (?, ?, ?, ?, ?, ?, ?)")
+  .bind(id, result.user.id, project_id || null, calculator_type, JSON.stringify(inputs), JSON.stringify(results), name || null).run();
+
+await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'saved', 'calculation', ?, ?)")
+  .bind(crypto.randomUUID(), result.user.id, id, `Saved ${calculator_type} calculation`).run();
+
+return new Response(JSON.stringify({ success: true, id }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+---

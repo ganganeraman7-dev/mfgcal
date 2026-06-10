@@ -1,0 +1,169 @@
+---
+export const prerender = false;
+import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
+
+const user = Astro.locals.user!;
+const db = Astro.locals.runtime.env.DB;
+const search = Astro.url.searchParams.get('q') || '';
+
+// Handle create inline
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const action = form.get('action')?.toString();
+
+  if (action === 'create') {
+    const company_name = form.get('company_name')?.toString().trim() || '';
+    const contact_person = form.get('contact_person')?.toString().trim() || null;
+    const email = form.get('email')?.toString().trim() || null;
+    const phone = form.get('phone')?.toString().trim() || null;
+    const notes = form.get('notes')?.toString().trim() || null;
+    if (company_name) {
+      const id = crypto.randomUUID();
+      await db.prepare("INSERT INTO customers (id, user_id, company_name, contact_person, email, phone, notes) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .bind(id, user.id, company_name, contact_person, email, phone, notes).run();
+      await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'created', 'customer', ?, ?)")
+        .bind(crypto.randomUUID(), user.id, id, `Added customer "${company_name}"`).run();
+    }
+    return Astro.redirect('/workspace/customers');
+  }
+
+  if (action === 'delete') {
+    const id = form.get('id')?.toString();
+    if (id) await db.prepare("DELETE FROM customers WHERE id = ? AND user_id = ?").bind(id, user.id).run();
+    return Astro.redirect('/workspace/customers');
+  }
+}
+
+let customers;
+if (search) {
+  customers = await db.prepare("SELECT * FROM customers WHERE user_id = ? AND (company_name LIKE ? OR contact_person LIKE ?) ORDER BY company_name")
+    .bind(user.id, `%${search}%`, `%${search}%`).all<any>();
+} else {
+  customers = await db.prepare("SELECT * FROM customers WHERE user_id = ? ORDER BY company_name").bind(user.id).all<any>();
+}
+
+// Get RFQ stats per customer
+const customerStats: Record<string, any> = {};
+for (const c of customers.results) {
+  const stats = await db.prepare("SELECT status, COUNT(*) as c, SUM(estimated_value) as v FROM rfqs WHERE customer_id = ? AND user_id = ? GROUP BY status")
+    .bind(c.id, user.id).all<any>();
+  let total = 0, won = 0, lost = 0, totalValue = 0;
+  stats.results.forEach((s: any) => {
+    total += s.c;
+    if (s.status === 'won') won = s.c;
+    if (s.status === 'lost') lost = s.c;
+    totalValue += s.v || 0;
+  });
+  customerStats[c.id] = { total, won, lost, winRate: total > 0 ? Math.round((won / (won + lost || 1)) * 100) : 0, totalValue };
+}
+---
+
+<WorkspaceLayout title="Customers" user={user}>
+  <div class="space-y-6">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div>
+        <h1 class="text-2xl font-semibold">Customers</h1>
+        <p class="text-text-muted text-sm mt-1">{customers.results.length} customer{customers.results.length !== 1 ? 's' : ''}</p>
+      </div>
+      <button type="button" id="newCustomerBtn" class="inline-flex items-center gap-2 px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+        New Customer
+      </button>
+    </div>
+
+    <!-- New Customer Form (hidden by default) -->
+    <div id="newCustomerForm" class="hidden bg-surface-card border border-border rounded-xl p-6">
+      <h2 class="font-medium mb-4">Add Customer</h2>
+      <form method="POST" class="space-y-4">
+        <input type="hidden" name="action" value="create" />
+        <div class="grid sm:grid-cols-2 gap-4">
+          <div>
+            <label for="company_name" class="block text-sm font-medium mb-1.5">Company Name *</label>
+            <input type="text" id="company_name" name="company_name" required class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+          </div>
+          <div>
+            <label for="contact_person" class="block text-sm font-medium mb-1.5">Contact Person</label>
+            <input type="text" id="contact_person" name="contact_person" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+          </div>
+          <div>
+            <label for="email" class="block text-sm font-medium mb-1.5">Email</label>
+            <input type="email" id="email" name="email" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+          </div>
+          <div>
+            <label for="phone" class="block text-sm font-medium mb-1.5">Phone</label>
+            <input type="tel" id="phone" name="phone" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+          </div>
+        </div>
+        <div>
+          <label for="notes" class="block text-sm font-medium mb-1.5">Notes</label>
+          <textarea id="notes" name="notes" rows="2" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none"></textarea>
+        </div>
+        <div class="flex gap-3">
+          <button type="submit" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Add Customer</button>
+          <button type="button" id="cancelCustomer" class="px-5 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-elevated transition-colors">Cancel</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Search -->
+    <form method="GET" class="relative">
+      <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+      <input type="text" name="q" value={search} placeholder="Search customers..." class="w-full pl-10 pr-4 py-2.5 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+    </form>
+
+    <!-- Customer List -->
+    {customers.results.length === 0 ? (
+      <div class="text-center py-16 bg-surface-card border border-border rounded-xl">
+        <div class="w-16 h-16 bg-surface-elevated rounded-full flex items-center justify-center mx-auto mb-4">
+          <svg class="w-8 h-8 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
+        </div>
+        <p class="text-text-muted">{search ? 'No customers match your search.' : 'No customers yet.'}</p>
+      </div>
+    ) : (
+      <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        {customers.results.map((c: any) => {
+          const stats = customerStats[c.id] || { total: 0, won: 0, lost: 0, winRate: 0, totalValue: 0 };
+          return (
+            <div class="bg-surface-card border border-border rounded-xl p-4 hover:border-border-hover transition-colors">
+              <div class="flex items-start justify-between mb-3">
+                <div class="min-w-0">
+                  <h3 class="font-medium text-sm truncate">{c.company_name}</h3>
+                  {c.contact_person && <p class="text-xs text-text-muted mt-0.5">{c.contact_person}</p>}
+                </div>
+                <form method="POST" onsubmit="return confirm('Delete this customer?')">
+                  <input type="hidden" name="action" value="delete" />
+                  <input type="hidden" name="id" value={c.id} />
+                  <button type="submit" class="p-1 text-text-muted hover:text-danger transition-colors" aria-label="Delete">
+                    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M6 18L18 6M6 6l12 12"/></svg>
+                  </button>
+                </form>
+              </div>
+              <div class="grid grid-cols-4 gap-2 text-center">
+                <div><p class="text-sm font-bold">{stats.total}</p><p class="text-xs text-text-muted">RFQs</p></div>
+                <div><p class="text-sm font-bold text-success">{stats.won}</p><p class="text-xs text-text-muted">Won</p></div>
+                <div><p class="text-sm font-bold text-danger">{stats.lost}</p><p class="text-xs text-text-muted">Lost</p></div>
+                <div><p class="text-sm font-bold">{stats.winRate}%</p><p class="text-xs text-text-muted">Win</p></div>
+              </div>
+              {stats.totalValue > 0 && (
+                <p class="text-xs text-text-muted mt-3 pt-3 border-t border-border">Total Value: <span class="text-text font-medium">${stats.totalValue.toLocaleString()}</span></p>
+              )}
+              <div class="flex gap-2 mt-3 text-xs text-text-muted">
+                {c.email && <span class="truncate">{c.email}</span>}
+                {c.phone && <span>• {c.phone}</span>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    )}
+  </div>
+
+  <script is:inline>
+    document.getElementById('newCustomerBtn')?.addEventListener('click', () => {
+      document.getElementById('newCustomerForm')?.classList.remove('hidden');
+    });
+    document.getElementById('cancelCustomer')?.addEventListener('click', () => {
+      document.getElementById('newCustomerForm')?.classList.add('hidden');
+    });
+  </script>
+</WorkspaceLayout>

@@ -1,0 +1,145 @@
+---
+export const prerender = false;
+import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
+
+const user = Astro.locals.user!;
+const db = Astro.locals.runtime.env.DB;
+
+// Handle AJAX status update
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const rfqId = form.get('rfq_id')?.toString();
+  const newStatus = form.get('status')?.toString();
+  if (rfqId && newStatus) {
+    await db.prepare("UPDATE rfqs SET status = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?").bind(newStatus, rfqId, user.id).run();
+    return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } });
+  }
+}
+
+const rfqs = await db.prepare("SELECT r.*, c.company_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.user_id = ? AND r.status NOT IN ('expired') ORDER BY r.updated_at DESC")
+  .bind(user.id).all<any>();
+
+const columns = [
+  { id: 'new', label: 'New', color: 'blue' },
+  { id: 'reviewing', label: 'Reviewing', color: 'purple' },
+  { id: 'costing', label: 'Costing', color: 'amber' },
+  { id: 'quote_ready', label: 'Quote Ready', color: 'cyan' },
+  { id: 'quote_sent', label: 'Quote Sent', color: 'indigo' },
+  { id: 'won', label: 'Won', color: 'green' },
+  { id: 'lost', label: 'Lost', color: 'red' },
+];
+
+const rfqsByStatus: Record<string, any[]> = {};
+columns.forEach(col => { rfqsByStatus[col.id] = []; });
+rfqs.results.forEach((r: any) => {
+  if (rfqsByStatus[r.status]) rfqsByStatus[r.status].push(r);
+});
+
+const priorityDots: Record<string, string> = {
+  low: 'bg-text-muted',
+  medium: 'bg-warning',
+  high: 'bg-orange-400',
+  critical: 'bg-danger',
+};
+---
+
+<WorkspaceLayout title="RFQ Pipeline" user={user}>
+  <div class="space-y-6">
+    <div class="flex items-center justify-between">
+      <div>
+        <h1 class="text-2xl font-semibold">RFQ Pipeline</h1>
+        <p class="text-text-muted text-sm mt-1">Drag RFQs between columns to update status</p>
+      </div>
+      <a href="/workspace/rfqs" class="inline-flex items-center gap-2 px-4 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-card transition-colors">
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 10h16M4 14h16M4 18h16"/></svg>
+        List View
+      </a>
+    </div>
+
+    <!-- Kanban Board -->
+    <div class="overflow-x-auto pb-4 -mx-4 px-4 lg:mx-0 lg:px-0">
+      <div class="flex gap-4 min-w-max" id="kanban-board">
+        {columns.map(col => (
+          <div class="w-64 shrink-0" data-column={col.id}>
+            <div class="flex items-center gap-2 mb-3 px-1">
+              <div class:list={["w-2.5 h-2.5 rounded-full", `bg-${col.color}-500`]}></div>
+              <h3 class="text-sm font-medium">{col.label}</h3>
+              <span class="text-xs text-text-muted ml-auto">{rfqsByStatus[col.id].length}</span>
+            </div>
+            <div class="space-y-2 min-h-[200px] p-2 rounded-xl bg-surface-elevated/50 border border-border/50 kanban-column" data-status={col.id}>
+              {rfqsByStatus[col.id].map(rfq => (
+                <div class="bg-surface-card border border-border rounded-lg p-3 cursor-grab active:cursor-grabbing hover:border-border-hover transition-colors kanban-card" draggable="true" data-rfq-id={rfq.id}>
+                  <div class="flex items-center gap-2 mb-1.5">
+                    <div class:list={["w-1.5 h-1.5 rounded-full shrink-0", priorityDots[rfq.priority] || priorityDots.medium]}></div>
+                    <a href={`/workspace/rfqs/${rfq.id}`} class="text-xs font-medium text-primary hover:underline truncate">{rfq.rfq_number}</a>
+                  </div>
+                  {rfq.part_name && <p class="text-xs text-text truncate mb-1">{rfq.part_name}</p>}
+                  <div class="flex items-center justify-between text-xs text-text-muted">
+                    <span class="truncate">{rfq.company_name || '—'}</span>
+                    {rfq.estimated_value && <span>{rfq.currency_code || 'INR'} {Number(rfq.estimated_value).toLocaleString()}</span>}
+                  </div>
+                  {rfq.due_date && (
+                    <p class:list={["text-xs mt-1.5", new Date(rfq.due_date) < new Date() && !['won','lost'].includes(rfq.status) ? 'text-danger' : 'text-text-muted']}>
+                      Due: {new Date(rfq.due_date).toLocaleDateString()}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  </div>
+
+  <script is:inline>
+    (function() {
+      let draggedCard = null;
+
+      document.querySelectorAll('.kanban-card').forEach(card => {
+        card.addEventListener('dragstart', (e) => {
+          draggedCard = e.target;
+          e.target.style.opacity = '0.5';
+          e.dataTransfer.effectAllowed = 'move';
+        });
+        card.addEventListener('dragend', (e) => {
+          e.target.style.opacity = '1';
+          draggedCard = null;
+          document.querySelectorAll('.kanban-column').forEach(col => col.classList.remove('ring-2', 'ring-primary/50'));
+        });
+      });
+
+      document.querySelectorAll('.kanban-column').forEach(column => {
+        column.addEventListener('dragover', (e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          column.classList.add('ring-2', 'ring-primary/50');
+        });
+        column.addEventListener('dragleave', () => {
+          column.classList.remove('ring-2', 'ring-primary/50');
+        });
+        column.addEventListener('drop', async (e) => {
+          e.preventDefault();
+          column.classList.remove('ring-2', 'ring-primary/50');
+          if (!draggedCard) return;
+
+          const rfqId = draggedCard.dataset.rfqId;
+          const newStatus = column.dataset.status;
+          column.appendChild(draggedCard);
+
+          // Update count badges
+          document.querySelectorAll('[data-column]').forEach(col => {
+            const count = col.querySelector('.kanban-column').children.length;
+            col.querySelector('.text-text-muted').textContent = count;
+          });
+
+          // Send update to server
+          const formData = new FormData();
+          formData.append('rfq_id', rfqId);
+          formData.append('status', newStatus);
+          await fetch(window.location.pathname, { method: 'POST', body: formData });
+        });
+      });
+    })();
+  </script>
+</WorkspaceLayout>

@@ -1,0 +1,205 @@
+---
+export const prerender = false;
+import WorkspaceLayout from '../../../../layouts/WorkspaceLayout.astro';
+
+const user = Astro.locals.user!;
+const db = Astro.locals.runtime.env.DB;
+const projectId = Astro.params.id!;
+const tab = Astro.url.searchParams.get('tab') || 'overview';
+
+const project = await db.prepare("SELECT p.*, c.company_name as customer_name FROM projects p LEFT JOIN customers c ON p.customer_id = c.id WHERE p.id = ? AND p.user_id = ?")
+  .bind(projectId, user.id).first<any>();
+
+if (!project) return Astro.redirect('/workspace/projects');
+
+// Handle note addition
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const action = form.get('action')?.toString();
+
+  if (action === 'add_note') {
+    const content = form.get('content')?.toString().trim();
+    if (content) {
+      await db.prepare("INSERT INTO notes (id, user_id, project_id, content) VALUES (?, ?, ?, ?)")
+        .bind(crypto.randomUUID(), user.id, projectId, content).run();
+      await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'note_added', 'project', ?, ?)")
+        .bind(crypto.randomUUID(), user.id, projectId, `Added note to "${project.name}"`).run();
+    }
+    return Astro.redirect(`/workspace/projects/${projectId}?tab=notes`);
+  }
+
+  if (action === 'update_status') {
+    const status = form.get('status')?.toString() || 'active';
+    await db.prepare("UPDATE projects SET status = ?, updated_at = datetime('now') WHERE id = ?").bind(status, projectId).run();
+    return Astro.redirect(`/workspace/projects/${projectId}`);
+  }
+
+  if (action === 'delete') {
+    await db.prepare("DELETE FROM projects WHERE id = ? AND user_id = ?").bind(projectId, user.id).run();
+    return Astro.redirect('/workspace/projects');
+  }
+}
+
+// Load tab data
+const rfqs = tab === 'rfqs' ? await db.prepare("SELECT * FROM rfqs WHERE project_id = ? AND user_id = ? ORDER BY created_at DESC").bind(projectId, user.id).all<any>() : null;
+const calculations = tab === 'calculations' ? await db.prepare("SELECT * FROM saved_calculations WHERE project_id = ? AND user_id = ? ORDER BY created_at DESC").bind(projectId, user.id).all<any>() : null;
+const notes = tab === 'notes' ? await db.prepare("SELECT * FROM notes WHERE project_id = ? AND user_id = ? ORDER BY created_at DESC").bind(projectId, user.id).all<any>() : null;
+const activity = tab === 'activity' ? await db.prepare("SELECT * FROM activity WHERE entity_type = 'project' AND entity_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 20").bind(projectId, user.id).all<any>() : null;
+
+const tabs = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'calculations', label: 'Calculations' },
+  { id: 'rfqs', label: 'RFQs' },
+  { id: 'notes', label: 'Notes' },
+  { id: 'activity', label: 'Activity' },
+];
+
+const statusColors: Record<string, string> = {
+  active: 'bg-success/10 text-success',
+  completed: 'bg-primary/10 text-primary',
+  on_hold: 'bg-warning/10 text-warning',
+  cancelled: 'bg-danger/10 text-danger',
+};
+---
+
+<WorkspaceLayout title={project.name} user={user}>
+  <div class="space-y-6">
+    <!-- Header -->
+    <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+      <div>
+        <a href="/workspace/projects" class="text-sm text-text-muted hover:text-primary transition-colors">← Projects</a>
+        <h1 class="text-2xl font-semibold mt-1">{project.name}</h1>
+        <div class="flex items-center gap-3 mt-2">
+          <span class:list={["text-xs px-2 py-0.5 rounded-full", statusColors[project.status] || statusColors.active]}>{project.status}</span>
+          {project.customer_name && <span class="text-xs text-text-muted">{project.customer_name}</span>}
+          <span class="text-xs text-text-muted">{new Date(project.created_at + 'Z').toLocaleDateString()}</span>
+        </div>
+      </div>
+      <div class="flex gap-2">
+        <form method="POST">
+          <input type="hidden" name="action" value="update_status" />
+          <select name="status" onchange="this.form.submit()" class="px-3 py-2 bg-surface-card border border-border rounded-lg text-xs focus:outline-none focus:border-primary transition-colors">
+            <option value="active" selected={project.status === 'active'}>Active</option>
+            <option value="on_hold" selected={project.status === 'on_hold'}>On Hold</option>
+            <option value="completed" selected={project.status === 'completed'}>Completed</option>
+            <option value="cancelled" selected={project.status === 'cancelled'}>Cancelled</option>
+          </select>
+        </form>
+        <form method="POST" onsubmit="return confirm('Delete this project?')">
+          <input type="hidden" name="action" value="delete" />
+          <button type="submit" class="px-3 py-2 border border-danger/30 text-danger rounded-lg text-xs hover:bg-danger/10 transition-colors">Delete</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Tabs -->
+    <div class="border-b border-border overflow-x-auto">
+      <nav class="flex gap-0 min-w-max">
+        {tabs.map(t => (
+          <a href={`/workspace/projects/${projectId}?tab=${t.id}`} class:list={["px-4 py-3 text-sm border-b-2 transition-colors whitespace-nowrap", tab === t.id ? "border-primary text-primary font-medium" : "border-transparent text-text-muted hover:text-text"]}>
+            {t.label}
+          </a>
+        ))}
+      </nav>
+    </div>
+
+    <!-- Tab Content -->
+    {tab === 'overview' && (
+      <div class="bg-surface-card border border-border rounded-xl p-6">
+        <h3 class="font-medium mb-2">Description</h3>
+        <p class="text-sm text-text-muted">{project.description || 'No description added.'}</p>
+      </div>
+    )}
+
+    {tab === 'calculations' && (
+      <div>
+        {calculations?.results.length === 0 ? (
+          <div class="text-center py-12 bg-surface-card border border-border rounded-xl">
+            <p class="text-text-muted text-sm">No calculations linked to this project.</p>
+            <a href="/" class="inline-block mt-3 text-sm text-primary hover:underline">Go to calculators →</a>
+          </div>
+        ) : (
+          <div class="space-y-3">
+            {calculations?.results.map((c: any) => (
+              <div class="bg-surface-card border border-border rounded-xl p-4">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <p class="text-sm font-medium">{c.name || c.calculator_type}</p>
+                    <p class="text-xs text-text-muted mt-0.5">{c.calculator_type} · {new Date(c.created_at + 'Z').toLocaleDateString()}</p>
+                  </div>
+                  <a href={`/workspace/calculations/${c.id}`} class="text-xs text-primary hover:underline">View</a>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    )}
+
+    {tab === 'rfqs' && (
+      <div>
+        {rfqs?.results.length === 0 ? (
+          <div class="text-center py-12 bg-surface-card border border-border rounded-xl">
+            <p class="text-text-muted text-sm">No RFQs linked to this project.</p>
+            <a href="/workspace/rfqs/new" class="inline-block mt-3 text-sm text-primary hover:underline">Create an RFQ →</a>
+          </div>
+        ) : (
+          <div class="space-y-3">
+            {rfqs?.results.map((r: any) => (
+              <a href={`/workspace/rfqs/${r.id}`} class="block bg-surface-card border border-border rounded-xl p-4 hover:border-border-hover transition-colors">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <p class="text-sm font-medium">{r.rfq_number}</p>
+                    <p class="text-xs text-text-muted mt-0.5">{r.part_name} · {r.status}</p>
+                  </div>
+                  {r.due_date && <span class="text-xs text-text-muted">{new Date(r.due_date).toLocaleDateString()}</span>}
+                </div>
+              </a>
+            ))}
+          </div>
+        )}
+      </div>
+    )}
+
+    {tab === 'notes' && (
+      <div class="space-y-4">
+        <form method="POST" class="bg-surface-card border border-border rounded-xl p-4">
+          <input type="hidden" name="action" value="add_note" />
+          <textarea name="content" rows="3" required placeholder="Add a note..." class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none mb-3"></textarea>
+          <button type="submit" class="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-medium transition-colors">Add Note</button>
+        </form>
+        {notes?.results.length === 0 ? (
+          <p class="text-center py-8 text-sm text-text-muted">No notes yet.</p>
+        ) : (
+          <div class="space-y-3">
+            {notes?.results.map((n: any) => (
+              <div class="bg-surface-card border border-border rounded-xl p-4">
+                <p class="text-sm whitespace-pre-wrap">{n.content}</p>
+                <p class="text-xs text-text-muted mt-2">{new Date(n.created_at + 'Z').toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })} {new Date(n.created_at + 'Z').toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    )}
+
+    {tab === 'activity' && (
+      <div>
+        {activity?.results.length === 0 ? (
+          <p class="text-center py-12 text-sm text-text-muted">No activity recorded yet.</p>
+        ) : (
+          <div class="space-y-3">
+            {activity?.results.map((a: any) => (
+              <div class="flex items-start gap-3 pl-4 border-l-2 border-border">
+                <div>
+                  <p class="text-sm">{a.description}</p>
+                  <p class="text-xs text-text-muted mt-0.5">{new Date(a.created_at + 'Z').toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })} {new Date(a.created_at + 'Z').toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    )}
+  </div>
+</WorkspaceLayout>
