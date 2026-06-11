@@ -35,12 +35,16 @@
       if (fallback) fallback.classList.remove('hidden');
     }
 
-    // Catch errors from scripts within this boundary
-    boundary.addEventListener('error', showFallback, true);
+    // Catch errors from scripts within this boundary (ignore resource load errors)
+    boundary.addEventListener('error', function(e) {
+      if (e.target && (e.target.tagName === 'IMG' || e.target.tagName === 'LINK' || e.target.tagName === 'SCRIPT')) return;
+      showFallback();
+    }, true);
   });
 
-  // Global unhandled error fallback
+  // Global unhandled error fallback (only for JS execution errors)
   window.addEventListener('error', function(e) {
+    if (e.target && e.target !== window && (e.target.tagName === 'IMG' || e.target.tagName === 'LINK' || e.target.tagName === 'SCRIPT')) return;
     var boundaries = document.querySelectorAll('[data-error-boundary]');
     if (boundaries.length > 0) {
       var last = boundaries[boundaries.length - 1];

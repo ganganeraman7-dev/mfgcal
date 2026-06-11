@@ -10,5 +10,5 @@ binding = "DB"
 database_name = "mfgcal-workspace"
 database_id = "bbf44ce8-d6b0-444b-b13b-cb070f13fefb"
 
-# Secrets (set via `wrangler secret put RESEND_API_KEY --config wrangler-cron.toml`)
-# RESEND_API_KEY
+# Secrets (set via `wrangler secret put BREVO_API_KEY --config wrangler-cron.toml`)
+# BREVO_API_KEY

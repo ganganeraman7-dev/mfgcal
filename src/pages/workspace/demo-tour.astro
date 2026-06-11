@@ -1,0 +1,586 @@
+---
+export const prerender = false;
+import '../../styles/global.css';
+
+const DEMO_USER_ID = 'demo-user-precision-mfg';
+
+// Static fallback data matching the seeded dataset
+const FALLBACK = {
+  active: 47, dueWeek: 12, overdue: 2, projects: 18, won: 31, lost: 8,
+  pipeline: 18400000, wonVal: 9250000,
+  activity: [
+    { type: 'won', description: 'RFQ RFQ-2026-1089 marked as Won — Tata Auto Components', created_at: '2026-06-11 14:30:00' },
+    { type: 'quote_sent', description: 'Quote submitted for RFQ-2026-1102 — ₹8.5L', created_at: '2026-06-11 11:20:00' },
+    { type: 'created', description: 'RFQ RFQ-2026-1150 created for Schneider Electric', created_at: '2026-06-11 09:15:00' },
+    { type: 'follow_up', description: 'Follow-up sent for RFQ-2026-1045 to Suresh Deshmukh', created_at: '2026-06-10 16:45:00' },
+    { type: 'review', description: 'Engineering review completed for RFQ-2026-1078', created_at: '2026-06-10 14:00:00' },
+    { type: 'won', description: 'RFQ RFQ-2026-1034 marked as Won — Cummins India', created_at: '2026-06-10 10:30:00' },
+    { type: 'reminder', description: 'Reminder email sent for RFQ-2026-1023', created_at: '2026-06-09 17:00:00' },
+    { type: 'lost', description: 'RFQ RFQ-2026-1056 marked as Lost', created_at: '2026-06-09 12:15:00' },
+    { type: 'created', description: 'RFQ RFQ-2026-1148 created for Atlas Copco', created_at: '2026-06-09 09:45:00' },
+    { type: 'updated', description: 'Material cost updated for RFQ-2026-1067', created_at: '2026-06-08 15:30:00' },
+  ],
+  rfqs: [
+    { rfq_number: 'RFQ-2026-1045', customer_name: 'Tata Auto Components', part_name: 'Motor Mount Bracket', material: 'SS304', status: 'costing', priority: 'high', estimated_value: 450000 },
+    { rfq_number: 'RFQ-2026-1102', customer_name: 'Cummins India', part_name: 'Control Panel Enclosure', material: 'CRCA', status: 'quote_sent', priority: 'medium', estimated_value: 320000 },
+    { rfq_number: 'RFQ-2026-1078', customer_name: 'Bharat Forge', part_name: 'Hydraulic Cover Plate', material: 'SS304', status: 'reviewing', priority: 'high', estimated_value: 890000 },
+    { rfq_number: 'RFQ-2026-1023', customer_name: 'Mahindra Engineering', part_name: 'Battery Tray Assembly', material: 'MS', status: 'costing', priority: 'critical', estimated_value: 1250000 },
+    { rfq_number: 'RFQ-2026-1089', customer_name: 'Atlas Copco', part_name: 'Compressor Mount Frame', material: 'MS', status: 'won', priority: 'medium', estimated_value: 560000 },
+    { rfq_number: 'RFQ-2026-1134', customer_name: 'Schneider Electric', part_name: 'Electrical Cabinet', material: 'CRCA', status: 'new', priority: 'high', estimated_value: 280000 },
+    { rfq_number: 'RFQ-2026-1067', customer_name: 'John Deere', part_name: 'Support Frame', material: 'MS', status: 'costing', priority: 'medium', estimated_value: 720000 },
+    { rfq_number: 'RFQ-2026-1150', customer_name: 'Honeywell', part_name: 'PLC Cabinet', material: 'CRCA', status: 'new', priority: 'low', estimated_value: 195000 },
+  ],
+  detail: {
+    rfq_number: 'RFQ-2026-1045', company_name: 'Tata Auto Components', contact_person: 'Suresh Deshmukh',
+    customer_email: 'suresh.deshmukh@tataauto.com', customer_phone: '+91 98765 43210', customer_location: 'Pune',
+    part_name: 'Motor Mount Bracket', material: 'SS304', thickness: 3.0, quantity: 5000,
+    estimated_value: 450000, target_price: 82, win_probability: 72, rfq_source: 'Existing Customer',
+    status: 'costing', priority: 'high',
+    rfq_received_date: '2026-05-20', due_date: '2026-06-18', follow_up_date: '2026-06-14', sop_date: '2026-09-15',
+    drawing_2d_available: 1, drawing_3d_available: 1, step_file_available: 1, dxf_file_available: 1,
+  },
+  customers: [
+    { company_name: 'Tata Auto Components', contact_person: 'Suresh Deshmukh', rfq_count: 12, won_count: 5, revenue: 2850000 },
+    { company_name: 'Cummins India', contact_person: 'Anand Joshi', rfq_count: 9, won_count: 4, revenue: 1920000 },
+    { company_name: 'Atlas Copco', contact_person: 'Sneha Naik', rfq_count: 8, won_count: 3, revenue: 1450000 },
+    { company_name: 'Schneider Electric', contact_person: 'Kavita Rane', rfq_count: 7, won_count: 2, revenue: 980000 },
+    { company_name: 'Bharat Forge', contact_person: 'Vikram Kulkarni', rfq_count: 7, won_count: 3, revenue: 2100000 },
+    { company_name: 'Mahindra Engineering', contact_person: 'Priya Sharma', rfq_count: 6, won_count: 2, revenue: 1350000 },
+  ],
+  overdue: [
+    { rfq_number: 'RFQ-2026-1023', part_name: 'Battery Tray Assembly', due_date: '2026-06-08' },
+    { rfq_number: 'RFQ-2026-1085', part_name: 'Bearing Housing Cap', due_date: '2026-06-10' },
+  ],
+  dueSoon: [
+    { rfq_number: 'RFQ-2026-1092', part_name: 'Valve Body Housing', due_date: '2026-06-13' },
+    { rfq_number: 'RFQ-2026-1045', part_name: 'Motor Mount Bracket', due_date: '2026-06-14' },
+    { rfq_number: 'RFQ-2026-1107', part_name: 'Exhaust Shield Plate', due_date: '2026-06-15' },
+    { rfq_number: 'RFQ-2026-1118', part_name: 'Sensor Mount', due_date: '2026-06-16' },
+    { rfq_number: 'RFQ-2026-1134', part_name: 'Electrical Cabinet', due_date: '2026-06-17' },
+  ],
+  attachments: [
+    { file_name: 'Motor_Mount_Bracket_RevA.step', file_type: 'model/step', file_size: 2450000 },
+    { file_name: 'Customer_Drawing_2026-1045.pdf', file_type: 'application/pdf', file_size: 1850000 },
+    { file_name: 'Motor_Mount_Bracket_Detail.dxf', file_type: 'application/dxf', file_size: 890000 },
+  ],
+};
+
+// Try to load from DB, fall back to static data
+let activeRfqs: any, dueThisWeek: any, overdueRfqs: any, projectCount: any, wonRfqs: any, lostRfqs: any;
+let pipelineValue: any, wonValue: any, recentActivity: any, rfqList: any, detailRfq: any;
+let topCustomers: any, overdueList: any, dueSoonList: any, attachments: any;
+let useFallback = false;
+
+try {
+  const db = Astro.locals.runtime?.env?.DB;
+  if (!db) throw new Error('No DB');
+
+  [activeRfqs, dueThisWeek, overdueRfqs, projectCount, wonRfqs, lostRfqs] = await Promise.all([
+    db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND status NOT IN ('won','lost','expired')").bind(DEMO_USER_ID).first<{c:number}>(),
+    db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND due_date BETWEEN date('now') AND date('now', '+7 days') AND status NOT IN ('won','lost','expired')").bind(DEMO_USER_ID).first<{c:number}>(),
+    db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND due_date < date('now') AND status NOT IN ('won','lost','expired')").bind(DEMO_USER_ID).first<{c:number}>(),
+    db.prepare("SELECT COUNT(*) as c FROM projects WHERE user_id = ?").bind(DEMO_USER_ID).first<{c:number}>(),
+    db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND status = 'won'").bind(DEMO_USER_ID).first<{c:number}>(),
+    db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND status = 'lost'").bind(DEMO_USER_ID).first<{c:number}>(),
+  ]);
+  if (!activeRfqs?.c) throw new Error('No data');
+
+  pipelineValue = await db.prepare("SELECT SUM(estimated_value) as total FROM rfqs WHERE user_id = ? AND estimated_value IS NOT NULL AND status NOT IN ('won','lost','expired')").bind(DEMO_USER_ID).first<{total:number}>();
+  wonValue = await db.prepare("SELECT SUM(estimated_value) as total FROM rfqs WHERE user_id = ? AND estimated_value IS NOT NULL AND status = 'won'").bind(DEMO_USER_ID).first<{total:number}>();
+  recentActivity = await db.prepare("SELECT type, description, created_at FROM activity WHERE user_id = ? ORDER BY created_at DESC LIMIT 10").bind(DEMO_USER_ID).all<any>();
+  rfqList = await db.prepare("SELECT r.*, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.user_id = ? ORDER BY r.created_at DESC LIMIT 8").bind(DEMO_USER_ID).all<any>();
+  detailRfq = await db.prepare("SELECT r.*, c.company_name, c.contact_person, c.email as customer_email, c.phone as customer_phone FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.user_id = ? AND r.status = 'costing' AND r.priority = 'high' LIMIT 1").bind(DEMO_USER_ID).first<any>();
+  topCustomers = await db.prepare(`SELECT c.company_name, c.contact_person, c.email, (SELECT COUNT(*) FROM rfqs WHERE customer_id = c.id) as rfq_count, (SELECT COUNT(*) FROM rfqs WHERE customer_id = c.id AND status = 'won') as won_count, (SELECT SUM(estimated_value) FROM rfqs WHERE customer_id = c.id AND status = 'won') as revenue FROM customers c WHERE c.user_id = ? ORDER BY rfq_count DESC LIMIT 6`).bind(DEMO_USER_ID).all<any>();
+  overdueList = await db.prepare("SELECT rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date < date('now') AND status NOT IN ('won','lost','expired') ORDER BY due_date ASC LIMIT 4").bind(DEMO_USER_ID).all<any>();
+  dueSoonList = await db.prepare("SELECT rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date BETWEEN date('now') AND date('now', '+7 days') AND status NOT IN ('won','lost','expired') ORDER BY due_date ASC LIMIT 6").bind(DEMO_USER_ID).all<any>();
+  attachments = detailRfq ? await db.prepare("SELECT file_name, file_type, file_size FROM rfq_attachments WHERE rfq_id = ? LIMIT 4").bind(detailRfq.id).all<any>() : { results: [] };
+} catch {
+  useFallback = true;
+  activeRfqs = { c: FALLBACK.active };
+  dueThisWeek = { c: FALLBACK.dueWeek };
+  overdueRfqs = { c: FALLBACK.overdue.length };
+  projectCount = { c: FALLBACK.projects };
+  wonRfqs = { c: FALLBACK.won };
+  lostRfqs = { c: FALLBACK.lost };
+  pipelineValue = { total: FALLBACK.pipeline };
+  wonValue = { total: FALLBACK.wonVal };
+  recentActivity = { results: FALLBACK.activity };
+  rfqList = { results: FALLBACK.rfqs };
+  detailRfq = FALLBACK.detail;
+  topCustomers = { results: FALLBACK.customers };
+  overdueList = { results: FALLBACK.overdue };
+  dueSoonList = { results: FALLBACK.dueSoon };
+  attachments = { results: FALLBACK.attachments };
+}
+
+// Format helpers
+function formatCurrency(val: number) {
+  if (!val) return '₹0';
+  if (val >= 10000000) return `₹${(val / 10000000).toFixed(2)} Cr`;
+  if (val >= 100000) return `₹${(val / 100000).toFixed(1)} L`;
+  return `₹${val.toLocaleString('en-IN')}`;
+}
+function formatDate(d: string) { return d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '—'; }
+---
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Demo Tour — MfgCal RFQ Tracker</title>
+  <link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <meta name="robots" content="noindex, nofollow" />
+  <style>
+    @font-face { font-family: 'Inter Variable'; font-style: normal; font-display: swap; font-weight: 100 900; src: url('/fonts/inter-latin-wght-normal.woff2') format('woff2'); }
+    body { font-family: 'Inter Variable', system-ui, sans-serif; }
+    .scene { opacity: 0; transform: scale(0.97); transition: opacity 0.7s ease, transform 0.7s ease; position: absolute; inset: 0; pointer-events: none; overflow-y: auto; }
+    .scene.active { opacity: 1; transform: scale(1); pointer-events: auto; }
+    .scene.zoom-in { animation: zoomIn 6s ease-in-out forwards; }
+    @keyframes zoomIn { 0% { transform: scale(1); } 100% { transform: scale(1.02); } }
+    .metric-animate { animation: countUp 1s ease-out forwards; }
+    @keyframes countUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    .stagger-1 { animation-delay: 0.1s; } .stagger-2 { animation-delay: 0.2s; } .stagger-3 { animation-delay: 0.3s; }
+    .stagger-4 { animation-delay: 0.4s; } .stagger-5 { animation-delay: 0.5s; } .stagger-6 { animation-delay: 0.6s; }
+    .stagger-7 { animation-delay: 0.7s; } .stagger-8 { animation-delay: 0.8s; }
+    .highlight-pulse { animation: pulse 2s ease-in-out infinite; }
+    @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(99,102,241,0.3); } 50% { box-shadow: 0 0 0 8px rgba(99,102,241,0); } }
+    .progress-bar { transition: width 0.3s linear; }
+    .slide-up { opacity: 0; transform: translateY(20px); animation: slideUp 0.5s ease-out forwards; }
+    @keyframes slideUp { to { opacity: 1; transform: translateY(0); } }
+    #tour-container { position: relative; min-height: 100vh; }
+    .controls { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 100; }
+  </style>
+</head>
+<body class="bg-[#0f1117] text-[#e4e4e7] antialiased overflow-hidden">
+  <!-- Progress Bar -->
+  <div class="fixed top-0 left-0 right-0 h-1 bg-[#1a1d27] z-50">
+    <div id="progress" class="progress-bar h-full bg-gradient-to-r from-indigo-500 to-purple-500" style="width:0%"></div>
+  </div>
+
+  <!-- Scene Indicator -->
+  <div class="fixed top-4 right-6 z-50 flex items-center gap-2">
+    <span id="scene-label" class="text-xs text-[#a1a1aa] font-medium">Dashboard</span>
+    <div class="flex gap-1.5" id="dots">
+      {[1,2,3,4,5,6,7].map(i => <div class="w-2 h-2 rounded-full bg-[#27272a] transition-colors duration-300" data-dot={i}></div>)}
+    </div>
+  </div>
+
+  <!-- Branding -->
+  <div class="fixed top-4 left-6 z-50">
+    <span class="text-lg font-semibold tracking-tight">MfgCal</span>
+    <span class="text-xs text-[#71717a] ml-2">RFQ Tracker</span>
+  </div>
+
+  <div id="tour-container">
+    <!-- Scene 1: Dashboard -->
+    <div class="scene active zoom-in p-8 pt-16" data-scene="1" data-duration="6000">
+      <div class="max-w-6xl mx-auto space-y-6">
+        <div class="slide-up">
+          <h1 class="text-2xl font-semibold">Welcome back, Rajesh</h1>
+          <p class="text-[#71717a] text-sm mt-1">Here's what's happening in your workspace.</p>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+          {[
+            { label: 'Active RFQs', value: activeRfqs?.c || 47, color: 'indigo' },
+            { label: 'Due This Week', value: dueThisWeek?.c || 12, color: 'amber' },
+            { label: 'Overdue', value: overdueRfqs?.c || 2, color: 'red' },
+            { label: 'Projects', value: projectCount?.c || 18, color: 'indigo' },
+            { label: 'Won RFQs', value: wonRfqs?.c || 31, color: 'emerald' },
+            { label: 'Lost RFQs', value: lostRfqs?.c || 8, color: 'red' },
+            { label: 'Pipeline', value: formatCurrency(pipelineValue?.total || 18400000), color: 'purple', isText: true },
+          ].map((kpi, i) => (
+            <div class={`bg-[#1a1d27] border border-[#27272a] rounded-xl p-4 metric-animate stagger-${i+1}`}>
+              <p class={`text-2xl font-bold ${kpi.color === 'indigo' ? 'text-indigo-400' : kpi.color === 'amber' ? 'text-amber-400' : kpi.color === 'red' ? 'text-red-400' : kpi.color === 'emerald' ? 'text-emerald-400' : 'text-purple-400'}`}>
+                {kpi.isText ? kpi.value : kpi.value}
+              </p>
+              <p class="text-xs text-[#71717a] mt-1">{kpi.label}</p>
+            </div>
+          ))}
+        </div>
+        <div class="grid lg:grid-cols-2 gap-6">
+          <div class="bg-[#1a1d27] border border-[#27272a] rounded-xl p-5 slide-up stagger-4">
+            <h3 class="text-sm font-medium text-[#a1a1aa] mb-3">Recent Activity</h3>
+            <div class="space-y-3">
+              {recentActivity.results.slice(0, 5).map((a: any) => (
+                <div class="flex items-start gap-3">
+                  <div class={`w-2 h-2 rounded-full mt-1.5 ${a.type === 'won' ? 'bg-emerald-400' : a.type === 'lost' ? 'bg-red-400' : a.type === 'created' ? 'bg-indigo-400' : 'bg-amber-400'}`}></div>
+                  <div class="flex-1 min-w-0">
+                    <p class="text-sm truncate">{a.description}</p>
+                    <p class="text-xs text-[#52525b]">{formatDate(a.created_at)}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div class="bg-[#1a1d27] border border-[#27272a] rounded-xl p-5 slide-up stagger-5">
+            <h3 class="text-sm font-medium text-[#a1a1aa] mb-3">Pipeline Summary</h3>
+            <div class="space-y-4">
+              <div>
+                <p class="text-xs text-[#71717a]">Active Pipeline</p>
+                <p class="text-xl font-bold text-indigo-400">{formatCurrency(pipelineValue?.total || 18400000)}</p>
+              </div>
+              <div>
+                <p class="text-xs text-[#71717a]">Won Value</p>
+                <p class="text-xl font-bold text-emerald-400">{formatCurrency(wonValue?.total || 9250000)}</p>
+              </div>
+              <div class="pt-2 border-t border-[#27272a]">
+                <p class="text-xs text-[#71717a]">Win Rate</p>
+                <p class="text-lg font-semibold">{wonRfqs?.c && lostRfqs?.c ? Math.round((wonRfqs.c / (wonRfqs.c + lostRfqs.c)) * 100) : 79}%</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Scene 2: RFQ List -->
+    <div class="scene p-8 pt-16" data-scene="2" data-duration="8000">
+      <div class="max-w-6xl mx-auto space-y-6">
+        <div class="slide-up flex items-center justify-between">
+          <div>
+            <h1 class="text-2xl font-semibold">RFQ Tracker</h1>
+            <p class="text-[#71717a] text-sm mt-1">{rfqList.results.length > 0 ? '150 RFQs' : '150 RFQs'}</p>
+          </div>
+          <div class="flex gap-2">
+            <div class="px-4 py-2 border border-[#27272a] rounded-lg text-sm text-[#a1a1aa]">Pipeline</div>
+            <div class="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium">+ New RFQ</div>
+          </div>
+        </div>
+        <!-- Search / Filter bar -->
+        <div class="flex gap-3 slide-up stagger-1">
+          <div class="flex-1 bg-[#1a1d27] border border-[#27272a] rounded-lg px-4 py-2.5 text-sm text-[#52525b]">Search RFQs by number, part, customer...</div>
+          <div class="px-3 py-2 border border-[#27272a] rounded-lg text-sm text-[#a1a1aa]">Status ▾</div>
+          <div class="px-3 py-2 border border-[#27272a] rounded-lg text-sm text-[#a1a1aa]">Priority ▾</div>
+        </div>
+        <!-- RFQ Table -->
+        <div class="bg-[#1a1d27] border border-[#27272a] rounded-xl overflow-hidden slide-up stagger-2">
+          <table class="w-full text-sm">
+            <thead class="border-b border-[#27272a] text-[#71717a]">
+              <tr><th class="text-left p-3 font-medium">RFQ #</th><th class="text-left p-3 font-medium">Customer</th><th class="text-left p-3 font-medium">Part</th><th class="text-left p-3 font-medium">Material</th><th class="text-left p-3 font-medium">Status</th><th class="text-left p-3 font-medium">Priority</th><th class="text-right p-3 font-medium">Value</th></tr>
+            </thead>
+            <tbody>
+              {rfqList.results.map((r: any, i: number) => (
+                <tr class={`border-b border-[#27272a]/50 hover:bg-[#27272a]/30 metric-animate stagger-${i+1}`}>
+                  <td class="p-3 font-mono text-indigo-400">{r.rfq_number}</td>
+                  <td class="p-3">{r.customer_name || '—'}</td>
+                  <td class="p-3 text-[#a1a1aa]">{r.part_name}</td>
+                  <td class="p-3 text-[#71717a]">{r.material}</td>
+                  <td class="p-3">
+                    <span class={`text-xs px-2 py-0.5 rounded-full ${r.status === 'won' ? 'bg-emerald-500/10 text-emerald-400' : r.status === 'lost' ? 'bg-red-500/10 text-red-400' : r.status === 'costing' ? 'bg-amber-500/10 text-amber-400' : r.status === 'quote_sent' ? 'bg-indigo-500/10 text-indigo-400' : 'bg-blue-500/10 text-blue-400'}`}>
+                      {r.status === 'quote_sent' ? 'Quote Sent' : r.status.charAt(0).toUpperCase() + r.status.slice(1)}
+                    </span>
+                  </td>
+                  <td class="p-3">
+                    <span class={`text-xs font-medium ${r.priority === 'critical' ? 'text-red-400' : r.priority === 'high' ? 'text-orange-400' : r.priority === 'medium' ? 'text-amber-400' : 'text-[#71717a]'}`}>
+                      {r.priority.charAt(0).toUpperCase() + r.priority.slice(1)}
+                    </span>
+                  </td>
+                  <td class="p-3 text-right font-medium">{formatCurrency(r.estimated_value)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Scene 3: RFQ Detail -->
+    <div class="scene p-8 pt-16" data-scene="3" data-duration="8000">
+      <div class="max-w-5xl mx-auto space-y-6">
+        {detailRfq ? (
+          <>
+            <div class="slide-up flex items-center gap-4">
+              <h1 class="text-2xl font-semibold font-mono text-indigo-400">{detailRfq.rfq_number}</h1>
+              <span class="text-xs px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-400 font-medium">Costing</span>
+              <span class="text-xs px-2.5 py-1 rounded-full bg-orange-500/10 text-orange-400 font-medium">High Priority</span>
+            </div>
+            <div class="grid md:grid-cols-2 gap-6">
+              <div class="bg-[#1a1d27] border border-[#27272a] rounded-xl p-5 slide-up stagger-1 highlight-pulse">
+                <h3 class="text-sm font-medium text-[#a1a1aa] mb-3">Customer Information</h3>
+                <div class="space-y-2 text-sm">
+                  <div class="flex justify-between"><span class="text-[#71717a]">Company</span><span>{detailRfq.company_name}</span></div>
+                  <div class="flex justify-between"><span class="text-[#71717a]">Contact</span><span>{detailRfq.contact_person}</span></div>
+                  <div class="flex justify-between"><span class="text-[#71717a]">Email</span><span class="text-indigo-400">{detailRfq.customer_email}</span></div>
+                  <div class="flex justify-between"><span class="text-[#71717a]">Location</span><span>{detailRfq.customer_location || 'Pune'}</span></div>
+                </div>
+              </div>
+              <div class="bg-[#1a1d27] border border-[#27272a] rounded-xl p-5 slide-up stagger-2">
+                <h3 class="text-sm font-medium text-[#a1a1aa] mb-3">Product Information</h3>
+                <div class="space-y-2 text-sm">
+                  <div class="flex justify-between"><span class="text-[#71717a]">Part Name</span><span>{detailRfq.part_name}</span></div>
+                  <div class="flex justify-between"><span class="text-[#71717a]">Material</span><span>{detailRfq.material}</span></div>
+                  <div class="flex justify-between"><span class="text-[#71717a]">Thickness</span><span>{detailRfq.thickness}mm</span></div>
+                  <div class="flex justify-between"><span class="text-[#71717a]">Quantity</span><span>{detailRfq.quantity?.toLocaleString()} pcs</span></div>
+                </div>
+              </div>
+              <div class="bg-[#1a1d27] border border-[#27272a] rounded-xl p-5 slide-up stagger-3">
+                <h3 class="text-sm font-medium text-[#a1a1aa] mb-3">Commercial Information</h3>
+                <div class="space-y-2 text-sm">
+                  <div class="flex justify-between"><span class="text-[#71717a]">Estimated Value</span><span class="font-semibold text-emerald-400">{formatCurrency(detailRfq.estimated_value)}</span></div>
+                  <div class="flex justify-between"><span class="text-[#71717a]">Target Price</span><span>{formatCurrency(detailRfq.target_price)}/pc</span></div>
+                  <div class="flex justify-between"><span class="text-[#71717a]">Win Probability</span><span>{detailRfq.win_probability}%</span></div>
+                  <div class="flex justify-between"><span class="text-[#71717a]">Source</span><span>{detailRfq.rfq_source}</span></div>
+                </div>
+              </div>
+              <div class="bg-[#1a1d27] border border-[#27272a] rounded-xl p-5 slide-up stagger-4">
+                <h3 class="text-sm font-medium text-[#a1a1aa] mb-3">Timeline</h3>
+                <div class="space-y-2 text-sm">
+                  <div class="flex justify-between"><span class="text-[#71717a]">Received</span><span>{formatDate(detailRfq.rfq_received_date)}</span></div>
+                  <div class="flex justify-between"><span class="text-[#71717a]">Due Date</span><span class="text-amber-400">{formatDate(detailRfq.due_date)}</span></div>
+                  <div class="flex justify-between"><span class="text-[#71717a]">Follow-up</span><span>{formatDate(detailRfq.follow_up_date)}</span></div>
+                  <div class="flex justify-between"><span class="text-[#71717a]">SOP Date</span><span>{formatDate(detailRfq.sop_date)}</span></div>
+                </div>
+              </div>
+            </div>
+            <!-- Technical Info & Attachments -->
+            <div class="grid md:grid-cols-2 gap-6">
+              <div class="bg-[#1a1d27] border border-[#27272a] rounded-xl p-5 slide-up stagger-5">
+                <h3 class="text-sm font-medium text-[#a1a1aa] mb-3">Technical Information</h3>
+                <div class="flex flex-wrap gap-2">
+                  {detailRfq.drawing_2d_available ? <span class="text-xs px-2 py-1 rounded bg-emerald-500/10 text-emerald-400">2D Drawing ✓</span> : <span class="text-xs px-2 py-1 rounded bg-[#27272a] text-[#52525b]">2D Drawing ✗</span>}
+                  {detailRfq.drawing_3d_available ? <span class="text-xs px-2 py-1 rounded bg-emerald-500/10 text-emerald-400">3D Model ✓</span> : <span class="text-xs px-2 py-1 rounded bg-[#27272a] text-[#52525b]">3D Model ✗</span>}
+                  {detailRfq.step_file_available ? <span class="text-xs px-2 py-1 rounded bg-emerald-500/10 text-emerald-400">STEP File ✓</span> : <span class="text-xs px-2 py-1 rounded bg-[#27272a] text-[#52525b]">STEP File ✗</span>}
+                  {detailRfq.dxf_file_available ? <span class="text-xs px-2 py-1 rounded bg-emerald-500/10 text-emerald-400">DXF File ✓</span> : <span class="text-xs px-2 py-1 rounded bg-[#27272a] text-[#52525b]">DXF File ✗</span>}
+                </div>
+              </div>
+              <div class="bg-[#1a1d27] border border-[#27272a] rounded-xl p-5 slide-up stagger-6">
+                <h3 class="text-sm font-medium text-[#a1a1aa] mb-3">Attachments</h3>
+                <div class="space-y-2">
+                  {attachments.results.length > 0 ? attachments.results.map((a: any) => (
+                    <div class="flex items-center gap-2 text-sm">
+                      <svg class="w-4 h-4 text-[#71717a]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>
+                      <span class="truncate">{a.file_name}</span>
+                      <span class="text-[#52525b] text-xs ml-auto">{(a.file_size / 1024 / 1024).toFixed(1)} MB</span>
+                    </div>
+                  )) : (
+                    <p class="text-sm text-[#52525b]">Customer_Drawing_2026-1045.pdf, Motor_Mount_Bracket_RevA.step</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </>
+        ) : (
+          <div class="text-center py-20">
+            <p class="text-[#71717a]">Loading RFQ details...</p>
+          </div>
+        )}
+      </div>
+    </div>
+
+    <!-- Scene 4: Customer Database -->
+    <div class="scene p-8 pt-16" data-scene="4" data-duration="6000">
+      <div class="max-w-6xl mx-auto space-y-6">
+        <div class="slide-up">
+          <h1 class="text-2xl font-semibold">Customers</h1>
+          <p class="text-[#71717a] text-sm mt-1">25 manufacturing customers</p>
+        </div>
+        <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {topCustomers.results.map((c: any, i: number) => (
+            <div class={`bg-[#1a1d27] border border-[#27272a] rounded-xl p-5 slide-up stagger-${i+1} ${i < 2 ? 'highlight-pulse' : ''}`}>
+              <h3 class="font-medium text-sm mb-3">{c.company_name}</h3>
+              <div class="space-y-2 text-xs">
+                <div class="flex justify-between"><span class="text-[#71717a]">Contact</span><span>{c.contact_person}</span></div>
+                <div class="flex justify-between"><span class="text-[#71717a]">RFQs</span><span class="font-semibold">{c.rfq_count}</span></div>
+                <div class="flex justify-between"><span class="text-[#71717a]">Win Rate</span><span class="text-emerald-400">{c.rfq_count > 0 ? Math.round((c.won_count / c.rfq_count) * 100) : 0}%</span></div>
+                <div class="flex justify-between"><span class="text-[#71717a]">Revenue</span><span class="font-semibold">{formatCurrency(c.revenue || 0)}</span></div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+
+    <!-- Scene 5: Due Date Tracking -->
+    <div class="scene p-8 pt-16" data-scene="5" data-duration="6000">
+      <div class="max-w-5xl mx-auto space-y-6">
+        <div class="slide-up">
+          <h1 class="text-2xl font-semibold">Due Date Tracking</h1>
+          <p class="text-[#71717a] text-sm mt-1">Never miss a deadline</p>
+        </div>
+        <div class="grid md:grid-cols-2 gap-6">
+          <div class="bg-[#1a1d27] border border-red-500/30 rounded-xl p-5 slide-up stagger-1">
+            <h3 class="text-sm font-medium text-red-400 mb-3 flex items-center gap-2">
+              <span class="w-2 h-2 bg-red-400 rounded-full animate-pulse"></span> Overdue ({overdueList.results.length})
+            </h3>
+            <div class="space-y-3">
+              {overdueList.results.map((r: any) => (
+                <div class="flex items-center justify-between text-sm">
+                  <div>
+                    <span class="font-mono text-red-400">{r.rfq_number}</span>
+                    <span class="text-[#71717a] ml-2">{r.part_name}</span>
+                  </div>
+                  <span class="text-xs text-red-400">{formatDate(r.due_date)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div class="bg-[#1a1d27] border border-amber-500/30 rounded-xl p-5 slide-up stagger-2">
+            <h3 class="text-sm font-medium text-amber-400 mb-3 flex items-center gap-2">
+              <span class="w-2 h-2 bg-amber-400 rounded-full"></span> Due This Week ({dueSoonList.results.length})
+            </h3>
+            <div class="space-y-3">
+              {dueSoonList.results.slice(0, 5).map((r: any) => (
+                <div class="flex items-center justify-between text-sm">
+                  <div>
+                    <span class="font-mono text-amber-400">{r.rfq_number}</span>
+                    <span class="text-[#71717a] ml-2">{r.part_name}</span>
+                  </div>
+                  <span class="text-xs text-amber-400">{formatDate(r.due_date)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Scene 6: Activity & Notifications -->
+    <div class="scene p-8 pt-16" data-scene="6" data-duration="6000">
+      <div class="max-w-5xl mx-auto space-y-6">
+        <div class="slide-up">
+          <h1 class="text-2xl font-semibold">Activity & Notifications</h1>
+          <p class="text-[#71717a] text-sm mt-1">Real-time updates on all RFQ activity</p>
+        </div>
+        <div class="bg-[#1a1d27] border border-[#27272a] rounded-xl p-5 slide-up stagger-1">
+          <div class="space-y-4">
+            {recentActivity.results.slice(0, 8).map((a: any, i: number) => (
+              <div class={`flex items-start gap-4 metric-animate stagger-${i+1}`}>
+                <div class={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ${a.type === 'won' ? 'bg-emerald-500/10' : a.type === 'lost' ? 'bg-red-500/10' : a.type === 'created' ? 'bg-indigo-500/10' : a.type === 'quote_sent' ? 'bg-purple-500/10' : 'bg-amber-500/10'}`}>
+                  {a.type === 'won' && <svg class="w-4 h-4 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14M22 4L12 14.01l-3-3"/></svg>}
+                  {a.type === 'lost' && <svg class="w-4 h-4 text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M15 9l-6 6M9 9l6 6"/></svg>}
+                  {a.type === 'created' && <svg class="w-4 h-4 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>}
+                  {a.type === 'quote_sent' && <svg class="w-4 h-4 text-purple-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>}
+                  {!['won','lost','created','quote_sent'].includes(a.type) && <svg class="w-4 h-4 text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>}
+                </div>
+                <div class="flex-1 min-w-0">
+                  <p class="text-sm">{a.description}</p>
+                  <p class="text-xs text-[#52525b] mt-0.5">{formatDate(a.created_at)}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Scene 7: Return to Dashboard / Branding -->
+    <div class="scene p-8 pt-16" data-scene="7" data-duration="6000">
+      <div class="max-w-4xl mx-auto flex flex-col items-center justify-center min-h-[80vh] text-center space-y-8">
+        <div class="slide-up">
+          <h1 class="text-4xl font-bold tracking-tight">MfgCal Workspace</h1>
+          <p class="text-[#71717a] text-lg mt-2">RFQ Tracker for Manufacturing Companies</p>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 slide-up stagger-2">
+          <div class="bg-[#1a1d27] border border-[#27272a] rounded-xl p-5">
+            <p class="text-2xl font-bold text-indigo-400">{formatCurrency(pipelineValue?.total || 18400000)}</p>
+            <p class="text-xs text-[#71717a] mt-1">Pipeline Value</p>
+          </div>
+          <div class="bg-[#1a1d27] border border-[#27272a] rounded-xl p-5">
+            <p class="text-2xl font-bold text-emerald-400">{activeRfqs?.c || 47}</p>
+            <p class="text-xs text-[#71717a] mt-1">Active RFQs</p>
+          </div>
+          <div class="bg-[#1a1d27] border border-[#27272a] rounded-xl p-5">
+            <p class="text-2xl font-bold text-emerald-400">{wonRfqs?.c || 31}</p>
+            <p class="text-xs text-[#71717a] mt-1">Won RFQs</p>
+          </div>
+          <div class="bg-[#1a1d27] border border-[#27272a] rounded-xl p-5">
+            <p class="text-2xl font-bold text-purple-400">{formatCurrency(wonValue?.total || 9250000)}</p>
+            <p class="text-xs text-[#71717a] mt-1">Won Value</p>
+          </div>
+        </div>
+        <div class="slide-up stagger-4 pt-8 space-y-2">
+          <p class="text-sm text-[#a1a1aa]">Precision Manufacturing Solutions Pvt Ltd, Pune</p>
+          <p class="text-xs text-[#52525b]">150 RFQs • 25 Customers • 18 Projects • 300+ Activities</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Controls -->
+  <div class="controls">
+    <div class="flex items-center gap-3 bg-[#1a1d27]/90 backdrop-blur-md border border-[#27272a] rounded-full px-4 py-2.5 shadow-xl">
+      <button id="btn-prev" class="p-1.5 rounded-full hover:bg-[#27272a] transition-colors" aria-label="Previous">
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M15 19l-7-7 7-7"/></svg>
+      </button>
+      <button id="btn-play" class="p-2 rounded-full bg-indigo-600 hover:bg-indigo-700 transition-colors" aria-label="Play/Pause">
+        <svg id="icon-play" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3" fill="currentColor"/></svg>
+        <svg id="icon-pause" class="w-5 h-5 hidden" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16" fill="currentColor"/><rect x="14" y="4" width="4" height="16" fill="currentColor"/></svg>
+      </button>
+      <button id="btn-next" class="p-1.5 rounded-full hover:bg-[#27272a] transition-colors" aria-label="Next">
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 5l7 7-7 7"/></svg>
+      </button>
+      <div class="w-px h-5 bg-[#27272a]"></div>
+      <span id="timer" class="text-xs text-[#71717a] font-mono w-8 text-center">0:06</span>
+    </div>
+  </div>
+
+  <script is:inline>
+    const scenes = document.querySelectorAll('.scene');
+    const labels = ['Dashboard', 'RFQ List', 'RFQ Detail', 'Customers', 'Due Dates', 'Activity', 'Summary'];
+    const dots = document.querySelectorAll('[data-dot]');
+    const progress = document.getElementById('progress');
+    const sceneLabel = document.getElementById('scene-label');
+    const btnPlay = document.getElementById('btn-play');
+    const btnPrev = document.getElementById('btn-prev');
+    const btnNext = document.getElementById('btn-next');
+    const iconPlay = document.getElementById('icon-play');
+    const iconPause = document.getElementById('icon-pause');
+    const timer = document.getElementById('timer');
+
+    let current = 0;
+    let playing = false;
+    let timeout = null;
+    let elapsed = 0;
+    let interval = null;
+
+    function getDuration(i) { return parseInt(scenes[i].dataset.duration) || 6000; }
+
+    function showScene(idx) {
+      scenes.forEach((s, i) => { s.classList.toggle('active', i === idx); s.classList.toggle('zoom-in', i === idx); });
+      dots.forEach((d, i) => { d.style.backgroundColor = i === idx ? '#6366f1' : '#27272a'; });
+      sceneLabel.textContent = labels[idx];
+      const total = Array.from(scenes).reduce((a, s) => a + parseInt(s.dataset.duration), 0);
+      let before = 0; for (let i = 0; i < idx; i++) before += parseInt(scenes[i].dataset.duration);
+      progress.style.width = Math.round(((before + getDuration(idx)) / total) * 100) + '%';
+    }
+
+    function updateTimer() {
+      const remaining = Math.max(0, Math.ceil((getDuration(current) - elapsed) / 1000));
+      const m = Math.floor(remaining / 60); const s = remaining % 60;
+      timer.textContent = m + ':' + String(s).padStart(2, '0');
+    }
+
+    function startScene() {
+      elapsed = 0; updateTimer();
+      clearInterval(interval);
+      interval = setInterval(() => { elapsed += 100; updateTimer(); }, 100);
+      timeout = setTimeout(() => { next(); }, getDuration(current));
+    }
+
+    function next() { clearTimeout(timeout); clearInterval(interval); current = (current + 1) % scenes.length; showScene(current); if (playing) startScene(); else updateTimer(); }
+    function prev() { clearTimeout(timeout); clearInterval(interval); current = (current - 1 + scenes.length) % scenes.length; showScene(current); if (playing) startScene(); else { elapsed = 0; updateTimer(); } }
+
+    function play() { playing = true; iconPlay.classList.add('hidden'); iconPause.classList.remove('hidden'); startScene(); }
+    function pause() { playing = false; iconPlay.classList.remove('hidden'); iconPause.classList.add('hidden'); clearTimeout(timeout); clearInterval(interval); }
+
+    btnPlay.addEventListener('click', () => { playing ? pause() : play(); });
+    btnNext.addEventListener('click', next);
+    btnPrev.addEventListener('click', prev);
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === ' ' || e.key === 'k') { e.preventDefault(); playing ? pause() : play(); }
+      if (e.key === 'ArrowRight' || e.key === 'l') next();
+      if (e.key === 'ArrowLeft' || e.key === 'j') prev();
+      if (e.key === 'f') document.documentElement.requestFullscreen?.();
+      if (e.key === 'Escape') document.exitFullscreen?.();
+    });
+
+    // Auto-start on load
+    showScene(0);
+    updateTimer();
+    // Start automatically after 1 second
+    setTimeout(play, 1000);
+  </script>
+</body>
+</html>

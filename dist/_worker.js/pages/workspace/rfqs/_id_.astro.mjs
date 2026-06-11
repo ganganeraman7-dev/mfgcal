@@ -1,7 +1,7 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
 import { c as createAstro, a as createComponent, f as renderComponent, r as renderTemplate, h as defineScriptVars, b as addAttribute, m as maybeRenderHead } from '../../../chunks/astro/server_CKlUuTrP.mjs';
-import { $ as $$WorkspaceLayout } from '../../../chunks/WorkspaceLayout_DQCGUBU7.mjs';
-import { b as buildQuoteEmailHtml, s as sendEmail, a as buildFollowUpEmailHtml } from '../../../chunks/email_UoriUOBZ.mjs';
+import { $ as $$WorkspaceLayout } from '../../../chunks/WorkspaceLayout_DdyJAy94.mjs';
+import { s as sendEmail, b as buildQuoteEmailHtml, a as buildFollowUpEmailHtml } from '../../../chunks/email_BGTg2Kh6.mjs';
 export { renderers } from '../../../renderers.mjs';
 
 var __freeze = Object.freeze;
@@ -15,7 +15,7 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
   Astro2.self = $$Index;
   const user = Astro2.locals.user;
   const db = Astro2.locals.runtime.env.DB;
-  const resendKey = Astro2.locals.runtime.env.RESEND_API_KEY;
+  const resendKey = (Astro2.locals.runtime.env.BREVO_API_KEY || "").trim() || void 0;
   const rfqId = Astro2.params.id;
   const rfq = await db.prepare("SELECT r.*, c.company_name, c.contact_person, c.email as customer_email, c.phone, p.name as project_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id LEFT JOIN projects p ON r.project_id = p.id WHERE r.id = ? AND r.user_id = ?").bind(rfqId, user.id).first();
   if (!rfq) return Astro2.redirect("/workspace/rfqs");
@@ -87,22 +87,48 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
       }
       if (changes.length === 0) ;
       if (fields.due_date && fields.due_date !== rfq.due_date) {
-        const today = (/* @__PURE__ */ new Date()).toISOString().split("T")[0];
-        const tomorrow = new Date(Date.now() + 864e5).toISOString().split("T")[0];
+        const nowIST = new Date(Date.now() + 5.5 * 36e5);
+        const todayIST = nowIST.toISOString().split("T")[0];
+        const tomorrowIST = new Date(nowIST.getTime() + 864e5).toISOString().split("T")[0];
+        const dueDateObj = new Date(fields.due_date);
+        const daysUntil = Math.ceil((dueDateObj.getTime() - nowIST.getTime()) / 864e5);
         let nType = "";
         let nTitle = "";
-        let nMsg = "";
-        if (fields.due_date === today) {
+        if (fields.due_date === todayIST) {
           nType = "due_today";
           nTitle = "RFQ Due Today";
-          nMsg = `${rfq.rfq_number}${fields.part_name ? ` \u2014 ${fields.part_name}` : ""} is due today.`;
-        } else if (fields.due_date === tomorrow) {
+        } else if (fields.due_date === tomorrowIST) {
           nType = "due_tomorrow";
           nTitle = "RFQ Due Tomorrow";
-          nMsg = `${rfq.rfq_number}${fields.part_name ? ` \u2014 ${fields.part_name}` : ""} is due tomorrow.`;
+        } else if (fields.due_date > todayIST) {
+          nType = "due_date_set";
+          nTitle = `RFQ Due in ${daysUntil} Day${daysUntil !== 1 ? "s" : ""}`;
         }
         if (nType) {
+          const nMsg = `${rfq.rfq_number}${fields.part_name ? ` \u2014 ${fields.part_name}` : ""} deadline: ${dueDateObj.toLocaleDateString("en-IN")}`;
           await db.prepare("INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), user.id, rfqId, nType, nTitle, nMsg, `/workspace/rfqs/${rfqId}`).run();
+          if (resendKey) {
+            const color = nType === "due_today" ? "#eab308" : nType === "due_tomorrow" ? "#f97316" : "#6366f1";
+            const html = `<!DOCTYPE html><html><head><meta charset="utf-8"></head>
+<body style="margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f4f4f5;color:#18181b">
+<div style="max-width:600px;margin:0 auto;padding:32px 16px">
+<div style="background:#fff;border-radius:12px;border:1px solid #e4e4e7;padding:32px">
+<div style="background:${color}10;border:1px solid ${color}30;border-radius:8px;padding:12px 16px;margin-bottom:24px">
+<p style="margin:0;font-size:14px;font-weight:600;color:${color}">${nTitle}</p>
+</div>
+<p style="font-size:14px;color:#71717a;margin:0 0 20px">Hi ${user.name},</p>
+<table style="width:100%;border-collapse:collapse;font-size:14px;margin-bottom:24px">
+<tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10px 0;color:#71717a;width:35%">RFQ Number</td><td style="padding:10px 0;font-weight:500">${rfq.rfq_number}</td></tr>
+${fields.part_name ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10px 0;color:#71717a">Part / Assembly</td><td style="padding:10px 0">${fields.part_name}</td></tr>` : ""}
+<tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10px 0;color:#71717a">Due Date</td><td style="padding:10px 0;font-weight:500;color:${color}">${dueDateObj.toLocaleDateString("en-IN")}</td></tr>
+<tr><td style="padding:10px 0;color:#71717a">Priority</td><td style="padding:10px 0;text-transform:capitalize">${fields.priority}</td></tr>
+</table>
+<a href="https://mfgcal.com/workspace/rfqs/${rfqId}" style="display:inline-block;padding:12px 24px;background:#6366f1;color:#fff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:500">View RFQ \u2192</a>
+</div>
+<p style="text-align:center;font-size:12px;color:#a1a1aa;margin:16px 0 0">Sent by MfgCal</p>
+</div></body></html>`;
+            await sendEmail(resendKey, { to: user.email, subject: `${nTitle}: ${rfq.rfq_number}`, html });
+          }
         }
       }
       return Astro2.redirect(`/workspace/rfqs/${rfqId}?saved=1`);

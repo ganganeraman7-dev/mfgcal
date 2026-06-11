@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 750" fill="none">
+<rect width="1200" height="750" fill="#0d1117"/>
+<!-- Sidebar -->
+<rect x="0" y="0" width="220" height="750" fill="#161b22"/>
+<rect x="0" y="0" width="220" height="56" fill="#1c2128"/>
+<text x="24" y="36" font-family="system-ui,sans-serif" font-size="16" font-weight="600" fill="#e6edf3">MfgCal Workspace</text>
+<text x="24" y="90" font-family="system-ui,sans-serif" font-size="13" fill="#8b949e">  Dashboard</text>
+<text x="24" y="120" font-family="system-ui,sans-serif" font-size="13" fill="#1a73e8" font-weight="500">● RFQs</text>
+<text x="24" y="150" font-family="system-ui,sans-serif" font-size="13" fill="#8b949e">  Customers</text>
+<text x="24" y="180" font-family="system-ui,sans-serif" font-size="13" fill="#8b949e">  Projects</text>
+<text x="24" y="210" font-family="system-ui,sans-serif" font-size="13" fill="#8b949e">  Calculations</text>
+<text x="24" y="240" font-family="system-ui,sans-serif" font-size="13" fill="#8b949e">  Settings</text>
+<!-- Top bar -->
+<line x1="220" y1="56" x2="1200" y2="56" stroke="#30363d"/>
+<text x="250" y="28" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">RFQs /</text>
+<text x="290" y="28" font-family="system-ui,sans-serif" font-size="11" fill="#e6edf3">RFQ-2026-1045</text>
+<text x="250" y="50" font-family="system-ui,sans-serif" font-size="18" font-weight="600" fill="#e6edf3">Motor Mount Bracket</text>
+<rect x="450" y="36" width="60" height="20" rx="4" fill="rgba(245,158,11,0.1)"/>
+<text x="462" y="50" font-family="system-ui,sans-serif" font-size="10" fill="#f59e0b">Costing</text>
+<text x="524" y="50" font-family="system-ui,sans-serif" font-size="11" fill="#f97316">● High Priority</text>
+<!-- Customer Info Card -->
+<rect x="250" y="72" width="450" height="142" rx="10" fill="#1c2128" stroke="#30363d"/>
+<text x="270" y="96" font-family="system-ui,sans-serif" font-size="10" font-weight="600" fill="#8b949e" letter-spacing="0.5">CUSTOMER INFORMATION</text>
+<text x="270" y="122" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">Company</text>
+<text x="270" y="140" font-family="system-ui,sans-serif" font-size="13" font-weight="500" fill="#e6edf3">Tata Auto Components</text>
+<text x="470" y="122" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">Contact</text>
+<text x="470" y="140" font-family="system-ui,sans-serif" font-size="13" fill="#e6edf3">Suresh Deshmukh</text>
+<text x="270" y="168" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">Email</text>
+<text x="270" y="186" font-family="system-ui,sans-serif" font-size="13" fill="#e6edf3">suresh.deshmukh@tataauto.com</text>
+<text x="470" y="168" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">Location</text>
+<text x="470" y="186" font-family="system-ui,sans-serif" font-size="13" fill="#e6edf3">Pune</text>
+<!-- Product Info Card -->
+<rect x="714" y="72" width="460" height="142" rx="10" fill="#1c2128" stroke="#30363d"/>
+<text x="734" y="96" font-family="system-ui,sans-serif" font-size="10" font-weight="600" fill="#8b949e" letter-spacing="0.5">PRODUCT INFORMATION</text>
+<text x="734" y="122" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">Part Name</text>
+<text x="734" y="140" font-family="system-ui,sans-serif" font-size="13" font-weight="500" fill="#e6edf3">Motor Mount Bracket</text>
+<text x="940" y="122" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">Material</text>
+<text x="940" y="140" font-family="system-ui,sans-serif" font-size="13" fill="#e6edf3">SS304 · 3.0 mm</text>
+<text x="734" y="168" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">Quantity</text>
+<text x="734" y="186" font-family="system-ui,sans-serif" font-size="13" fill="#e6edf3">1,000 pieces</text>
+<text x="940" y="168" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">Category</text>
+<text x="940" y="186" font-family="system-ui,sans-serif" font-size="13" fill="#e6edf3">Brackets</text>
+<!-- Commercial Card -->
+<rect x="250" y="228" width="450" height="142" rx="10" fill="#1c2128" stroke="#30363d"/>
+<text x="270" y="252" font-family="system-ui,sans-serif" font-size="10" font-weight="600" fill="#8b949e" letter-spacing="0.5">COMMERCIAL INFORMATION</text>
+<text x="270" y="278" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">Estimated Value</text>
+<text x="270" y="300" font-family="system-ui,sans-serif" font-size="16" font-weight="600" fill="#e6edf3">₹4,50,000</text>
+<text x="470" y="278" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">Target Price</text>
+<text x="470" y="300" font-family="system-ui,sans-serif" font-size="13" fill="#e6edf3">₹420 / piece</text>
+<text x="270" y="330" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">Win Probability</text>
+<text x="270" y="350" font-family="system-ui,sans-serif" font-size="14" font-weight="500" fill="#00c853">75%</text>
+<text x="470" y="330" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">Business Priority</text>
+<text x="470" y="350" font-family="system-ui,sans-serif" font-size="13" fill="#e6edf3">Strategic</text>
+<!-- Timeline Card -->
+<rect x="714" y="228" width="460" height="142" rx="10" fill="#1c2128" stroke="#30363d"/>
+<text x="734" y="252" font-family="system-ui,sans-serif" font-size="10" font-weight="600" fill="#8b949e" letter-spacing="0.5">TIMELINE</text>
+<text x="734" y="278" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">RFQ Received</text>
+<text x="734" y="296" font-family="system-ui,sans-serif" font-size="13" fill="#e6edf3">28 May 2026</text>
+<text x="940" y="278" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">Quote Due</text>
+<text x="940" y="296" font-family="system-ui,sans-serif" font-size="13" fill="#ff9800">15 Jun 2026</text>
+<text x="734" y="326" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">Customer Decision</text>
+<text x="734" y="344" font-family="system-ui,sans-serif" font-size="13" fill="#e6edf3">29 Jun 2026</text>
+<text x="940" y="326" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">SOP Date</text>
+<text x="940" y="344" font-family="system-ui,sans-serif" font-size="13" fill="#e6edf3">13 Sep 2026</text>
+<!-- Files Card -->
+<rect x="250" y="384" width="450" height="130" rx="10" fill="#1c2128" stroke="#30363d"/>
+<text x="270" y="408" font-family="system-ui,sans-serif" font-size="10" font-weight="600" fill="#8b949e" letter-spacing="0.5">FILES &amp; ATTACHMENTS</text>
+<rect x="270" y="422" width="410" height="34" rx="6" fill="#161b22" stroke="#30363d"/>
+<text x="290" y="444" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">📄  Motor_Mount_RevB.pdf</text>
+<text x="600" y="444" font-family="system-ui,sans-serif" font-size="10" fill="#8b949e">2.4 MB</text>
+<rect x="270" y="462" width="410" height="34" rx="6" fill="#161b22" stroke="#30363d"/>
+<text x="290" y="484" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">📐  Motor_Mount_Bracket.step</text>
+<text x="600" y="484" font-family="system-ui,sans-serif" font-size="10" fill="#8b949e">4.8 MB</text>
+<!-- Technical Card -->
+<rect x="714" y="384" width="460" height="130" rx="10" fill="#1c2128" stroke="#30363d"/>
+<text x="734" y="408" font-family="system-ui,sans-serif" font-size="10" font-weight="600" fill="#8b949e" letter-spacing="0.5">TECHNICAL DOCUMENTS</text>
+<text x="734" y="436" font-family="system-ui,sans-serif" font-size="12" fill="#00c853">✓ 2D Drawing Available</text>
+<text x="734" y="460" font-family="system-ui,sans-serif" font-size="12" fill="#00c853">✓ 3D CAD Available</text>
+<text x="734" y="484" font-family="system-ui,sans-serif" font-size="12" fill="#00c853">✓ STEP File Available</text>
+<text x="940" y="436" font-family="system-ui,sans-serif" font-size="12" fill="#00c853">✓ DXF File Available</text>
+<!-- Activity Card -->
+<rect x="250" y="528" width="924" height="204" rx="10" fill="#1c2128" stroke="#30363d"/>
+<text x="270" y="552" font-family="system-ui,sans-serif" font-size="10" font-weight="600" fill="#8b949e" letter-spacing="0.5">ACTIVITY TIMELINE</text>
+<circle cx="280" cy="582" r="4" fill="#1a73e8"/>
+<text x="296" y="580" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">RFQ created — assigned to engineering team</text>
+<text x="900" y="580" font-family="system-ui,sans-serif" font-size="10" fill="#8b949e">28 May 2026</text>
+<line x1="280" y1="588" x2="280" y2="608" stroke="#30363d"/>
+<circle cx="280" cy="616" r="4" fill="#a855f7"/>
+<text x="296" y="614" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Status changed to Under Review — drawings received from customer</text>
+<text x="900" y="614" font-family="system-ui,sans-serif" font-size="10" fill="#8b949e">30 May 2026</text>
+<line x1="280" y1="622" x2="280" y2="642" stroke="#30363d"/>
+<circle cx="280" cy="650" r="4" fill="#f59e0b"/>
+<text x="296" y="648" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Status changed to Costing — material cost estimation started</text>
+<text x="900" y="648" font-family="system-ui,sans-serif" font-size="10" fill="#8b949e">5 Jun 2026</text>
+<line x1="280" y1="656" x2="280" y2="676" stroke="#30363d"/>
+<circle cx="280" cy="684" r="4" fill="#1a73e8"/>
+<text x="296" y="682" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Reminder email sent — Quote due in 10 days</text>
+<text x="900" y="682" font-family="system-ui,sans-serif" font-size="10" fill="#8b949e">5 Jun 2026</text>
+<line x1="280" y1="690" x2="280" y2="710" stroke="#30363d"/>
+<circle cx="280" cy="718" r="4" fill="#1a73e8"/>
+<text x="296" y="716" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Material cost updated — ₹420/pc target confirmed</text>
+<text x="900" y="716" font-family="system-ui,sans-serif" font-size="10" fill="#8b949e">9 Jun 2026</text>
+</svg>

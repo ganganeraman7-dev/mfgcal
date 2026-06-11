@@ -1,7 +1,7 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
 import { renderers } from './renderers.mjs';
 import { c as createExports } from './chunks/server_CaIHhDks.mjs';
-import { manifest } from './manifest_Bbl6Mdl5.mjs';
+import { manifest } from './manifest_DUTtWFJc.mjs';
 
 const serverIslandMap = new Map();;
 
@@ -24,30 +24,33 @@ const _page15 = () => import('./pages/maintenance.astro.mjs');
 const _page16 = () => import('./pages/material-cost-calculator.astro.mjs');
 const _page17 = () => import('./pages/press-tonnage-calculator.astro.mjs');
 const _page18 = () => import('./pages/privacy-policy.astro.mjs');
-const _page19 = () => import('./pages/sheet-metal-calculator.astro.mjs');
-const _page20 = () => import('./pages/steel-weight-calculator.astro.mjs');
-const _page21 = () => import('./pages/terms-and-conditions.astro.mjs');
-const _page22 = () => import('./pages/workspace/calculations/api/save.astro.mjs');
-const _page23 = () => import('./pages/workspace/calculations/_id_.astro.mjs');
-const _page24 = () => import('./pages/workspace/calculations.astro.mjs');
-const _page25 = () => import('./pages/workspace/customers.astro.mjs');
-const _page26 = () => import('./pages/workspace/forgot-password.astro.mjs');
-const _page27 = () => import('./pages/workspace/login.astro.mjs');
-const _page28 = () => import('./pages/workspace/logout.astro.mjs');
-const _page29 = () => import('./pages/workspace/notifications.astro.mjs');
-const _page30 = () => import('./pages/workspace/projects/new.astro.mjs');
-const _page31 = () => import('./pages/workspace/projects/_id_.astro.mjs');
-const _page32 = () => import('./pages/workspace/projects.astro.mjs');
-const _page33 = () => import('./pages/workspace/reset-password.astro.mjs');
-const _page34 = () => import('./pages/workspace/rfqs/new.astro.mjs');
-const _page35 = () => import('./pages/workspace/rfqs/pipeline.astro.mjs');
-const _page36 = () => import('./pages/workspace/rfqs/_id_.astro.mjs');
-const _page37 = () => import('./pages/workspace/rfqs.astro.mjs');
-const _page38 = () => import('./pages/workspace/search.astro.mjs');
-const _page39 = () => import('./pages/workspace/settings.astro.mjs');
-const _page40 = () => import('./pages/workspace/signup.astro.mjs');
-const _page41 = () => import('./pages/workspace.astro.mjs');
-const _page42 = () => import('./pages/index.astro.mjs');
+const _page19 = () => import('./pages/rfq-tracker.astro.mjs');
+const _page20 = () => import('./pages/sheet-metal-calculator.astro.mjs');
+const _page21 = () => import('./pages/steel-weight-calculator.astro.mjs');
+const _page22 = () => import('./pages/terms-and-conditions.astro.mjs');
+const _page23 = () => import('./pages/workspace/calculations/api/save.astro.mjs');
+const _page24 = () => import('./pages/workspace/calculations/_id_.astro.mjs');
+const _page25 = () => import('./pages/workspace/calculations.astro.mjs');
+const _page26 = () => import('./pages/workspace/customers.astro.mjs');
+const _page27 = () => import('./pages/workspace/demo-tour.astro.mjs');
+const _page28 = () => import('./pages/workspace/forgot-password.astro.mjs');
+const _page29 = () => import('./pages/workspace/login.astro.mjs');
+const _page30 = () => import('./pages/workspace/logout.astro.mjs');
+const _page31 = () => import('./pages/workspace/notifications.astro.mjs');
+const _page32 = () => import('./pages/workspace/projects/new.astro.mjs');
+const _page33 = () => import('./pages/workspace/projects/_id_.astro.mjs');
+const _page34 = () => import('./pages/workspace/projects.astro.mjs');
+const _page35 = () => import('./pages/workspace/reset-password.astro.mjs');
+const _page36 = () => import('./pages/workspace/rfqs/new.astro.mjs');
+const _page37 = () => import('./pages/workspace/rfqs/pipeline.astro.mjs');
+const _page38 = () => import('./pages/workspace/rfqs/_id_.astro.mjs');
+const _page39 = () => import('./pages/workspace/rfqs.astro.mjs');
+const _page40 = () => import('./pages/workspace/search.astro.mjs');
+const _page41 = () => import('./pages/workspace/seed-demo.astro.mjs');
+const _page42 = () => import('./pages/workspace/settings.astro.mjs');
+const _page43 = () => import('./pages/workspace/signup.astro.mjs');
+const _page44 = () => import('./pages/workspace.astro.mjs');
+const _page45 = () => import('./pages/index.astro.mjs');
 const pageMap = new Map([
     ["node_modules/@astrojs/cloudflare/dist/entrypoints/image-endpoint.js", _page0],
     ["src/pages/403.astro", _page1],
@@ -68,30 +71,33 @@ const pageMap = new Map([
     ["src/pages/material-cost-calculator.astro", _page16],
     ["src/pages/press-tonnage-calculator.astro", _page17],
     ["src/pages/privacy-policy.astro", _page18],
-    ["src/pages/sheet-metal-calculator.astro", _page19],
-    ["src/pages/steel-weight-calculator.astro", _page20],
-    ["src/pages/terms-and-conditions.astro", _page21],
-    ["src/pages/workspace/calculations/api/save.astro", _page22],
-    ["src/pages/workspace/calculations/[id]/index.astro", _page23],
-    ["src/pages/workspace/calculations/index.astro", _page24],
-    ["src/pages/workspace/customers/index.astro", _page25],
-    ["src/pages/workspace/forgot-password/index.astro", _page26],
-    ["src/pages/workspace/login/index.astro", _page27],
-    ["src/pages/workspace/logout/index.astro", _page28],
-    ["src/pages/workspace/notifications.ts", _page29],
-    ["src/pages/workspace/projects/new.astro", _page30],
-    ["src/pages/workspace/projects/[id]/index.astro", _page31],
-    ["src/pages/workspace/projects/index.astro", _page32],
-    ["src/pages/workspace/reset-password/index.astro", _page33],
-    ["src/pages/workspace/rfqs/new.astro", _page34],
-    ["src/pages/workspace/rfqs/pipeline.astro", _page35],
-    ["src/pages/workspace/rfqs/[id]/index.astro", _page36],
-    ["src/pages/workspace/rfqs/index.astro", _page37],
-    ["src/pages/workspace/search/index.astro", _page38],
-    ["src/pages/workspace/settings/index.astro", _page39],
-    ["src/pages/workspace/signup/index.astro", _page40],
-    ["src/pages/workspace/index.astro", _page41],
-    ["src/pages/index.astro", _page42]
+    ["src/pages/rfq-tracker.astro", _page19],
+    ["src/pages/sheet-metal-calculator.astro", _page20],
+    ["src/pages/steel-weight-calculator.astro", _page21],
+    ["src/pages/terms-and-conditions.astro", _page22],
+    ["src/pages/workspace/calculations/api/save.astro", _page23],
+    ["src/pages/workspace/calculations/[id]/index.astro", _page24],
+    ["src/pages/workspace/calculations/index.astro", _page25],
+    ["src/pages/workspace/customers/index.astro", _page26],
+    ["src/pages/workspace/demo-tour.astro", _page27],
+    ["src/pages/workspace/forgot-password/index.astro", _page28],
+    ["src/pages/workspace/login/index.astro", _page29],
+    ["src/pages/workspace/logout/index.astro", _page30],
+    ["src/pages/workspace/notifications.ts", _page31],
+    ["src/pages/workspace/projects/new.astro", _page32],
+    ["src/pages/workspace/projects/[id]/index.astro", _page33],
+    ["src/pages/workspace/projects/index.astro", _page34],
+    ["src/pages/workspace/reset-password/index.astro", _page35],
+    ["src/pages/workspace/rfqs/new.astro", _page36],
+    ["src/pages/workspace/rfqs/pipeline.astro", _page37],
+    ["src/pages/workspace/rfqs/[id]/index.astro", _page38],
+    ["src/pages/workspace/rfqs/index.astro", _page39],
+    ["src/pages/workspace/search/index.astro", _page40],
+    ["src/pages/workspace/seed-demo.ts", _page41],
+    ["src/pages/workspace/settings/index.astro", _page42],
+    ["src/pages/workspace/signup/index.astro", _page43],
+    ["src/pages/workspace/index.astro", _page44],
+    ["src/pages/index.astro", _page45]
 ]);
 
 const _manifest = Object.assign(manifest, {

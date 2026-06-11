@@ -5,7 +5,7 @@ import { sendEmail } from '../../../lib/email';
 
 const user = Astro.locals.user!;
 const db = (Astro.locals as any).runtime?.env?.DB;
-const resendKey = (Astro.locals as any).runtime?.env?.RESEND_API_KEY;
+const resendKey = ((Astro.locals as any).runtime?.env?.BREVO_API_KEY || '').trim() || undefined;
 let error = '';
 let errors: Record<string, string> = {};
 
@@ -24,6 +24,7 @@ if (Astro.request.method === 'POST') {
   const rfq_number = form.get('rfq_number')?.toString().trim() || '';
   const customer_id = form.get('customer_id')?.toString() || null;
   const customer_rfq_number = form.get('customer_rfq_number')?.toString().trim() || null;
+  const customer_location = form.get('customer_location')?.toString().trim() || null;
   const rfq_type = form.get('rfq_type')?.toString() || 'single_part';
   const rfq_source = form.get('rfq_source')?.toString() || null;
   const project_id = form.get('project_id')?.toString() || null;
@@ -36,20 +37,28 @@ if (Astro.request.method === 'POST') {
   const estimated_value = parseFloat(form.get('estimated_value')?.toString() || '0') || null;
   const currency_code = form.get('currency_code')?.toString() || 'INR';
   const win_probability = parseInt(form.get('win_probability')?.toString() || '') || null;
+  const target_price = parseFloat(form.get('target_price')?.toString() || '0') || null;
+  const expected_award_date = form.get('expected_award_date')?.toString() || null;
   const follow_up_date = form.get('follow_up_date')?.toString() || null;
-  const material = form.get('material')?.toString().trim() || null;
-  const thickness = parseFloat(form.get('thickness')?.toString() || '0') || null;
+  const material = rfq_type === 'single_part' ? (form.get('material')?.toString().trim() || null) : null;
+  const thickness = rfq_type === 'single_part' ? (parseFloat(form.get('thickness')?.toString() || '0') || null) : null;
+  const product_category = form.get('product_category')?.toString().trim() || null;
+  const product_number = form.get('product_number')?.toString().trim() || null;
+  const rfq_received_date = form.get('rfq_received_date')?.toString() || null;
+  const quote_submission_due_date = form.get('quote_submission_due_date')?.toString() || null;
+  const customer_decision_date = form.get('customer_decision_date')?.toString() || null;
+  const sop_date = form.get('sop_date')?.toString() || null;
+  const drawing_2d_available = form.get('drawing_2d_available') ? 1 : 0;
+  const drawing_3d_available = form.get('drawing_3d_available') ? 1 : 0;
+  const step_file_available = form.get('step_file_available') ? 1 : 0;
+  const dxf_file_available = form.get('dxf_file_available') ? 1 : 0;
+  const business_priority = form.get('business_priority')?.toString() || 'normal';
   const notes = form.get('notes')?.toString().trim() || null;
 
-  // Validation (relaxed for drafts)
+  // Validation
   if (!isDraft) {
     if (!rfq_number) errors.rfq_number = 'RFQ Number is required';
     if (!customer_id) errors.customer_id = 'Customer is required';
-    if (!rfq_type) errors.rfq_type = 'RFQ Type is required';
-    if (!due_date) errors.due_date = 'Due Date is required';
-    if (quantity !== null && quantity <= 0) errors.quantity = 'Quantity must be greater than zero';
-    if (estimated_value !== null && estimated_value < 0) errors.estimated_value = 'Value cannot be negative';
-    if (win_probability !== null && (win_probability < 0 || win_probability > 100)) errors.win_probability = 'Must be between 0 and 100';
   } else {
     if (!rfq_number) errors.rfq_number = 'RFQ Number is required even for drafts';
   }
@@ -57,34 +66,53 @@ if (Astro.request.method === 'POST') {
   if (Object.keys(errors).length === 0) {
     const id = crypto.randomUUID();
     const is_draft = isDraft ? 1 : 0;
-    await db.prepare(`INSERT INTO rfqs (id, user_id, project_id, customer_id, rfq_number, customer_rfq_number, rfq_type, rfq_source, part_name, quantity, quantity_unit, due_date, priority, status, estimated_value, currency_code, win_probability, follow_up_date, material, thickness, notes, is_draft) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .bind(id, user.id, project_id, customer_id, rfq_number, customer_rfq_number, rfq_type, rfq_source, part_name, quantity, quantity_unit, due_date, priority, isDraft ? 'new' : status, estimated_value, currency_code, win_probability, follow_up_date, material, thickness, notes, is_draft).run();
+    await db.prepare(`INSERT INTO rfqs (id, user_id, project_id, customer_id, rfq_number, customer_rfq_number, rfq_type, rfq_source, part_name, quantity, quantity_unit, due_date, priority, status, estimated_value, currency_code, win_probability, follow_up_date, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, target_price, expected_award_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, business_priority) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(id, user.id, project_id, customer_id, rfq_number, customer_rfq_number, rfq_type, rfq_source, part_name, quantity, quantity_unit, due_date, priority, isDraft ? 'new' : status, estimated_value, currency_code, win_probability, follow_up_date, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, target_price, expected_award_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, business_priority).run();
+
+    // Save child parts for assembly RFQs
+    if (rfq_type === 'assembly') {
+      const childNames = form.getAll('child_part_name[]');
+      const childMaterials = form.getAll('child_material[]');
+      const childThicknesses = form.getAll('child_thickness[]');
+      const childQuantities = form.getAll('child_quantity[]');
+      const childUnits = form.getAll('child_quantity_unit[]');
+      const childNotes = form.getAll('child_notes[]');
+      for (let i = 0; i < childNames.length; i++) {
+        const cpName = childNames[i]?.toString().trim();
+        if (!cpName) continue;
+        await db.prepare(`INSERT INTO rfq_child_parts (id, rfq_id, part_name, material, thickness, quantity, quantity_unit, notes, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .bind(crypto.randomUUID(), id, cpName, childMaterials[i]?.toString().trim() || null, parseFloat(childThicknesses[i]?.toString() || '0') || null, parseInt(childQuantities[i]?.toString() || '0') || null, childUnits[i]?.toString() || 'pieces', childNotes[i]?.toString().trim() || null, i).run();
+      }
+    }
+
+    // Save program volumes
+    const pvYears = form.getAll('pv_year[]');
+    const pvVolumes = form.getAll('pv_volume[]');
+    for (let i = 0; i < pvYears.length; i++) {
+      const yr = parseInt(pvYears[i]?.toString() || '0');
+      const vol = parseInt(pvVolumes[i]?.toString() || '0');
+      if (yr && vol) {
+        await db.prepare(`INSERT INTO rfq_program_volumes (id, rfq_id, year, volume) VALUES (?, ?, ?, ?)`)
+          .bind(crypto.randomUUID(), id, yr, vol).run();
+      }
+    }
+
     await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, ?, 'rfq', ?, ?)")
       .bind(crypto.randomUUID(), user.id, isDraft ? 'drafted' : 'created', id, `${isDraft ? 'Drafted' : 'Created'} RFQ "${rfq_number}"`).run();
 
-    // Immediate notification if due date is today or tomorrow (IST-aware)
+    // Email notification if due date set
     if (!isDraft && due_date) {
       const nowIST = new Date(Date.now() + 5.5 * 3600000);
-      const todayIST = nowIST.toISOString().split('T')[0];
-      const tomorrowIST = new Date(nowIST.getTime() + 86400000).toISOString().split('T')[0];
-      let notifType = '';
-      let notifTitle = '';
-      let notifMsg = '';
-      if (due_date === todayIST) {
-        notifType = 'due_today'; notifTitle = 'RFQ Due Today';
-        notifMsg = `${rfq_number}${part_name ? ` — ${part_name}` : ''} is due today.`;
-      } else if (due_date === tomorrowIST) {
-        notifType = 'due_tomorrow'; notifTitle = 'RFQ Due Tomorrow';
-        notifMsg = `${rfq_number}${part_name ? ` — ${part_name}` : ''} is due tomorrow.`;
-      }
-      if (notifType) {
-        await db.prepare("INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link) VALUES (?, ?, ?, ?, ?, ?, ?)")
-          .bind(crypto.randomUUID(), user.id, id, notifType, notifTitle, notifMsg, `/workspace/rfqs/${id}`).run();
+      const dueDateObj = new Date(due_date);
+      const daysUntil = Math.ceil((dueDateObj.getTime() - nowIST.getTime()) / 86400000);
+      const notifTitle = daysUntil <= 0 ? 'RFQ Overdue' : daysUntil === 1 ? 'RFQ Due Tomorrow' : `RFQ Due in ${daysUntil} Days`;
+      const notifMsg = `${rfq_number}${part_name ? ` — ${part_name}` : ''} deadline: ${dueDateObj.toLocaleDateString('en-IN')}`;
+      await db.prepare("INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .bind(crypto.randomUUID(), user.id, id, 'due_date_set', notifTitle, notifMsg, `/workspace/rfqs/${id}`).run();
 
-        // Send immediate email
-        if (resendKey) {
-          const color = notifType === 'due_today' ? '#eab308' : '#6366f1';
-          const emailHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"></head>
+      if (resendKey) {
+        const color = daysUntil <= 0 ? '#ef4444' : daysUntil === 1 ? '#f97316' : '#6366f1';
+        const emailHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"></head>
 <body style="margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f4f4f5;color:#18181b">
 <div style="max-width:600px;margin:0 auto;padding:32px 16px">
 <div style="background:#fff;border-radius:12px;border:1px solid #e4e4e7;padding:32px">
@@ -95,15 +123,16 @@ if (Astro.request.method === 'POST') {
 <table style="width:100%;border-collapse:collapse;font-size:14px;margin-bottom:24px">
 <tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10px 0;color:#71717a;width:35%">RFQ Number</td><td style="padding:10px 0;font-weight:500">${rfq_number}</td></tr>
 ${part_name ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10px 0;color:#71717a">Part / Assembly</td><td style="padding:10px 0">${part_name}</td></tr>` : ''}
-<tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10px 0;color:#71717a">Due Date</td><td style="padding:10px 0;font-weight:500">${new Date(due_date).toLocaleDateString('en-IN')}</td></tr>
+<tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10px 0;color:#71717a">Due Date</td><td style="padding:10px 0;font-weight:500;color:${color}">${dueDateObj.toLocaleDateString('en-IN')}</td></tr>
 <tr><td style="padding:10px 0;color:#71717a">Priority</td><td style="padding:10px 0;text-transform:capitalize">${priority}</td></tr>
 </table>
 <a href="https://mfgcal.com/workspace/rfqs/${id}" style="display:inline-block;padding:12px 24px;background:#6366f1;color:#fff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:500">View RFQ →</a>
 </div>
 <p style="text-align:center;font-size:12px;color:#a1a1aa;margin:16px 0 0">Sent by MfgCal</p>
 </div></body></html>`;
-          await sendEmail(resendKey, { to: user.email, subject: `${notifTitle}: ${rfq_number}`, html: emailHtml });
-        }
+        const emailResult = await sendEmail(resendKey, { to: user.email, subject: `${notifTitle}: ${rfq_number}`, html: emailHtml });
+        await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, ?, 'rfq', ?, ?)")
+          .bind(crypto.randomUUID(), user.id, emailResult.success ? 'email_sent' : 'email_failed', id, emailResult.success ? `Email sent: ${notifTitle}` : `Email failed: ${emailResult.error}`).run();
       }
     }
 
@@ -114,202 +143,490 @@ ${part_name ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10
 const inputClass = "w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors";
 const labelClass = "block text-sm font-medium mb-1.5";
 const errorInputClass = "w-full px-3 py-2.5 bg-surface-elevated border border-danger rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors";
+const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-primary";
 ---
 
 <WorkspaceLayout title="New RFQ" user={user}>
-  <div class="max-w-3xl">
+  <div class="max-w-4xl">
     <div class="mb-6">
       <a href="/workspace/rfqs" class="text-sm text-text-muted hover:text-primary transition-colors">← Back to RFQs</a>
       <h1 class="text-2xl font-semibold mt-2">New RFQ</h1>
     </div>
 
-    <div class="bg-surface-card border border-border rounded-xl p-6">
-      {error && <div class="mb-4 p-3 bg-danger/10 border border-danger/30 rounded-lg text-sm text-danger">{error}</div>}
-      {Object.keys(errors).length > 0 && <div class="mb-4 p-3 bg-danger/10 border border-danger/30 rounded-lg text-sm text-danger">Please fix the highlighted errors below.</div>}
+    {error && <div class="mb-4 p-3 bg-danger/10 border border-danger/30 rounded-lg text-sm text-danger">{error}</div>}
+    {Object.keys(errors).length > 0 && <div class="mb-4 p-3 bg-danger/10 border border-danger/30 rounded-lg text-sm text-danger">Please fix the highlighted errors below.</div>}
 
-      <form method="POST" id="rfq-form" class="space-y-5" enctype="multipart/form-data">
+    <form method="POST" id="rfq-form" class="space-y-4" enctype="multipart/form-data">
 
-        <!-- RFQ Type & RFQ Numbers -->
-        <div class="grid sm:grid-cols-3 gap-4">
-          <div>
-            <label for="rfq_type" class={labelClass}>RFQ Type *</label>
-            <select id="rfq_type" name="rfq_type" required class={errors.rfq_type ? errorInputClass : inputClass}>
-              <option value="single_part" selected>Single Part</option>
-              <option value="assembly">Assembly</option>
-            </select>
-            {errors.rfq_type && <p class="text-xs text-danger mt-1">{errors.rfq_type}</p>}
-          </div>
-          <div>
-            <label for="rfq_number" class={labelClass}>RFQ Number *</label>
-            <input type="text" id="rfq_number" name="rfq_number" required class={errors.rfq_number ? errorInputClass : inputClass} placeholder="RFQ-2026-001" />
-            {errors.rfq_number && <p class="text-xs text-danger mt-1">{errors.rfq_number}</p>}
-          </div>
-          <div>
-            <label for="customer_rfq_number" class={labelClass}>Customer RFQ No.</label>
-            <input type="text" id="customer_rfq_number" name="customer_rfq_number" class={inputClass} placeholder="BJ-RFQ-2026-145" />
-          </div>
-        </div>
-
-        <!-- Customer & Source -->
-        <div class="grid sm:grid-cols-2 gap-4">
-          <div>
-            <label for="customer_id" class={labelClass}>Customer *</label>
-            <select id="customer_id" name="customer_id" required class={errors.customer_id ? errorInputClass : inputClass}>
-              <option value="">Select customer</option>
-              {customers.results.map((c: any) => <option value={c.id}>{c.company_name}</option>)}
-            </select>
-            {errors.customer_id && <p class="text-xs text-danger mt-1">{errors.customer_id}</p>}
-          </div>
-          <div>
-            <label for="rfq_source" class={labelClass}>RFQ Source</label>
-            <select id="rfq_source" name="rfq_source" class={inputClass}>
-              <option value="">Select source</option>
-              <option value="email">Email</option>
-              <option value="customer_portal">Customer Portal</option>
-              <option value="phone">Phone</option>
-              <option value="customer_visit">Customer Visit</option>
-              <option value="referral">Referral</option>
-              <option value="other">Other</option>
-            </select>
-          </div>
-        </div>
-
-        <!-- Part & Quantity -->
-        <div class="grid sm:grid-cols-3 gap-4">
-          <div>
-            <label for="part_name" class={labelClass}>Part Name</label>
-            <input type="text" id="part_name" name="part_name" class={inputClass} placeholder="Bracket Assembly" />
-          </div>
-          <div>
-            <label for="quantity" class={labelClass}>Quantity</label>
-            <input type="number" id="quantity" name="quantity" min="1" class={errors.quantity ? errorInputClass : inputClass} placeholder="1000" />
-            {errors.quantity && <p class="text-xs text-danger mt-1">{errors.quantity}</p>}
-          </div>
-          <div>
-            <label for="quantity_unit" class={labelClass}>Unit</label>
-            <select id="quantity_unit" name="quantity_unit" class={inputClass}>
-              <option value="pieces" selected>Pieces</option>
-              <option value="assemblies">Assemblies</option>
-              <option value="sets">Sets</option>
-              <option value="pairs">Pairs</option>
-              <option value="kg">Kg</option>
-              <option value="tons">Tons</option>
-            </select>
-          </div>
-        </div>
-
-        <!-- Due Date, Priority, Status -->
-        <div class="grid sm:grid-cols-3 gap-4">
-          <div>
-            <label for="due_date" class={labelClass}>Due Date *</label>
-            <input type="date" id="due_date" name="due_date" required class={errors.due_date ? errorInputClass : inputClass} />
-            {errors.due_date && <p class="text-xs text-danger mt-1">{errors.due_date}</p>}
-          </div>
-          <div>
-            <label for="priority" class={labelClass}>Priority</label>
-            <select id="priority" name="priority" class={inputClass}>
-              <option value="low">Low</option>
-              <option value="medium" selected>Medium</option>
-              <option value="high">High</option>
-              <option value="critical">Critical</option>
-            </select>
-          </div>
-          <div>
-            <label for="status" class={labelClass}>Status</label>
-            <select id="status" name="status" class={inputClass}>
-              <option value="new" selected>New</option>
-              <option value="reviewing">Reviewing</option>
-              <option value="costing">Costing</option>
-              <option value="quote_ready">Quote Ready</option>
-              <option value="quote_sent">Quote Sent</option>
-              <option value="won">Won</option>
-              <option value="lost">Lost</option>
-              <option value="expired">Expired</option>
-            </select>
-          </div>
-        </div>
-
-        <!-- Value, Win Probability, Follow-up -->
-        <div class="grid sm:grid-cols-3 gap-4">
-          <div class="min-w-0">
-            <label for="estimated_value" class={labelClass}>Est. Value</label>
-            <div class="relative">
-              <span class="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-text-muted">{currencySymbol}</span>
-              <input type="number" id="estimated_value" name="estimated_value" step="0.01" min="0" class={errors.estimated_value ? "w-full pl-10 pr-3 py-2.5 bg-surface-elevated border border-danger rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" : "w-full pl-10 pr-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors"} placeholder="50000" />
-              <input type="hidden" name="currency_code" value={defaultCurrency} />
+      <!-- 1. RFQ Information -->
+      <details class="group bg-surface-card border border-border rounded-xl" open>
+        <summary class="px-6 py-4 cursor-pointer select-none flex items-center justify-between font-medium">
+          <span>1. RFQ Information</span>
+          <svg class="w-5 h-5 text-text-muted transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        </summary>
+        <div class="px-6 pb-6 space-y-4 border-t border-border pt-4">
+          <div class="grid sm:grid-cols-3 gap-4">
+            <div>
+              <label for="rfq_type" class={labelClass}>RFQ Type *</label>
+              <select id="rfq_type" name="rfq_type" required class={inputClass}>
+                <option value="single_part" selected>Single Part</option>
+                <option value="assembly">Assembly</option>
+              </select>
             </div>
-            {errors.estimated_value && <p class="text-xs text-danger mt-1">{errors.estimated_value}</p>}
+            <div>
+              <label for="rfq_number" class={labelClass}>RFQ Number *</label>
+              <input type="text" id="rfq_number" name="rfq_number" required class={errors.rfq_number ? errorInputClass : inputClass} placeholder="RFQ-2026-001" />
+              {errors.rfq_number && <p class="text-xs text-danger mt-1">{errors.rfq_number}</p>}
+            </div>
+            <div>
+              <label for="rfq_source" class={labelClass}>RFQ Source</label>
+              <select id="rfq_source" name="rfq_source" class={inputClass}>
+                <option value="">Select source</option>
+                <option value="email">Email</option>
+                <option value="customer_portal">Customer Portal</option>
+                <option value="phone">Phone</option>
+                <option value="customer_visit">Customer Visit</option>
+                <option value="referral">Referral</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
           </div>
-          <div>
-            <label for="win_probability" class={labelClass}>Win Probability (%)</label>
-            <input type="number" id="win_probability" name="win_probability" min="0" max="100" class={errors.win_probability ? errorInputClass : inputClass} placeholder="50" />
-            {errors.win_probability && <p class="text-xs text-danger mt-1">{errors.win_probability}</p>}
-          </div>
-          <div>
-            <label for="follow_up_date" class={labelClass}>Follow-Up Date</label>
-            <input type="date" id="follow_up_date" name="follow_up_date" class={inputClass} />
+          <div class="grid sm:grid-cols-3 gap-4">
+            <div>
+              <label for="priority" class={labelClass}>Priority</label>
+              <select id="priority" name="priority" class={inputClass}>
+                <option value="low">Low</option>
+                <option value="medium" selected>Medium</option>
+                <option value="high">High</option>
+                <option value="critical">Critical</option>
+              </select>
+            </div>
+            <div>
+              <label for="status" class={labelClass}>Status</label>
+              <select id="status" name="status" class={inputClass}>
+                <option value="new" selected>New</option>
+                <option value="reviewing">Reviewing</option>
+                <option value="costing">Costing</option>
+                <option value="quote_ready">Quote Ready</option>
+                <option value="quote_sent">Quote Sent</option>
+                <option value="won">Won</option>
+                <option value="lost">Lost</option>
+                <option value="expired">Expired</option>
+              </select>
+            </div>
+            <div>
+              <label for="project_id" class={labelClass}>Link to Project</label>
+              <select id="project_id" name="project_id" class={inputClass}>
+                <option value="">No project</option>
+                {projects.results.map((p: any) => <option value={p.id}>{p.name}</option>)}
+              </select>
+            </div>
           </div>
         </div>
+      </details>
 
-        <!-- Material & Thickness -->
-        <div class="grid sm:grid-cols-2 gap-4">
-          <div>
-            <label for="material" class={labelClass}>Material</label>
-            <input type="text" id="material" name="material" class={inputClass} placeholder="SS304" />
+      <!-- 2. Customer Information -->
+      <details class="group bg-surface-card border border-border rounded-xl" open>
+        <summary class="px-6 py-4 cursor-pointer select-none flex items-center justify-between font-medium">
+          <span>2. Customer Information</span>
+          <svg class="w-5 h-5 text-text-muted transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        </summary>
+        <div class="px-6 pb-6 space-y-4 border-t border-border pt-4">
+          <div class="grid sm:grid-cols-3 gap-4">
+            <div>
+              <label for="customer_id" class={labelClass}>Customer Name *</label>
+              <select id="customer_id" name="customer_id" required class={errors.customer_id ? errorInputClass : inputClass}>
+                <option value="">Select customer</option>
+                {customers.results.map((c: any) => <option value={c.id}>{c.company_name}</option>)}
+              </select>
+              {errors.customer_id && <p class="text-xs text-danger mt-1">{errors.customer_id}</p>}
+            </div>
+            <div>
+              <label for="customer_rfq_number" class={labelClass}>Customer RFQ Number</label>
+              <input type="text" id="customer_rfq_number" name="customer_rfq_number" class={inputClass} placeholder="TVS/24" />
+            </div>
+            <div>
+              <label for="customer_location" class={labelClass}>Customer Location</label>
+              <input type="text" id="customer_location" name="customer_location" class={inputClass} placeholder="Hosur" />
+            </div>
           </div>
-          <div>
-            <label for="thickness" class={labelClass}>Thickness (mm)</label>
-            <input type="number" id="thickness" name="thickness" step="0.01" min="0" class={inputClass} placeholder="1.5" />
+        </div>
+      </details>
+
+      <!-- 3. Product Information -->
+      <details class="group bg-surface-card border border-border rounded-xl" open>
+        <summary class="px-6 py-4 cursor-pointer select-none flex items-center justify-between font-medium">
+          <span>3. Product Information</span>
+          <svg class="w-5 h-5 text-text-muted transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        </summary>
+        <div class="px-6 pb-6 space-y-4 border-t border-border pt-4">
+          <div class="grid sm:grid-cols-3 gap-4">
+            <div>
+              <label for="product_category" class={labelClass}>Product Category</label>
+              <input type="text" id="product_category" name="product_category" class={inputClass} placeholder="Rear Frame Assembly" />
+            </div>
+            <div>
+              <label for="product_number" class={labelClass}>Product Number</label>
+              <input type="text" id="product_number" name="product_number" class={inputClass} placeholder="H100" />
+            </div>
+            <div>
+              <label for="part_name" class={labelClass}><span id="part_name_label">Part Name</span></label>
+              <input type="text" id="part_name" name="part_name" class={inputClass} placeholder="Bracket Assembly" />
+            </div>
+          </div>
+          <!-- Single Part only: Material, Thickness, Quantity -->
+          <div id="single-part-fields" class="grid sm:grid-cols-3 gap-4">
+            <div>
+              <label for="material" class={labelClass}>Material</label>
+              <input type="text" id="material" name="material" class={inputClass} placeholder="SS304" />
+            </div>
+            <div>
+              <label for="thickness" class={labelClass}>Thickness (mm)</label>
+              <input type="number" id="thickness" name="thickness" step="0.01" min="0" class={inputClass} placeholder="1.5" />
+            </div>
+            <div>
+              <label for="quantity" class={labelClass}>Quantity</label>
+              <div class="flex gap-2">
+                <input type="number" id="quantity" name="quantity" min="1" class={`${inputClass} flex-1`} placeholder="1000" />
+                <select id="quantity_unit" name="quantity_unit" class="w-24 px-2 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+                  <option value="pieces" selected>Pcs</option>
+                  <option value="sets">Sets</option>
+                  <option value="pairs">Pairs</option>
+                  <option value="kg">Kg</option>
+                  <option value="tons">Tons</option>
+                </select>
+              </div>
+            </div>
+          </div>
+          <!-- Assembly only: Quantity (no material/thickness at top level) -->
+          <div id="assembly-quantity-field" class="hidden grid sm:grid-cols-3 gap-4">
+            <div>
+              <label class={labelClass}>Quantity</label>
+              <div class="flex gap-2">
+                <input type="number" id="assembly_quantity" min="1" class={`${inputClass} flex-1`} placeholder="1000" />
+                <select id="assembly_quantity_unit" class="w-24 px-2 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+                  <option value="pieces" selected>Pcs</option>
+                  <option value="sets">Sets</option>
+                  <option value="pairs">Pairs</option>
+                  <option value="kg">Kg</option>
+                  <option value="tons">Tons</option>
+                </select>
+              </div>
+            </div>
           </div>
         </div>
+      </details>
 
-        <!-- Project -->
-        <div>
-          <label for="project_id" class={labelClass}>Link to Project</label>
-          <select id="project_id" name="project_id" class={inputClass}>
-            <option value="">No project</option>
-            {projects.results.map((p: any) => <option value={p.id}>{p.name}</option>)}
-          </select>
+      <!-- 4. Commercial Information -->
+      <details class="group bg-surface-card border border-border rounded-xl">
+        <summary class="px-6 py-4 cursor-pointer select-none flex items-center justify-between font-medium">
+          <span>4. Commercial Information</span>
+          <svg class="w-5 h-5 text-text-muted transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        </summary>
+        <div class="px-6 pb-6 space-y-4 border-t border-border pt-4">
+          <div class="grid sm:grid-cols-2 gap-4">
+            <div>
+              <label for="estimated_value" class={labelClass}>Estimated RFQ Value</label>
+              <div class="relative">
+                <span class="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-text-muted">{currencySymbol}</span>
+                <input type="number" id="estimated_value" name="estimated_value" step="0.01" min="0" class="w-full pl-10 pr-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" placeholder="500000" />
+                <input type="hidden" name="currency_code" value={defaultCurrency} />
+              </div>
+              <p class="text-xs text-text-muted mt-1">Total estimated value of this RFQ</p>
+            </div>
+            <div>
+              <label for="target_price" class={labelClass}><span id="target_price_label">Target Price Per Piece</span></label>
+              <div class="relative">
+                <span class="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-text-muted">{currencySymbol}</span>
+                <input type="number" id="target_price" name="target_price" step="0.01" min="0" class="w-full pl-10 pr-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" placeholder="45" />
+                <span id="target_price_unit" class="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-text-muted">/ Piece</span>
+              </div>
+              <p class="text-xs text-text-muted mt-1">Target price expected by the customer</p>
+            </div>
+          </div>
+          <div class="grid sm:grid-cols-3 gap-4">
+            <div>
+              <label for="win_probability" class={labelClass}>Win Probability (%)</label>
+              <input type="number" id="win_probability" name="win_probability" min="0" max="100" class={inputClass} placeholder="50" />
+              <p class="text-xs text-text-muted mt-1">Estimated probability of winning this RFQ</p>
+            </div>
+            <div>
+              <label for="expected_award_date" class={labelClass}>Expected Award Date</label>
+              <input type="date" id="expected_award_date" name="expected_award_date" class={inputClass} />
+              <p class="text-xs text-text-muted mt-1">When customer will award the business</p>
+            </div>
+            <div>
+              <label for="business_priority" class={labelClass}>Business Priority</label>
+              <select id="business_priority" name="business_priority" class={inputClass}>
+                <option value="normal" selected>Normal</option>
+                <option value="important">Important</option>
+                <option value="strategic">Strategic</option>
+              </select>
+              <p class="text-xs text-text-muted mt-1">Strategic = major customer / long-term opportunity</p>
+            </div>
+          </div>
+          <!-- Live Commercial Summary Card -->
+          <div id="commercial-summary" class="hidden p-4 bg-surface-elevated border border-border rounded-lg">
+            <p class="text-xs font-medium text-text-muted uppercase tracking-wide mb-3">Commercial Summary</p>
+            <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 text-sm">
+              <div id="cs-value" class="hidden"><span class="text-text-muted">Est. Value:</span> <span class="font-medium" id="cs-value-text"></span></div>
+              <div id="cs-target" class="hidden"><span class="text-text-muted">Target:</span> <span class="font-medium" id="cs-target-text"></span></div>
+              <div id="cs-win" class="hidden"><span class="text-text-muted">Win Prob:</span> <span class="font-medium" id="cs-win-text"></span></div>
+              <div id="cs-award" class="hidden"><span class="text-text-muted">Award Date:</span> <span class="font-medium" id="cs-award-text"></span></div>
+              <div id="cs-priority" class="hidden"><span class="text-text-muted">Priority:</span> <span class="font-medium capitalize" id="cs-priority-text"></span></div>
+            </div>
+          </div>
         </div>
+      </details>
 
-        <!-- Notes -->
-        <div>
-          <label for="notes" class={labelClass}>Notes</label>
-          <textarea id="notes" name="notes" rows="3" class={`${inputClass} resize-none`} placeholder="Additional details..."></textarea>
+      <!-- 5. Program Information -->
+      <details class="group bg-surface-card border border-border rounded-xl">
+        <summary class="px-6 py-4 cursor-pointer select-none flex items-center justify-between font-medium">
+          <span>5. Program Information</span>
+          <svg class="w-5 h-5 text-text-muted transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        </summary>
+        <div class="px-6 pb-6 border-t border-border pt-4">
+          <p class="text-sm text-text-muted mb-3">Yearly volume planning</p>
+          <div id="program-volumes" class="space-y-2">
+            <div class="grid grid-cols-[1fr_1fr_auto] gap-2 items-end text-sm font-medium text-text-muted">
+              <span>Year</span><span>Volume</span><span class="w-8"></span>
+            </div>
+          </div>
+          <button type="button" id="add-volume-btn" class="mt-3 px-3 py-1.5 text-sm border border-border rounded-lg hover:bg-surface-elevated transition-colors">+ Add Year</button>
         </div>
+      </details>
 
-        <!-- Attachments -->
-        <div>
-          <label class={labelClass}>Attachments</label>
+      <!-- 6. Timeline Information -->
+      <details class="group bg-surface-card border border-border rounded-xl">
+        <summary class="px-6 py-4 cursor-pointer select-none flex items-center justify-between font-medium">
+          <span>6. Timeline Information</span>
+          <svg class="w-5 h-5 text-text-muted transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        </summary>
+        <div class="px-6 pb-6 space-y-4 border-t border-border pt-4">
+          <div class="grid sm:grid-cols-3 gap-4">
+            <div>
+              <label for="rfq_received_date" class={labelClass}>RFQ Received Date</label>
+              <input type="date" id="rfq_received_date" name="rfq_received_date" class={inputClass} />
+            </div>
+            <div>
+              <label for="quote_submission_due_date" class={labelClass}>Quote Submission Due</label>
+              <input type="date" id="quote_submission_due_date" name="quote_submission_due_date" class={inputClass} />
+            </div>
+            <div>
+              <label for="customer_decision_date" class={labelClass}>Customer Decision Date</label>
+              <input type="date" id="customer_decision_date" name="customer_decision_date" class={inputClass} />
+            </div>
+          </div>
+          <div class="grid sm:grid-cols-3 gap-4">
+            <div>
+              <label for="sop_date" class={labelClass}>SOP Date</label>
+              <input type="date" id="sop_date" name="sop_date" class={inputClass} />
+            </div>
+            <div>
+              <label for="follow_up_date" class={labelClass}>Next Follow-Up Date</label>
+              <input type="date" id="follow_up_date" name="follow_up_date" class={inputClass} />
+            </div>
+            <div>
+              <label for="due_date" class={labelClass}>Due Date</label>
+              <input type="date" id="due_date" name="due_date" class={inputClass} />
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <!-- 7. Technical Information -->
+      <details class="group bg-surface-card border border-border rounded-xl">
+        <summary class="px-6 py-4 cursor-pointer select-none flex items-center justify-between font-medium">
+          <span>7. Technical Information</span>
+          <svg class="w-5 h-5 text-text-muted transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        </summary>
+        <div class="px-6 pb-6 border-t border-border pt-4">
+          <div class="grid sm:grid-cols-2 gap-4">
+            <label class="flex items-center gap-3 cursor-pointer">
+              <input type="checkbox" name="drawing_2d_available" value="1" class={checkboxClass} />
+              <span class="text-sm">2D Drawing Available</span>
+            </label>
+            <label class="flex items-center gap-3 cursor-pointer">
+              <input type="checkbox" name="drawing_3d_available" value="1" class={checkboxClass} />
+              <span class="text-sm">3D CAD Available</span>
+            </label>
+            <label class="flex items-center gap-3 cursor-pointer">
+              <input type="checkbox" name="step_file_available" value="1" class={checkboxClass} />
+              <span class="text-sm">STEP File Available</span>
+            </label>
+            <label class="flex items-center gap-3 cursor-pointer">
+              <input type="checkbox" name="dxf_file_available" value="1" class={checkboxClass} />
+              <span class="text-sm">DXF File Available</span>
+            </label>
+          </div>
+        </div>
+      </details>
+
+      <!-- 8. Child Parts (Assembly only) -->
+      <details id="child-parts-section" class="group bg-surface-card border border-border rounded-xl hidden">
+        <summary class="px-6 py-4 cursor-pointer select-none flex items-center justify-between font-medium">
+          <span>8. Child Parts</span>
+          <svg class="w-5 h-5 text-text-muted transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        </summary>
+        <div class="px-6 pb-6 border-t border-border pt-4">
+          <div id="child-parts-list" class="space-y-3"></div>
+          <button type="button" id="add-child-part-btn" class="mt-3 px-3 py-1.5 text-sm border border-border rounded-lg hover:bg-surface-elevated transition-colors">+ Add Child Part</button>
+        </div>
+      </details>
+
+      <!-- 9. Attachments -->
+      <details class="group bg-surface-card border border-border rounded-xl">
+        <summary class="px-6 py-4 cursor-pointer select-none flex items-center justify-between font-medium">
+          <span>9. Attachments</span>
+          <svg class="w-5 h-5 text-text-muted transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        </summary>
+        <div class="px-6 pb-6 border-t border-border pt-4">
           <div id="attachment-zone" class="border-2 border-dashed border-border rounded-lg p-4 text-center hover:border-primary/50 transition-colors cursor-pointer">
-            <input type="file" id="file-input" multiple accept=".pdf,.xlsx,.xls,.jpg,.jpeg,.png,.zip" class="hidden" />
+            <input type="file" id="file-input" multiple accept=".pdf,.xlsx,.xls,.jpg,.jpeg,.png,.zip,.step,.stp,.dxf,.igs,.iges" class="hidden" />
             <div class="text-text-muted text-sm">
               <svg class="w-8 h-8 mx-auto mb-2 text-text-muted/60" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 16V4m0 0l-4 4m4-4l4 4M4 20h16" /></svg>
               <p>Click or drag files here</p>
-              <p class="text-xs mt-1 text-text-muted/60">PDF, Excel, JPG, PNG, ZIP — Max 10 MB per file</p>
+              <p class="text-xs mt-1 text-text-muted/60">PDF, Excel, Images, ZIP, CAD files — Max 10 MB per file</p>
             </div>
           </div>
           <ul id="file-list" class="mt-3 space-y-2"></ul>
         </div>
+      </details>
 
-        <!-- Actions -->
-        <div class="flex flex-wrap gap-3 pt-2">
-          <button type="submit" name="action" value="submit" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Create RFQ</button>
-          <button type="submit" name="action" value="draft" class="px-5 py-2.5 border border-border hover:bg-surface-elevated rounded-lg text-sm font-medium transition-colors">Save Draft</button>
-          <a href="/workspace/rfqs" class="px-5 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-elevated transition-colors">Cancel</a>
+      <!-- 10. Notes -->
+      <details class="group bg-surface-card border border-border rounded-xl">
+        <summary class="px-6 py-4 cursor-pointer select-none flex items-center justify-between font-medium">
+          <span>10. Notes</span>
+          <svg class="w-5 h-5 text-text-muted transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        </summary>
+        <div class="px-6 pb-6 border-t border-border pt-4">
+          <textarea id="notes" name="notes" rows="4" class={`${inputClass} resize-none`} placeholder="Additional details, special requirements, surface finish, tolerances..."></textarea>
         </div>
-      </form>
-    </div>
+      </details>
+
+      <!-- Actions -->
+      <div class="flex flex-wrap gap-3 pt-2">
+        <button type="submit" name="action" value="submit" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Create RFQ</button>
+        <button type="submit" name="action" value="draft" class="px-5 py-2.5 border border-border hover:bg-surface-elevated rounded-lg text-sm font-medium transition-colors">Save Draft</button>
+        <a href="/workspace/rfqs" class="px-5 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-elevated transition-colors">Cancel</a>
+      </div>
+    </form>
   </div>
 </WorkspaceLayout>
 
 <script>
-  // Attachment handling (client-side preview only — actual upload handled server-side in future)
+  // --- RFQ Type toggle ---
+  const rfqType = document.getElementById('rfq_type') as HTMLSelectElement;
+  const singlePartFields = document.getElementById('single-part-fields')!;
+  const assemblyQtyField = document.getElementById('assembly-quantity-field')!;
+  const childPartsSection = document.getElementById('child-parts-section')!;
+  const partNameLabel = document.getElementById('part_name_label')!;
+
+  function toggleRfqType() {
+    const isAssembly = rfqType.value === 'assembly';
+    singlePartFields.classList.toggle('hidden', isAssembly);
+    assemblyQtyField.classList.toggle('hidden', !isAssembly);
+    childPartsSection.classList.toggle('hidden', !isAssembly);
+    partNameLabel.textContent = isAssembly ? 'Assembly Name' : 'Part Name';
+    // Update target price label based on RFQ type
+    const tpLabel = document.getElementById('target_price_label')!;
+    const tpUnit = document.getElementById('target_price_unit')!;
+    if (isAssembly) {
+      tpLabel.textContent = 'Target Price Per Assembly';
+      tpUnit.textContent = '/ Assembly';
+    } else {
+      tpLabel.textContent = 'Target Price Per Piece';
+      tpUnit.textContent = '/ Piece';
+    }
+    if (isAssembly) childPartsSection.setAttribute('open', '');
+    // Sync quantity fields
+    if (isAssembly) {
+      const q = document.getElementById('quantity') as HTMLInputElement;
+      const u = document.getElementById('quantity_unit') as HTMLSelectElement;
+      (document.getElementById('assembly_quantity') as HTMLInputElement).value = q.value;
+      (document.getElementById('assembly_quantity_unit') as HTMLSelectElement).value = u.value;
+    }
+    updateCommercialSummary();
+  }
+  rfqType.addEventListener('change', toggleRfqType);
+  toggleRfqType();
+
+  // Sync assembly quantity back to hidden fields
+  document.getElementById('assembly_quantity')!.addEventListener('input', (e) => {
+    (document.getElementById('quantity') as HTMLInputElement).value = (e.target as HTMLInputElement).value;
+  });
+  document.getElementById('assembly_quantity_unit')!.addEventListener('change', (e) => {
+    (document.getElementById('quantity_unit') as HTMLSelectElement).value = (e.target as HTMLSelectElement).value;
+  });
+
+  // --- Child Parts ---
+  const childPartsList = document.getElementById('child-parts-list')!;
+  let childPartCount = 0;
+
+  document.getElementById('add-child-part-btn')!.addEventListener('click', addChildPart);
+
+  function addChildPart() {
+    childPartCount++;
+    const div = document.createElement('div');
+    div.className = 'p-4 bg-surface-elevated border border-border rounded-lg space-y-3';
+    div.innerHTML = `
+      <div class="flex items-center justify-between">
+        <span class="text-sm font-medium">Part #${childPartCount}</span>
+        <button type="button" class="remove-child text-xs text-danger hover:text-danger/80">Remove</button>
+      </div>
+      <div class="grid sm:grid-cols-3 gap-3">
+        <input type="text" name="child_part_name[]" placeholder="Part Name *" required class="w-full px-3 py-2 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" />
+        <input type="text" name="child_material[]" placeholder="Material" class="w-full px-3 py-2 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" />
+        <input type="number" name="child_thickness[]" step="0.01" min="0" placeholder="Thickness (mm)" class="w-full px-3 py-2 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" />
+      </div>
+      <div class="grid sm:grid-cols-3 gap-3">
+        <input type="number" name="child_quantity[]" min="1" placeholder="Quantity" class="w-full px-3 py-2 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" />
+        <select name="child_quantity_unit[]" class="w-full px-3 py-2 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+          <option value="pieces">Pieces</option>
+          <option value="sets">Sets</option>
+          <option value="pairs">Pairs</option>
+          <option value="kg">Kg</option>
+          <option value="tons">Tons</option>
+        </select>
+        <input type="text" name="child_notes[]" placeholder="Notes" class="w-full px-3 py-2 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" />
+      </div>
+    `;
+    div.querySelector('.remove-child')!.addEventListener('click', () => { div.remove(); renumberChildParts(); });
+    childPartsList.appendChild(div);
+  }
+
+  function renumberChildParts() {
+    childPartsList.querySelectorAll(':scope > div').forEach((el, i) => {
+      el.querySelector('span')!.textContent = `Part #${i + 1}`;
+    });
+    childPartCount = childPartsList.children.length;
+  }
+
+  // --- Program Volumes ---
+  const volumesContainer = document.getElementById('program-volumes')!;
+  const currentYear = new Date().getFullYear();
+
+  document.getElementById('add-volume-btn')!.addEventListener('click', () => addVolumeRow());
+
+  function addVolumeRow(year?: number, volume?: number) {
+    const existingRows = volumesContainer.querySelectorAll('.pv-row').length;
+    const yr = year || currentYear + existingRows;
+    const div = document.createElement('div');
+    div.className = 'pv-row grid grid-cols-[1fr_1fr_auto] gap-2 items-center';
+    div.innerHTML = `
+      <input type="number" name="pv_year[]" value="${yr}" min="2000" max="2100" class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" />
+      <input type="number" name="pv_volume[]" value="${volume || ''}" min="0" placeholder="Volume" class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" />
+      <button type="button" class="remove-pv w-8 h-8 flex items-center justify-center text-danger hover:bg-danger/10 rounded-lg transition-colors">×</button>
+    `;
+    div.querySelector('.remove-pv')!.addEventListener('click', () => div.remove());
+    volumesContainer.appendChild(div);
+  }
+
+  // --- Attachments ---
   const zone = document.getElementById('attachment-zone')!;
   const fileInput = document.getElementById('file-input') as HTMLInputElement;
   const fileList = document.getElementById('file-list')!;
   const maxSize = 10 * 1024 * 1024;
-  const allowedTypes = ['application/pdf','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','application/vnd.ms-excel','image/jpeg','image/png','application/zip'];
   let files: File[] = [];
 
   zone.addEventListener('click', () => fileInput.click());
@@ -325,7 +642,6 @@ const errorInputClass = "w-full px-3 py-2.5 bg-surface-elevated border border-da
   function addFiles(newFiles: FileList) {
     for (const f of Array.from(newFiles)) {
       if (f.size > maxSize) { alert(`${f.name} exceeds 10 MB limit`); continue; }
-      if (!allowedTypes.includes(f.type) && !f.name.match(/\.(pdf|xlsx?|jpe?g|png|zip)$/i)) { alert(`${f.name}: unsupported file type`); continue; }
       files.push(f);
     }
     renderFiles();
@@ -346,21 +662,50 @@ const errorInputClass = "w-full px-3 py-2.5 bg-surface-elevated border border-da
     });
   }
 
-  // Client-side validation
-  document.getElementById('rfq-form')!.addEventListener('submit', (e) => {
-    const form = e.target as HTMLFormElement;
-    const action = (document.activeElement as HTMLButtonElement)?.value;
-    if (action === 'draft') return; // minimal validation for drafts
-
-    const qty = form.querySelector<HTMLInputElement>('#quantity')!;
-    const val = form.querySelector<HTMLInputElement>('#estimated_value')!;
-    const wp = form.querySelector<HTMLInputElement>('#win_probability')!;
-
-    let msg = '';
-    if (qty.value && Number(qty.value) <= 0) msg += 'Quantity must be greater than zero.\n';
-    if (val.value && Number(val.value) < 0) msg += 'Estimated value cannot be negative.\n';
-    if (wp.value && (Number(wp.value) < 0 || Number(wp.value) > 100)) msg += 'Win probability must be 0–100.\n';
-
-    if (msg) { e.preventDefault(); alert(msg); }
+  // --- Commercial Summary Card ---
+  const currencySymbol = document.querySelector<HTMLSpanElement>('#estimated_value')?.parentElement?.querySelector('span')?.textContent || '₹';
+  const commercialFields = ['estimated_value', 'target_price', 'win_probability', 'expected_award_date', 'business_priority'];
+  commercialFields.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('input', updateCommercialSummary);
+    if (el) el.addEventListener('change', updateCommercialSummary);
   });
+
+  // Update target price unit label when quantity_unit changes (for kg/tons)
+  const qtyUnitSelect = document.getElementById('quantity_unit') as HTMLSelectElement;
+  qtyUnitSelect.addEventListener('change', () => {
+    if (rfqType.value === 'single_part') {
+      const unitMap: Record<string, string> = { pieces: 'Piece', sets: 'Set', pairs: 'Pair', kg: 'Kg', tons: 'Ton' };
+      const unit = unitMap[qtyUnitSelect.value] || 'Piece';
+      document.getElementById('target_price_label')!.textContent = `Target Price Per ${unit}`;
+      document.getElementById('target_price_unit')!.textContent = `/ ${unit}`;
+    }
+    updateCommercialSummary();
+  });
+
+  function updateCommercialSummary() {
+    const card = document.getElementById('commercial-summary')!;
+    const val = (document.getElementById('estimated_value') as HTMLInputElement).value;
+    const tp = (document.getElementById('target_price') as HTMLInputElement).value;
+    const wp = (document.getElementById('win_probability') as HTMLInputElement).value;
+    const award = (document.getElementById('expected_award_date') as HTMLInputElement).value;
+    const bp = (document.getElementById('business_priority') as HTMLSelectElement).value;
+
+    const hasData = val || tp || wp || award || (bp !== 'normal');
+    card.classList.toggle('hidden', !hasData);
+    if (!hasData) return;
+
+    const show = (id: string, text: string, visible: boolean) => {
+      const el = document.getElementById(id)!;
+      el.classList.toggle('hidden', !visible);
+      if (visible) document.getElementById(id + '-text')!.textContent = text;
+    };
+
+    show('cs-value', val ? `${currencySymbol}${Number(val).toLocaleString('en-IN')}` : '', !!val);
+    const unitText = document.getElementById('target_price_unit')!.textContent || '/ Piece';
+    show('cs-target', tp ? `${currencySymbol}${tp} ${unitText}` : '', !!tp);
+    show('cs-win', wp ? `${wp}%` : '', !!wp);
+    show('cs-award', award ? new Date(award).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '', !!award);
+    show('cs-priority', bp, bp !== 'normal');
+  }
 </script>

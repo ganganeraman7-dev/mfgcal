@@ -19,7 +19,7 @@ declare namespace App {
     runtime: {
       env: {
         DB: D1Database;
-        RESEND_API_KEY: string;
+        BREVO_API_KEY: string;
       };
     };
     user?: User;

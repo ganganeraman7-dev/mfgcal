@@ -1,0 +1,441 @@
+---
+export const prerender = true;
+import Layout from '../layouts/Layout.astro';
+
+const faqs = [
+  { q: "What is an RFQ Tracker?", a: "An RFQ Tracker is software used to manage Requests for Quotation, track due dates, monitor quotation status, store customer information and follow opportunities from receipt to final outcome." },
+  { q: "How do manufacturing companies track RFQs?", a: "Manufacturers commonly track RFQs using spreadsheets, ERP systems, CRM software or dedicated RFQ tracking tools. A dedicated RFQ Tracker provides better visibility, reminders and reporting." },
+  { q: "Why is RFQ tracking important?", a: "RFQ tracking helps manufacturers avoid missed deadlines, improve customer response times, increase quotation visibility and improve win rates." },
+  { q: "Can I track quotation due dates?", a: "Yes. MfgCal RFQ Tracker allows users to assign due dates, monitor upcoming deadlines and receive automated reminders." },
+  { q: "How can I avoid missing RFQ deadlines?", a: "Using automated reminders, centralized RFQ records, status tracking and dashboard visibility helps ensure RFQs are submitted on time." },
+  { q: "What information should be stored in an RFQ Tracker?", a: "RFQ Number, Customer, Contact Information, Part Details, Quantity, Due Date, Status, Files, Notes and Quotation Value." },
+  { q: "What is the difference between an RFQ Tracker and CRM?", a: "A CRM manages customer relationships broadly. An RFQ Tracker focuses specifically on managing quotations, deadlines and RFQ workflows." },
+  { q: "Can small manufacturing companies use an RFQ Tracker?", a: "Yes. Small manufacturers often benefit the most because RFQs are frequently managed through spreadsheets and email." },
+  { q: "How do I track RFQ status?", a: "Common statuses include New, Under Review, Costing, Quoted, Won and Lost." },
+  { q: "Is Excel enough for RFQ tracking?", a: "Excel works for very small volumes. As RFQs increase, spreadsheets become difficult to manage and make it easier to miss deadlines and lose visibility." },
+  { q: "How can I improve RFQ win rates?", a: "Improving response speed, tracking follow-ups, monitoring customer activity and ensuring quotations are submitted before deadlines can improve RFQ win rates." },
+  { q: "What is the best RFQ software for manufacturers?", a: "The best RFQ software should provide RFQ tracking, due date management, customer records, reminders, status visibility, document storage and reporting tailored for manufacturing workflows." },
+];
+
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebPage",
+      "name": "Free Manufacturing RFQ Tracker | Track Quotations, Due Dates & Follow-Ups",
+      "url": "https://mfgcal.com/rfq-tracker",
+      "description": "Track RFQs, quotations, customers, due dates, follow-ups and pipeline value in one place. Free RFQ Tracker built for manufacturing companies.",
+      "isPartOf": { "@type": "WebSite", "url": "https://mfgcal.com" }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://mfgcal.com" },
+        { "@type": "ListItem", "position": 2, "name": "RFQ Tracker", "item": "https://mfgcal.com/rfq-tracker" }
+      ]
+    },
+    {
+      "@type": "SoftwareApplication",
+      "name": "MfgCal RFQ Tracker",
+      "url": "https://mfgcal.com/rfq-tracker",
+      "applicationCategory": "BusinessApplication",
+      "operatingSystem": "All",
+      "description": "Free RFQ Tracker for manufacturing companies. Track quotations, due dates, customers, follow-ups and pipeline value.",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "featureList": "RFQ Tracking, Customer Database, Due Date Reminders, Status Workflow, Document Management, Email Notifications, Pipeline Value Tracking, Search & Filters, Win/Loss Tracking, Activity Timeline"
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": faqs.map(f => ({
+        "@type": "Question",
+        "name": f.q,
+        "acceptedAnswer": { "@type": "Answer", "text": f.a }
+      }))
+    }
+  ]
+};
+
+const features = [
+  { title: "RFQ Tracking", desc: "Track all RFQs from receipt to final outcome.", icon: "📋" },
+  { title: "Customer Database", desc: "Store customer and contact information.", icon: "👥" },
+  { title: "Due Date Reminders", desc: "Never miss quotation deadlines.", icon: "⏰" },
+  { title: "RFQ Status Workflow", desc: "Track RFQs through every stage.", icon: "🔄" },
+  { title: "Document Management", desc: "Store drawings, PDFs, DXFs and related files.", icon: "📁" },
+  { title: "Email Notifications", desc: "Automatic reminders and follow-ups.", icon: "📧" },
+  { title: "Pipeline Value Tracking", desc: "Monitor active quotation value.", icon: "💰" },
+  { title: "Search & Filters", desc: "Find RFQs instantly.", icon: "🔍" },
+  { title: "Win/Loss Tracking", desc: "Measure quotation performance.", icon: "📊" },
+  { title: "Activity Timeline", desc: "View complete RFQ history.", icon: "📅" },
+];
+
+const industries = [
+  { name: "Machine Shops", icon: "🏭" },
+  { name: "CNC Machining", icon: "⚙️" },
+  { name: "Fabrication Companies", icon: "🔧" },
+  { name: "Contract Manufacturing", icon: "🏢" },
+  { name: "OEM Suppliers", icon: "📦" },
+  { name: "Electronics Manufacturing", icon: "💡" },
+  { name: "Industrial Equipment", icon: "🔩" },
+  { name: "Automation Integrators", icon: "🤖" },
+  { name: "Injection Molding", icon: "🧱" },
+  { name: "Tool Rooms", icon: "🛠️" },
+  { name: "General Manufacturing", icon: "🏭" },
+  { name: "Engineering Services", icon: "📐" },
+];
+
+const workflow = [
+  { stage: "RFQ Received", desc: "Customer request enters the system with all details captured." },
+  { stage: "Review", desc: "Team reviews requirements, drawings, and specifications." },
+  { stage: "Costing", desc: "Material, labor, and overhead costs are estimated." },
+  { stage: "Quotation Sent", desc: "Formal quotation is prepared and sent to the customer." },
+  { stage: "Follow Up", desc: "Automated reminders ensure timely follow-ups." },
+  { stage: "Won / Lost", desc: "Track outcome and measure win rates over time." },
+];
+
+const excelComparison = [
+  { excel: "Manual reminders", mfgcal: "Automated reminders" },
+  { excel: "Scattered files", mfgcal: "Centralized records" },
+  { excel: "No status visibility", mfgcal: "Full RFQ visibility" },
+  { excel: "No pipeline tracking", mfgcal: "Pipeline tracking" },
+  { excel: "No customer history", mfgcal: "Customer database" },
+  { excel: "Easy to miss deadlines", mfgcal: "Deadline monitoring" },
+];
+
+const calculators = [
+  { title: "Material Cost Calculator", desc: "Estimate material costs directly from RFQs.", href: "/material-cost-calculator" },
+  { title: "Steel Weight Calculator", desc: "Calculate part and material weight.", href: "/steel-weight-calculator" },
+  { title: "Press Tonnage Calculator", desc: "Estimate required press capacity.", href: "/press-tonnage-calculator" },
+  { title: "Bend Allowance Calculator", desc: "Support sheet metal development calculations.", href: "/bend-allowance-calculator" },
+];
+---
+
+<Layout title="Free Manufacturing RFQ Tracker | Track Quotations, Due Dates & Follow-Ups" description="Track RFQs, quotations, customers, due dates, follow-ups and pipeline value in one place. Free RFQ Tracker built for manufacturing companies." breadcrumbs={[{label: 'Home', href: '/'}, {label: 'RFQ Tracker'}]}>
+  <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
+
+  <!-- Hero -->
+  <section class="max-w-6xl mx-auto px-4 py-5 sm:py-14">
+    <div class="max-w-3xl">
+      <h1 class="text-[1.4rem] sm:text-4xl lg:text-5xl font-bold tracking-tight mb-1 sm:mb-2 leading-tight">Manufacturing RFQ Tracker</h1>
+      <p class="text-sm sm:text-xl text-text-muted mb-2 sm:mb-3 font-medium">Never lose another RFQ.</p>
+      <p class="text-text-muted text-xs sm:text-base mb-4 sm:mb-8">Track quotations, due dates, customers, follow-ups and pipeline value in one centralized workspace.</p>
+      <div class="flex flex-wrap gap-3 text-sm text-text-muted mb-8">
+        <span>✓ Free to Start</span>
+        <span>✓ Email Reminders</span>
+        <span>✓ RFQ Status Tracking</span>
+        <span>✓ Customer Database</span>
+        <span>✓ Built for Manufacturers</span>
+      </div>
+      <div class="flex flex-wrap gap-3">
+        <a href="/workspace" class="inline-flex items-center px-6 py-3 bg-primary hover:bg-primary-hover text-white font-medium rounded-lg transition-colors">Start Free</a>
+        <a href="#demo" class="inline-flex items-center px-6 py-3 border border-border hover:border-border-hover rounded-lg font-medium transition-colors">View Demo</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- Product Showcase -->
+  <section id="demo" class="max-w-6xl mx-auto px-4 py-16 border-t border-border">
+    <h2 class="text-3xl font-bold tracking-tight mb-3">See Your RFQs in One Place</h2>
+    <p class="text-text-muted mb-8 max-w-2xl">Track every RFQ from receipt to quotation without spreadsheets, missed follow-ups or lost opportunities.</p>
+
+    <!-- Tabs -->
+    <div class="hidden sm:flex gap-1 mb-4 border-b border-border pb-0" role="tablist" aria-label="Product screenshots">
+      <button role="tab" aria-selected="true" class="showcase-tab px-4 py-2 text-sm font-medium rounded-t-lg border-b-2 border-primary text-primary bg-surface-card/50 transition-colors" data-tab="0">Dashboard</button>
+      <button role="tab" aria-selected="false" class="showcase-tab px-4 py-2 text-sm font-medium rounded-t-lg border-b-2 border-transparent text-text-muted hover:text-text transition-colors" data-tab="1">RFQ List</button>
+      <button role="tab" aria-selected="false" class="showcase-tab px-4 py-2 text-sm font-medium rounded-t-lg border-b-2 border-transparent text-text-muted hover:text-text transition-colors" data-tab="2">RFQ Details</button>
+      <button role="tab" aria-selected="false" class="showcase-tab px-4 py-2 text-sm font-medium rounded-t-lg border-b-2 border-transparent text-text-muted hover:text-text transition-colors" data-tab="3">Customers</button>
+      <button role="tab" aria-selected="false" class="showcase-tab px-4 py-2 text-sm font-medium rounded-t-lg border-b-2 border-transparent text-text-muted hover:text-text transition-colors" data-tab="4">Due Dates</button>
+      <button role="tab" aria-selected="false" class="showcase-tab px-4 py-2 text-sm font-medium rounded-t-lg border-b-2 border-transparent text-text-muted hover:text-text transition-colors" data-tab="5">Activity</button>
+    </div>
+
+    <!-- Carousel -->
+    <div class="relative" id="showcase-carousel" tabindex="0" aria-label="Product screenshot carousel" role="region">
+      <!-- Arrows (desktop) -->
+      <button id="carousel-prev" type="button" aria-label="Previous slide" class="hidden sm:flex absolute left-[-44px] top-1/2 -translate-y-1/2 z-10 w-9 h-9 items-center justify-center rounded-full bg-surface-card border border-border hover:border-primary text-text-muted hover:text-primary transition-colors"><svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M15 19l-7-7 7-7"/></svg></button>
+      <button id="carousel-next" type="button" aria-label="Next slide" class="hidden sm:flex absolute right-[-44px] top-1/2 -translate-y-1/2 z-10 w-9 h-9 items-center justify-center rounded-full bg-surface-card border border-border hover:border-primary text-text-muted hover:text-primary transition-colors"><svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 5l7 7-7 7"/></svg></button>
+
+      <!-- Track -->
+      <div class="overflow-hidden rounded-xl border border-border">
+        <div id="carousel-track" class="flex transition-transform duration-300 ease-out select-none cursor-grab" style="transform:translateX(0)">
+          <div class="carousel-slide gallery-item min-w-full cursor-pointer" data-idx="0">
+            <img src="/screenshots/dashboard.svg" alt="Manufacturing RFQ dashboard showing active RFQs, pipeline value, recent activity and upcoming deadlines" loading="eager" class="w-full h-auto aspect-[1200/750]" width="1200" height="750"/>
+            <div class="bg-surface-card px-5 py-3 border-t border-border"><p class="text-sm text-text-muted">Monitor active RFQs, quotation performance, due dates, pipeline value and customer activity from one centralized dashboard.</p></div>
+          </div>
+          <div class="carousel-slide gallery-item min-w-full cursor-pointer" data-idx="1">
+            <img src="/screenshots/rfq-list.svg" alt="RFQ list management software for manufacturing companies showing status, priority and quotation values" loading="lazy" class="w-full h-auto aspect-[1200/750]" width="1200" height="750"/>
+            <div class="bg-surface-card px-5 py-3 border-t border-border"><p class="text-sm text-text-muted">Track RFQ status, priorities, quotations and deadlines with powerful filtering and search.</p></div>
+          </div>
+          <div class="carousel-slide gallery-item min-w-full cursor-pointer" data-idx="2">
+            <img src="/screenshots/rfq-detail.svg" alt="RFQ detail view showing customer information, product details, commercial data and file attachments" loading="lazy" class="w-full h-auto aspect-[1200/750]" width="1200" height="750"/>
+            <div class="bg-surface-card px-5 py-3 border-t border-border"><p class="text-sm text-text-muted">View complete RFQ information including customer details, files, costing and timeline history.</p></div>
+          </div>
+          <div class="carousel-slide gallery-item min-w-full cursor-pointer" data-idx="3">
+            <img src="/screenshots/customers.svg" alt="Customer database for RFQ management showing win rates, revenue and quotation history" loading="lazy" class="w-full h-auto aspect-[1200/750]" width="1200" height="750"/>
+            <div class="bg-surface-card px-5 py-3 border-t border-border"><p class="text-sm text-text-muted">Manage customer relationships, quotation history, win rates and revenue in one place.</p></div>
+          </div>
+          <div class="carousel-slide gallery-item min-w-full cursor-pointer" data-idx="4">
+            <img src="/screenshots/due-dates.svg" alt="RFQ due date tracking dashboard with overdue alerts, today and upcoming deadline indicators" loading="lazy" class="w-full h-auto aspect-[1200/750]" width="1200" height="750"/>
+            <div class="bg-surface-card px-5 py-3 border-t border-border"><p class="text-sm text-text-muted">Never miss RFQ deadlines with visual tracking, reminders and overdue alerts.</p></div>
+          </div>
+          <div class="carousel-slide gallery-item min-w-full cursor-pointer" data-idx="5">
+            <img src="/screenshots/activity.svg" alt="Manufacturing RFQ activity feed and notification center showing reminders, status changes and follow-ups" loading="lazy" class="w-full h-auto aspect-[1200/750]" width="1200" height="750"/>
+            <div class="bg-surface-card px-5 py-3 border-t border-border"><p class="text-sm text-text-muted">Stay informed with automatic reminders, follow-ups and activity tracking.</p></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Dots -->
+      <div class="flex justify-center gap-2 mt-4" role="tablist" aria-label="Slide indicators">
+        <button class="carousel-dot w-2.5 h-2.5 rounded-full bg-primary transition-colors" aria-label="Slide 1" data-dot="0"></button>
+        <button class="carousel-dot w-2.5 h-2.5 rounded-full bg-border transition-colors" aria-label="Slide 2" data-dot="1"></button>
+        <button class="carousel-dot w-2.5 h-2.5 rounded-full bg-border transition-colors" aria-label="Slide 3" data-dot="2"></button>
+        <button class="carousel-dot w-2.5 h-2.5 rounded-full bg-border transition-colors" aria-label="Slide 4" data-dot="3"></button>
+        <button class="carousel-dot w-2.5 h-2.5 rounded-full bg-border transition-colors" aria-label="Slide 5" data-dot="4"></button>
+        <button class="carousel-dot w-2.5 h-2.5 rounded-full bg-border transition-colors" aria-label="Slide 6" data-dot="5"></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Lightbox Modal -->
+  <div id="lbModal" class="fixed inset-0 z-[100] hidden items-center justify-center bg-black/90 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Screenshot preview">
+    <button id="lbClose" type="button" class="absolute top-4 right-4 text-white/70 hover:text-white p-2 z-10" aria-label="Close preview"><svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M6 18L18 6M6 6l12 12"/></svg></button>
+    <button id="lbPrev" type="button" class="absolute left-4 top-1/2 -translate-y-1/2 text-white/70 hover:text-white p-2 z-10" aria-label="Previous screenshot"><svg class="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M15 19l-7-7 7-7"/></svg></button>
+    <button id="lbNext" type="button" class="absolute right-4 top-1/2 -translate-y-1/2 text-white/70 hover:text-white p-2 z-10" aria-label="Next screenshot"><svg class="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 5l7 7-7 7"/></svg></button>
+    <div class="max-w-5xl w-full mx-4 max-h-[92vh] overflow-auto">
+      <img id="lbImg" src="" alt="" class="w-full h-auto rounded-xl shadow-2xl"/>
+      <p id="lbCaption" class="text-center text-white/80 text-sm mt-3"></p>
+    </div>
+  </div>
+
+  <!-- Problem -->
+  <section class="max-w-6xl mx-auto px-4 py-16 border-t border-border">
+    <h2 class="text-3xl font-bold tracking-tight mb-4">Why Manufacturers Need an RFQ Tracker</h2>
+    <p class="text-text-muted mb-6 max-w-3xl">Many manufacturing companies still manage RFQs through email, spreadsheets and disconnected files. As RFQ volume grows, teams struggle to:</p>
+    <ul class="grid sm:grid-cols-2 gap-2 text-text-muted mb-10 max-w-3xl">
+      {["Track quotation deadlines", "Monitor RFQ status", "Follow up with customers", "Measure win rates", "Maintain visibility across opportunities", "Find historical quotations", "Track overdue RFQs", "Manage customer communication"].map(item => (
+        <li class="flex items-start gap-2"><span class="text-danger">•</span>{item}</li>
+      ))}
+    </ul>
+    <p class="text-text-muted mb-8">MfgCal RFQ Tracker centralizes the entire RFQ process in one workspace.</p>
+
+    <div class="grid sm:grid-cols-2 gap-6">
+      <div class="bg-surface-card border border-border rounded-xl p-6">
+        <h3 class="font-bold mb-3 text-danger">Traditional Spreadsheet Tracking</h3>
+        <ul class="space-y-2 text-sm text-text-muted">
+          <li>❌ Manual data entry across files</li>
+          <li>❌ No automated reminders</li>
+          <li>❌ Limited visibility for teams</li>
+          <li>❌ No status workflow</li>
+          <li>❌ Easy to lose information</li>
+        </ul>
+      </div>
+      <div class="bg-surface-card border border-primary/30 rounded-xl p-6">
+        <h3 class="font-bold mb-3 text-primary">MfgCal RFQ Tracker</h3>
+        <ul class="space-y-2 text-sm text-text-muted">
+          <li>✓ Centralized RFQ records</li>
+          <li>✓ Automated email reminders</li>
+          <li>✓ Full team visibility</li>
+          <li>✓ Status workflow tracking</li>
+          <li>✓ Complete RFQ history</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- Features -->
+  <section class="max-w-6xl mx-auto px-4 py-16 border-t border-border">
+    <h2 class="text-3xl font-bold tracking-tight mb-3">Everything You Need to Manage RFQs</h2>
+    <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-8">
+      {features.map(f => (
+        <div class="bg-surface-card border border-border rounded-xl p-5">
+          <span class="text-2xl mb-2 block">{f.icon}</span>
+          <h3 class="font-bold mb-1">{f.title}</h3>
+          <p class="text-sm text-text-muted">{f.desc}</p>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <!-- Manufacturing Specific -->
+  <section class="max-w-6xl mx-auto px-4 py-16 border-t border-border">
+    <h2 class="text-3xl font-bold tracking-tight mb-3">Built for Manufacturing Companies</h2>
+    <p class="text-text-muted mb-8">Designed specifically for manufacturers who manage quotations, customer requests and production opportunities.</p>
+    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3" id="industries-grid">
+      {industries.map((ind, i) => (
+        <div class={`bg-surface-card border border-border rounded-lg px-3 py-2 sm:px-4 sm:py-3 text-sm text-center flex items-center justify-center gap-1.5${i >= 6 ? ' hidden sm:flex' : ''}`} data-industry={i >= 6 ? 'more' : 'initial'}>
+          <span class="text-base" aria-hidden="true">{ind.icon}</span>
+          <span>{ind.name}</span>
+        </div>
+      ))}
+    </div>
+    <button id="industries-toggle" class="mt-4 text-sm text-primary hover:text-primary-hover font-medium sm:hidden" aria-expanded="false">+ 6 More Industries</button>
+  </section>
+
+  <!-- Workflow -->
+  <section class="max-w-6xl mx-auto px-4 py-16 border-t border-border">
+    <h2 class="text-3xl font-bold tracking-tight mb-8">Track Every RFQ From Start to Finish</h2>
+    <div class="max-w-2xl space-y-0">
+      {workflow.map((step, i) => (
+        <div class="flex gap-4">
+          <div class="flex flex-col items-center">
+            <div class="w-8 h-8 rounded-full bg-primary text-white text-sm font-bold flex items-center justify-center shrink-0">{i + 1}</div>
+            {i < workflow.length - 1 && <div class="w-px flex-1 bg-border my-1"></div>}
+          </div>
+          <div class="pb-8">
+            <h3 class="font-bold">{step.stage}</h3>
+            <p class="text-sm text-text-muted">{step.desc}</p>
+          </div>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <!-- Calculator Integration -->
+  <section class="max-w-6xl mx-auto px-4 py-16 border-t border-border">
+    <h2 class="text-3xl font-bold tracking-tight mb-3">Connected With MfgCal Engineering Tools</h2>
+    <p class="text-text-muted mb-8">Unlike generic CRM systems, MfgCal connects RFQ management with manufacturing calculations.</p>
+    <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {calculators.map(c => (
+        <a href={c.href} class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary/50 transition-colors block">
+          <h3 class="font-bold mb-1 text-sm">{c.title}</h3>
+          <p class="text-xs text-text-muted">{c.desc}</p>
+        </a>
+      ))}
+    </div>
+    <div class="mt-6">
+      <a href="/" class="text-primary hover:underline text-sm font-medium">Explore Manufacturing Calculators →</a>
+    </div>
+  </section>
+
+  <!-- Benefits / Excel Comparison -->
+  <section class="max-w-6xl mx-auto px-4 py-16 border-t border-border">
+    <h2 class="text-3xl font-bold tracking-tight mb-8">Stop Managing RFQs in Excel</h2>
+    <div class="overflow-x-auto">
+      <table class="w-full max-w-2xl text-sm">
+        <thead>
+          <tr class="border-b border-border">
+            <th class="text-left py-3 pr-4 text-text-muted font-medium">Excel</th>
+            <th class="text-left py-3 pl-4 font-medium text-primary">MfgCal RFQ Tracker</th>
+          </tr>
+        </thead>
+        <tbody>
+          {excelComparison.map(row => (
+            <tr class="border-b border-border">
+              <td class="py-3 pr-4 text-text-muted">❌ {row.excel}</td>
+              <td class="py-3 pl-4">✓ {row.mfgcal}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section class="max-w-6xl mx-auto px-4 py-16 border-t border-border">
+    <h2 class="text-3xl font-bold tracking-tight mb-8">Frequently Asked Questions</h2>
+    <div class="max-w-3xl space-y-0 divide-y divide-border">
+      {faqs.map(faq => (
+        <details class="group">
+          <summary class="py-4 cursor-pointer font-medium flex items-center justify-between gap-4 hover:text-primary transition-colors">
+            {faq.q}
+            <span class="shrink-0 text-text-muted group-open:rotate-180 transition-transform">▼</span>
+          </summary>
+          <p class="pb-4 text-sm text-text-muted leading-relaxed">{faq.a}</p>
+        </details>
+      ))}
+    </div>
+  </section>
+
+  <!-- Final CTA -->
+  <section class="max-w-6xl mx-auto px-4 py-20 border-t border-border text-center">
+    <h2 class="text-3xl sm:text-4xl font-bold tracking-tight mb-3">Start Tracking RFQs for Free</h2>
+    <p class="text-text-muted mb-6">Create your first RFQ in less than two minutes.</p>
+    <div class="flex flex-wrap justify-center gap-3 text-sm text-text-muted mb-8">
+      <span>✓ Free to Start</span>
+      <span>✓ No Credit Card Required</span>
+      <span>✓ Built for Manufacturers</span>
+    </div>
+    <div class="flex flex-wrap justify-center gap-3">
+      <a href="/workspace" class="inline-flex items-center px-6 py-3 bg-primary hover:bg-primary-hover text-white font-medium rounded-lg transition-colors">Open Workspace</a>
+      <a href="#demo" class="inline-flex items-center px-6 py-3 border border-border hover:border-border-hover rounded-lg font-medium transition-colors">View RFQ Demo</a>
+    </div>
+  </section>
+
+  <!-- Gallery Lightbox Script -->
+  <script is:inline>
+  document.addEventListener('DOMContentLoaded', function() {
+    var imgs = [
+      { src: '/screenshots/dashboard.svg', alt: 'Manufacturing RFQ dashboard showing active RFQs, pipeline value, recent activity and upcoming deadlines', cap: 'Dashboard — Manufacturing RFQ Tracker' },
+      { src: '/screenshots/rfq-list.svg', alt: 'RFQ list management software for manufacturing companies', cap: 'RFQ List — Track status, priorities and quotation values' },
+      { src: '/screenshots/rfq-detail.svg', alt: 'RFQ detail view with customer, product, commercial and file information', cap: 'RFQ Details — Complete quotation information' },
+      { src: '/screenshots/customers.svg', alt: 'Customer database for RFQ management showing win rates and revenue', cap: 'Customer Database — Win rates and revenue tracking' },
+      { src: '/screenshots/due-dates.svg', alt: 'RFQ due date tracking with overdue alerts and deadline indicators', cap: 'Due Date Tracking — Never miss a deadline' },
+      { src: '/screenshots/activity.svg', alt: 'Activity feed and notification center for manufacturing RFQ software', cap: 'Activity & Notifications — Stay informed' }
+    ];
+    var modal = document.getElementById('lbModal'), img = document.getElementById('lbImg'), cap = document.getElementById('lbCaption');
+    if (!modal) return;
+    var cur = 0, tx = 0;
+
+    // Carousel
+    var carousel = document.getElementById('showcase-carousel');
+    var track = document.getElementById('carousel-track');
+    var tabs = document.querySelectorAll('.showcase-tab');
+    var dots = document.querySelectorAll('.carousel-dot');
+    var total = 6, slide = 0, dragX = 0, dragging = false, startX = 0, wasDragged = false;
+
+    function goTo(i) {
+      slide = ((i % total) + total) % total;
+      track.style.transform = 'translateX(-' + (slide * 100) + '%)';
+      tabs.forEach(function(t) { t.setAttribute('aria-selected', 'false'); t.classList.remove('border-primary', 'text-primary', 'bg-surface-card/50'); t.classList.add('border-transparent', 'text-text-muted'); });
+      if (tabs[slide]) { tabs[slide].setAttribute('aria-selected', 'true'); tabs[slide].classList.add('border-primary', 'text-primary', 'bg-surface-card/50'); tabs[slide].classList.remove('border-transparent', 'text-text-muted'); }
+      dots.forEach(function(d, di) { d.classList.toggle('bg-primary', di === slide); d.classList.toggle('bg-border', di !== slide); });
+    }
+
+    // Tab clicks
+    tabs.forEach(function(tab) { tab.addEventListener('click', function() { goTo(+tab.dataset.tab); }); });
+    // Dot clicks
+    dots.forEach(function(dot) { dot.addEventListener('click', function() { goTo(+dot.dataset.dot); }); });
+    // Arrows
+    document.getElementById('carousel-prev').addEventListener('click', function() { goTo(slide - 1); });
+    document.getElementById('carousel-next').addEventListener('click', function() { goTo(slide + 1); });
+    // Keyboard
+    carousel.addEventListener('keydown', function(e) { if (e.key === 'ArrowLeft') { goTo(slide - 1); e.preventDefault(); } if (e.key === 'ArrowRight') { goTo(slide + 1); e.preventDefault(); } });
+    // Touch swipe
+    carousel.addEventListener('touchstart', function(e) { startX = e.touches[0].clientX; dragging = true; track.style.transition = 'none'; }, { passive: true });
+    carousel.addEventListener('touchmove', function(e) { if (!dragging) return; dragX = e.touches[0].clientX - startX; track.style.transform = 'translateX(calc(-' + (slide * 100) + '% + ' + dragX + 'px))'; }, { passive: true });
+    carousel.addEventListener('touchend', function() { track.style.transition = ''; if (Math.abs(dragX) > 50) goTo(dragX > 0 ? slide - 1 : slide + 1); else goTo(slide); wasDragged = Math.abs(dragX) > 5; dragging = false; dragX = 0; });
+    // Mouse drag
+    carousel.addEventListener('mousedown', function(e) { if (e.target.closest('button')) return; startX = e.clientX; dragging = true; track.style.transition = 'none'; carousel.style.cursor = 'grabbing'; e.preventDefault(); });
+    document.addEventListener('mousemove', function(e) { if (!dragging) return; dragX = e.clientX - startX; track.style.transform = 'translateX(calc(-' + (slide * 100) + '% + ' + dragX + 'px))'; });
+    document.addEventListener('mouseup', function() { if (!dragging) return; track.style.transition = ''; if (Math.abs(dragX) > 50) goTo(dragX > 0 ? slide - 1 : slide + 1); else goTo(slide); wasDragged = Math.abs(dragX) > 5; dragging = false; dragX = 0; carousel.style.cursor = ''; });
+    // Horizontal scroll (wheel)
+    carousel.addEventListener('wheel', function(e) { if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && Math.abs(e.deltaX) > 30) { goTo(e.deltaX > 0 ? slide + 1 : slide - 1); e.preventDefault(); } }, { passive: false });
+
+    // Lightbox
+    function show(i) { cur = ((i % imgs.length) + imgs.length) % imgs.length; img.src = imgs[cur].src; img.alt = imgs[cur].alt; cap.textContent = imgs[cur].cap; modal.classList.remove('hidden'); modal.classList.add('flex'); document.body.style.overflow = 'hidden'; }
+    function hide() { modal.classList.add('hidden'); modal.classList.remove('flex'); document.body.style.overflow = ''; }
+
+    document.querySelectorAll('.gallery-item').forEach(function(el) { el.addEventListener('click', function(e) { if (wasDragged) { wasDragged = false; return; } show(+el.dataset.idx); }); });
+    document.getElementById('lbClose').addEventListener('click', hide);
+    document.getElementById('lbPrev').addEventListener('click', function() { show(cur - 1); });
+    document.getElementById('lbNext').addEventListener('click', function() { show(cur + 1); });
+    modal.addEventListener('click', function(e) { if (e.target === modal) hide(); });
+    document.addEventListener('keydown', function(e) { if (modal.classList.contains('hidden')) return; if (e.key === 'Escape') hide(); if (e.key === 'ArrowLeft') show(cur - 1); if (e.key === 'ArrowRight') show(cur + 1); });
+
+    modal.addEventListener('touchstart', function(e) { tx = e.touches[0].clientX; }, { passive: true });
+    modal.addEventListener('touchend', function(e) { var dx = e.changedTouches[0].clientX - tx; if (Math.abs(dx) > 50) { dx > 0 ? show(cur - 1) : show(cur + 1); } }, { passive: true });
+
+    // Industries toggle
+    var togBtn = document.getElementById('industries-toggle');
+    if (togBtn) {
+      var moreCards = document.querySelectorAll('[data-industry="more"]');
+      var expanded = false;
+      togBtn.addEventListener('click', function() {
+        expanded = !expanded;
+        moreCards.forEach(function(c) { c.classList.toggle('hidden', !expanded); c.classList.toggle('flex', expanded); });
+        togBtn.textContent = expanded ? '− Show Less' : '+ 6 More Industries';
+        togBtn.setAttribute('aria-expanded', expanded);
+      });
+    }
+  });
+  </script>
+</Layout>

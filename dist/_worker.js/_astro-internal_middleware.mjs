@@ -7,7 +7,7 @@ import './chunks/astro/server_CKlUuTrP.mjs';
 const onRequest$2 = defineMiddleware(async (context, next) => {
   const { pathname } = context.url;
   if (!pathname.startsWith("/workspace")) return next();
-  if (pathname.startsWith("/workspace/login") || pathname.startsWith("/workspace/signup") || pathname.startsWith("/workspace/forgot-password") || pathname.startsWith("/workspace/reset-password")) {
+  if (pathname.startsWith("/workspace/login") || pathname.startsWith("/workspace/signup") || pathname.startsWith("/workspace/forgot-password") || pathname.startsWith("/workspace/reset-password") || pathname.startsWith("/workspace/demo-tour")) {
     return next();
   }
   const db = context.locals.runtime?.env?.DB;

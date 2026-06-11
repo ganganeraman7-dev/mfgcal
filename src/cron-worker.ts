@@ -3,11 +3,12 @@
 
 interface Env {
   DB: D1Database;
-  RESEND_API_KEY: string;
+  BREVO_API_KEY: string;
 }
 
-const RESEND_API = 'https://api.resend.com/emails';
-const FROM_EMAIL = 'MfgCal <notifications@mfgcal.com>';
+const BREVO_API = 'https://api.brevo.com/v3/smtp/email';
+const FROM_EMAIL = 'notifications@mfgcal.com';
+const FROM_NAME = 'MfgCal';
 const APP_URL = 'https://mfgcal.com';
 
 export default {
@@ -82,7 +83,7 @@ export default {
         ? (rfq.email_rfq_overdue ?? 1)
         : (rfq.email_rfq_due ?? 1);
 
-      if (shouldEmail && env.RESEND_API_KEY) {
+      if (shouldEmail && env.BREVO_API_KEY) {
         const html = buildReminderEmail({
           userName: rfq.user_name,
           title,
@@ -94,16 +95,25 @@ export default {
           link: `${APP_URL}${link}`,
         });
 
-        await fetch(RESEND_API, {
+        const emailRes = await fetch(BREVO_API, {
           method: 'POST',
-          headers: { 'Authorization': `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ from: FROM_EMAIL, to: [rfq.user_email], subject: `${title}: ${rfq.rfq_number}`, html }),
+          headers: { 'api-key': env.BREVO_API_KEY.trim(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sender: { name: FROM_NAME, email: FROM_EMAIL },
+            to: [{ email: rfq.user_email }],
+            subject: `${title}: ${rfq.rfq_number}`,
+            htmlContent: html,
+          }),
         });
+        const emailData = await emailRes.json() as { messageId?: string; message?: string };
 
-        // Log activity
+        const emailStatus = emailRes.ok ? 'reminder_sent' : 'reminder_failed';
+        const desc = emailRes.ok
+          ? `Reminder Sent: ${title}`
+          : `Reminder Failed: ${title} — ${emailData.message || emailRes.status}`;
         await env.DB.prepare(
-          "INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'reminder_sent', 'rfq', ?, ?)"
-        ).bind(crypto.randomUUID(), rfq.user_id, rfq.id, `Reminder Sent: ${title}`).run();
+          "INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, ?, 'rfq', ?, ?)"
+        ).bind(crypto.randomUUID(), rfq.user_id, emailStatus, rfq.id, desc).run();
       }
     }
   },

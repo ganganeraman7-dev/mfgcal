@@ -72,7 +72,7 @@ const benefits = [
 ---
 
 
-<Layout title="Manufacturing Calculators – Sheet Metal & Coil Engineering Tools | MfgCal" description="Free manufacturing calculators for sheet metal yield, blanks per sheet, material utilization, scrap percentage, coil weight, coil thickness, and production planning. Engineering tools for manufacturing professionals.">
+<Layout title="Manufacturing Calculators – Sheet Metal & Coil Engineering Tools | MfgCal" description="Free manufacturing calculators and RFQ tracking software for sheet metal professionals. Calculate material weight, coil specs, press tonnage, and manage quotes from inquiry to award.">
 
   <!-- HERO SECTION -->
   <section class="relative py-5 sm:py-14 text-center border-b border-border overflow-hidden">
@@ -97,7 +97,10 @@ const benefits = [
         <span>✓ Instant</span>
         <span>✓ No Sign-Up</span>
       </div>
-      <a href="#calculators" class="inline-flex items-center justify-center gap-1 bg-primary hover:bg-primary-hover text-white font-semibold px-5 py-2.5 sm:px-6 sm:py-3 rounded-lg transition-colors text-sm sm:text-base shadow-lg shadow-primary/25">Browse Calculators ↓</a>
+      <div class="flex flex-col sm:flex-row items-center justify-center gap-2 sm:gap-3">
+        <a href="#calculators" class="w-full sm:w-auto inline-flex items-center justify-center gap-1 bg-primary hover:bg-primary-hover text-white font-semibold px-5 py-2.5 sm:px-6 sm:py-3 rounded-lg transition-colors text-sm sm:text-base shadow-lg shadow-primary/25">Browse Calculators ↓</a>
+        <a href="/rfq-tracker" class="w-full sm:w-auto inline-flex items-center justify-center gap-1 bg-success hover:bg-success/90 text-white font-semibold px-5 py-2.5 sm:px-6 sm:py-3 rounded-lg transition-colors text-sm sm:text-base shadow-lg shadow-success/25">RFQ Tracker →</a>
+      </div>
     </div>
   </section>
 
@@ -228,6 +231,28 @@ const benefits = [
     </div>
   </section>
 
+  <!-- WHAT MFGCAL PROVIDES -->
+  <section class="py-12 sm:py-20 border-b border-border bg-surface-elevated">
+    <div class="max-w-5xl mx-auto px-4">
+      <div class="text-center mb-8 sm:mb-12">
+        <h2 class="text-2xl sm:text-4xl font-bold mb-4">One Platform, Two Powerful Tools</h2>
+        <p class="text-text-muted text-lg">MfgCal combines manufacturing calculators with an RFQ workspace — everything you need from estimation to award.</p>
+      </div>
+      <div class="grid sm:grid-cols-2 gap-6">
+        <div class="bg-surface-card border border-border rounded-xl p-6">
+          <div class="w-10 h-10 bg-primary/10 border border-primary/30 rounded-lg flex items-center justify-center mb-4 text-xl">🧮</div>
+          <h3 class="text-lg font-semibold mb-2">Manufacturing Calculators</h3>
+          <p class="text-text-muted text-sm">Free engineering tools for steel weight, coil specs, press tonnage, blanks per sheet, material cost, and more. Instant results, no sign-up required.</p>
+        </div>
+        <div class="bg-surface-card border border-border rounded-xl p-6">
+          <div class="w-10 h-10 bg-success/10 border border-success/30 rounded-lg flex items-center justify-center mb-4 text-xl">📋</div>
+          <h3 class="text-lg font-semibold mb-2">Manufacturing RFQ Workspace</h3>
+          <p class="text-text-muted text-sm">Track RFQs, manage customers, monitor due dates, and follow quotes from first inquiry to final award — built for fabrication shops.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
 
 
 
@@ -259,6 +284,10 @@ const benefits = [
 
       <h3 class="text-xl font-semibold mt-8 mb-3">Why Engineers Choose MfgCal</h3>
       <p class="text-text-muted mb-4">MfgCal stands apart as a manufacturing calculator platform built by engineers for engineers. All calculations use industry-standard formulas and support real-world material databases. Results are computed entirely in your browser with zero data sent to servers — your specifications remain private. The platform loads instantly, works on any device including shop-floor tablets and mobile phones, and requires no installation or account creation. Every calculator is free and unlimited, making MfgCal accessible to operations of any size — from small job shops to large manufacturing enterprises seeking reliable engineering calculators and production planning tools.</p>
+
+      <h3 class="text-xl font-semibold mt-8 mb-3">Manufacturing RFQ Tracker & Quotation Management</h3>
+      <p class="text-text-muted mb-4">Beyond calculators, MfgCal offers a <a href="/rfq-tracker" class="text-primary hover:text-primary-hover font-medium">Manufacturing RFQ Tracker</a> — purpose-built RFQ management software for fabrication shops and manufacturing businesses. Track every request for quote from initial customer inquiry through quotation, follow-up, and final award. The RFQ tracker provides customer management, due date tracking, and quotation tracking in a single workspace designed specifically for manufacturing professionals.</p>
+      <p class="text-text-muted mb-4">Use MfgCal's calculators to estimate material costs and production parameters, then manage the complete quoting workflow with the RFQ tracker. This end-to-end approach — from engineering calculation to quote delivery — helps manufacturing teams win more business while keeping every RFQ organized and on schedule.</p>
     </div>
   </section>
 
@@ -287,11 +316,11 @@ const benefits = [
   <!-- FINAL CTA -->
   <section class="py-8 sm:py-20">
     <div class="max-w-3xl mx-auto px-4 text-center">
-      <h2 class="text-2xl sm:text-4xl font-bold mb-2 sm:mb-4">Start Calculating Now</h2>
-      <p class="text-text-muted text-sm sm:text-lg mb-4 sm:mb-8">Calculate material weight, press tonnage, coil dimensions, sheet utilization, and more using free manufacturing engineering calculators.</p>
+      <h2 class="text-2xl sm:text-4xl font-bold mb-2 sm:mb-4">Start Building More Quotes</h2>
+      <p class="text-text-muted text-sm sm:text-lg mb-4 sm:mb-8">Use MfgCal calculators to estimate costs and manage RFQs from first inquiry to final award.</p>
       <div class="flex flex-col sm:flex-row items-center justify-center gap-2 sm:gap-3">
-        <a href="#calculators" class="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-primary hover:bg-primary-hover text-white font-semibold px-6 py-3 rounded-lg transition-colors text-base shadow-lg shadow-primary/25">Browse All Calculators →</a>
-        <a href="/steel-weight-calculator/" class="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-coil hover:bg-coil-hover text-white font-semibold px-6 py-3 rounded-lg transition-colors text-base shadow-lg shadow-coil/25">Steel Weight Calculator →</a>
+        <a href="#calculators" class="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-primary hover:bg-primary-hover text-white font-semibold px-6 py-3 rounded-lg transition-colors text-base shadow-lg shadow-primary/25">Browse Calculators →</a>
+        <a href="/rfq-tracker" class="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-success hover:bg-success/90 text-white font-semibold px-6 py-3 rounded-lg transition-colors text-base shadow-lg shadow-success/25">Open RFQ Tracker →</a>
       </div>
     </div>
   </section>

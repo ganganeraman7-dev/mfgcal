@@ -1,0 +1,166 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 750" fill="none">
+<rect width="1200" height="750" fill="#0d1117"/>
+<!-- Sidebar -->
+<rect x="0" y="0" width="220" height="750" fill="#161b22"/>
+<rect x="0" y="0" width="220" height="56" fill="#1c2128"/>
+<text x="24" y="36" font-family="system-ui,sans-serif" font-size="16" font-weight="600" fill="#e6edf3">MfgCal Workspace</text>
+<text x="24" y="90" font-family="system-ui,sans-serif" font-size="13" fill="#8b949e">  Dashboard</text>
+<text x="24" y="120" font-family="system-ui,sans-serif" font-size="13" fill="#1a73e8" font-weight="500">● RFQs</text>
+<text x="24" y="150" font-family="system-ui,sans-serif" font-size="13" fill="#8b949e">  Customers</text>
+<text x="24" y="180" font-family="system-ui,sans-serif" font-size="13" fill="#8b949e">  Projects</text>
+<text x="24" y="210" font-family="system-ui,sans-serif" font-size="13" fill="#8b949e">  Calculations</text>
+<text x="24" y="240" font-family="system-ui,sans-serif" font-size="13" fill="#8b949e">  Settings</text>
+<!-- Top bar -->
+<rect x="220" y="0" width="980" height="56" fill="#0d1117" stroke="#30363d" stroke-width="0 0 1 0"/>
+<line x1="220" y1="56" x2="1200" y2="56" stroke="#30363d"/>
+<text x="250" y="36" font-family="system-ui,sans-serif" font-size="18" font-weight="600" fill="#e6edf3">RFQ List</text>
+<text x="340" y="36" font-family="system-ui,sans-serif" font-size="12" fill="#8b949e">150 total</text>
+<rect x="1050" y="16" width="120" height="32" rx="6" fill="#1a73e8"/>
+<text x="1078" y="37" font-family="system-ui,sans-serif" font-size="12" font-weight="500" fill="#fff">+ New RFQ</text>
+<!-- Search + Filters -->
+<rect x="250" y="72" width="340" height="34" rx="6" fill="#1c2128" stroke="#30363d"/>
+<text x="274" y="94" font-family="system-ui,sans-serif" font-size="12" fill="#8b949e">🔍 Search RFQs...</text>
+<rect x="604" y="72" width="80" height="34" rx="6" fill="#1c2128" stroke="#30363d"/>
+<text x="620" y="94" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">Status ▾</text>
+<rect x="694" y="72" width="80" height="34" rx="6" fill="#1c2128" stroke="#30363d"/>
+<text x="710" y="94" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">Priority ▾</text>
+<!-- Table Header -->
+<rect x="250" y="122" width="920" height="32" rx="0" fill="#161b22"/>
+<text x="264" y="142" font-family="system-ui,sans-serif" font-size="11" font-weight="500" fill="#8b949e">RFQ Number</text>
+<text x="384" y="142" font-family="system-ui,sans-serif" font-size="11" font-weight="500" fill="#8b949e">Customer</text>
+<text x="544" y="142" font-family="system-ui,sans-serif" font-size="11" font-weight="500" fill="#8b949e">Part Name</text>
+<text x="710" y="142" font-family="system-ui,sans-serif" font-size="11" font-weight="500" fill="#8b949e">Material</text>
+<text x="828" y="142" font-family="system-ui,sans-serif" font-size="11" font-weight="500" fill="#8b949e">Status</text>
+<text x="930" y="142" font-family="system-ui,sans-serif" font-size="11" font-weight="500" fill="#8b949e">Priority</text>
+<text x="1020" y="142" font-family="system-ui,sans-serif" font-size="11" font-weight="500" fill="#8b949e">Due Date</text>
+<text x="1110" y="142" font-family="system-ui,sans-serif" font-size="11" font-weight="500" fill="#8b949e">Value</text>
+<!-- Row 1 -->
+<line x1="250" y1="154" x2="1170" y2="154" stroke="#30363d" opacity="0.5"/>
+<text x="264" y="178" font-family="system-ui,sans-serif" font-size="12" fill="#1a73e8" font-weight="500">RFQ-2026-1045</text>
+<text x="384" y="178" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Tata Auto Components</text>
+<text x="544" y="178" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Motor Mount Bracket</text>
+<text x="710" y="178" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">SS304 · 3.0mm</text>
+<rect x="823" y="166" width="60" height="20" rx="4" fill="rgba(245,158,11,0.1)"/>
+<text x="833" y="180" font-family="system-ui,sans-serif" font-size="10" fill="#f59e0b">Costing</text>
+<text x="930" y="178" font-family="system-ui,sans-serif" font-size="11" fill="#f97316">● High</text>
+<text x="1020" y="178" font-family="system-ui,sans-serif" font-size="11" fill="#ff9800">15 Jun</text>
+<text x="1110" y="178" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">₹4,50,000</text>
+<!-- Row 2 -->
+<line x1="250" y1="196" x2="1170" y2="196" stroke="#30363d" opacity="0.3"/>
+<text x="264" y="220" font-family="system-ui,sans-serif" font-size="12" fill="#1a73e8" font-weight="500">RFQ-2026-1052</text>
+<text x="384" y="220" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Cummins India</text>
+<text x="544" y="220" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Control Panel Enclosure</text>
+<text x="710" y="220" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">CRCA · 1.2mm</text>
+<rect x="823" y="208" width="72" height="20" rx="4" fill="rgba(168,85,247,0.1)"/>
+<text x="833" y="222" font-family="system-ui,sans-serif" font-size="10" fill="#a855f7">Reviewing</text>
+<text x="930" y="220" font-family="system-ui,sans-serif" font-size="11" fill="#ff9800">● Medium</text>
+<text x="1020" y="220" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">18 Jun</text>
+<text x="1110" y="220" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">₹2,80,000</text>
+<!-- Row 3 -->
+<line x1="250" y1="238" x2="1170" y2="238" stroke="#30363d" opacity="0.3"/>
+<text x="264" y="262" font-family="system-ui,sans-serif" font-size="12" fill="#1a73e8" font-weight="500">RFQ-2026-1068</text>
+<text x="384" y="262" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Atlas Copco</text>
+<text x="544" y="262" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Compressor Mount Frame</text>
+<text x="710" y="262" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">MS · 6.0mm</text>
+<rect x="823" y="250" width="56" height="20" rx="4" fill="rgba(99,102,241,0.1)"/>
+<text x="833" y="264" font-family="system-ui,sans-serif" font-size="10" fill="#6366f1">Quoted</text>
+<text x="930" y="262" font-family="system-ui,sans-serif" font-size="11" fill="#f44336">● Critical</text>
+<text x="1020" y="262" font-family="system-ui,sans-serif" font-size="11" fill="#f44336">12 Jun</text>
+<text x="1110" y="262" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">₹8,20,000</text>
+<!-- Row 4 -->
+<line x1="250" y1="280" x2="1170" y2="280" stroke="#30363d" opacity="0.3"/>
+<text x="264" y="304" font-family="system-ui,sans-serif" font-size="12" fill="#1a73e8" font-weight="500">RFQ-2026-1079</text>
+<text x="384" y="304" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Schneider Electric</text>
+<text x="544" y="304" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">PLC Cabinet</text>
+<text x="710" y="304" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">CRCA · 1.2mm</text>
+<rect x="823" y="292" width="42" height="20" rx="4" fill="rgba(59,130,246,0.1)"/>
+<text x="833" y="306" font-family="system-ui,sans-serif" font-size="10" fill="#3b82f6">New</text>
+<text x="930" y="304" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">● Low</text>
+<text x="1020" y="304" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">22 Jun</text>
+<text x="1110" y="304" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">₹1,50,000</text>
+<!-- Row 5 -->
+<line x1="250" y1="322" x2="1170" y2="322" stroke="#30363d" opacity="0.3"/>
+<text x="264" y="346" font-family="system-ui,sans-serif" font-size="12" fill="#1a73e8" font-weight="500">RFQ-2026-1085</text>
+<text x="384" y="346" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">JCB India</text>
+<text x="544" y="346" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Hydraulic Cover Plate</text>
+<text x="710" y="346" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">SS304 · 4.0mm</text>
+<rect x="823" y="334" width="42" height="20" rx="4" fill="rgba(0,200,83,0.1)"/>
+<text x="833" y="348" font-family="system-ui,sans-serif" font-size="10" fill="#00c853">Won</text>
+<text x="930" y="346" font-family="system-ui,sans-serif" font-size="11" fill="#f97316">● High</text>
+<text x="1020" y="346" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">8 Jun</text>
+<text x="1110" y="346" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">₹12,40,000</text>
+<!-- Row 6 -->
+<line x1="250" y1="364" x2="1170" y2="364" stroke="#30363d" opacity="0.3"/>
+<text x="264" y="388" font-family="system-ui,sans-serif" font-size="12" fill="#1a73e8" font-weight="500">RFQ-2026-1092</text>
+<text x="384" y="388" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">John Deere</text>
+<text x="544" y="388" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Base Plate Assembly</text>
+<text x="710" y="388" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">MS · 12.0mm</text>
+<rect x="823" y="376" width="60" height="20" rx="4" fill="rgba(245,158,11,0.1)"/>
+<text x="833" y="390" font-family="system-ui,sans-serif" font-size="10" fill="#f59e0b">Costing</text>
+<text x="930" y="388" font-family="system-ui,sans-serif" font-size="11" fill="#ff9800">● Medium</text>
+<text x="1020" y="388" font-family="system-ui,sans-serif" font-size="11" fill="#ff9800">14 Jun</text>
+<text x="1110" y="388" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">₹5,60,000</text>
+<!-- Row 7 -->
+<line x1="250" y1="406" x2="1170" y2="406" stroke="#30363d" opacity="0.3"/>
+<text x="264" y="430" font-family="system-ui,sans-serif" font-size="12" fill="#1a73e8" font-weight="500">RFQ-2026-1101</text>
+<text x="384" y="430" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Siemens</text>
+<text x="544" y="430" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Rotor End Shield</text>
+<text x="710" y="430" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">MS · 6.0mm</text>
+<rect x="823" y="418" width="72" height="20" rx="4" fill="rgba(168,85,247,0.1)"/>
+<text x="833" y="432" font-family="system-ui,sans-serif" font-size="10" fill="#a855f7">Reviewing</text>
+<text x="930" y="430" font-family="system-ui,sans-serif" font-size="11" fill="#f44336">● Critical</text>
+<text x="1020" y="430" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">20 Jun</text>
+<text x="1110" y="430" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">₹18,50,000</text>
+<!-- Row 8 -->
+<line x1="250" y1="448" x2="1170" y2="448" stroke="#30363d" opacity="0.3"/>
+<text x="264" y="472" font-family="system-ui,sans-serif" font-size="12" fill="#1a73e8" font-weight="500">RFQ-2026-1108</text>
+<text x="384" y="472" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Bharat Forge</text>
+<text x="544" y="472" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Welded Chassis Bracket</text>
+<text x="710" y="472" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">MS · 4.0mm</text>
+<rect x="823" y="460" width="42" height="20" rx="4" fill="rgba(0,200,83,0.1)"/>
+<text x="833" y="474" font-family="system-ui,sans-serif" font-size="10" fill="#00c853">Won</text>
+<text x="930" y="472" font-family="system-ui,sans-serif" font-size="11" fill="#ff9800">● Medium</text>
+<text x="1020" y="472" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">2 Jun</text>
+<text x="1110" y="472" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">₹4,20,000</text>
+<!-- Row 9 -->
+<line x1="250" y1="490" x2="1170" y2="490" stroke="#30363d" opacity="0.3"/>
+<text x="264" y="514" font-family="system-ui,sans-serif" font-size="12" fill="#1a73e8" font-weight="500">RFQ-2026-1112</text>
+<text x="384" y="514" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Thermax</text>
+<text x="544" y="514" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Condenser Frame</text>
+<text x="710" y="514" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">SS304 · 3.0mm</text>
+<rect x="823" y="502" width="72" height="20" rx="4" fill="rgba(168,85,247,0.1)"/>
+<text x="833" y="516" font-family="system-ui,sans-serif" font-size="10" fill="#a855f7">Reviewing</text>
+<text x="930" y="514" font-family="system-ui,sans-serif" font-size="11" fill="#f97316">● High</text>
+<text x="1020" y="514" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">25 Jun</text>
+<text x="1110" y="514" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">₹6,80,000</text>
+<!-- Row 10 -->
+<line x1="250" y1="532" x2="1170" y2="532" stroke="#30363d" opacity="0.3"/>
+<text x="264" y="556" font-family="system-ui,sans-serif" font-size="12" fill="#1a73e8" font-weight="500">RFQ-2026-1118</text>
+<text x="384" y="556" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Honeywell</text>
+<text x="544" y="556" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Junction Box Enclosure</text>
+<text x="710" y="556" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">CRCA · 1.0mm</text>
+<rect x="823" y="544" width="60" height="20" rx="4" fill="rgba(245,158,11,0.1)"/>
+<text x="833" y="558" font-family="system-ui,sans-serif" font-size="10" fill="#f59e0b">Costing</text>
+<text x="930" y="556" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">● Low</text>
+<text x="1020" y="556" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">28 Jun</text>
+<text x="1110" y="556" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">₹1,20,000</text>
+<!-- Row 11 -->
+<line x1="250" y1="574" x2="1170" y2="574" stroke="#30363d" opacity="0.3"/>
+<text x="264" y="598" font-family="system-ui,sans-serif" font-size="12" fill="#1a73e8" font-weight="500">RFQ-2026-1125</text>
+<text x="384" y="598" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">KSB Pumps</text>
+<text x="544" y="598" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Filter Housing</text>
+<text x="710" y="598" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">SS304 · 4.0mm</text>
+<rect x="823" y="586" width="56" height="20" rx="4" fill="rgba(99,102,241,0.1)"/>
+<text x="833" y="600" font-family="system-ui,sans-serif" font-size="10" fill="#6366f1">Quoted</text>
+<text x="930" y="598" font-family="system-ui,sans-serif" font-size="11" fill="#ff9800">● Medium</text>
+<text x="1020" y="598" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">19 Jun</text>
+<text x="1110" y="598" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">₹7,60,000</text>
+<!-- Pagination -->
+<line x1="250" y1="622" x2="1170" y2="622" stroke="#30363d" opacity="0.3"/>
+<text x="264" y="654" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">Showing 1–25 of 150 RFQs</text>
+<rect x="1080" y="638" width="28" height="24" rx="4" fill="#1a73e8"/>
+<text x="1089" y="654" font-family="system-ui,sans-serif" font-size="11" font-weight="500" fill="#fff">1</text>
+<text x="1116" y="654" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">2</text>
+<text x="1134" y="654" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">3</text>
+<text x="1152" y="654" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">›</text>
+</svg>

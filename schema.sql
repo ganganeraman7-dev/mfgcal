@@ -83,6 +83,21 @@ CREATE TABLE IF NOT EXISTS rfqs (
   thickness REAL,
   notes TEXT,
   is_draft INTEGER NOT NULL DEFAULT 0,
+  -- Manufacturing workflow fields
+  customer_location TEXT,
+  product_category TEXT,
+  product_number TEXT,
+  rfq_received_date TEXT,
+  quote_submission_due_date TEXT,
+  customer_decision_date TEXT,
+  sop_date TEXT,
+  target_price REAL,
+  expected_award_date TEXT,
+  business_priority TEXT NOT NULL DEFAULT 'normal',
+  drawing_2d_available INTEGER NOT NULL DEFAULT 0,
+  drawing_3d_available INTEGER NOT NULL DEFAULT 0,
+  step_file_available INTEGER NOT NULL DEFAULT 0,
+  dxf_file_available INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -106,6 +121,31 @@ CREATE TABLE IF NOT EXISTS rfq_attachments (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_rfq_attachments_rfq ON rfq_attachments(rfq_id);
+
+-- RFQ Child Parts (for Assembly RFQs)
+CREATE TABLE IF NOT EXISTS rfq_child_parts (
+  id TEXT PRIMARY KEY,
+  rfq_id TEXT NOT NULL REFERENCES rfqs(id) ON DELETE CASCADE,
+  part_name TEXT NOT NULL,
+  material TEXT,
+  thickness REAL,
+  quantity INTEGER,
+  quantity_unit TEXT DEFAULT 'pieces',
+  notes TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_rfq_child_parts_rfq ON rfq_child_parts(rfq_id);
+
+-- RFQ Program Volumes (yearly planning)
+CREATE TABLE IF NOT EXISTS rfq_program_volumes (
+  id TEXT PRIMARY KEY,
+  rfq_id TEXT NOT NULL REFERENCES rfqs(id) ON DELETE CASCADE,
+  year INTEGER NOT NULL,
+  volume INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_rfq_program_volumes_rfq ON rfq_program_volumes(rfq_id);
 
 -- Saved Calculations
 CREATE TABLE IF NOT EXISTS saved_calculations (
