@@ -1,6 +1,7 @@
 ---
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
+import { computeMetrics, todayIST, DATE_NOW_IST } from '../../../lib/rfq-filters';
 
 const user = Astro.locals.user!;
 const db = Astro.locals.runtime.env.DB;
@@ -12,13 +13,18 @@ let query = "SELECT r.*, c.company_name as customer_name FROM rfqs r LEFT JOIN c
 const params: any[] = [user.id];
 
 if (viewFilter === 'active') { query += " AND r.status NOT IN ('won','lost','expired')"; }
-else if (viewFilter === 'due_this_week') { query += " AND r.due_date BETWEEN date('now') AND date('now', '+7 days') AND r.status NOT IN ('won','lost','expired')"; }
-else if (viewFilter === 'overdue') { query += " AND r.due_date < date('now') AND r.status NOT IN ('won','lost','expired')"; }
+else if (viewFilter === 'due_this_week') { query += ` AND r.due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days')`; }
+else if (viewFilter === 'overdue') { query += ` AND r.due_date < ${DATE_NOW_IST}`; }
 else if (statusFilter) { query += " AND r.status = ?"; params.push(statusFilter); }
 if (search) { query += " AND (r.rfq_number LIKE ? OR r.part_name LIKE ?)"; params.push(`%${search}%`, `%${search}%`); }
 query += " ORDER BY r.created_at DESC";
 
 const rfqs = await db.prepare(query).bind(...params).all<any>();
+
+// Dashboard stats — use shared computeMetrics to guarantee parity with SQL filters
+const allRfqs = await db.prepare("SELECT status, due_date, estimated_value, currency_code FROM rfqs WHERE user_id = ?").bind(user.id).all<any>();
+const { totalRfqs, pipelineValue, dueThisWeekCount: dueThisWeek, overdueCount } = computeMetrics(allRfqs.results);
+const today = todayIST();
 
 const statusColors: Record<string, string> = {
   new: 'bg-blue-500/10 text-blue-400',
@@ -40,10 +46,11 @@ const priorityColors: Record<string, string> = {
 ---
 
 <WorkspaceLayout title="RFQs" user={user}>
-  <div class="space-y-6">
+  <div class="space-y-4 sm:space-y-6">
+    <!-- Header -->
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
       <div>
-        <h1 class="text-2xl font-semibold">RFQ Tracker</h1>
+        <h1 class="heading-1-workspace">RFQ Tracker</h1>
         <p class="text-text-muted text-sm mt-1">{rfqs.results.length} RFQ{rfqs.results.length !== 1 ? 's' : ''}</p>
       </div>
       <div class="flex gap-2">
@@ -58,20 +65,42 @@ const priorityColors: Record<string, string> = {
       </div>
     </div>
 
-    <!-- Search & Filter -->
-    <div class="flex flex-col sm:flex-row gap-3">
-      <form method="GET" class="relative flex-1">
-        <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-        <input type="text" name="q" value={search} placeholder="Search RFQs..." class="w-full pl-10 pr-4 py-2.5 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
-        {statusFilter && <input type="hidden" name="status" value={statusFilter} />}
-      </form>
-      <div class="flex gap-2 flex-wrap">
-        <a href="/workspace/rfqs" class:list={["px-3 py-2 rounded-lg text-xs border transition-colors", !statusFilter && !viewFilter ? "border-primary bg-primary/10 text-primary" : "border-border text-text-muted hover:text-text"]}>All</a>
-        <a href="/workspace/rfqs?view=active" class:list={["px-3 py-2 rounded-lg text-xs border transition-colors", viewFilter === 'active' ? "border-primary bg-primary/10 text-primary" : "border-border text-text-muted hover:text-text"]}>Active</a>
-        <a href="/workspace/rfqs?view=due_this_week" class:list={["px-3 py-2 rounded-lg text-xs border transition-colors", viewFilter === 'due_this_week' ? "border-primary bg-primary/10 text-primary" : "border-border text-text-muted hover:text-text"]}>Due This Week</a>
-        <a href="/workspace/rfqs?view=overdue" class:list={["px-3 py-2 rounded-lg text-xs border transition-colors", viewFilter === 'overdue' ? "border-primary bg-primary/10 text-primary" : "border-border text-text-muted hover:text-text"]}>Overdue</a>
+    <!-- Dashboard Summary -->
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+        <p class="text-text-muted text-xs">Total RFQs</p>
+        <p class="text-xl font-semibold mt-1">{totalRfqs}</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+        <p class="text-text-muted text-xs">Pipeline Value</p>
+        <p class="text-xl font-semibold mt-1">₹{pipelineValue.toLocaleString()}</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+        <p class="text-text-muted text-xs">Due This Week</p>
+        <p class="text-xl font-semibold mt-1">{dueThisWeek}</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+        <p class="text-text-muted text-xs">Overdue</p>
+        <p class:list={["text-xl font-semibold mt-1", overdueCount > 0 ? "text-danger" : ""]}>{overdueCount}</p>
+      </div>
+    </div>
+
+    <!-- Search -->
+    <form method="GET" class="relative">
+      <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+      <input type="text" name="q" value={search} placeholder="Search RFQs..." class="w-full pl-10 pr-4 py-2.5 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+      {statusFilter && <input type="hidden" name="status" value={statusFilter} />}
+    </form>
+
+    <!-- Scrollable Chip Filters -->
+    <div class="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 scrollbar-hide">
+      <div class="flex gap-2 w-max sm:w-auto sm:flex-wrap">
+        <a href="/workspace/rfqs" class:list={["px-3 py-1.5 rounded-full text-xs border whitespace-nowrap transition-colors", !statusFilter && !viewFilter ? "border-primary bg-primary/10 text-primary" : "border-border text-text-muted hover:text-text"]}>All</a>
+        <a href="/workspace/rfqs?view=active" class:list={["px-3 py-1.5 rounded-full text-xs border whitespace-nowrap transition-colors", viewFilter === 'active' ? "border-primary bg-primary/10 text-primary" : "border-border text-text-muted hover:text-text"]}>Active</a>
+        <a href="/workspace/rfqs?view=due_this_week" class:list={["px-3 py-1.5 rounded-full text-xs border whitespace-nowrap transition-colors", viewFilter === 'due_this_week' ? "border-primary bg-primary/10 text-primary" : "border-border text-text-muted hover:text-text"]}>Due This Week</a>
+        <a href="/workspace/rfqs?view=overdue" class:list={["px-3 py-1.5 rounded-full text-xs border whitespace-nowrap transition-colors", viewFilter === 'overdue' ? "border-primary bg-primary/10 text-primary" : "border-border text-text-muted hover:text-text"]}>Overdue</a>
         {['new','reviewing','costing','quote_ready','quote_sent','won','lost'].map(s => (
-          <a href={`/workspace/rfqs?status=${s}`} class:list={["px-3 py-2 rounded-lg text-xs border transition-colors capitalize", statusFilter === s ? "border-primary bg-primary/10 text-primary" : "border-border text-text-muted hover:text-text"]}>{s.replace('_', ' ')}</a>
+          <a href={`/workspace/rfqs?status=${s}`} class:list={["px-3 py-1.5 rounded-full text-xs border whitespace-nowrap transition-colors capitalize", statusFilter === s ? "border-primary bg-primary/10 text-primary" : "border-border text-text-muted hover:text-text"]}>{s.replace('_', ' ')}</a>
         ))}
       </div>
     </div>
@@ -86,46 +115,73 @@ const priorityColors: Record<string, string> = {
         {!search && !statusFilter && !viewFilter && <a href="/workspace/rfqs/new" class="inline-block mt-3 text-sm text-primary hover:underline">Create your first RFQ →</a>}
       </div>
     ) : (
-      <div class="overflow-x-auto">
-        <table class="w-full text-sm">
-          <thead>
-            <tr class="border-b border-border text-left">
-              <th class="pb-3 font-medium text-text-muted text-xs">RFQ #</th>
-              <th class="pb-3 font-medium text-text-muted text-xs">Part</th>
-              <th class="pb-3 font-medium text-text-muted text-xs hidden sm:table-cell">Customer</th>
-              <th class="pb-3 font-medium text-text-muted text-xs hidden md:table-cell">Due</th>
-              <th class="pb-3 font-medium text-text-muted text-xs">Status</th>
-              <th class="pb-3 font-medium text-text-muted text-xs hidden lg:table-cell">Priority</th>
-              <th class="pb-3 font-medium text-text-muted text-xs hidden lg:table-cell">Value</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-border">
-            {rfqs.results.map((r: any) => (
-              <tr class="hover:bg-surface-card/50 transition-colors">
-                <td class="py-3 pr-4">
-                  <a href={`/workspace/rfqs/${r.id}`} class="font-medium text-primary hover:underline">{r.rfq_number}</a>
-                </td>
-                <td class="py-3 pr-4 truncate max-w-[150px]">{r.part_name || '—'}</td>
-                <td class="py-3 pr-4 hidden sm:table-cell text-text-muted truncate max-w-[120px]">{r.customer_name || '—'}</td>
-                <td class="py-3 pr-4 hidden md:table-cell text-text-muted">
-                  {r.due_date ? (
-                    <span class:list={[new Date(r.due_date) < new Date() && !['won','lost','expired'].includes(r.status) ? 'text-danger' : '']}>
-                      {new Date(r.due_date).toLocaleDateString()}
-                    </span>
-                  ) : '—'}
-                </td>
-                <td class="py-3 pr-4">
-                  <span class:list={["text-xs px-2 py-0.5 rounded-full capitalize", statusColors[r.status] || '']}>{r.status.replace('_', ' ')}</span>
-                </td>
-                <td class="py-3 pr-4 hidden lg:table-cell">
-                  <span class:list={["text-xs capitalize", priorityColors[r.priority] || '']}>{r.priority}</span>
-                </td>
-                <td class="py-3 hidden lg:table-cell text-text-muted">{r.estimated_value ? `${r.currency_code || 'INR'} ${Number(r.estimated_value).toLocaleString()}` : '—'}</td>
+      <>
+        {/* Mobile Cards */}
+        <div class="space-y-3 lg:hidden">
+          {rfqs.results.map((r: any) => (
+            <a href={`/workspace/rfqs/${r.id}`} class="block bg-surface-card border border-border rounded-lg p-4 hover:border-primary/50 transition-colors">
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <p class="font-medium text-primary text-sm">{r.rfq_number}</p>
+                  <p class="text-sm truncate mt-0.5">{r.part_name || '—'}</p>
+                </div>
+                <span class:list={["text-xs px-2 py-0.5 rounded-full capitalize shrink-0", statusColors[r.status] || '']}>{r.status.replace('_', ' ')}</span>
+              </div>
+              <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-muted">
+                {r.customer_name && <span>{r.customer_name}</span>}
+                {r.due_date && (
+                  <span class:list={[r.due_date < today && !['won','lost','expired'].includes(r.status) ? 'text-danger' : '']}>
+                    Due {new Date(r.due_date + 'T00:00:00Z').toLocaleDateString()}
+                  </span>
+                )}
+                {r.priority && <span class:list={["capitalize", priorityColors[r.priority] || '']}>{r.priority}</span>}
+                {r.estimated_value && <span>{r.currency_code || 'INR'} {Number(r.estimated_value).toLocaleString()}</span>}
+              </div>
+            </a>
+          ))}
+        </div>
+
+        {/* Desktop Table */}
+        <div class="hidden lg:block overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead>
+              <tr class="border-b border-border text-left">
+                <th class="pb-3 font-medium text-text-muted text-xs">RFQ #</th>
+                <th class="pb-3 font-medium text-text-muted text-xs">Part</th>
+                <th class="pb-3 font-medium text-text-muted text-xs">Customer</th>
+                <th class="pb-3 font-medium text-text-muted text-xs">Due</th>
+                <th class="pb-3 font-medium text-text-muted text-xs">Status</th>
+                <th class="pb-3 font-medium text-text-muted text-xs">Priority</th>
+                <th class="pb-3 font-medium text-text-muted text-xs">Value</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody class="divide-y divide-border">
+              {rfqs.results.map((r: any) => (
+                <tr class="hover:bg-surface-card/50 transition-colors">
+                  <td class="py-3 pr-4"><a href={`/workspace/rfqs/${r.id}`} class="font-medium text-primary hover:underline">{r.rfq_number}</a></td>
+                  <td class="py-3 pr-4 truncate max-w-[150px]">{r.part_name || '—'}</td>
+                  <td class="py-3 pr-4 text-text-muted truncate max-w-[120px]">{r.customer_name || '—'}</td>
+                  <td class="py-3 pr-4 text-text-muted">
+                    {r.due_date ? (
+                      <span class:list={[r.due_date < today && !['won','lost','expired'].includes(r.status) ? 'text-danger' : '']}>
+                        {new Date(r.due_date + 'T00:00:00Z').toLocaleDateString()}
+                      </span>
+                    ) : '—'}
+                  </td>
+                  <td class="py-3 pr-4"><span class:list={["text-xs px-2 py-0.5 rounded-full capitalize", statusColors[r.status] || '']}>{r.status.replace('_', ' ')}</span></td>
+                  <td class="py-3 pr-4"><span class:list={["text-xs capitalize", priorityColors[r.priority] || '']}>{r.priority}</span></td>
+                  <td class="py-3 text-text-muted">{r.estimated_value ? `${r.currency_code || 'INR'} ${Number(r.estimated_value).toLocaleString()}` : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </>
     )}
   </div>
 </WorkspaceLayout>
+
+<style>
+  .scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
+  .scrollbar-hide::-webkit-scrollbar { display: none; }
+</style>

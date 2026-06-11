@@ -93,14 +93,14 @@ const successMsg = Astro.url.searchParams.get('success') || success;
 
 <WorkspaceLayout title="Settings" user={user}>
   <div class="max-w-2xl space-y-8">
-    <h1 class="text-2xl font-semibold">Settings</h1>
+    <h1 class="heading-1-workspace">Settings</h1>
 
     {successMsg && <div class="p-3 bg-success/10 border border-success/30 rounded-lg text-sm text-success">{successMsg}</div>}
     {error && <div class="p-3 bg-danger/10 border border-danger/30 rounded-lg text-sm text-danger">{error}</div>}
 
     <!-- Profile -->
     <section class="bg-surface-card border border-border rounded-xl p-6">
-      <h2 class="font-medium mb-4">Profile</h2>
+      <h2 class="heading-2-workspace mb-4">Profile</h2>
       <form method="POST" class="space-y-4">
         <input type="hidden" name="action" value="update_profile" />
         <div class="grid sm:grid-cols-2 gap-4">
@@ -123,7 +123,7 @@ const successMsg = Astro.url.searchParams.get('success') || success;
 
     <!-- Notification Preferences -->
     <section class="bg-surface-card border border-border rounded-xl p-6">
-      <h2 class="font-medium mb-4">Default Currency</h2>
+      <h2 class="heading-2-workspace mb-4">Default Currency</h2>
       <form method="POST" class="space-y-4">
         <input type="hidden" name="action" value="update_currency" />
         <div>
@@ -139,12 +139,12 @@ const successMsg = Astro.url.searchParams.get('success') || success;
 
     <!-- Notification Preferences -->
     <section class="bg-surface-card border border-border rounded-xl p-6">
-      <h2 class="font-medium mb-4">Notification Settings</h2>
+      <h2 class="heading-2-workspace mb-4">Notification Settings</h2>
       <form method="POST" class="space-y-5">
         <input type="hidden" name="action" value="update_notifications" />
 
         <div class="space-y-1 mb-3">
-          <h3 class="text-sm font-medium">Email Notifications</h3>
+          <h3 class="card-title">Email Notifications</h3>
           <p class="text-xs text-text-muted">Sent to {userRow?.email}</p>
         </div>
         <label class="flex items-center gap-3 cursor-pointer">
@@ -163,7 +163,7 @@ const successMsg = Astro.url.searchParams.get('success') || success;
         <hr class="border-border" />
 
         <div class="space-y-1 mb-3">
-          <h3 class="text-sm font-medium">In-App Notifications</h3>
+          <h3 class="card-title">In-App Notifications</h3>
           <p class="text-xs text-text-muted">Bell icon alerts inside MfgCal</p>
         </div>
         <label class="flex items-center gap-3 cursor-pointer">
@@ -178,7 +178,7 @@ const successMsg = Astro.url.searchParams.get('success') || success;
         <hr class="border-border" />
 
         <div class="space-y-1 mb-3">
-          <h3 class="text-sm font-medium">Sound & Desktop</h3>
+          <h3 class="card-title">Sound & Desktop</h3>
         </div>
         <label class="flex items-center gap-3 cursor-pointer">
           <input type="checkbox" name="sound_enabled" id="sound_toggle" checked={settings?.sound_enabled !== 0} class="w-4 h-4 rounded border-border text-primary focus:ring-primary" />
@@ -202,7 +202,7 @@ const successMsg = Astro.url.searchParams.get('success') || success;
 
     <!-- Change Password -->
     <section class="bg-surface-card border border-border rounded-xl p-6">
-      <h2 class="font-medium mb-4">Change Password</h2>
+      <h2 class="heading-2-workspace mb-4">Change Password</h2>
       <form method="POST" class="space-y-4">
         <input type="hidden" name="action" value="change_password" />
         <div>
@@ -215,7 +215,7 @@ const successMsg = Astro.url.searchParams.get('success') || success;
 
     <!-- Export Data -->
     <section class="bg-surface-card border border-border rounded-xl p-6">
-      <h2 class="font-medium mb-4">Export Data</h2>
+      <h2 class="heading-2-workspace mb-4">Export Data</h2>
       <p class="text-sm text-text-muted mb-4">Download your data as CSV files.</p>
       <div class="flex flex-wrap gap-3">
         <form method="POST"><input type="hidden" name="action" value="export_rfqs" /><button type="submit" class="px-4 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-elevated transition-colors">Export RFQs</button></form>
@@ -226,7 +226,7 @@ const successMsg = Astro.url.searchParams.get('success') || success;
 
     <!-- Account Info -->
     <section class="bg-surface-card border border-border rounded-xl p-6">
-      <h2 class="font-medium mb-2">Account</h2>
+      <h2 class="heading-2-workspace mb-2">Account</h2>
       <p class="text-sm text-text-muted">Member since {new Date(userRow?.created_at || '').toLocaleDateString()}</p>
     </section>
   </div>

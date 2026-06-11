@@ -1,6 +1,7 @@
 ---
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
+import { todayIST } from '../../../lib/rfq-filters';
 
 const user = Astro.locals.user!;
 const db = Astro.locals.runtime.env.DB;
@@ -35,6 +36,8 @@ rfqs.results.forEach((r: any) => {
   if (rfqsByStatus[r.status]) rfqsByStatus[r.status].push(r);
 });
 
+const today = todayIST();
+
 const priorityDots: Record<string, string> = {
   low: 'bg-text-muted',
   medium: 'bg-warning',
@@ -47,7 +50,7 @@ const priorityDots: Record<string, string> = {
   <div class="space-y-6">
     <div class="flex items-center justify-between">
       <div>
-        <h1 class="text-2xl font-semibold">RFQ Pipeline</h1>
+        <h1 class="heading-1-workspace">RFQ Pipeline</h1>
         <p class="text-text-muted text-sm mt-1">Drag RFQs between columns to update status</p>
       </div>
       <a href="/workspace/rfqs" class="inline-flex items-center gap-2 px-4 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-card transition-colors">
@@ -63,7 +66,7 @@ const priorityDots: Record<string, string> = {
           <div class="w-64 shrink-0" data-column={col.id}>
             <div class="flex items-center gap-2 mb-3 px-1">
               <div class:list={["w-2.5 h-2.5 rounded-full", `bg-${col.color}-500`]}></div>
-              <h3 class="text-sm font-medium">{col.label}</h3>
+              <h3 class="card-title">{col.label}</h3>
               <span class="text-xs text-text-muted ml-auto">{rfqsByStatus[col.id].length}</span>
             </div>
             <div class="space-y-2 min-h-[200px] p-2 rounded-xl bg-surface-elevated/50 border border-border/50 kanban-column" data-status={col.id}>
@@ -79,8 +82,8 @@ const priorityDots: Record<string, string> = {
                     {rfq.estimated_value && <span>{rfq.currency_code || 'INR'} {Number(rfq.estimated_value).toLocaleString()}</span>}
                   </div>
                   {rfq.due_date && (
-                    <p class:list={["text-xs mt-1.5", new Date(rfq.due_date) < new Date() && !['won','lost'].includes(rfq.status) ? 'text-danger' : 'text-text-muted']}>
-                      Due: {new Date(rfq.due_date).toLocaleDateString()}
+                    <p class:list={["text-xs mt-1.5", rfq.due_date < today && !['won','lost'].includes(rfq.status) ? 'text-danger' : 'text-text-muted']}>
+                      Due: {new Date(rfq.due_date + 'T00:00:00Z').toLocaleDateString()}
                     </p>
                   )}
                 </div>

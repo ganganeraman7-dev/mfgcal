@@ -2,6 +2,7 @@
 export const prerender = false;
 import WorkspaceLayout from '../../../../layouts/WorkspaceLayout.astro';
 import { sendEmail, buildQuoteEmailHtml, buildFollowUpEmailHtml } from '../../../../lib/email';
+import { isOverdue as checkOverdue, todayIST, addDays } from '../../../../lib/rfq-filters';
 
 const user = Astro.locals.user!;
 const db = Astro.locals.runtime.env.DB;
@@ -281,12 +282,15 @@ const createdDate = new Date(rfq.created_at + 'Z');
 const updatedDate = new Date(rfq.updated_at + 'Z');
 const now = new Date();
 const rfqAgeDays = Math.floor((now.getTime() - createdDate.getTime()) / 86400000);
+const today = todayIST();
 let daysRemaining: number | null = null;
 let isOverdue = false;
 if (rfq.due_date) {
-  const due = new Date(rfq.due_date);
-  daysRemaining = Math.floor((due.getTime() - now.getTime()) / 86400000);
-  isOverdue = daysRemaining < 0 && !['won','lost','expired'].includes(rfq.status);
+  // Use date-string arithmetic to match dashboard/filter logic exactly
+  const dueDate = rfq.due_date.slice(0, 10);
+  const diffMs = new Date(dueDate + 'T00:00:00Z').getTime() - new Date(today + 'T00:00:00Z').getTime();
+  daysRemaining = Math.round(diffMs / 86400000);
+  isOverdue = checkOverdue(rfq, today);
 }
 
 const isWonLost = ['won', 'lost'].includes(rfq.status);
@@ -327,7 +331,7 @@ const canSendFollowup = rfq.customer_email && rfq.status === 'quote_sent';
     <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
       <div>
         <a href="/workspace/rfqs" class="text-sm text-text-muted hover:text-primary transition-colors">← RFQs</a>
-        <h1 class="text-2xl font-semibold mt-1">{rfq.rfq_number}</h1>
+        <h1 class="heading-1-workspace mt-1">{rfq.rfq_number}</h1>
         <div class="flex items-center gap-3 mt-2 flex-wrap">
           <span class:list={["text-xs px-2 py-0.5 rounded-full capitalize", statusColors[rfq.status] || '']}>{rfq.status.replace('_', ' ')}</span>
           <span class:list={["text-xs px-2 py-0.5 rounded-full capitalize", priorityColors[rfq.priority] || '']}>{rfq.priority}</span>
@@ -387,17 +391,17 @@ const canSendFollowup = rfq.customer_email && rfq.status === 'quote_sent';
     )}
 
     <!-- Due Date Warning Banners -->
-    {isOverdue && !isWonLost && (
+    {isOverdue && (
       <div class="p-3 bg-danger/10 border border-danger/30 rounded-lg text-sm text-danger font-medium">
         🚨 This RFQ is overdue by {Math.abs(daysRemaining!)} day{Math.abs(daysRemaining!) !== 1 ? 's' : ''}.
       </div>
     )}
-    {daysRemaining === 0 && !isOverdue && !isWonLost && (
+    {daysRemaining === 0 && !isOverdue && (
       <div class="p-3 bg-warning/10 border border-warning/30 rounded-lg text-sm text-warning font-medium">
         ⚠️ This RFQ is due today.
       </div>
     )}
-    {daysRemaining === 1 && !isWonLost && (
+    {daysRemaining === 1 && (
       <div class="p-3 bg-blue-500/10 border border-blue-500/30 rounded-lg text-sm text-blue-400 font-medium">
         📅 This RFQ is due tomorrow.
       </div>
@@ -409,7 +413,7 @@ const canSendFollowup = rfq.customer_email && rfq.status === 'quote_sent';
       <div class="lg:col-span-2 space-y-6">
         <!-- RFQ Details Card - View Mode -->
         <div id="view-details" class="bg-surface-card border border-border rounded-xl p-5 overflow-hidden">
-          <h2 class="font-medium mb-4">RFQ Details</h2>
+          <h2 class="heading-2-workspace mb-4">RFQ Details</h2>
           <dl class="grid sm:grid-cols-2 gap-4 text-sm min-w-0">
             <div class="min-w-0"><dt class="text-text-muted text-xs">Customer</dt><dd class="mt-0.5 break-words">{rfq.company_name || '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Customer RFQ Number</dt><dd class="mt-0.5 break-words">{rfq.customer_rfq_number || '—'}</dd></div>
@@ -440,7 +444,7 @@ const canSendFollowup = rfq.customer_email && rfq.status === 'quote_sent';
         <form id="edit-form" method="POST" class="hidden bg-surface-card border border-border rounded-xl p-5">
           <input type="hidden" name="action" value="update_rfq" />
           <input type="hidden" name="_reopen" id="reopen-flag" value="0" />
-          <h2 class="font-medium mb-4">Edit RFQ</h2>
+          <h2 class="heading-2-workspace mb-4">Edit RFQ</h2>
 
           <!-- Locked Fields (read-only display) -->
           <div class="grid sm:grid-cols-2 gap-4 mb-6 p-3 bg-surface-elevated rounded-lg border border-border/50">
@@ -557,7 +561,7 @@ const canSendFollowup = rfq.customer_email && rfq.status === 'quote_sent';
         <!-- Notes & Updates Timeline -->
         <div class="bg-surface-card border border-border rounded-xl">
           <div class="p-4 border-b border-border flex items-center justify-between">
-            <h2 class="font-medium">Notes & Updates</h2>
+            <h2 class="heading-2-workspace">Notes & Updates</h2>
           </div>
           <div class="p-4 space-y-4">
             <!-- Add Note Form -->
@@ -608,7 +612,7 @@ const canSendFollowup = rfq.customer_email && rfq.status === 'quote_sent';
 
         <!-- Attachments -->
         <div class="bg-surface-card border border-border rounded-xl">
-          <div class="p-4 border-b border-border"><h2 class="font-medium">Attachments</h2></div>
+          <div class="p-4 border-b border-border"><h2 class="heading-2-workspace">Attachments</h2></div>
           <div class="p-4 space-y-4">
             <form method="POST" enctype="multipart/form-data" class="flex items-center gap-3">
               <input type="hidden" name="action" value="upload_attachment" />
@@ -642,7 +646,7 @@ const canSendFollowup = rfq.customer_email && rfq.status === 'quote_sent';
       <div class="space-y-6">
         <!-- Customer Info -->
         <div class="bg-surface-card border border-border rounded-xl p-5 overflow-hidden">
-          <h2 class="font-medium mb-3">Customer</h2>
+          <h2 class="heading-2-workspace mb-3">Customer</h2>
           {rfq.company_name ? (
             <div class="text-sm space-y-1 min-w-0">
               <p class="font-medium break-words">{rfq.company_name}</p>
@@ -657,7 +661,7 @@ const canSendFollowup = rfq.customer_email && rfq.status === 'quote_sent';
 
         <!-- Activity Audit Trail -->
         <div class="bg-surface-card border border-border rounded-xl p-5">
-          <h2 class="font-medium mb-3">Activity Trail</h2>
+          <h2 class="heading-2-workspace mb-3">Activity Trail</h2>
           {rfqActivity.results.length === 0 ? (
             <p class="text-sm text-text-muted">No activity yet.</p>
           ) : (

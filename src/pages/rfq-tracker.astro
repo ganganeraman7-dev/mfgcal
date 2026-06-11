@@ -115,10 +115,10 @@ const calculators = [
   <!-- Hero -->
   <section class="max-w-6xl mx-auto px-4 py-5 sm:py-14">
     <div class="max-w-3xl">
-      <h1 class="text-[1.4rem] sm:text-4xl lg:text-5xl font-bold tracking-tight mb-1 sm:mb-2 leading-tight">Manufacturing RFQ Tracker</h1>
+      <h1 class="heading-1-hero mb-1 sm:mb-2">Manufacturing RFQ Tracker</h1>
       <p class="text-sm sm:text-xl text-text-muted mb-2 sm:mb-3 font-medium">Never lose another RFQ.</p>
       <p class="text-text-muted text-xs sm:text-base mb-4 sm:mb-8">Track quotations, due dates, customers, follow-ups and pipeline value in one centralized workspace.</p>
-      <div class="flex flex-wrap gap-3 text-sm text-text-muted mb-8">
+      <div class="flex flex-wrap gap-3 text-sm text-text-muted mb-5 sm:mb-8">
         <span>✓ Free to Start</span>
         <span>✓ Email Reminders</span>
         <span>✓ RFQ Status Tracking</span>
@@ -126,15 +126,15 @@ const calculators = [
         <span>✓ Built for Manufacturers</span>
       </div>
       <div class="flex flex-wrap gap-3">
-        <a href="/workspace" class="inline-flex items-center px-6 py-3 bg-primary hover:bg-primary-hover text-white font-medium rounded-lg transition-colors">Start Free</a>
+        <a href="/workspace" class="inline-flex items-center px-6 py-3 bg-primary hover:bg-primary-hover text-white btn-text rounded-lg transition-colors">Start Free</a>
         <a href="#demo" class="inline-flex items-center px-6 py-3 border border-border hover:border-border-hover rounded-lg font-medium transition-colors">View Demo</a>
       </div>
     </div>
   </section>
 
   <!-- Product Showcase -->
-  <section id="demo" class="max-w-6xl mx-auto px-4 py-16 border-t border-border">
-    <h2 class="text-3xl font-bold tracking-tight mb-3">See Your RFQs in One Place</h2>
+  <section id="demo" class="max-w-6xl mx-auto px-4 py-10 sm:py-16 border-t border-border">
+    <h2 class="heading-2-lg mb-3">See Your RFQs in One Place</h2>
     <p class="text-text-muted mb-8 max-w-2xl">Track every RFQ from receipt to quotation without spreadsheets, missed follow-ups or lost opportunities.</p>
 
     <!-- Tabs -->
@@ -207,8 +207,8 @@ const calculators = [
   </div>
 
   <!-- Problem -->
-  <section class="max-w-6xl mx-auto px-4 py-16 border-t border-border">
-    <h2 class="text-3xl font-bold tracking-tight mb-4">Why Manufacturers Need an RFQ Tracker</h2>
+  <section class="max-w-6xl mx-auto px-4 py-10 sm:py-16 border-t border-border">
+    <h2 class="heading-2-lg mb-4">Why Manufacturers Need an RFQ Tracker</h2>
     <p class="text-text-muted mb-6 max-w-3xl">Many manufacturing companies still manage RFQs through email, spreadsheets and disconnected files. As RFQ volume grows, teams struggle to:</p>
     <ul class="grid sm:grid-cols-2 gap-2 text-text-muted mb-10 max-w-3xl">
       {["Track quotation deadlines", "Monitor RFQ status", "Follow up with customers", "Measure win rates", "Maintain visibility across opportunities", "Find historical quotations", "Track overdue RFQs", "Manage customer communication"].map(item => (
@@ -219,7 +219,7 @@ const calculators = [
 
     <div class="grid sm:grid-cols-2 gap-6">
       <div class="bg-surface-card border border-border rounded-xl p-6">
-        <h3 class="font-bold mb-3 text-danger">Traditional Spreadsheet Tracking</h3>
+        <h3 class="heading-3 mb-3 text-danger">Traditional Spreadsheet Tracking</h3>
         <ul class="space-y-2 text-sm text-text-muted">
           <li>❌ Manual data entry across files</li>
           <li>❌ No automated reminders</li>
@@ -229,7 +229,7 @@ const calculators = [
         </ul>
       </div>
       <div class="bg-surface-card border border-primary/30 rounded-xl p-6">
-        <h3 class="font-bold mb-3 text-primary">MfgCal RFQ Tracker</h3>
+        <h3 class="heading-3 mb-3 text-primary">MfgCal RFQ Tracker</h3>
         <ul class="space-y-2 text-sm text-text-muted">
           <li>✓ Centralized RFQ records</li>
           <li>✓ Automated email reminders</li>
@@ -242,13 +242,13 @@ const calculators = [
   </section>
 
   <!-- Features -->
-  <section class="max-w-6xl mx-auto px-4 py-16 border-t border-border">
-    <h2 class="text-3xl font-bold tracking-tight mb-3">Everything You Need to Manage RFQs</h2>
+  <section class="max-w-6xl mx-auto px-4 py-10 sm:py-16 border-t border-border">
+    <h2 class="heading-2-lg mb-3">Everything You Need to Manage RFQs</h2>
     <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-8">
       {features.map(f => (
         <div class="bg-surface-card border border-border rounded-xl p-5">
           <span class="text-2xl mb-2 block">{f.icon}</span>
-          <h3 class="font-bold mb-1">{f.title}</h3>
+          <h3 class="heading-3 mb-1">{f.title}</h3>
           <p class="text-sm text-text-muted">{f.desc}</p>
         </div>
       ))}
@@ -256,8 +256,8 @@ const calculators = [
   </section>
 
   <!-- Manufacturing Specific -->
-  <section class="max-w-6xl mx-auto px-4 py-16 border-t border-border">
-    <h2 class="text-3xl font-bold tracking-tight mb-3">Built for Manufacturing Companies</h2>
+  <section class="max-w-6xl mx-auto px-4 py-10 sm:py-16 border-t border-border">
+    <h2 class="heading-2-lg mb-3">Built for Manufacturing Companies</h2>
     <p class="text-text-muted mb-8">Designed specifically for manufacturers who manage quotations, customer requests and production opportunities.</p>
     <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3" id="industries-grid">
       {industries.map((ind, i) => (
@@ -271,8 +271,8 @@ const calculators = [
   </section>
 
   <!-- Workflow -->
-  <section class="max-w-6xl mx-auto px-4 py-16 border-t border-border">
-    <h2 class="text-3xl font-bold tracking-tight mb-8">Track Every RFQ From Start to Finish</h2>
+  <section class="max-w-6xl mx-auto px-4 py-10 sm:py-16 border-t border-border">
+    <h2 class="heading-2-lg mb-8">Track Every RFQ From Start to Finish</h2>
     <div class="max-w-2xl space-y-0">
       {workflow.map((step, i) => (
         <div class="flex gap-4">
@@ -281,7 +281,7 @@ const calculators = [
             {i < workflow.length - 1 && <div class="w-px flex-1 bg-border my-1"></div>}
           </div>
           <div class="pb-8">
-            <h3 class="font-bold">{step.stage}</h3>
+            <h3 class="heading-3">{step.stage}</h3>
             <p class="text-sm text-text-muted">{step.desc}</p>
           </div>
         </div>
@@ -290,13 +290,13 @@ const calculators = [
   </section>
 
   <!-- Calculator Integration -->
-  <section class="max-w-6xl mx-auto px-4 py-16 border-t border-border">
-    <h2 class="text-3xl font-bold tracking-tight mb-3">Connected With MfgCal Engineering Tools</h2>
+  <section class="max-w-6xl mx-auto px-4 py-10 sm:py-16 border-t border-border">
+    <h2 class="heading-2-lg mb-3">Connected With MfgCal Engineering Tools</h2>
     <p class="text-text-muted mb-8">Unlike generic CRM systems, MfgCal connects RFQ management with manufacturing calculations.</p>
     <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
       {calculators.map(c => (
         <a href={c.href} class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary/50 transition-colors block">
-          <h3 class="font-bold mb-1 text-sm">{c.title}</h3>
+          <h3 class="card-title mb-1">{c.title}</h3>
           <p class="text-xs text-text-muted">{c.desc}</p>
         </a>
       ))}
@@ -307,8 +307,8 @@ const calculators = [
   </section>
 
   <!-- Benefits / Excel Comparison -->
-  <section class="max-w-6xl mx-auto px-4 py-16 border-t border-border">
-    <h2 class="text-3xl font-bold tracking-tight mb-8">Stop Managing RFQs in Excel</h2>
+  <section class="max-w-6xl mx-auto px-4 py-10 sm:py-16 border-t border-border">
+    <h2 class="heading-2-lg mb-8">Stop Managing RFQs in Excel</h2>
     <div class="overflow-x-auto">
       <table class="w-full max-w-2xl text-sm">
         <thead>
@@ -330,8 +330,8 @@ const calculators = [
   </section>
 
   <!-- FAQ -->
-  <section class="max-w-6xl mx-auto px-4 py-16 border-t border-border">
-    <h2 class="text-3xl font-bold tracking-tight mb-8">Frequently Asked Questions</h2>
+  <section class="max-w-6xl mx-auto px-4 py-10 sm:py-16 border-t border-border">
+    <h2 class="heading-2-lg mb-8">Frequently Asked Questions</h2>
     <div class="max-w-3xl space-y-0 divide-y divide-border">
       {faqs.map(faq => (
         <details class="group">
@@ -346,8 +346,8 @@ const calculators = [
   </section>
 
   <!-- Final CTA -->
-  <section class="max-w-6xl mx-auto px-4 py-20 border-t border-border text-center">
-    <h2 class="text-3xl sm:text-4xl font-bold tracking-tight mb-3">Start Tracking RFQs for Free</h2>
+  <section class="max-w-6xl mx-auto px-4 py-12 sm:py-20 border-t border-border text-center">
+    <h2 class="heading-2-lg mb-3">Start Tracking RFQs for Free</h2>
     <p class="text-text-muted mb-6">Create your first RFQ in less than two minutes.</p>
     <div class="flex flex-wrap justify-center gap-3 text-sm text-text-muted mb-8">
       <span>✓ Free to Start</span>
@@ -355,7 +355,7 @@ const calculators = [
       <span>✓ Built for Manufacturers</span>
     </div>
     <div class="flex flex-wrap justify-center gap-3">
-      <a href="/workspace" class="inline-flex items-center px-6 py-3 bg-primary hover:bg-primary-hover text-white font-medium rounded-lg transition-colors">Open Workspace</a>
+      <a href="/workspace" class="inline-flex items-center px-6 py-3 bg-primary hover:bg-primary-hover text-white btn-text rounded-lg transition-colors">Open Workspace</a>
       <a href="#demo" class="inline-flex items-center px-6 py-3 border border-border hover:border-border-hover rounded-lg font-medium transition-colors">View RFQ Demo</a>
     </div>
   </section>

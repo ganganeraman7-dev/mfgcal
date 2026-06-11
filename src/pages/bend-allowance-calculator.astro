@@ -65,13 +65,13 @@ const structuredData = {
   <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
 
   <section class="max-w-6xl mx-auto px-4 py-8 sm:py-10">
-    <h1 class="text-[1.4rem] sm:text-4xl font-bold tracking-tight mb-1 sm:mb-2 leading-tight">Bend Allowance Calculator</h1>
+    <h1 class="heading-1 mb-1 sm:mb-2">Bend Allowance Calculator</h1>
     <p class="text-text-muted mb-8">Calculate bend allowance, bend deduction, outside setback, and flat length for sheet metal bending. This free bend allowance calculator supports metric and imperial units with material presets for engineers, fabricators, and press brake operators.</p>
 
     <div class="max-w-2xl space-y-6">
         <!-- Inputs Card -->
         <div class="bg-surface-card border border-border rounded-xl p-5 sm:p-6">
-          <h2 class="text-lg font-semibold mb-4">Inputs</h2>
+          <h2 class="heading-2-workspace mb-4">Inputs</h2>
 
           <!-- Unit & Bend Method Row -->
           <div class="grid sm:grid-cols-2 gap-4 mb-4">
@@ -177,7 +177,7 @@ const structuredData = {
 
           <!-- Calculate Button -->
           <div class="mt-6 flex gap-3">
-            <button id="calcBtn" type="button" class="flex-1 bg-primary hover:bg-primary-hover text-white font-semibold py-3 px-6 rounded-lg transition-colors">Calculate Bend Values</button>
+            <button id="calcBtn" type="button" class="flex-1 bg-primary hover:bg-primary-hover text-white btn-text py-3 px-6 rounded-lg transition-colors">Calculate Bend Values</button>
             <button id="resetBtn" type="button" class="px-4 py-3 border border-border hover:border-border-hover rounded-lg text-text-muted hover:text-text transition-colors text-sm">Reset</button>
           </div>
         </div>
@@ -185,7 +185,7 @@ const structuredData = {
         <!-- Results Card -->
         <div id="resultsCard" class="bg-surface-card border border-border rounded-xl p-5 sm:p-6 hidden">
           <div class="flex items-center justify-between mb-4">
-            <h2 class="text-lg font-semibold">Results</h2>
+            <h2 class="heading-2-workspace">Results</h2>
             <button id="copyBtn" type="button" class="text-sm text-primary hover:text-primary-hover transition-colors flex items-center gap-1">
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
               <span id="copyText">Copy Results</span>
@@ -246,7 +246,7 @@ const structuredData = {
 
   <!-- Bend Allowance Formula Section -->
   <section class="max-w-6xl mx-auto px-4 py-10 border-t border-border">
-    <h2 class="text-2xl font-bold mb-6">Bend Allowance Formula</h2>
+    <h2 class="heading-2 mb-6">Bend Allowance Formula</h2>
     <p class="text-text-muted leading-relaxed mb-6">The bend allowance formula calculates the arc length of the neutral axis through the bend zone. This is the fundamental equation used in sheet metal fabrication to determine the flat blank size for any bent part.</p>
 
     <div class="bg-surface-card border border-border rounded-xl p-5 mb-6">
@@ -255,7 +255,7 @@ const structuredData = {
 
     <div class="grid sm:grid-cols-2 gap-6 mb-6">
       <div>
-        <h3 class="font-semibold mb-3">Formula Variables</h3>
+        <h3 class="heading-3 mb-3">Formula Variables</h3>
         <ul class="text-text-muted space-y-2 text-sm">
           <li><strong class="text-text">θ (Bend Angle)</strong> — The included angle of the bend in degrees. A 90° bend is the most common in sheet metal work.</li>
           <li><strong class="text-text">R (Inside Radius)</strong> — The radius measured on the inside surface of the bend, determined by the punch tip radius or die profile.</li>
@@ -264,7 +264,7 @@ const structuredData = {
         </ul>
       </div>
       <div>
-        <h3 class="font-semibold mb-3">How Bend Allowance Affects Flat Length</h3>
+        <h3 class="heading-3 mb-3">How Bend Allowance Affects Flat Length</h3>
         <p class="text-text-muted text-sm leading-relaxed">Bend allowance is the bridge between straight segments in a flat pattern. When you unfold a bent part, each straight flange keeps its length, and each bend contributes its bend allowance to the total flat length. The flat length formula is:</p>
         <div class="bg-surface border border-border rounded-lg p-3 mt-3 font-mono text-sm text-primary">FL = Leg A + Leg B − BD</div>
         <p class="text-text-muted text-xs mt-2">Where BD (Bend Deduction) = 2 × OSSB − BA</p>
@@ -274,22 +274,22 @@ const structuredData = {
     <!-- Formulas Grid -->
     <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
       <div class="bg-surface-card border border-border rounded-xl p-5">
-        <h3 class="font-semibold mb-2">Bend Allowance</h3>
+        <h3 class="heading-3 mb-2">Bend Allowance</h3>
         <p class="text-sm font-mono text-primary bg-surface rounded-lg p-3">BA = (π / 180) × θ × (R + K × T)</p>
         <p class="text-xs text-text-muted mt-2">Arc length of the neutral axis through the bend</p>
       </div>
       <div class="bg-surface-card border border-border rounded-xl p-5">
-        <h3 class="font-semibold mb-2">Outside Setback</h3>
+        <h3 class="heading-3 mb-2">Outside Setback</h3>
         <p class="text-sm font-mono text-primary bg-surface rounded-lg p-3">OSSB = tan(θ / 2) × (R + T)</p>
         <p class="text-xs text-text-muted mt-2">Distance from bend tangent to the outside mold line apex</p>
       </div>
       <div class="bg-surface-card border border-border rounded-xl p-5">
-        <h3 class="font-semibold mb-2">Bend Deduction</h3>
+        <h3 class="heading-3 mb-2">Bend Deduction</h3>
         <p class="text-sm font-mono text-primary bg-surface rounded-lg p-3">BD = 2 × OSSB − BA</p>
         <p class="text-xs text-text-muted mt-2">Amount to subtract from total outside dimensions</p>
       </div>
       <div class="bg-surface-card border border-border rounded-xl p-5 sm:col-span-2 lg:col-span-3">
-        <h3 class="font-semibold mb-2">Flat Length</h3>
+        <h3 class="heading-3 mb-2">Flat Length</h3>
         <p class="text-sm font-mono text-primary bg-surface rounded-lg p-3">Flat Length = Leg A + Leg B + BA − 2 × OSSB = Leg A + Leg B − BD</p>
         <p class="text-xs text-text-muted mt-2">Total blank length before bending. Legs measured from bend apex to edge.</p>
       </div>
@@ -298,66 +298,66 @@ const structuredData = {
 
   <!-- Related Calculators Section -->
   <section class="max-w-6xl mx-auto px-4 pt-6 pb-12 border-t border-border">
-    <h2 class="text-2xl font-bold mb-2">Related Calculators</h2>
+    <h2 class="heading-2 mb-2">Related Calculators</h2>
     <p class="text-text-muted mb-6">Explore other free manufacturing calculators for sheet metal processing, material estimation, and coil calculations.</p>
     <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
       <a href="/press-tonnage-calculator/" class="bg-surface-card border border-border/80 rounded-xl p-5 hover:border-primary hover:-translate-y-1 hover:shadow-lg hover:shadow-primary/10 transition-all duration-200 group flex flex-col cursor-pointer">
         <article>
-          <h3 class="font-semibold group-hover:text-primary transition-colors">Press Tonnage Calculator</h3>
+          <h3 class="card-title group-hover:text-primary transition-colors">Press Tonnage Calculator</h3>
           <p class="text-sm text-text-muted mt-1">Calculate press force for blanking, piercing, bending, and deep drawing operations.</p>
         </article>
       </a>
       <a href="/steel-weight-calculator/" class="bg-surface-card border border-border/80 rounded-xl p-5 hover:border-primary hover:-translate-y-1 hover:shadow-lg hover:shadow-primary/10 transition-all duration-200 group flex flex-col cursor-pointer">
         <article>
-          <h3 class="font-semibold group-hover:text-primary transition-colors">Steel Weight Calculator</h3>
+          <h3 class="card-title group-hover:text-primary transition-colors">Steel Weight Calculator</h3>
           <p class="text-sm text-text-muted mt-1">Calculate steel weight for plates, bars, pipes, tubes, angles, channels, and beams.</p>
         </article>
       </a>
       <a href="/coil-weight-calculator/" class="bg-surface-card border border-border/80 rounded-xl p-5 hover:border-primary hover:-translate-y-1 hover:shadow-lg hover:shadow-primary/10 transition-all duration-200 group flex flex-col cursor-pointer">
         <article>
-          <h3 class="font-semibold group-hover:text-primary transition-colors">Coil Weight Calculator</h3>
+          <h3 class="card-title group-hover:text-primary transition-colors">Coil Weight Calculator</h3>
           <p class="text-sm text-text-muted mt-1">Calculate coil weight from OD, ID, strip width, and material density.</p>
         </article>
       </a>
       <a href="/coil-length-calculator/" class="bg-surface-card border border-border/80 rounded-xl p-5 hover:border-primary hover:-translate-y-1 hover:shadow-lg hover:shadow-primary/10 transition-all duration-200 group flex flex-col cursor-pointer">
         <article>
-          <h3 class="font-semibold group-hover:text-primary transition-colors">Coil Length Calculator</h3>
+          <h3 class="card-title group-hover:text-primary transition-colors">Coil Length Calculator</h3>
           <p class="text-sm text-text-muted mt-1">Determine total strip length from weight, thickness, and width.</p>
         </article>
       </a>
       <a href="/coil-width-calculator/" class="bg-surface-card border border-border/80 rounded-xl p-5 hover:border-primary hover:-translate-y-1 hover:shadow-lg hover:shadow-primary/10 transition-all duration-200 group flex flex-col cursor-pointer">
         <article>
-          <h3 class="font-semibold group-hover:text-primary transition-colors">Coil Width Calculator</h3>
+          <h3 class="card-title group-hover:text-primary transition-colors">Coil Width Calculator</h3>
           <p class="text-sm text-text-muted mt-1">Calculate strip width from coil weight, OD, ID, and density.</p>
         </article>
       </a>
       <a href="/coil-thickness-calculator/" class="bg-surface-card border border-border/80 rounded-xl p-5 hover:border-primary hover:-translate-y-1 hover:shadow-lg hover:shadow-primary/10 transition-all duration-200 group flex flex-col cursor-pointer">
         <article>
-          <h3 class="font-semibold group-hover:text-primary transition-colors">Coil Thickness Calculator</h3>
+          <h3 class="card-title group-hover:text-primary transition-colors">Coil Thickness Calculator</h3>
           <p class="text-sm text-text-muted mt-1">Back-calculate strip thickness from coil weight, OD, ID, and width.</p>
         </article>
       </a>
       <a href="/coil-od-calculator/" class="bg-surface-card border border-border/80 rounded-xl p-5 hover:border-primary hover:-translate-y-1 hover:shadow-lg hover:shadow-primary/10 transition-all duration-200 group flex flex-col cursor-pointer">
         <article>
-          <h3 class="font-semibold group-hover:text-primary transition-colors">Coil OD Calculator</h3>
+          <h3 class="card-title group-hover:text-primary transition-colors">Coil OD Calculator</h3>
           <p class="text-sm text-text-muted mt-1">Calculate outer diameter from weight, ID, width, and density.</p>
         </article>
       </a>
       <a href="/coil-id-calculator/" class="bg-surface-card border border-border/80 rounded-xl p-5 hover:border-primary hover:-translate-y-1 hover:shadow-lg hover:shadow-primary/10 transition-all duration-200 group flex flex-col cursor-pointer">
         <article>
-          <h3 class="font-semibold group-hover:text-primary transition-colors">Coil ID Calculator</h3>
+          <h3 class="card-title group-hover:text-primary transition-colors">Coil ID Calculator</h3>
           <p class="text-sm text-text-muted mt-1">Determine inner diameter for mandrel sizing and decoiler compatibility.</p>
         </article>
       </a>
       <a href="/blanks-per-sheet-calculator/" class="bg-surface-card border border-border/80 rounded-xl p-5 hover:border-primary hover:-translate-y-1 hover:shadow-lg hover:shadow-primary/10 transition-all duration-200 group flex flex-col cursor-pointer">
         <article>
-          <h3 class="font-semibold group-hover:text-primary transition-colors">Blanks Per Sheet Calculator</h3>
+          <h3 class="card-title group-hover:text-primary transition-colors">Blanks Per Sheet Calculator</h3>
           <p class="text-sm text-text-muted mt-1">Calculate blanks per sheet, material utilization, yield, and scrap percentage.</p>
         </article>
       </a>
       <a href="/material-cost-calculator/" class="bg-surface-card border border-border/80 rounded-xl p-5 hover:border-primary hover:-translate-y-1 hover:shadow-lg hover:shadow-primary/10 transition-all duration-200 group flex flex-col cursor-pointer">
         <article>
-          <h3 class="font-semibold group-hover:text-primary transition-colors">Material Cost Calculator</h3>
+          <h3 class="card-title group-hover:text-primary transition-colors">Material Cost Calculator</h3>
           <p class="text-sm text-text-muted mt-1">Calculate raw material cost, cost per part, scrap cost, and total batch cost for manufacturing.</p>
         </article>
       </a>
@@ -367,7 +367,7 @@ const structuredData = {
 
   <!-- What Is Bend Allowance Section -->
   <section class="max-w-5xl mx-auto px-4 py-12 border-t border-border">
-    <h2 class="text-2xl sm:text-3xl font-bold mb-2">What Is Bend Allowance?</h2>
+    <h2 class="heading-2-lg mb-2">What Is Bend Allowance?</h2>
     <p class="text-text-muted mb-8">Understanding the neutral axis and its role in accurate sheet metal flat pattern calculations.</p>
 
     <div class="mb-10">
@@ -430,11 +430,11 @@ const structuredData = {
         </svg>
       </div>
 
-      <h3 class="text-xl font-semibold mb-3">Bend Allowance Definition</h3>
+      <h3 class="heading-3 mb-3">Bend Allowance Definition</h3>
       <p class="text-text-muted leading-relaxed mb-4">Bend allowance is the arc length of the <strong>neutral axis</strong> through the bend zone—the exact length of material consumed by the bend. When a sheet is bent, the outer surface stretches while the inner surface compresses. The neutral axis is the plane between them that stays the same length.</p>
       <p class="text-text-muted leading-relaxed mb-4">The neutral axis does not sit at the center of the material thickness. Its position depends on the material properties, bend radius, and forming method—and is defined by the K-factor. For most air bending operations, the neutral axis is located approximately 40–44% of the way from the inside surface.</p>
 
-      <h3 class="text-xl font-semibold mb-3 mt-8">Why Bend Allowance Is Important</h3>
+      <h3 class="heading-3 mb-3 mt-8">Why Bend Allowance Is Important</h3>
       <p class="text-text-muted leading-relaxed mb-4">Without accurate bend allowance calculations, flat blanks will be cut to the wrong size. Parts end up too long or too short after bending, leading to scrap, rework, and missed tolerances. In high-volume production, even 0.5 mm errors per bend accumulate across multiple bends and cause assembly problems downstream.</p>
       <p class="text-text-muted leading-relaxed">Accurate bend allowance is critical for CNC press brake programming, nesting software flat pattern generation, and quality control in sheet metal fabrication shops.</p>
     </div>
@@ -490,7 +490,7 @@ const structuredData = {
           <text x="150" y="200" font-size="9" fill="#f59e0b" text-anchor="middle" font-family="sans-serif">← Tension →</text>
         </svg>
       </div>
-      <h3 class="text-xl font-semibold mb-3">K-Factor and Neutral Axis</h3>
+      <h3 class="heading-3 mb-3">K-Factor and Neutral Axis</h3>
       <p class="text-text-muted leading-relaxed">K-factor defines where the neutral axis sits within the material thickness. It is the ratio <strong>K = t / T</strong>, where <em>t</em> is the distance from the inside bend surface to the neutral axis and <em>T</em> is the total material thickness. Softer materials and larger bend radii push the neutral axis toward the center (higher K), while harder materials and tight bends shift it inward (lower K). Choosing the correct K-factor is the single most important variable for accurate bend allowance calculations.</p>
     </div>
 
@@ -543,19 +543,19 @@ const structuredData = {
           </g>
         </svg>
       </div>
-      <h3 class="text-xl font-semibold mb-3">Impact on Manufacturing Accuracy</h3>
+      <h3 class="heading-3 mb-3">Impact on Manufacturing Accuracy</h3>
       <p class="text-text-muted leading-relaxed">Flat length is the total blank size needed before bending. It is the sum of all straight segments (legs) plus the bend allowance for each bend. Getting this calculation right means your formed part hits the exact dimensions on the drawing—no trial-and-error, no scrap. For multi-bend parts, each bend adds its own bend allowance to the flat pattern development.</p>
     </div>
   </section>
 
   <!-- Bend Allowance vs Bend Deduction -->
   <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
-    <h2 class="text-2xl font-bold mb-4">Bend Allowance vs Bend Deduction</h2>
+    <h2 class="heading-2 mb-4">Bend Allowance vs Bend Deduction</h2>
     <p class="text-text-muted leading-relaxed mb-6">Both bend allowance and bend deduction are used to calculate flat pattern length, but they approach the problem from different directions. Understanding when to use each method is essential for sheet metal engineers and press brake operators.</p>
 
     <div class="grid sm:grid-cols-2 gap-6 mb-8">
       <div class="bg-surface-card border border-border rounded-xl p-5">
-        <h3 class="font-semibold mb-3 text-primary">Bend Allowance (BA)</h3>
+        <h3 class="heading-3 mb-3 text-primary">Bend Allowance (BA)</h3>
         <ul class="text-text-muted space-y-2 text-sm">
           <li>The arc length of the neutral axis through the bend</li>
           <li>Represents material consumed by the bend</li>
@@ -565,7 +565,7 @@ const structuredData = {
         </ul>
       </div>
       <div class="bg-surface-card border border-border rounded-xl p-5">
-        <h3 class="font-semibold mb-3 text-primary">Bend Deduction (BD)</h3>
+        <h3 class="heading-3 mb-3 text-primary">Bend Deduction (BD)</h3>
         <ul class="text-text-muted space-y-2 text-sm">
           <li>The amount subtracted from outside dimensions</li>
           <li>Accounts for stretching at the outside of the bend</li>
@@ -576,7 +576,7 @@ const structuredData = {
       </div>
     </div>
 
-    <h3 class="text-xl font-semibold mb-3">When to Use Each Method</h3>
+    <h3 class="heading-3 mb-3">When to Use Each Method</h3>
     <p class="text-text-muted leading-relaxed mb-4"><strong>Use bend deduction</strong> when your engineering drawing dimensions are to the outside mold line (the most common case). Simply subtract BD from the sum of outside leg dimensions: Flat Length = Leg A + Leg B − BD.</p>
     <p class="text-text-muted leading-relaxed mb-4"><strong>Use bend allowance</strong> when you are calculating flat patterns for complex multi-bend parts where you need to account for each segment individually, or when working with CAD/CAM systems that build flat patterns additively.</p>
     <p class="text-text-muted leading-relaxed">Both methods produce the same flat length result—they are mathematically equivalent. The choice depends on your reference dimensions and workflow preference.</p>
@@ -584,19 +584,19 @@ const structuredData = {
 
   <!-- Bend Allowance in Sheet Metal Fabrication -->
   <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
-    <h2 class="text-2xl font-bold mb-4">Bend Allowance in Sheet Metal Fabrication</h2>
+    <h2 class="heading-2 mb-4">Bend Allowance in Sheet Metal Fabrication</h2>
     <p class="text-text-muted leading-relaxed mb-6">The bending method used on the press brake affects K-factor selection and therefore the bend allowance calculation. Each method produces different neutral axis behavior due to differences in material flow and deformation.</p>
 
-    <h3 class="text-xl font-semibold mb-3">Air Bending</h3>
+    <h3 class="heading-3 mb-3">Air Bending</h3>
     <p class="text-text-muted leading-relaxed mb-4">Air bending is the most common press brake forming method. The punch presses the sheet into the V-die without contacting the bottom, leaving an air gap. The bend angle is determined by punch depth, not die angle. Air bending requires approximately 60% less tonnage than bottom bending, allows multiple angles from a single die set, but has less angular accuracy due to springback. K-factor range: 0.33–0.50 (use 0.44 for mild steel as a starting point).</p>
 
-    <h3 class="text-xl font-semibold mb-3 mt-6">Bottom Bending</h3>
+    <h3 class="heading-3 mb-3 mt-6">Bottom Bending</h3>
     <p class="text-text-muted leading-relaxed mb-4">Bottom bending (bottoming) presses the sheet metal fully against the die surface. It produces more accurate and repeatable angles with less springback. However, it requires 3–5× more tonnage than air bending and dedicated tooling for each angle. The material is compressed more uniformly, resulting in a slightly lower K-factor of 0.40–0.42.</p>
 
-    <h3 class="text-xl font-semibold mb-3 mt-6">Coining</h3>
+    <h3 class="heading-3 mb-3 mt-6">Coining</h3>
     <p class="text-text-muted leading-relaxed mb-4">Coining is a high-pressure method where the punch plastically deforms the material throughout its thickness. It virtually eliminates springback and produces extremely accurate angles. Coining requires 5–8× the tonnage of air bending and uses a K-factor of approximately 0.33, as the material is forced into the tightest possible bend configuration.</p>
 
-    <h3 class="text-xl font-semibold mb-3 mt-6">Material Differences</h3>
+    <h3 class="heading-3 mb-3 mt-6">Material Differences</h3>
     <p class="text-text-muted leading-relaxed mb-4">Different materials behave differently during bending, affecting bend allowance through the K-factor:</p>
     <ul class="list-disc list-inside text-text-muted space-y-2 mb-4 ml-2">
       <li><strong class="text-text">Mild steel / CRCA</strong> — K=0.44 (air), minimum radius 0.5–1× T</li>
@@ -606,13 +606,13 @@ const structuredData = {
       <li><strong class="text-text">Spring steel / HSLA</strong> — K=0.40 (air), minimum radius 2–3× T, significant springback</li>
     </ul>
 
-    <h3 class="text-xl font-semibold mb-3 mt-6">Thickness Effects</h3>
+    <h3 class="heading-3 mb-3 mt-6">Thickness Effects</h3>
     <p class="text-text-muted leading-relaxed">Thicker materials produce larger bend allowances because the neutral axis arc is longer. Bend allowance increases linearly with thickness via the K×T term. Thicker sheets also tend to shift the neutral axis further inward (lower K-factor for the same material), require larger inside radii to avoid cracking, and need significantly more press tonnage for forming.</p>
   </section>
 
   <!-- FAQ Section -->
   <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
-    <h2 class="text-2xl font-bold mb-6">Frequently Asked Questions</h2>
+    <h2 class="heading-2 mb-6">Frequently Asked Questions</h2>
     <div class="space-y-4">
       {faqs.map(faq => (
         <details class="group bg-surface-card border border-border rounded-xl overflow-hidden">

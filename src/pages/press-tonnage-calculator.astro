@@ -94,7 +94,7 @@ const structuredData = {
   <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
 
   <section class="max-w-7xl mx-auto px-4 py-8 sm:py-10">
-    <h1 class="text-[1.4rem] sm:text-4xl font-bold tracking-tight mb-1 sm:mb-2 leading-tight">Press Tonnage Calculator</h1>
+    <h1 class="heading-1 mb-1 sm:mb-2">Press Tonnage Calculator</h1>
     <p class="text-text-muted mb-6">Calculate cutting force, required press tonnage, and recommended press capacity for blanking, punching, piercing, shearing, trimming, notching, and other sheet metal cutting operations.</p>
     <div id="app"></div>
   </section>
@@ -103,7 +103,7 @@ const structuredData = {
 
   <!-- Material Reference Table -->
   <section class="max-w-6xl mx-auto px-4 py-12 border-t border-border">
-    <h2 class="text-2xl font-bold mb-2">Material Shear Strength Reference</h2>
+    <h2 class="heading-2 mb-2">Material Shear Strength Reference</h2>
     <p class="text-text-muted mb-6">Reference table of common sheet metal materials with density and shear strength values used in press tonnage calculations.</p>
     <div class="mb-4">
       <input id="tableSearch" type="text" placeholder="Search materials..." class="w-full max-w-sm bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary text-sm" />
@@ -132,72 +132,72 @@ const structuredData = {
 
   <!-- SEO Content Section -->
   <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
-    <h2 class="text-2xl font-bold mb-4">Press Tonnage Calculator for Sheet Metal Operations</h2>
+    <h2 class="heading-2 mb-4">Press Tonnage Calculator for Sheet Metal Operations</h2>
     <p class="text-text-muted leading-relaxed mb-4">Press tonnage refers to the force required to shear, punch, or cut sheet metal during stamping operations. Expressed in metric tons, it represents the load a mechanical or hydraulic press must deliver to completely separate material along a defined cutting perimeter. Accurate tonnage calculation is essential for selecting the correct press, preventing tool damage, and ensuring consistent part quality across production runs.</p>
     <p class="text-text-muted leading-relaxed mb-4">The cutting perimeter—the total length of the cut profile—directly determines the force requirement. A longer perimeter means more material must be sheared simultaneously, increasing the required tonnage proportionally. Similarly, sheet thickness has a linear relationship with force: doubling the gauge doubles the tonnage needed because more cross-sectional area resists shearing.</p>
     <p class="text-text-muted leading-relaxed mb-4">Material shear strength is the third critical variable. Higher-strength materials like stainless steel (490–510 MPa) demand significantly more tonnage than mild steel (300–350 MPa) for identical geometries. The fundamental formula—Force = Perimeter × Thickness × Shear Strength—captures these relationships and forms the basis of this <strong>press tonnage calculator</strong>.</p>
     <p class="text-text-muted leading-relaxed mb-6">Selecting a press with inadequate capacity leads to incomplete cuts, accelerated tool wear, and potential machine damage. Oversizing wastes capital and floor space. This calculator helps manufacturing engineers and tool designers determine the precise tonnage required, apply an appropriate safety margin, and select the optimal press for any <a href="/sheet-metal-calculator" class="text-primary hover:text-primary-hover underline">sheet metal</a> cutting operation.</p>
 
-    <h2 class="text-2xl font-bold mb-4 mt-10">Supported Sheet Metal Operations</h2>
+    <h2 class="heading-2 mb-4 mt-10">Supported Sheet Metal Operations</h2>
     <p class="text-text-muted leading-relaxed mb-6">This <strong>press force calculator</strong> supports all common sheet metal cutting operations. Each operation uses the same fundamental force equation but applies to different manufacturing contexts and geometries.</p>
 
-    <h3 class="text-xl font-semibold mb-2">Blanking Force Calculation</h3>
+    <h3 class="heading-3 mb-2">Blanking Force Calculation</h3>
     <p class="text-text-muted leading-relaxed mb-6">Blanking is a cutting operation where the punched-out piece is the desired product (the blank). Used extensively in progressive dies for producing flat components like washers, brackets, and electrical laminations. The <strong>blanking force calculator</strong> computes tonnage based on the blank's outer perimeter, material thickness, and shear strength. Tool designers must account for the entire closed-contour perimeter and consider stripping forces when selecting press capacity.</p>
 
-    <h3 class="text-xl font-semibold mb-2">Punching Force Calculation</h3>
+    <h3 class="heading-3 mb-2">Punching Force Calculation</h3>
     <p class="text-text-muted leading-relaxed mb-6">Punching removes material to create holes or openings where the remaining sheet is the finished part. Common applications include bolt holes in structural members, ventilation patterns, and mounting holes in chassis. The <strong>punching force calculator</strong> uses the hole perimeter as the cutting length. When multiple holes are punched simultaneously, total tonnage equals the sum of individual forces—a critical consideration for cluster punching in progressive dies.</p>
 
-    <h3 class="text-xl font-semibold mb-2">Piercing Force Calculation</h3>
+    <h3 class="heading-3 mb-2">Piercing Force Calculation</h3>
     <p class="text-text-muted leading-relaxed mb-6">Piercing creates holes or slots without fully removing material, often producing partially attached tabs or louvers. Used in HVAC components, heat exchangers, and decorative panels. The <strong>piercing force calculator</strong> determines tonnage from the cut perimeter profile. Piercing typically requires slightly less force than full punching because the material is displaced rather than completely separated.</p>
 
-    <h3 class="text-xl font-semibold mb-2">Notching Force Calculation</h3>
+    <h3 class="heading-3 mb-2">Notching Force Calculation</h3>
     <p class="text-text-muted leading-relaxed mb-6">Notching removes material from the edge of a sheet or strip, creating U-shaped, V-shaped, or corner cutouts. Applied in box blanks before bending, electrical enclosures, and bracket fabrication. Force calculation uses only the open-contour cut length (two sides for corner notches, three sides for edge notches). Material at the sheet edge has less support, but the cutting perimeter still governs the required tonnage.</p>
 
-    <h3 class="text-xl font-semibold mb-2">Trimming Force Calculation</h3>
+    <h3 class="heading-3 mb-2">Trimming Force Calculation</h3>
     <p class="text-text-muted leading-relaxed mb-6">Trimming removes excess material from drawn, formed, or cast parts to achieve final dimensions. Common in automotive panel production, deep-drawn cups, and stamped housings. The cutting perimeter follows the trim line, which is often irregular. Trimming forces can be substantial for large parts with long trim perimeters, making accurate <strong>die cutting force calculation</strong> essential for press selection.</p>
 
-    <h3 class="text-xl font-semibold mb-2">Shearing Force Calculation</h3>
+    <h3 class="heading-3 mb-2">Shearing Force Calculation</h3>
     <p class="text-text-muted leading-relaxed mb-6">Shearing cuts sheet metal along a straight line, typically to produce blanks from larger sheets or to cut strips to length. Used in shear lines, cut-to-length operations, and plate processing. The <strong>shearing force calculator</strong> uses the straight-line cut length as the perimeter. Rake angle on shear blades can reduce instantaneous force requirements, but this calculator provides the flat-shear baseline for proper press sizing.</p>
 
-    <h3 class="text-xl font-semibold mb-2">Parting Force Calculation</h3>
+    <h3 class="heading-3 mb-2">Parting Force Calculation</h3>
     <p class="text-text-muted leading-relaxed mb-6">Parting separates a finished part from the carrier strip in progressive dies by cutting along two parallel lines simultaneously. The scrap bridge between parts is removed to release the completed component. Force calculation accounts for both cut lines. Parting is the final station in most progressive die sequences and must be factored into total press load calculations.</p>
 
-    <h3 class="text-xl font-semibold mb-2">Slitting Force Calculation</h3>
+    <h3 class="heading-3 mb-2">Slitting Force Calculation</h3>
     <p class="text-text-muted leading-relaxed mb-6">Slitting cuts sheet metal into narrower strips using rotary or straight blades. Applied in coil processing lines to produce multi-width strips from master coils. While rotary slitting uses continuous cutting, press-based slitting uses a straight blade and requires tonnage calculated from the cut length across the sheet width. Proper force estimation prevents blade deflection and ensures clean edge quality.</p>
 
-    <h3 class="text-xl font-semibold mb-2">Lancing Force Calculation</h3>
+    <h3 class="heading-3 mb-2">Lancing Force Calculation</h3>
     <p class="text-text-muted leading-relaxed mb-6">Lancing cuts and bends material in a single stroke, creating tabs, louvers, or vents without removing material. Used in heat exchanger fins, ventilation grilles, and spring clips. The cut perimeter includes only the sheared edges (typically three sides of a tab). Lancing forces are generally lower than full blanking because one edge remains attached, but accurate calculation prevents partial cuts or material tearing.</p>
 
-    <h3 class="text-xl font-semibold mb-2">Shaving Force Calculation</h3>
+    <h3 class="heading-3 mb-2">Shaving Force Calculation</h3>
     <p class="text-text-muted leading-relaxed mb-6">Shaving removes a thin layer of material from a previously cut edge to achieve tighter tolerances and smoother surface finish. Applied when blanked or punched edges require precision fits or reduced burr height. The <strong>shaving force</strong> is calculated from the edge perimeter being shaved. Although material removal is minimal (typically 0.1–0.2 mm), the operation requires controlled tonnage to avoid edge cracking.</p>
 
-    <h3 class="text-xl font-semibold mb-2">Perforating Force Calculation</h3>
+    <h3 class="heading-3 mb-2">Perforating Force Calculation</h3>
     <p class="text-text-muted leading-relaxed mb-6">Perforating punches a pattern of multiple holes simultaneously across a sheet. Used in filter screens, speaker grilles, decorative panels, and industrial sieves. The <strong>perforating force calculator</strong> must account for the combined perimeter of all holes cut in a single stroke. Total tonnage can be substantial—a pattern of 100 small holes requires the cumulative force of all individual cuts, making press capacity planning critical.</p>
 
-    <h3 class="text-xl font-semibold mb-2">Nibbling Force Calculation</h3>
+    <h3 class="heading-3 mb-2">Nibbling Force Calculation</h3>
     <p class="text-text-muted leading-relaxed mb-6">Nibbling uses rapid successive small punches to cut complex profiles without dedicated tooling. Applied for prototypes, small batches, and irregular contours that would be uneconomical for custom dies. Each individual nibble requires relatively low tonnage, but the <strong>nibbling force calculator</strong> determines the per-stroke requirement. CNC turret presses commonly use nibbling to produce profiles that fall between standard punch shapes.</p>
 
-    <h2 class="text-2xl font-bold mb-4 mt-10">Factors Affecting Press Tonnage</h2>
+    <h2 class="heading-2 mb-4 mt-10">Factors Affecting Press Tonnage</h2>
 
-    <h3 class="text-xl font-semibold mb-2">Sheet Thickness</h3>
+    <h3 class="heading-3 mb-2">Sheet Thickness</h3>
     <p class="text-text-muted leading-relaxed mb-4">Tonnage scales linearly with material thickness. A 2 mm sheet requires exactly twice the force of a 1 mm sheet for the same perimeter and material. Thickness tolerances in commercial sheet metal (±5–10%) should be considered when calculating minimum press requirements.</p>
 
-    <h3 class="text-xl font-semibold mb-2">Material Type</h3>
+    <h3 class="heading-3 mb-2">Material Type</h3>
     <p class="text-text-muted leading-relaxed mb-4">Different alloys exhibit vastly different shear strengths. Aluminum 6061 (207 MPa) requires roughly 60% of the force needed for mild steel (340 MPa), while stainless steel 304 (505 MPa) demands nearly 50% more. Always verify material-specific shear strength values from the reference table below.</p>
 
-    <h3 class="text-xl font-semibold mb-2">Shear Strength</h3>
+    <h3 class="heading-3 mb-2">Shear Strength</h3>
     <p class="text-text-muted leading-relaxed mb-4">Shear strength (MPa) is the material's resistance to cutting. It varies with temper, heat treatment, and work hardening. Cold-rolled materials typically have higher shear strength than hot-rolled equivalents. Use tested values where possible rather than handbook approximations.</p>
 
-    <h3 class="text-xl font-semibold mb-2">Cutting Perimeter</h3>
+    <h3 class="heading-3 mb-2">Cutting Perimeter</h3>
     <p class="text-text-muted leading-relaxed mb-4">The total length of all cut edges in a single stroke directly determines force. Complex shapes with long perimeters need more tonnage than simple geometries. This calculator supports round, square, rectangular, hexagonal, and custom perimeter inputs for accurate <strong>sheet metal tonnage calculation</strong>.</p>
 
-    <h3 class="text-xl font-semibold mb-2">Quantity of Cuts per Stroke</h3>
+    <h3 class="heading-3 mb-2">Quantity of Cuts per Stroke</h3>
     <p class="text-text-muted leading-relaxed mb-4">When multiple identical features are cut simultaneously (multi-cavity dies, gang punching), the total tonnage equals single-cut force multiplied by the number of simultaneous cuts. This is critical for progressive die design where multiple stations engage the strip simultaneously.</p>
 
-    <h3 class="text-xl font-semibold mb-2">Press Safety Margin</h3>
+    <h3 class="heading-3 mb-2">Press Safety Margin</h3>
     <p class="text-text-muted leading-relaxed mb-6">A 20–30% safety factor accounts for material property variations, tool wear, thickness tolerances, and dynamic loading effects. Operating a press consistently above 80% of rated capacity accelerates wear on the frame, bearings, and clutch mechanism. This calculator applies a configurable safety factor (default 25%) to recommend appropriate press capacity.</p>
 
-    <h2 class="text-2xl font-bold mb-4 mt-10">How to Use the Press Tonnage Calculator</h2>
+    <h2 class="heading-2 mb-4 mt-10">How to Use the Press Tonnage Calculator</h2>
     <ol class="list-decimal list-inside space-y-3 text-text-muted leading-relaxed mb-6">
       <li><strong>Select the operation</strong> — Choose from blanking, punching, piercing, notching, trimming, shearing, parting, slitting, lancing, shaving, perforating, or nibbling based on your manufacturing process.</li>
       <li><strong>Select the material</strong> — Pick from the built-in database or enter custom shear strength values. The calculator includes common grades of steel, stainless steel, aluminum, copper, and brass.</li>
@@ -213,7 +213,7 @@ const structuredData = {
 
   <!-- FAQ Section -->
   <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
-    <h2 class="text-2xl font-bold mb-8">Frequently Asked Questions</h2>
+    <h2 class="heading-2 mb-8">Frequently Asked Questions</h2>
     <div class="space-y-4">
       {faqs.map(faq => (
         <details class="bg-surface-card border border-border rounded-xl p-5 group">
@@ -600,7 +600,7 @@ const structuredData = {
       <div class="grid lg:grid-cols-[380px_1fr] gap-8">
         <div class="space-y-6">
           <div class="bg-surface-card border border-border rounded-xl p-6 space-y-5">
-            <h2 class="text-sm font-semibold text-text-muted uppercase tracking-wider">Operation</h2>
+            <h2 class="heading-3-label">Operation</h2>
             <select id="operation" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary">
               ${operations.map(op => `<option value="${op}">${op}</option>`).join('')}
             </select>
@@ -611,7 +611,7 @@ const structuredData = {
           </div>
 
           <div class="bg-surface-card border border-border rounded-xl p-6 space-y-5">
-            <h2 class="text-sm font-semibold text-text-muted uppercase tracking-wider">Material</h2>
+            <h2 class="heading-3-label">Material</h2>
             <div id="matDropdown"></div>
             <details class="mt-2">
               <summary class="text-sm text-text-muted cursor-pointer hover:text-text select-none">Material Properties</summary>
@@ -629,7 +629,7 @@ const structuredData = {
           </div>
 
           <div class="bg-surface-card border border-border rounded-xl p-6 space-y-5">
-            <h2 class="text-sm font-semibold text-text-muted uppercase tracking-wider">Unit</h2>
+            <h2 class="heading-3-label">Unit</h2>
             <select id="unitSelect" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" aria-label="Measurement unit">
               <optgroup label="Metric">
                 <option value="mm" selected>mm (millimeter)</option>
@@ -644,7 +644,7 @@ const structuredData = {
           </div>
 
           <div class="bg-surface-card border border-border rounded-xl p-6 space-y-5">
-            <h2 class="text-sm font-semibold text-text-muted uppercase tracking-wider">Dimensions</h2>
+            <h2 class="heading-3-label">Dimensions</h2>
             <label for="thickness" class="block"><span class="text-sm text-text-muted" id="thicknessLabel">Thickness (mm)</span>
               <input id="thickness" type="number" step="0.01" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 2.0" />
             </label>
@@ -666,7 +666,7 @@ const structuredData = {
           </div>
 
           <div class="bg-surface-card border border-border rounded-xl p-6 space-y-5">
-            <h2 class="text-sm font-semibold text-text-muted uppercase tracking-wider">Options</h2>
+            <h2 class="heading-3-label">Options</h2>
             <label for="qty" class="block"><span class="text-sm text-text-muted">Quantity of Cuts per Stroke</span>
               <span class="block text-xs text-text-muted/70 mt-0.5">Number of identical cuts performed in a single press stroke.</span>
               <input id="qty" type="number" value="1" min="1" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" />
@@ -914,7 +914,7 @@ const structuredData = {
 
           <!-- Tonnage Gauge -->
           <div class="bg-surface-card border border-border rounded-xl p-6">
-            <h2 class="text-sm font-semibold text-text-muted uppercase tracking-wider mb-3 text-center">Tonnage Gauge</h2>
+            <h2 class="heading-3-label mb-3 text-center">Tonnage Gauge</h2>
             <div id="gaugeContainer" class="relative w-full max-w-[320px] mx-auto">
               <svg id="tonnageGauge" viewBox="0 0 200 110" class="w-full">${buildGaugeSvg(tonnage)}</svg>
             </div>
@@ -928,7 +928,7 @@ const structuredData = {
 
           <!-- Force Details -->
           <div class="bg-surface-card border border-border rounded-xl p-6">
-            <h2 class="text-sm font-semibold text-text-muted uppercase tracking-wider mb-4">Cutting Force</h2>
+            <h2 class="heading-3-label mb-4">Cutting Force</h2>
             <div class="grid sm:grid-cols-3 gap-4 text-center">
               <div class="bg-surface rounded-lg p-3">
                 <p class="text-xs text-text-muted">Force (N)</p>
@@ -947,7 +947,7 @@ const structuredData = {
 
           <!-- Summary Details -->
           <div class="bg-surface-card border border-border rounded-xl p-6">
-            <h2 class="text-sm font-semibold text-text-muted uppercase tracking-wider mb-4">Summary</h2>
+            <h2 class="heading-3-label mb-4">Summary</h2>
             <div class="grid sm:grid-cols-2 gap-3 text-sm">
               <div class="flex justify-between py-2 border-b border-border"><span class="text-text-muted">Operation</span><span>${operation}</span></div>
               <div class="flex justify-between py-2 border-b border-border"><span class="text-text-muted">Material</span><span>${material}</span></div>
@@ -963,7 +963,7 @@ const structuredData = {
 
           <!-- Calculation Steps -->
           <div class="bg-surface-card border border-border rounded-xl p-6">
-            <h2 class="text-sm font-semibold text-text-muted uppercase tracking-wider mb-4">Calculation Steps</h2>
+            <h2 class="heading-3-label mb-4">Calculation Steps</h2>
             <div class="space-y-3 text-sm font-mono bg-surface rounded-lg p-4 overflow-x-auto">
               <p><span class="text-text-muted">Step 1: Perimeter (${shapeLabel})</span></p>
               <p class="pl-4">= <strong>${perimeterDisplay.toFixed(2)} ${unit}</strong>${unit !== 'mm' ? ` = ${perimeter.toFixed(2)} mm` : ''}</p>

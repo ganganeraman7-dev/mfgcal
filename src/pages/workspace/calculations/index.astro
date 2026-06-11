@@ -33,7 +33,7 @@ const calcTypes = [...new Set(calculations.results.map((c: any) => c.calculator_
   <div class="space-y-6">
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
       <div>
-        <h1 class="text-2xl font-semibold">Saved Calculations</h1>
+        <h1 class="heading-1-workspace">Saved Calculations</h1>
         <p class="text-text-muted text-sm mt-1">{calculations.results.length} saved calculation{calculations.results.length !== 1 ? 's' : ''}</p>
       </div>
       <a href="/" class="inline-flex items-center gap-2 px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">
@@ -78,7 +78,7 @@ const calcTypes = [...new Set(calculations.results.map((c: any) => c.calculator_
               <div class="flex items-start justify-between gap-4">
                 <a href={`/workspace/calculations/${c.id}`} class="min-w-0 flex-1 block">
                   <div class="flex items-center gap-2">
-                    <h3 class="text-sm font-medium truncate">{c.name || c.calculator_type}</h3>
+                    <h3 class="card-title truncate">{c.name || c.calculator_type}</h3>
                     <span class="text-xs bg-surface-elevated px-2 py-0.5 rounded text-text-muted shrink-0">{c.calculator_type}</span>
                   </div>
                   {c.project_name && <p class="text-xs text-text-muted mt-1">Project: {c.project_name}</p>}

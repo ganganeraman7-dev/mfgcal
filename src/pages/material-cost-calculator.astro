@@ -66,7 +66,7 @@ const structuredData = {
   <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
 
   <section class="max-w-6xl mx-auto px-4 py-8 sm:py-10">
-    <h1 class="text-[1.4rem] sm:text-4xl font-bold tracking-tight mb-1 sm:mb-2 leading-tight">Material Cost Calculator</h1>
+    <h1 class="heading-1 mb-1 sm:mb-2">Material Cost Calculator</h1>
     <p class="text-text-muted mb-6">Calculate raw material cost, cost per part, scrap cost, and total batch cost for manufacturing, fabrication, and engineering applications.</p>
     <div id="app"></div>
   </section>
@@ -80,7 +80,7 @@ const structuredData = {
   <!-- Educational Content -->
   <section class="max-w-4xl mx-auto px-4 py-12 space-y-10 border-t border-border">
     <div>
-      <h2 class="text-2xl font-bold mb-4">How Material Cost Is Calculated</h2>
+      <h2 class="heading-2 mb-4">How Material Cost Is Calculated</h2>
       <p class="text-text-muted leading-relaxed mb-4">Material cost in manufacturing is determined by four key factors: <strong>weight per piece</strong>, <strong>material rate</strong>, <strong>production quantity</strong>, and <strong>scrap percentage</strong>. Unlike simple weight × rate calculations, manufacturing cost estimation must account for material lost during processing — the scrap that occurs during cutting, punching, bending, and forming operations.</p>
       <p class="text-text-muted leading-relaxed mb-4">The calculation follows this sequence:</p>
       <div class="text-text-muted leading-relaxed space-y-2 mb-4">
@@ -99,12 +99,12 @@ const structuredData = {
 
   <section class="max-w-4xl mx-auto px-4 py-12 space-y-10 border-t border-border">
     <div>
-      <h2 class="text-2xl font-bold mb-4">What Is a Material Cost Calculator?</h2>
+      <h2 class="heading-2 mb-4">What Is a Material Cost Calculator?</h2>
       <p class="text-text-muted leading-relaxed">A Material Cost Calculator is a manufacturing estimation tool that computes the total raw material expenditure for producing a batch of parts. It goes beyond simple weight multiplication by incorporating production realities like scrap generation, batch quantities, and rate conversions. Engineers, estimators, and purchasers use it to prepare quotations, validate supplier invoices, plan procurement quantities, and control production costs. In sheet metal fabrication, CNC machining, and metal forming operations, material typically accounts for 40–70% of total manufacturing cost — making accurate material costing essential for competitive pricing and profitability.</p>
     </div>
 
     <div>
-      <h2 class="text-2xl font-bold mb-4">Material Cost Formula</h2>
+      <h2 class="heading-2 mb-4">Material Cost Formula</h2>
       <p class="text-text-muted leading-relaxed mb-4">The fundamental material cost formulas used in manufacturing estimation:</p>
       <div class="text-text-muted leading-relaxed space-y-3">
         <p><strong>Material Cost = Material Weight × Material Rate</strong><br/>Where Material Weight includes scrap allowance, not just net finished weight.</p>
@@ -115,7 +115,7 @@ const structuredData = {
     </div>
 
     <div>
-      <h2 class="text-2xl font-bold mb-4">How to Calculate Material Cost</h2>
+      <h2 class="heading-2 mb-4">How to Calculate Material Cost</h2>
       <p class="text-text-muted leading-relaxed mb-4">Follow this step-by-step process to calculate material cost for any manufacturing job:</p>
       <div class="text-text-muted leading-relaxed space-y-2">
         <p><strong>Step 1:</strong> Select the material grade (CRCA, SS304, Aluminium, etc.) to get the correct density.</p>
@@ -128,7 +128,7 @@ const structuredData = {
     </div>
 
     <div>
-      <h2 class="text-2xl font-bold mb-4">Material Cost Calculation Example</h2>
+      <h2 class="heading-2 mb-4">Material Cost Calculation Example</h2>
       <p class="text-text-muted leading-relaxed mb-4">Let's calculate the material cost for a production batch:</p>
       <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
         <p><strong>Material:</strong> CRCA (density 7,850 kg/m³)</p>
@@ -149,7 +149,7 @@ const structuredData = {
     </div>
 
     <div>
-      <h2 class="text-2xl font-bold mb-4">Factors Affecting Material Cost</h2>
+      <h2 class="heading-2 mb-4">Factors Affecting Material Cost</h2>
       <p class="text-text-muted leading-relaxed">Several factors influence the final material cost in manufacturing:</p>
       <div class="text-text-muted leading-relaxed space-y-2 mt-3">
         <p><strong>Material Grade:</strong> Higher-grade materials (SS316 vs CRCA) cost significantly more per kg. Grade selection directly impacts cost.</p>
@@ -163,7 +163,7 @@ const structuredData = {
     </div>
 
     <div>
-      <h2 class="text-2xl font-bold mb-4">Material Cost in Manufacturing</h2>
+      <h2 class="heading-2 mb-4">Material Cost in Manufacturing</h2>
       <p class="text-text-muted leading-relaxed">Material cost is the single largest cost component in most metal manufacturing operations. Understanding how it applies across different processes:</p>
       <div class="text-text-muted leading-relaxed space-y-2 mt-3">
         <p><strong>Sheet Metal Fabrication:</strong> Material accounts for 50–70% of part cost. Scrap ranges from 5% (optimized laser nesting) to 25% (complex blanking layouts).</p>
@@ -178,7 +178,7 @@ const structuredData = {
 
   <!-- FAQ Section -->
   <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
-    <h2 class="text-2xl font-bold mb-6">Frequently Asked Questions</h2>
+    <h2 class="heading-2 mb-6">Frequently Asked Questions</h2>
     <div class="space-y-4">
       {faqs.map(faq => (
         <details class="group border border-border rounded-lg">
@@ -324,7 +324,7 @@ const structuredData = {
           <div class="space-y-6">
             <!-- Material -->
             <div class="bg-surface-card border border-border rounded-xl p-5">
-              <h2 class="font-semibold mb-3">Material Selection</h2>
+              <h2 class="heading-2-workspace mb-3">Material Selection</h2>
               <div id="materialContainer"></div>
               <div class="mt-3 flex items-center gap-2 text-sm text-text-muted">
                 <span>Density:</span>
@@ -334,7 +334,7 @@ const structuredData = {
 
             <!-- Weight Input -->
             <div class="bg-surface-card border border-border rounded-xl p-5">
-              <h2 class="font-semibold mb-3">Weight Per Piece</h2>
+              <h2 class="heading-2-workspace mb-3">Weight Per Piece</h2>
               <div class="flex border border-border rounded-lg overflow-hidden mb-4">
                 <button id="tabDirect" class="flex-1 py-2 text-sm font-medium transition-colors ${weightTab === 'direct' ? 'bg-primary/10 text-primary' : 'hover:bg-surface-elevated'}" type="button">Direct Entry</button>
                 <button id="tabCalc" class="flex-1 py-2 text-sm font-medium transition-colors ${weightTab === 'calculate' ? 'bg-primary/10 text-primary' : 'hover:bg-surface-elevated'}" type="button">Calculate from Dimensions</button>
@@ -390,7 +390,7 @@ const structuredData = {
 
             <!-- Cost Inputs -->
             <div class="bg-surface-card border border-border rounded-xl p-5">
-              <h2 class="font-semibold mb-3">Cost Inputs</h2>
+              <h2 class="heading-2-workspace mb-3">Cost Inputs</h2>
               <div class="grid sm:grid-cols-2 gap-4">
                 <div>
                   <label for="materialRate" class="text-sm text-text-muted mb-1 block">Material Rate <span class="text-danger">*</span></label>
@@ -419,7 +419,7 @@ const structuredData = {
 
             <!-- Production Inputs -->
             <div class="bg-surface-card border border-border rounded-xl p-5">
-              <h2 class="font-semibold mb-3">Production Inputs</h2>
+              <h2 class="heading-2-workspace mb-3">Production Inputs</h2>
               <div class="grid sm:grid-cols-2 gap-4">
                 <div>
                   <label for="quantity" class="text-sm text-text-muted mb-1 block">Quantity</label>
@@ -456,14 +456,14 @@ const structuredData = {
             </div>
 
             <!-- Calculate Button -->
-            <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white font-semibold py-3 rounded-lg transition-colors">Calculate Material Cost</button>
+            <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white btn-text py-3 rounded-lg transition-colors">Calculate Material Cost</button>
             <button id="resetBtn" class="text-sm text-text-muted hover:text-primary transition-colors underline underline-offset-2">Reset Calculator</button>
           </div>
 
           <!-- Results -->
           <div class="lg:self-start lg:sticky lg:top-20">
             <div id="resultsCard" class="bg-surface-card border border-border rounded-xl p-5 space-y-5">
-              <h2 class="font-semibold">Results</h2>
+              <h2 class="heading-2-workspace">Results</h2>
               ${results ? renderResults() : '<p class="text-sm text-text-muted">Enter inputs and click Calculate to see results.</p>'}
             </div>
           </div>
@@ -491,7 +491,7 @@ const structuredData = {
       const fmt = (v: number) => v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       return `
         <div>
-          <h3 class="text-sm font-medium text-text-muted uppercase tracking-wide mb-2">Material Summary</h3>
+          <h3 class="heading-3-label mb-2">Material Summary</h3>
           <div class="space-y-2 text-sm">
             <div class="flex justify-between"><span class="text-text-muted">Material</span><span class="font-medium">${r.material}</span></div>
             <div class="flex justify-between"><span class="text-text-muted">Density</span><span class="font-medium">${r.density.toLocaleString()} kg/m³</span></div>
@@ -505,7 +505,7 @@ const structuredData = {
         </div>
         <hr class="border-border" />
         <div>
-          <h3 class="text-sm font-medium text-text-muted uppercase tracking-wide mb-3">Cost Breakdown</h3>
+          <h3 class="heading-3-label mb-3">Cost Breakdown</h3>
           <div class="space-y-3">
             <div class="flex justify-between items-center text-sm"><span class="text-text-muted">Material Rate</span><span class="font-medium">${r.currency}${fmt(r.ratePerKg)}/kg</span></div>
             <div class="bg-surface rounded-lg p-3 border border-border">
@@ -522,7 +522,7 @@ const structuredData = {
         </div>
         <hr class="border-border" />
         <div>
-          <h3 class="text-sm font-medium text-text-muted uppercase tracking-wide mb-2">Final Cost</h3>
+          <h3 class="heading-3-label mb-2">Final Cost</h3>
           <div class="space-y-2 text-sm">
             <div class="flex justify-between"><span class="text-text-muted">Cost Per Piece</span><span class="font-medium">${r.currency}${fmt(r.costPerPiece)}</span></div>
             ${r.quantity > 1 ? `<div class="flex justify-between"><span class="text-text-muted">Cost Per Batch</span><span class="font-medium">${r.currency}${fmt(r.totalCost)}</span></div>` : ''}
@@ -665,7 +665,7 @@ const structuredData = {
 
       const card = document.getElementById('resultsCard');
       if (card) {
-        card.innerHTML = `<h2 class="font-semibold">Results</h2>${renderResults()}`;
+        card.innerHTML = `<h2 class="heading-2-workspace">Results</h2>${renderResults()}`;
         card.classList.add('result-fade-in');
         document.getElementById('copyBtn')?.addEventListener('click', copyResults);
         document.getElementById('downloadBtn')?.addEventListener('click', downloadPDF);

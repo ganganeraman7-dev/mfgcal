@@ -64,7 +64,7 @@ const structuredData = {
   <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
 
   <section class="max-w-6xl mx-auto px-4 py-8 sm:py-10">
-    <h1 class="text-[1.4rem] sm:text-4xl font-bold tracking-tight mb-1 sm:mb-2 leading-tight">Steel Weight Calculator</h1>
+    <h1 class="heading-1 mb-1 sm:mb-2">Steel Weight Calculator</h1>
     <p class="text-text-muted mb-6">Calculate weight for plates, sheets, bars, pipes, tubes, angles, channels, and beams. Supports 50+ materials with mixed metric and imperial units.</p>
     <div id="app"></div>
   </section>
@@ -80,27 +80,27 @@ const structuredData = {
   <!-- SEO Content -->
   <section class="max-w-4xl mx-auto px-4 py-12 space-y-10 border-t border-border">
     <div>
-      <h2 class="text-2xl font-bold mb-4">What Is Steel Weight?</h2>
+      <h2 class="heading-2 mb-4">What Is Steel Weight?</h2>
       <p class="text-text-muted leading-relaxed">Steel weight refers to the mass of a steel component, calculated from its geometric volume and material density. Every steel product — whether a flat plate, round bar, pipe, or structural beam — has a specific weight determined by its dimensions and the density of the steel grade used. Knowing the exact weight is fundamental to manufacturing, fabrication, logistics, structural design, and cost estimation. Different steel grades have different densities: carbon steel is 7,850 kg/m³, austenitic stainless steel is 8,000 kg/m³, and ferritic stainless steel is 7,750 kg/m³.</p>
     </div>
 
     <div>
-      <h2 class="text-2xl font-bold mb-4">Why Weight Calculation Matters In Manufacturing</h2>
+      <h2 class="heading-2 mb-4">Why Weight Calculation Matters In Manufacturing</h2>
       <p class="text-text-muted leading-relaxed">Accurate weight calculation is critical across the manufacturing value chain. <strong>Purchasing teams</strong> need weights to verify supplier invoices and calculate material costs per piece. <strong>Estimators</strong> use weight data for quotations and BOM costing. <strong>Production planners</strong> need weights for crane capacity planning, fixture design, and transport logistics. <strong>Fabrication shops</strong> calculate weights to determine machine capacity requirements and shipping costs. <strong>Structural engineers</strong> need exact component weights for load calculations. In all cases, an error of even 5% can mean over-ordering material, under-specifying equipment, or mis-quoting jobs — all with direct financial impact.</p>
     </div>
 
     <div>
-      <h2 class="text-2xl font-bold mb-4">Steel Weight Formula</h2>
+      <h2 class="heading-2 mb-4">Steel Weight Formula</h2>
       <p class="text-text-muted leading-relaxed">The universal formula for calculating steel weight is: <strong>Weight = Volume × Density</strong>. Volume depends on the cross-sectional shape. For a rectangular plate: V = L × W × T. For a round bar: V = π/4 × D² × L. For a pipe: V = π/4 × (OD² - ID²) × L. For structural shapes like I-beams, the volume is calculated by summing the volumes of individual elements (flanges + web). The density value comes from the specific steel grade — 7,850 kg/m³ is the standard for carbon steel, while stainless and aluminium differ significantly.</p>
     </div>
 
     <div>
-      <h2 class="text-2xl font-bold mb-4">How To Calculate Steel Weight</h2>
+      <h2 class="heading-2 mb-4">How To Calculate Steel Weight</h2>
       <p class="text-text-muted leading-relaxed">To calculate steel weight: (1) Identify the cross-sectional shape of your component. (2) Measure or obtain all required dimensions — length, width, thickness, diameter, wall thickness, flange width, etc. (3) Calculate the volume using the appropriate geometric formula. (4) Look up the density for your steel grade. (5) Multiply volume by density to get weight. This calculator automates all five steps — simply select a shape, enter dimensions in any unit combination, choose your material, and get instant results.</p>
     </div>
 
     <div>
-      <h2 class="text-2xl font-bold mb-4">Weight Formulas For Different Shapes</h2>
+      <h2 class="heading-2 mb-4">Weight Formulas For Different Shapes</h2>
       <div class="text-text-muted leading-relaxed space-y-2">
         <p><strong>Plate / Sheet:</strong> Weight = Length × Width × Thickness × Density</p>
         <p><strong>Round Bar:</strong> Weight = π/4 × Diameter² × Length × Density</p>
@@ -115,7 +115,7 @@ const structuredData = {
     </div>
 
     <div>
-      <h2 class="text-2xl font-bold mb-4">Material Density Reference</h2>
+      <h2 class="heading-2 mb-4">Material Density Reference</h2>
       <p class="text-text-muted leading-relaxed mb-4">Density is the single most important factor after geometry in weight calculation. Using the wrong density value can cause 2-10% weight errors. This calculator uses verified density values from the MfgCal material database.</p>
       <div class="overflow-x-auto">
         <table class="w-full text-sm border border-border rounded-lg overflow-hidden">
@@ -137,19 +137,19 @@ const structuredData = {
     </div>
 
     <div>
-      <h2 class="text-2xl font-bold mb-4">Common Mistakes When Calculating Weight</h2>
+      <h2 class="heading-2 mb-4">Common Mistakes When Calculating Weight</h2>
       <p class="text-text-muted leading-relaxed">The most common errors in steel weight calculation are: (1) <strong>Using wrong units</strong> — mixing mm and meters without conversion leads to weight errors of 1000x or more. (2) <strong>Using wrong density</strong> — using carbon steel density (7,850) for stainless (8,000) gives 2% error. (3) <strong>Ignoring wall thickness</strong> — for pipes and tubes, using OD alone instead of the annular cross-section. (4) <strong>Nominal vs actual dimensions</strong> — manufacturing tolerances mean actual dimensions differ from nominal, especially for tubes and structural sections. (5) <strong>Forgetting coating weight</strong> — galvanized steel weighs 3-5% more than bare steel due to the zinc layer.</p>
     </div>
 
     <div>
-      <h2 class="text-2xl font-bold mb-4">Metric vs Imperial Calculations</h2>
+      <h2 class="heading-2 mb-4">Metric vs Imperial Calculations</h2>
       <p class="text-text-muted leading-relaxed">This calculator supports both metric (mm, cm, m) and imperial (inch, ft) units with full mixing capability. Internally, all dimensions are converted to meters before volume calculation. Density is always in kg/m³ internally. Results can be displayed in kg, g, lb, or metric tonnes. For reference: 1 inch = 25.4 mm, 1 ft = 304.8 mm, 1 kg = 2.20462 lb, 1 lb/in³ = 27,679.9 kg/m³. The ability to mix units is essential for manufacturing professionals who work with material specifications in metric but machine dimensions in imperial, or vice versa.</p>
     </div>
   </section>
 
   <!-- FAQ Section -->
   <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
-    <h2 class="text-2xl font-bold mb-6">Frequently Asked Questions</h2>
+    <h2 class="heading-2 mb-6">Frequently Asked Questions</h2>
     <div class="space-y-4">
       {faqs.map(faq => (
         <details class="group border border-border rounded-lg">
@@ -311,7 +311,7 @@ const structuredData = {
           <div class="space-y-6">
             <!-- Shape Selector -->
             <div class="bg-surface-card border border-border rounded-xl p-5">
-              <h2 class="font-semibold mb-3">Select Shape</h2>
+              <h2 class="heading-2-workspace mb-3">Select Shape</h2>
               <div class="space-y-3">
                 ${shapeGroups.map(g => `
                   <div>
@@ -330,7 +330,7 @@ const structuredData = {
 
             <!-- Material -->
             <div id="materialSection" class="bg-surface-card border border-border rounded-xl p-5">
-              <h2 class="font-semibold mb-3">Material</h2>
+              <h2 class="heading-2-workspace mb-3">Material</h2>
               <div id="materialContainer"></div>
               <!-- Custom Density Toggle -->
               <label class="flex items-center gap-2 mt-4 cursor-pointer text-sm">
@@ -348,7 +348,7 @@ const structuredData = {
             <!-- Dimensions -->
             <div class="bg-surface-card border border-border rounded-xl p-5">
               <div class="flex items-center justify-between mb-3">
-                <h2 class="font-semibold">Dimensions</h2>
+                <h2 class="heading-2-workspace">Dimensions</h2>
                 <label class="flex items-center gap-1.5 cursor-pointer text-xs text-text-muted">
                   <input type="checkbox" id="mixedUnitsToggle" class="w-3.5 h-3.5 accent-primary" ${allowMixedUnits ? 'checked' : ''} />
                   <span>Allow Mixed Units</span>
@@ -379,7 +379,7 @@ const structuredData = {
             </div>
 
             <!-- Calculate Button -->
-            <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white font-semibold py-3 rounded-lg transition-colors">Calculate Weight</button>
+            <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white btn-text py-3 rounded-lg transition-colors">Calculate Weight</button>
 
             <!-- Reset -->
             <button id="resetBtn" class="text-sm text-text-muted hover:text-primary transition-colors underline underline-offset-2">Reset Calculator</button>
@@ -388,7 +388,7 @@ const structuredData = {
           <!-- Right: Results (Sticky) -->
           <div class="lg:self-start lg:sticky lg:top-20">
             <div id="resultsCard" class="bg-surface-card border border-border rounded-xl p-5 space-y-4">
-              <h2 class="font-semibold">Results</h2>
+              <h2 class="heading-2-workspace">Results</h2>
 
               <!-- Weight Unit -->
               <div class="flex items-center gap-2 text-sm">

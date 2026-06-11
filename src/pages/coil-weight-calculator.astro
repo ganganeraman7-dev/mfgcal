@@ -53,7 +53,7 @@ const structuredData = {
 <Layout title="Coil Weight Calculator – Calculate Steel & Metal Coil Weight Online | MfgCal" description="Calculate steel coil weight, stainless steel coil weight, and aluminum coil weight instantly using OD, ID, width, and material density. Free online calculator for manufacturing." ogTitle="Coil Weight Calculator – Steel, SS & Aluminum" ogDescription="Free coil weight calculator. Enter OD, ID, width, and density to get instant weight results." breadcrumbs={[{label: 'Home', href: '/'}, {label: 'Coil Weight Calculator'}]}>
 
   <section class="max-w-6xl mx-auto px-4 py-6 sm:py-8">
-    <h1 class="text-[1.4rem] sm:text-4xl font-bold tracking-tight mb-1 sm:mb-2 leading-tight">Coil Weight Calculator</h1>
+    <h1 class="heading-1 mb-1 sm:mb-2">Coil Weight Calculator</h1>
     <p class="text-text-muted text-sm sm:text-base mb-6">Calculate coil weight from outer diameter, inner diameter, strip width, and material density. For steel, stainless steel, aluminum, and other metals.</p>
     <div id="app"></div>
   </section>
@@ -63,17 +63,17 @@ const structuredData = {
   <!-- SEO Content -->
   <section class="max-w-4xl mx-auto px-4 py-12 space-y-10 border-t border-border">
     <div>
-      <h2 class="text-2xl font-bold mb-4">How to Calculate Coil Weight</h2>
+      <h2 class="heading-2 mb-4">How to Calculate Coil Weight</h2>
       <p class="text-text-muted leading-relaxed">Calculating <strong>coil weight</strong> is fundamental in metal processing, logistics, and procurement. The standard formula uses the annular cross-sectional area: <strong>Weight = π × (OD² − ID²) × Width × Density ÷ 4</strong>. This treats the coil as a hollow cylinder, giving results accurate within 2–5% of scale weight. Our calculator accepts OD, ID, width, and density, outputting weight in kilograms instantly.</p>
       <p class="text-text-muted leading-relaxed mt-3">Press shops rely on coil weight to plan decoiler loading, schedule production runs, and verify supplier invoices. Logistics teams use it for crane selection and truck payload planning. A 1500 mm wide HR coil at 1800 mm OD on 508 mm ID weighs approximately 21 metric tons—critical information for material handling safety.</p>
     </div>
     <div>
-      <h2 class="text-2xl font-bold mb-4">Steel Coil Weight Formula</h2>
+      <h2 class="heading-2 mb-4">Steel Coil Weight Formula</h2>
       <p class="text-text-muted leading-relaxed">The <strong>steel coil weight formula</strong> derives from hollow cylinder geometry. Volume = π/4 × (OD² − ID²) × Width. Multiply by density (7850 kg/m³ for carbon steel) to get mass. For a coil with OD 1800 mm, ID 508 mm, width 1250 mm: Weight = π/4 × (1.8² − 0.508²) × 1.25 × 7850 ≈ 21,600 kg. Real coils weigh 2–4% less due to inter-wrap air gaps.</p>
       <p class="text-text-muted leading-relaxed mt-3">This formula applies equally to all materials—only density changes. Aluminum coils at 2700 kg/m³ weigh roughly one-third of equivalent steel coils, while stainless steel at 8000 kg/m³ weighs slightly more than carbon steel.</p>
     </div>
     <div>
-      <h2 class="text-2xl font-bold mb-4">Manufacturing Applications</h2>
+      <h2 class="heading-2 mb-4">Manufacturing Applications</h2>
       <p class="text-text-muted leading-relaxed">In <strong>press shop operations</strong>, coil weight determines decoiler capacity requirements—exceeding limits risks equipment damage. Production planners divide coil weight by part weight to estimate parts per coil and schedule changeovers. Procurement teams verify quoted weights against calculations to catch invoicing errors. Logistics departments confirm crane ratings exceed individual coil weights and plan flatbed loading (20–24 ton capacity) to maximize shipment efficiency.</p>
       <p class="text-text-muted leading-relaxed mt-3">Different industries handle different ranges: automotive stamping (8–20 tons), HVAC fabrication (2–5 tons), construction roofing (5–12 tons), and electrical lamination (1–4 tons). Our calculator serves all these applications with support for every common engineering material.</p>
     </div>
@@ -81,7 +81,7 @@ const structuredData = {
 
   <!-- FAQ -->
   <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
-    <h2 class="text-2xl font-bold mb-8">Frequently Asked Questions</h2>
+    <h2 class="heading-2 mb-8">Frequently Asked Questions</h2>
     <div class="space-y-4">
       {faqs.map(faq => (
         <details class="bg-surface-card border border-border rounded-xl p-5 group">
@@ -116,7 +116,7 @@ const structuredData = {
             <label for="id" class="block"><span class="text-sm text-text-muted">Inner Diameter – ID (mm)</span><input id="id" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 508" /></label>
             <label for="width" class="block"><span class="text-sm text-text-muted">Strip Width (mm)</span><input id="width" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1250" /></label>
           </div>
-          <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white font-semibold py-3 rounded-lg transition-colors">Calculate Weight</button>
+          <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white btn-text py-3 rounded-lg transition-colors">Calculate Weight</button>
           <div id="resultCard" class="hidden bg-surface-card border-2 border-primary rounded-xl p-6">
             <p class="text-sm text-text-muted uppercase tracking-wider mb-1">Coil Weight</p>
             <p id="resultValue" class="text-4xl font-bold text-primary">—</p>

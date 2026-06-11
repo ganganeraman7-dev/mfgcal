@@ -14,7 +14,7 @@ import{c as b}from"./material-dropdown.aTjvk9ij.js";import{c as x,a as g,g as f}
             <label for="od" class="block"><span class="text-sm text-text-muted">Outer Diameter – OD (mm)</span><input id="od" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1800" /></label>
             <label for="id" class="block"><span class="text-sm text-text-muted">Inner Diameter – ID (mm)</span><input id="id" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 508" /></label>
           </div>
-          <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white font-semibold py-3 rounded-lg transition-colors">Calculate Width</button>
+          <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white btn-text py-3 rounded-lg transition-colors">Calculate Width</button>
           <div id="resultCard" class="hidden bg-surface-card border-2 border-primary rounded-xl p-6">
             <p class="text-sm text-text-muted uppercase tracking-wider mb-1">Coil Width</p>
             <p id="resultValue" class="text-4xl font-bold text-primary">—</p>

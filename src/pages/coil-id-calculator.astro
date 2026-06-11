@@ -53,7 +53,7 @@ const structuredData = {
 <Layout title="Coil ID Calculator – Calculate Inner Diameter from Weight & OD | MfgCal" description="Calculate coil inner diameter from weight, OD, strip width, and material density. Free online coil ID calculator for mandrel sizing and decoiler compatibility." ogTitle="Coil ID Calculator – Inner Diameter from Weight & OD" ogDescription="Free coil ID calculator. Determine bore diameter for mandrel compatibility without physical measurement." breadcrumbs={[{label: 'Home', href: '/'}, {label: 'Coil ID Calculator'}]}>
 
   <section class="max-w-6xl mx-auto px-4 py-6 sm:py-8">
-    <h1 class="text-[1.4rem] sm:text-4xl font-bold tracking-tight mb-1 sm:mb-2 leading-tight">Coil ID Calculator</h1>
+    <h1 class="heading-1 mb-1 sm:mb-2">Coil ID Calculator</h1>
     <p class="text-text-muted text-sm sm:text-base mb-6">Calculate coil inner diameter (bore) from weight, OD, strip width, and material density. Verify mandrel compatibility before loading coils on your decoiler.</p>
     <div id="app"></div>
   </section>
@@ -63,22 +63,22 @@ const structuredData = {
   <!-- SEO Content -->
   <section class="max-w-4xl mx-auto px-4 py-12 space-y-10 border-t border-border">
     <div>
-      <h2 class="text-2xl font-bold mb-4">How to Calculate Coil Inner Diameter</h2>
+      <h2 class="heading-2 mb-4">How to Calculate Coil Inner Diameter</h2>
       <p class="text-text-muted leading-relaxed">The <strong>coil ID calculator</strong> determines bore diameter from: <strong>ID = √(OD² − (4 × Weight × 1e9) ÷ (π × Width × Density))</strong>. This is essential when incoming coils are banded and the bore is inaccessible for direct measurement. By weighing the coil and measuring OD externally, you can verify that the ID matches your decoiler mandrel before committing crane time to loading.</p>
       <p class="text-text-muted leading-relaxed mt-3">A coil with unexpected ID means it cannot mount on the intended mandrel—508 mm ID won't fit a 610 mm mandrel, and vice versa. Early detection through calculation prevents failed loading attempts that waste crane availability and operator time.</p>
     </div>
     <div>
-      <h2 class="text-2xl font-bold mb-4">Standard IDs and Mandrel Compatibility</h2>
+      <h2 class="heading-2 mb-4">Standard IDs and Mandrel Compatibility</h2>
       <p class="text-text-muted leading-relaxed">Industry uses three standard IDs: <strong>405 mm (16")</strong> for narrow strip, <strong>508 mm (20")</strong> for most cold-rolled automotive and general manufacturing (70% market share), and <strong>610 mm (24")</strong> for heavy-gauge hot-rolled. Expandable mandrels cover a range—a "508 mm mandrel" typically grips 490–530 mm. Confirm your mandrel's expansion range covers the supplier's actual ID spec.</p>
     </div>
     <div>
-      <h2 class="text-2xl font-bold mb-4">ID Effect on Strip Quality</h2>
+      <h2 class="heading-2 mb-4">ID Effect on Strip Quality</h2>
       <p class="text-text-muted leading-relaxed">Smaller IDs create tighter inner-wrap curvature, causing <strong>coil set</strong> (residual curve). Bending strain = Thickness ÷ ID. A 2.0 mm strip on 405 mm ID reaches 0.5% strain—near yield for mild steel, causing permanent set on inner wraps. For gauges above 2.0 mm, specifying 610 mm ID reduces leveling requirements and minimizes scrap wraps from coil interiors.</p>
     </div>
   </section>
 
   <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
-    <h2 class="text-2xl font-bold mb-8">Frequently Asked Questions</h2>
+    <h2 class="heading-2 mb-8">Frequently Asked Questions</h2>
     <div class="space-y-4">
       {faqs.map(faq => (
         <details class="bg-surface-card border border-border rounded-xl p-5 group">
@@ -113,7 +113,7 @@ const structuredData = {
             <label for="od" class="block"><span class="text-sm text-text-muted">Outer Diameter – OD (mm)</span><input id="od" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1800" /></label>
             <label for="width" class="block"><span class="text-sm text-text-muted">Strip Width (mm)</span><input id="width" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1250" /></label>
           </div>
-          <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white font-semibold py-3 rounded-lg transition-colors">Calculate ID</button>
+          <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white btn-text py-3 rounded-lg transition-colors">Calculate ID</button>
           <div id="errorMsg" class="hidden bg-red-500/10 border border-red-500/30 rounded-xl p-4 text-red-400 text-sm"></div>
           <div id="resultCard" class="hidden bg-surface-card border-2 border-primary rounded-xl p-6">
             <p class="text-sm text-text-muted uppercase tracking-wider mb-1">Coil ID</p>

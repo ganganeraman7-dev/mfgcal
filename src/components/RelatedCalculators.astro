@@ -17,7 +17,7 @@ const related = calculators.filter(c => normalize(c.href) !== normalize(currentP
     {related.map(calc => (
       <a href={calc.href} class="related-calc-card bg-surface-card border border-border/80 rounded-xl p-5 hover:border-primary hover:-translate-y-1 hover:shadow-lg hover:shadow-primary/10 transition-all duration-200 group flex flex-col cursor-pointer">
         <article>
-          <h3 class="font-semibold group-hover:text-primary transition-colors">{calc.name}</h3>
+          <h3 class="card-title group-hover:text-primary transition-colors">{calc.name}</h3>
           <p class="text-sm text-text-muted mt-1">{calc.description}</p>
         </article>
       </a>

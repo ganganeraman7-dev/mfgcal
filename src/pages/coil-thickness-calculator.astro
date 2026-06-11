@@ -53,7 +53,7 @@ const structuredData = {
 <Layout title="Coil Thickness Calculator – Calculate Strip Thickness from Weight & Dimensions | MfgCal" description="Calculate metal coil strip thickness from weight, OD, ID, width, and material density. Free coil thickness calculator for gauge verification in manufacturing." ogTitle="Coil Thickness Calculator – Strip Gauge from Weight & OD/ID" ogDescription="Free coil thickness calculator. Back-calculate strip gauge from coil weight and dimensions." breadcrumbs={[{label: 'Home', href: '/'}, {label: 'Coil Thickness Calculator'}]}>
 
   <section class="max-w-6xl mx-auto px-4 py-6 sm:py-8">
-    <h1 class="text-[1.4rem] sm:text-4xl font-bold tracking-tight mb-1 sm:mb-2 leading-tight">Coil Thickness Calculator</h1>
+    <h1 class="heading-1 mb-1 sm:mb-2">Coil Thickness Calculator</h1>
     <p class="text-text-muted text-sm sm:text-base mb-6">Calculate strip thickness from coil weight, OD, ID, width, and material density. Ideal for gauge verification, quality control, and incoming material inspection.</p>
     <div id="app"></div>
   </section>
@@ -63,24 +63,24 @@ const structuredData = {
   <!-- SEO Content -->
   <section class="max-w-4xl mx-auto px-4 py-12 space-y-10 border-t border-border">
     <div>
-      <h2 class="text-2xl font-bold mb-4">How to Calculate Coil Thickness</h2>
+      <h2 class="heading-2 mb-4">How to Calculate Coil Thickness</h2>
       <p class="text-text-muted leading-relaxed">Determining <strong>coil thickness</strong> without unrolling is essential for quality control. The calculator uses: <strong>Thickness = Weight × 4 ÷ (π × (OD² − ID²) × Width × Density)</strong> with dimensions in mm and appropriate unit conversions. This back-calculation verifies that incoming material matches purchase order specifications before committing it to production.</p>
       <p class="text-text-muted leading-relaxed mt-3">The method detects material substitution—if 0.8 mm was ordered but 1.0 mm delivered, the calculated thickness reveals the discrepancy. Even small gauge errors cause die clearance problems, tonnage overloads, and part quality failures in progressive stamping operations.</p>
     </div>
     <div>
-      <h2 class="text-2xl font-bold mb-4">Thickness Verification in Press Shops</h2>
+      <h2 class="heading-2 mb-4">Thickness Verification in Press Shops</h2>
       <p class="text-text-muted leading-relaxed">Press shop engineers verify thickness at multiple stages: material receipt (compare to mill certificate), die setup (confirm gauge matches tool design), and production (catch coil-to-coil variation). Die clearance is typically 5–10% of material thickness per side—incorrect thickness means incorrect clearance, causing burrs, die wear, and quality rejections.</p>
       <p class="text-text-muted leading-relaxed mt-3">For progressive dies running at 30–60 SPM, even 0.05 mm thickness deviation changes strip lift height and pilot release timing. Early detection through coil-level thickness verification prevents die damage and production stoppages.</p>
     </div>
     <div>
-      <h2 class="text-2xl font-bold mb-4">Thickness Tolerances and Their Impact</h2>
+      <h2 class="heading-2 mb-4">Thickness Tolerances and Their Impact</h2>
       <p class="text-text-muted leading-relaxed">Cold-rolled coils maintain ±0.02 to ±0.05 mm tolerance. Hot-rolled: ±0.10 to ±0.20 mm. These tolerances compound across thousands of meters—a 1000 m coil of 1.0 mm ± 0.05 mm at 1250 mm width varies by approximately ±490 kg from nominal weight. Understanding this thickness-weight relationship enables accurate material accounting and cost control.</p>
     </div>
   </section>
 
   <!-- FAQ -->
   <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
-    <h2 class="text-2xl font-bold mb-8">Frequently Asked Questions</h2>
+    <h2 class="heading-2 mb-8">Frequently Asked Questions</h2>
     <div class="space-y-4">
       {faqs.map(faq => (
         <details class="bg-surface-card border border-border rounded-xl p-5 group">
@@ -116,7 +116,7 @@ const structuredData = {
             <label for="id" class="block"><span class="text-sm text-text-muted">Inner Diameter – ID (mm)</span><input id="id" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 508" /></label>
             <label for="width" class="block"><span class="text-sm text-text-muted">Strip Width (mm)</span><input id="width" type="number" step="any" class="mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 1250" /></label>
           </div>
-          <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white font-semibold py-3 rounded-lg transition-colors">Calculate Thickness</button>
+          <button id="calcBtn" class="w-full bg-primary hover:bg-primary-hover text-white btn-text py-3 rounded-lg transition-colors">Calculate Thickness</button>
           <div id="resultCard" class="hidden bg-surface-card border-2 border-primary rounded-xl p-6">
             <p class="text-sm text-text-muted uppercase tracking-wider mb-1">Coil Thickness</p>
             <p id="resultValue" class="text-4xl font-bold text-primary">—</p>

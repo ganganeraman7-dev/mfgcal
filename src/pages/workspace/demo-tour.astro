@@ -77,8 +77,8 @@ try {
 
   [activeRfqs, dueThisWeek, overdueRfqs, projectCount, wonRfqs, lostRfqs] = await Promise.all([
     db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND status NOT IN ('won','lost','expired')").bind(DEMO_USER_ID).first<{c:number}>(),
-    db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND due_date BETWEEN date('now') AND date('now', '+7 days') AND status NOT IN ('won','lost','expired')").bind(DEMO_USER_ID).first<{c:number}>(),
-    db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND due_date < date('now') AND status NOT IN ('won','lost','expired')").bind(DEMO_USER_ID).first<{c:number}>(),
+    db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND due_date BETWEEN date('now','+5 hours','+30 minutes') AND date('now','+5 hours','+30 minutes','+7 days') AND status NOT IN ('won','lost','expired')").bind(DEMO_USER_ID).first<{c:number}>(),
+    db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND due_date < date('now','+5 hours','+30 minutes') AND status NOT IN ('won','lost','expired')").bind(DEMO_USER_ID).first<{c:number}>(),
     db.prepare("SELECT COUNT(*) as c FROM projects WHERE user_id = ?").bind(DEMO_USER_ID).first<{c:number}>(),
     db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND status = 'won'").bind(DEMO_USER_ID).first<{c:number}>(),
     db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND status = 'lost'").bind(DEMO_USER_ID).first<{c:number}>(),
@@ -91,8 +91,8 @@ try {
   rfqList = await db.prepare("SELECT r.*, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.user_id = ? ORDER BY r.created_at DESC LIMIT 8").bind(DEMO_USER_ID).all<any>();
   detailRfq = await db.prepare("SELECT r.*, c.company_name, c.contact_person, c.email as customer_email, c.phone as customer_phone FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.user_id = ? AND r.status = 'costing' AND r.priority = 'high' LIMIT 1").bind(DEMO_USER_ID).first<any>();
   topCustomers = await db.prepare(`SELECT c.company_name, c.contact_person, c.email, (SELECT COUNT(*) FROM rfqs WHERE customer_id = c.id) as rfq_count, (SELECT COUNT(*) FROM rfqs WHERE customer_id = c.id AND status = 'won') as won_count, (SELECT SUM(estimated_value) FROM rfqs WHERE customer_id = c.id AND status = 'won') as revenue FROM customers c WHERE c.user_id = ? ORDER BY rfq_count DESC LIMIT 6`).bind(DEMO_USER_ID).all<any>();
-  overdueList = await db.prepare("SELECT rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date < date('now') AND status NOT IN ('won','lost','expired') ORDER BY due_date ASC LIMIT 4").bind(DEMO_USER_ID).all<any>();
-  dueSoonList = await db.prepare("SELECT rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date BETWEEN date('now') AND date('now', '+7 days') AND status NOT IN ('won','lost','expired') ORDER BY due_date ASC LIMIT 6").bind(DEMO_USER_ID).all<any>();
+  overdueList = await db.prepare("SELECT rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date < date('now','+5 hours','+30 minutes') AND status NOT IN ('won','lost','expired') ORDER BY due_date ASC LIMIT 4").bind(DEMO_USER_ID).all<any>();
+  dueSoonList = await db.prepare("SELECT rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date BETWEEN date('now','+5 hours','+30 minutes') AND date('now','+5 hours','+30 minutes','+7 days') AND status NOT IN ('won','lost','expired') ORDER BY due_date ASC LIMIT 6").bind(DEMO_USER_ID).all<any>();
   attachments = detailRfq ? await db.prepare("SELECT file_name, file_type, file_size FROM rfq_attachments WHERE rfq_id = ? LIMIT 4").bind(detailRfq.id).all<any>() : { results: [] };
 } catch {
   useFallback = true;
@@ -177,7 +177,7 @@ function formatDate(d: string) { return d ? new Date(d).toLocaleDateString('en-I
     <div class="scene active zoom-in p-8 pt-16" data-scene="1" data-duration="6000">
       <div class="max-w-6xl mx-auto space-y-6">
         <div class="slide-up">
-          <h1 class="text-2xl font-semibold">Welcome back, Rajesh</h1>
+          <h1 class="heading-1-workspace">Welcome back, Rajesh</h1>
           <p class="text-[#71717a] text-sm mt-1">Here's what's happening in your workspace.</p>
         </div>
         <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
@@ -200,7 +200,7 @@ function formatDate(d: string) { return d ? new Date(d).toLocaleDateString('en-I
         </div>
         <div class="grid lg:grid-cols-2 gap-6">
           <div class="bg-[#1a1d27] border border-[#27272a] rounded-xl p-5 slide-up stagger-4">
-            <h3 class="text-sm font-medium text-[#a1a1aa] mb-3">Recent Activity</h3>
+            <h3 class="heading-3-label mb-3">Recent Activity</h3>
             <div class="space-y-3">
               {recentActivity.results.slice(0, 5).map((a: any) => (
                 <div class="flex items-start gap-3">
@@ -214,7 +214,7 @@ function formatDate(d: string) { return d ? new Date(d).toLocaleDateString('en-I
             </div>
           </div>
           <div class="bg-[#1a1d27] border border-[#27272a] rounded-xl p-5 slide-up stagger-5">
-            <h3 class="text-sm font-medium text-[#a1a1aa] mb-3">Pipeline Summary</h3>
+            <h3 class="heading-3-label mb-3">Pipeline Summary</h3>
             <div class="space-y-4">
               <div>
                 <p class="text-xs text-[#71717a]">Active Pipeline</p>
@@ -239,7 +239,7 @@ function formatDate(d: string) { return d ? new Date(d).toLocaleDateString('en-I
       <div class="max-w-6xl mx-auto space-y-6">
         <div class="slide-up flex items-center justify-between">
           <div>
-            <h1 class="text-2xl font-semibold">RFQ Tracker</h1>
+            <h1 class="heading-1-workspace">RFQ Tracker</h1>
             <p class="text-[#71717a] text-sm mt-1">{rfqList.results.length > 0 ? '150 RFQs' : '150 RFQs'}</p>
           </div>
           <div class="flex gap-2">
@@ -291,13 +291,13 @@ function formatDate(d: string) { return d ? new Date(d).toLocaleDateString('en-I
         {detailRfq ? (
           <>
             <div class="slide-up flex items-center gap-4">
-              <h1 class="text-2xl font-semibold font-mono text-indigo-400">{detailRfq.rfq_number}</h1>
+              <h1 class="heading-1-workspace font-mono text-indigo-400">{detailRfq.rfq_number}</h1>
               <span class="text-xs px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-400 font-medium">Costing</span>
               <span class="text-xs px-2.5 py-1 rounded-full bg-orange-500/10 text-orange-400 font-medium">High Priority</span>
             </div>
             <div class="grid md:grid-cols-2 gap-6">
               <div class="bg-[#1a1d27] border border-[#27272a] rounded-xl p-5 slide-up stagger-1 highlight-pulse">
-                <h3 class="text-sm font-medium text-[#a1a1aa] mb-3">Customer Information</h3>
+                <h3 class="heading-3-label mb-3">Customer Information</h3>
                 <div class="space-y-2 text-sm">
                   <div class="flex justify-between"><span class="text-[#71717a]">Company</span><span>{detailRfq.company_name}</span></div>
                   <div class="flex justify-between"><span class="text-[#71717a]">Contact</span><span>{detailRfq.contact_person}</span></div>
@@ -306,7 +306,7 @@ function formatDate(d: string) { return d ? new Date(d).toLocaleDateString('en-I
                 </div>
               </div>
               <div class="bg-[#1a1d27] border border-[#27272a] rounded-xl p-5 slide-up stagger-2">
-                <h3 class="text-sm font-medium text-[#a1a1aa] mb-3">Product Information</h3>
+                <h3 class="heading-3-label mb-3">Product Information</h3>
                 <div class="space-y-2 text-sm">
                   <div class="flex justify-between"><span class="text-[#71717a]">Part Name</span><span>{detailRfq.part_name}</span></div>
                   <div class="flex justify-between"><span class="text-[#71717a]">Material</span><span>{detailRfq.material}</span></div>
@@ -315,7 +315,7 @@ function formatDate(d: string) { return d ? new Date(d).toLocaleDateString('en-I
                 </div>
               </div>
               <div class="bg-[#1a1d27] border border-[#27272a] rounded-xl p-5 slide-up stagger-3">
-                <h3 class="text-sm font-medium text-[#a1a1aa] mb-3">Commercial Information</h3>
+                <h3 class="heading-3-label mb-3">Commercial Information</h3>
                 <div class="space-y-2 text-sm">
                   <div class="flex justify-between"><span class="text-[#71717a]">Estimated Value</span><span class="font-semibold text-emerald-400">{formatCurrency(detailRfq.estimated_value)}</span></div>
                   <div class="flex justify-between"><span class="text-[#71717a]">Target Price</span><span>{formatCurrency(detailRfq.target_price)}/pc</span></div>
@@ -324,7 +324,7 @@ function formatDate(d: string) { return d ? new Date(d).toLocaleDateString('en-I
                 </div>
               </div>
               <div class="bg-[#1a1d27] border border-[#27272a] rounded-xl p-5 slide-up stagger-4">
-                <h3 class="text-sm font-medium text-[#a1a1aa] mb-3">Timeline</h3>
+                <h3 class="heading-3-label mb-3">Timeline</h3>
                 <div class="space-y-2 text-sm">
                   <div class="flex justify-between"><span class="text-[#71717a]">Received</span><span>{formatDate(detailRfq.rfq_received_date)}</span></div>
                   <div class="flex justify-between"><span class="text-[#71717a]">Due Date</span><span class="text-amber-400">{formatDate(detailRfq.due_date)}</span></div>
@@ -336,7 +336,7 @@ function formatDate(d: string) { return d ? new Date(d).toLocaleDateString('en-I
             <!-- Technical Info & Attachments -->
             <div class="grid md:grid-cols-2 gap-6">
               <div class="bg-[#1a1d27] border border-[#27272a] rounded-xl p-5 slide-up stagger-5">
-                <h3 class="text-sm font-medium text-[#a1a1aa] mb-3">Technical Information</h3>
+                <h3 class="heading-3-label mb-3">Technical Information</h3>
                 <div class="flex flex-wrap gap-2">
                   {detailRfq.drawing_2d_available ? <span class="text-xs px-2 py-1 rounded bg-emerald-500/10 text-emerald-400">2D Drawing ✓</span> : <span class="text-xs px-2 py-1 rounded bg-[#27272a] text-[#52525b]">2D Drawing ✗</span>}
                   {detailRfq.drawing_3d_available ? <span class="text-xs px-2 py-1 rounded bg-emerald-500/10 text-emerald-400">3D Model ✓</span> : <span class="text-xs px-2 py-1 rounded bg-[#27272a] text-[#52525b]">3D Model ✗</span>}
@@ -345,7 +345,7 @@ function formatDate(d: string) { return d ? new Date(d).toLocaleDateString('en-I
                 </div>
               </div>
               <div class="bg-[#1a1d27] border border-[#27272a] rounded-xl p-5 slide-up stagger-6">
-                <h3 class="text-sm font-medium text-[#a1a1aa] mb-3">Attachments</h3>
+                <h3 class="heading-3-label mb-3">Attachments</h3>
                 <div class="space-y-2">
                   {attachments.results.length > 0 ? attachments.results.map((a: any) => (
                     <div class="flex items-center gap-2 text-sm">
@@ -372,13 +372,13 @@ function formatDate(d: string) { return d ? new Date(d).toLocaleDateString('en-I
     <div class="scene p-8 pt-16" data-scene="4" data-duration="6000">
       <div class="max-w-6xl mx-auto space-y-6">
         <div class="slide-up">
-          <h1 class="text-2xl font-semibold">Customers</h1>
+          <h1 class="heading-1-workspace">Customers</h1>
           <p class="text-[#71717a] text-sm mt-1">25 manufacturing customers</p>
         </div>
         <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {topCustomers.results.map((c: any, i: number) => (
             <div class={`bg-[#1a1d27] border border-[#27272a] rounded-xl p-5 slide-up stagger-${i+1} ${i < 2 ? 'highlight-pulse' : ''}`}>
-              <h3 class="font-medium text-sm mb-3">{c.company_name}</h3>
+              <h3 class="card-title mb-3">{c.company_name}</h3>
               <div class="space-y-2 text-xs">
                 <div class="flex justify-between"><span class="text-[#71717a]">Contact</span><span>{c.contact_person}</span></div>
                 <div class="flex justify-between"><span class="text-[#71717a]">RFQs</span><span class="font-semibold">{c.rfq_count}</span></div>
@@ -395,12 +395,12 @@ function formatDate(d: string) { return d ? new Date(d).toLocaleDateString('en-I
     <div class="scene p-8 pt-16" data-scene="5" data-duration="6000">
       <div class="max-w-5xl mx-auto space-y-6">
         <div class="slide-up">
-          <h1 class="text-2xl font-semibold">Due Date Tracking</h1>
+          <h1 class="heading-1-workspace">Due Date Tracking</h1>
           <p class="text-[#71717a] text-sm mt-1">Never miss a deadline</p>
         </div>
         <div class="grid md:grid-cols-2 gap-6">
           <div class="bg-[#1a1d27] border border-red-500/30 rounded-xl p-5 slide-up stagger-1">
-            <h3 class="text-sm font-medium text-red-400 mb-3 flex items-center gap-2">
+            <h3 class="card-title text-red-400 mb-3 flex items-center gap-2">
               <span class="w-2 h-2 bg-red-400 rounded-full animate-pulse"></span> Overdue ({overdueList.results.length})
             </h3>
             <div class="space-y-3">
@@ -416,7 +416,7 @@ function formatDate(d: string) { return d ? new Date(d).toLocaleDateString('en-I
             </div>
           </div>
           <div class="bg-[#1a1d27] border border-amber-500/30 rounded-xl p-5 slide-up stagger-2">
-            <h3 class="text-sm font-medium text-amber-400 mb-3 flex items-center gap-2">
+            <h3 class="card-title text-amber-400 mb-3 flex items-center gap-2">
               <span class="w-2 h-2 bg-amber-400 rounded-full"></span> Due This Week ({dueSoonList.results.length})
             </h3>
             <div class="space-y-3">
@@ -439,7 +439,7 @@ function formatDate(d: string) { return d ? new Date(d).toLocaleDateString('en-I
     <div class="scene p-8 pt-16" data-scene="6" data-duration="6000">
       <div class="max-w-5xl mx-auto space-y-6">
         <div class="slide-up">
-          <h1 class="text-2xl font-semibold">Activity & Notifications</h1>
+          <h1 class="heading-1-workspace">Activity & Notifications</h1>
           <p class="text-[#71717a] text-sm mt-1">Real-time updates on all RFQ activity</p>
         </div>
         <div class="bg-[#1a1d27] border border-[#27272a] rounded-xl p-5 slide-up stagger-1">
@@ -468,7 +468,7 @@ function formatDate(d: string) { return d ? new Date(d).toLocaleDateString('en-I
     <div class="scene p-8 pt-16" data-scene="7" data-duration="6000">
       <div class="max-w-4xl mx-auto flex flex-col items-center justify-center min-h-[80vh] text-center space-y-8">
         <div class="slide-up">
-          <h1 class="text-4xl font-bold tracking-tight">MfgCal Workspace</h1>
+          <h1 class="heading-1-hero">MfgCal Workspace</h1>
           <p class="text-[#71717a] text-lg mt-2">RFQ Tracker for Manufacturing Companies</p>
         </div>
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 slide-up stagger-2">

@@ -62,7 +62,7 @@ for (const c of customers.results) {
   <div class="space-y-6">
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
       <div>
-        <h1 class="text-2xl font-semibold">Customers</h1>
+        <h1 class="heading-1-workspace">Customers</h1>
         <p class="text-text-muted text-sm mt-1">{customers.results.length} customer{customers.results.length !== 1 ? 's' : ''}</p>
       </div>
       <button type="button" id="newCustomerBtn" class="inline-flex items-center gap-2 px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">
@@ -73,7 +73,7 @@ for (const c of customers.results) {
 
     <!-- New Customer Form (hidden by default) -->
     <div id="newCustomerForm" class="hidden bg-surface-card border border-border rounded-xl p-6">
-      <h2 class="font-medium mb-4">Add Customer</h2>
+      <h2 class="heading-2-workspace mb-4">Add Customer</h2>
       <form method="POST" class="space-y-4">
         <input type="hidden" name="action" value="create" />
         <div class="grid sm:grid-cols-2 gap-4">
@@ -127,7 +127,7 @@ for (const c of customers.results) {
             <div class="bg-surface-card border border-border rounded-xl p-4 hover:border-border-hover transition-colors">
               <div class="flex items-start justify-between mb-3">
                 <div class="min-w-0">
-                  <h3 class="font-medium text-sm truncate">{c.company_name}</h3>
+                  <h3 class="card-title truncate">{c.company_name}</h3>
                   {c.contact_person && <p class="text-xs text-text-muted mt-0.5">{c.contact_person}</p>}
                 </div>
                 <form method="POST" onsubmit="return confirm('Delete this customer?')">

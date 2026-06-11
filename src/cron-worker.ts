@@ -1,6 +1,8 @@
 // MfgCal Reminder & Notification Cron Worker
 // Runs daily: sends email reminders + creates in-app notifications for RFQ due dates
 
+import { todayIST, addDays, DATE_NOW_IST } from './lib/rfq-filters';
+
 interface Env {
   DB: D1Database;
   BREVO_API_KEY: string;
@@ -26,10 +28,9 @@ export default {
       WHERE r.due_date IS NOT NULL AND r.status NOT IN ('won','lost','expired')
     `).all<any>();
 
-    const nowIST = new Date(Date.now() + 5.5 * 3600000);
-    const today = nowIST.toISOString().split('T')[0];
-    const tomorrow = new Date(nowIST.getTime() + 86400000).toISOString().split('T')[0];
-    const in3days = new Date(nowIST.getTime() + 3 * 86400000).toISOString().split('T')[0];
+    const today = todayIST();
+    const tomorrow = addDays(today, 1);
+    const in3days = addDays(today, 3);
 
     for (const rfq of rfqs.results) {
       const dueDate = rfq.due_date;
@@ -50,7 +51,7 @@ export default {
         title = 'RFQ Due Today';
         message = `${rfq.rfq_number}${rfq.part_name ? ` — ${rfq.part_name}` : ''} is due today.`;
       } else if (dueDate < today) {
-        const overdueDays = Math.floor((Date.now() - new Date(dueDate).getTime()) / 86400000);
+        const overdueDays = Math.round((new Date(today + 'T00:00:00Z').getTime() - new Date(dueDate + 'T00:00:00Z').getTime()) / 86400000);
         type = 'overdue';
         title = 'RFQ Overdue';
         message = `${rfq.rfq_number}${rfq.part_name ? ` — ${rfq.part_name}` : ''} is overdue by ${overdueDays} day${overdueDays !== 1 ? 's' : ''}.`;
@@ -60,7 +61,7 @@ export default {
 
       // Check if we already sent this notification today (avoid duplicates)
       const existing = await env.DB.prepare(
-        "SELECT id FROM notifications WHERE user_id = ? AND rfq_id = ? AND type = ? AND created_at >= date('now')"
+        "SELECT id FROM notifications WHERE user_id = ? AND rfq_id = ? AND type = ? AND created_at >= " + DATE_NOW_IST
       ).bind(rfq.user_id, rfq.id, type).first();
       if (existing) continue;
 

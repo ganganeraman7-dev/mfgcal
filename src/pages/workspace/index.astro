@@ -1,37 +1,38 @@
 ---
 export const prerender = false;
 import WorkspaceLayout from '../../layouts/WorkspaceLayout.astro';
+import { SQL, DATE_NOW_IST, todayIST } from '../../lib/rfq-filters';
 
 const user = Astro.locals.user!;
 const db = Astro.locals.runtime.env.DB;
 
-// KPI queries
+// KPI queries — use shared SQL constants to guarantee dashboard/filter parity
 const [activeRfqs, dueThisWeek, overdueRfqs, projectCount, calcCount, wonRfqs, lostRfqs] = await Promise.all([
-  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND status NOT IN ('won','lost','expired')").bind(user.id).first<{c:number}>(),
-  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND due_date BETWEEN date('now') AND date('now', '+7 days') AND status NOT IN ('won','lost','expired')").bind(user.id).first<{c:number}>(),
-  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND due_date < date('now') AND status NOT IN ('won','lost','expired')").bind(user.id).first<{c:number}>(),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND ${SQL.active}`).bind(user.id).first<{c:number}>(),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND ${SQL.dueThisWeek}`).bind(user.id).first<{c:number}>(),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND ${SQL.overdue}`).bind(user.id).first<{c:number}>(),
   db.prepare("SELECT COUNT(*) as c FROM projects WHERE user_id = ?").bind(user.id).first<{c:number}>(),
   db.prepare("SELECT COUNT(*) as c FROM saved_calculations WHERE user_id = ?").bind(user.id).first<{c:number}>(),
-  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND status = 'won'").bind(user.id).first<{c:number}>(),
-  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND status = 'lost'").bind(user.id).first<{c:number}>(),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND ${SQL.won}`).bind(user.id).first<{c:number}>(),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND ${SQL.lost}`).bind(user.id).first<{c:number}>(),
 ]);
 
 // Recent activity
 const recentActivity = await db.prepare("SELECT type, entity_type, description, created_at FROM activity WHERE user_id = ? ORDER BY created_at DESC LIMIT 8").bind(user.id).all<{type:string,entity_type:string,description:string,created_at:string}>();
 
 // Pipeline value grouped by currency
-const pipelineValue = await db.prepare("SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE user_id = ? AND estimated_value IS NOT NULL AND status NOT IN ('won','lost','expired') GROUP BY currency_code ORDER BY total DESC").bind(user.id).all<{currency_code:string,total:number}>();
-const wonValue = await db.prepare("SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE user_id = ? AND estimated_value IS NOT NULL AND status = 'won' GROUP BY currency_code ORDER BY total DESC").bind(user.id).all<{currency_code:string,total:number}>();
+const pipelineValue = await db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE user_id = ? AND estimated_value IS NOT NULL AND ${SQL.active} GROUP BY currency_code ORDER BY total DESC`).bind(user.id).all<{currency_code:string,total:number}>();
+const wonValue = await db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE user_id = ? AND estimated_value IS NOT NULL AND ${SQL.won} GROUP BY currency_code ORDER BY total DESC`).bind(user.id).all<{currency_code:string,total:number}>();
 
 // Upcoming actions (due tomorrow + overdue + reminders)
-const upcomingRfqs = await db.prepare("SELECT id, rfq_number, part_name, due_date, status FROM rfqs WHERE user_id = ? AND due_date <= date('now', '+1 day') AND status NOT IN ('won','lost','expired') ORDER BY due_date ASC LIMIT 5").bind(user.id).all<{id:string,rfq_number:string,part_name:string,due_date:string,status:string}>();
+const upcomingRfqs = await db.prepare(`SELECT id, rfq_number, part_name, due_date, status FROM rfqs WHERE user_id = ? AND due_date <= date('now','+5 hours','+30 minutes','+1 day') AND due_date IS NOT NULL ORDER BY due_date ASC LIMIT 5`).bind(user.id).all<{id:string,rfq_number:string,part_name:string,due_date:string,status:string}>();
 
 // Reminder Center data
 const [overdueList, dueTodayList, dueTomorrowList, upcomingDueList] = await Promise.all([
-  db.prepare("SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date < date('now') AND status NOT IN ('won','lost','expired') ORDER BY due_date ASC LIMIT 5").bind(user.id).all<any>(),
-  db.prepare("SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date = date('now') AND status NOT IN ('won','lost','expired') ORDER BY rfq_number").bind(user.id).all<any>(),
-  db.prepare("SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date = date('now', '+1 day') AND status NOT IN ('won','lost','expired') ORDER BY rfq_number").bind(user.id).all<any>(),
-  db.prepare("SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date BETWEEN date('now', '+2 days') AND date('now', '+7 days') AND status NOT IN ('won','lost','expired') ORDER BY due_date ASC LIMIT 5").bind(user.id).all<any>(),
+  db.prepare(`SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND ${SQL.overdue} ORDER BY due_date ASC LIMIT 5`).bind(user.id).all<any>(),
+  db.prepare(`SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date = ${DATE_NOW_IST} ORDER BY rfq_number`).bind(user.id).all<any>(),
+  db.prepare(`SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date = date('now','+5 hours','+30 minutes','+1 day') ORDER BY rfq_number`).bind(user.id).all<any>(),
+  db.prepare(`SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date BETWEEN date('now','+5 hours','+30 minutes','+2 days') AND date('now','+5 hours','+30 minutes','+7 days') ORDER BY due_date ASC LIMIT 5`).bind(user.id).all<any>(),
 ]);
 
 const kpis = [
@@ -43,6 +44,8 @@ const kpis = [
   { label: 'Won RFQs', value: wonRfqs?.c || 0, color: 'success', icon: 'check', href: '/workspace/rfqs?status=won' },
   { label: 'Lost RFQs', value: lostRfqs?.c || 0, color: 'danger', icon: 'x', href: '/workspace/rfqs?status=lost' },
 ];
+
+const today = todayIST();
 
 function timeAgo(date: string) {
   const diff = Date.now() - new Date(date).getTime();
@@ -59,7 +62,7 @@ function timeAgo(date: string) {
   <div class="space-y-6">
     <!-- Greeting -->
     <div>
-      <h1 class="text-2xl font-semibold">Welcome back, {user.name.split(' ')[0]}</h1>
+      <h1 class="heading-1-workspace">Welcome back, {user.name.split(' ')[0]}</h1>
       <p class="text-text-muted text-sm mt-1">Here's what's happening in your workspace.</p>
     </div>
 
@@ -91,7 +94,7 @@ function timeAgo(date: string) {
         <div class="lg:col-span-3 grid sm:grid-cols-2 gap-4">
           {pipelineValue.results.length > 0 && (
             <div class="bg-surface-card border border-border rounded-xl p-5">
-              <h3 class="text-sm font-medium text-text-muted mb-3">Active Pipeline Value</h3>
+              <h3 class="heading-3-label mb-3">Active Pipeline Value</h3>
               <div class="space-y-2">
                 {pipelineValue.results.map(row => (
                   <div class="flex items-center justify-between">
@@ -104,7 +107,7 @@ function timeAgo(date: string) {
           )}
           {wonValue.results.length > 0 && (
             <div class="bg-surface-card border border-border rounded-xl p-5">
-              <h3 class="text-sm font-medium text-text-muted mb-3">Won Value</h3>
+              <h3 class="heading-3-label mb-3">Won Value</h3>
               <div class="space-y-2">
                 {wonValue.results.map(row => (
                   <div class="flex items-center justify-between">
@@ -121,7 +124,7 @@ function timeAgo(date: string) {
       <!-- Recent Activity -->
       <div class="lg:col-span-2 bg-surface-card border border-border rounded-xl">
         <div class="flex items-center justify-between p-4 border-b border-border">
-          <h2 class="font-semibold">Recent Activity</h2>
+          <h2 class="heading-2-workspace">Recent Activity</h2>
         </div>
         <div class="p-4">
           {recentActivity.results.length === 0 ? (
@@ -150,7 +153,7 @@ function timeAgo(date: string) {
       <!-- Upcoming Actions -->
       <div class="bg-surface-card border border-border rounded-xl">
         <div class="flex items-center justify-between p-4 border-b border-border">
-          <h2 class="font-semibold">Upcoming</h2>
+          <h2 class="heading-2-workspace">Upcoming</h2>
         </div>
         <div class="p-4">
           {upcomingRfqs.results.length === 0 ? (
@@ -166,8 +169,8 @@ function timeAgo(date: string) {
                 <a href={`/workspace/rfqs/${rfq.id}`} class="block p-3 rounded-lg bg-surface-elevated hover:bg-surface border border-transparent hover:border-border transition-colors">
                   <div class="flex items-center justify-between">
                     <span class="text-sm font-medium truncate">{rfq.rfq_number}</span>
-                    <span class:list={["text-xs px-1.5 py-0.5 rounded", new Date(rfq.due_date) < new Date() ? "bg-danger/10 text-danger" : "bg-warning/10 text-warning"]}>
-                      {new Date(rfq.due_date) < new Date() ? 'Overdue' : 'Due tomorrow'}
+                    <span class:list={["text-xs px-1.5 py-0.5 rounded", rfq.due_date < today ? "bg-danger/10 text-danger" : "bg-warning/10 text-warning"]}>
+                      {rfq.due_date < today ? 'Overdue' : 'Due tomorrow'}
                     </span>
                   </div>
                   {rfq.part_name && <p class="text-xs text-text-muted mt-1 truncate">{rfq.part_name}</p>}
@@ -183,7 +186,7 @@ function timeAgo(date: string) {
     {(overdueList.results.length > 0 || dueTodayList.results.length > 0 || dueTomorrowList.results.length > 0 || upcomingDueList.results.length > 0) && (
       <div class="bg-surface-card border border-border rounded-xl">
         <div class="p-4 border-b border-border">
-          <h2 class="font-semibold flex items-center gap-2">
+          <h2 class="heading-2-workspace flex items-center gap-2">
             <svg class="w-4 h-4 text-warning" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 01-3.46 0"/></svg>
             Reminder Center
           </h2>

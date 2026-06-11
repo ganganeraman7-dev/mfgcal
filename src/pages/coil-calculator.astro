@@ -36,7 +36,7 @@ const structuredData = {
 <Layout title="Coil Calculator – Steel & Metal Coil Calculators | MfgCal" description="Free online coil calculators for weight, thickness, length, OD, ID, and width. Engineering tools for steel, stainless steel, aluminum, and other metal coils." ogTitle="Coil Calculator – Weight, Thickness, Length, OD, ID & Width" ogDescription="Free coil calculators for manufacturing engineers. Calculate any coil dimension instantly." breadcrumbs={[{label: 'Home', href: '/'}, {label: 'Coil Calculator'}]}>
 
   <section class="max-w-6xl mx-auto px-4 py-5 sm:py-8 text-center">
-    <h1 class="text-[1.4rem] sm:text-4xl font-bold tracking-tight mb-1 sm:mb-2 leading-tight">Coil Calculator</h1>
+    <h1 class="heading-1 mb-1 sm:mb-2">Coil Calculator</h1>
     <p class="text-text-muted text-base sm:text-lg max-w-2xl mx-auto mb-5">Free online calculators for steel, stainless steel, and aluminum coils. Calculate weight, thickness, length, OD, ID, or width from known dimensions.</p>
 
     <!-- Coil Illustration -->
@@ -105,7 +105,7 @@ const structuredData = {
     <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-5 text-left">
       {calculators.map(calc => (
         <a href={calc.href} class="bg-surface-card border border-border rounded-xl p-6 hover:border-primary transition-colors group flex flex-col">
-          <h2 class="text-lg font-semibold group-hover:text-primary transition-colors">{calc.title}</h2>
+          <h2 class="heading-2-workspace group-hover:text-primary transition-colors">{calc.title}</h2>
           <p class="text-sm text-text-muted mt-2 flex-1">{calc.desc}</p>
           <span class="mt-4 inline-flex items-center text-sm font-medium text-primary group-hover:text-primary-hover transition-colors">
             Open Calculator <span class="ml-1">→</span>
@@ -118,23 +118,23 @@ const structuredData = {
   <!-- SEO Content -->
   <section class="max-w-4xl mx-auto px-4 py-12 space-y-10 border-t border-border">
     <div>
-      <h2 class="text-2xl font-bold mb-4">Complete Coil Calculator Suite for Manufacturing</h2>
+      <h2 class="heading-2 mb-4">Complete Coil Calculator Suite for Manufacturing</h2>
       <p class="text-text-muted leading-relaxed">This <strong>coil calculator</strong> hub provides access to six specialized calculators covering every dimension of metal coils used in manufacturing. Whether you need to determine coil weight for crane selection, verify strip thickness for quality control, calculate length for production planning, predict OD for equipment compatibility, confirm ID for mandrel sizing, or back-calculate width for procurement verification—each dedicated calculator provides the focused inputs, interactive visualization, and detailed results needed for accurate engineering decisions.</p>
       <p class="text-text-muted leading-relaxed mt-3">All calculators share the same underlying mathematical relationship: a coil is a hollow cylinder with weight = π × (OD² − ID²) × Width × Density ÷ 4. Each calculator rearranges this equation to solve for one unknown when you provide the other variables. Results are typically accurate within 2–5% of actual measured values.</p>
     </div>
     <div>
-      <h2 class="text-2xl font-bold mb-4">Who Uses Coil Calculators</h2>
+      <h2 class="heading-2 mb-4">Who Uses Coil Calculators</h2>
       <p class="text-text-muted leading-relaxed">Manufacturing engineers use coil weight and length calculations for production scheduling. Procurement teams verify supplier quotations by cross-checking weight against dimensions. Quality inspectors back-calculate thickness from incoming coil weight data. Logistics planners predict OD to confirm equipment and transport compatibility. Steel service centers use width calculations for slitting optimization. Plant maintenance teams verify that coil specifications match decoiler and mandrel capacities before attempting to load material.</p>
     </div>
     <div>
-      <h2 class="text-2xl font-bold mb-4">Supported Materials</h2>
+      <h2 class="heading-2 mb-4">Supported Materials</h2>
       <p class="text-text-muted leading-relaxed">Every calculator supports carbon steel (CRCA, HRPO, HR, MS at 7850 kg/m³), stainless steel (SS304/SS316 at 8000 kg/m³, SS430 at 7750 kg/m³), galvanized steel (GI, EG, GA), aluminum alloys (2680–2730 kg/m³), copper (8960 kg/m³), brass (8500 kg/m³), and custom density inputs for any material wound into coil form.</p>
     </div>
   </section>
 
   <!-- FAQ -->
   <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
-    <h2 class="text-2xl font-bold mb-8">Frequently Asked Questions</h2>
+    <h2 class="heading-2 mb-8">Frequently Asked Questions</h2>
     <div class="space-y-4">
       {faqs.map(faq => (
         <details class="bg-surface-card border border-border rounded-xl p-5 group">

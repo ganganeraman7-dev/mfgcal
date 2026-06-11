@@ -5,6 +5,89 @@
   word-break: break-word;
 }
 
+/* ─── Typography Design Tokens ─── */
+
+/* H1 – Page title (public pages: calculators, about, contact, legal) */
+@utility heading-1 {
+  font-size: clamp(1.4rem, 4vw, 2.25rem);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+}
+
+/* H1 – Hero variant (homepage, rfq-tracker landing) */
+@utility heading-1-hero {
+  font-size: clamp(1.4rem, 5vw, 3rem);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+}
+
+/* H1 – Workspace pages */
+@utility heading-1-workspace {
+  font-size: 1.5rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+/* H2 – Section heading (content/SEO sections) */
+@utility heading-2 {
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+/* H2 – Large section heading (landing page sections) */
+@utility heading-2-lg {
+  font-size: clamp(1.5rem, 3vw, 1.875rem);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.3;
+}
+
+/* H2 – Workspace card/section heading */
+@utility heading-2-workspace {
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+/* H3 – Sub-section heading */
+@utility heading-3 {
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+/* H3 – Card title / small label heading */
+@utility heading-3-label {
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--color-text-muted);
+  line-height: 1.5;
+}
+
+/* Button text */
+@utility btn-text {
+  font-size: clamp(0.875rem, 2vw, 1rem);
+  font-weight: 600;
+}
+
+/* Breadcrumb text */
+@utility breadcrumb-text {
+  font-size: 0.875rem;
+  color: var(--color-text-muted);
+  line-height: 1.5;
+}
+
+/* Card title (calculator grid cards, workspace cards) */
+@utility card-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
 /* Self-hosted Inter variable font */
 @font-face {
   font-family: 'Inter';
