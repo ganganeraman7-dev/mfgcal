@@ -223,7 +223,7 @@ const $$DemoTour = createComponent(async ($$result, $$props, $$slots) => {
 }, "C:/Sheet Metal Calculator/src/pages/workspace/demo-tour.astro", void 0);
 
 const $$file = "C:/Sheet Metal Calculator/src/pages/workspace/demo-tour.astro";
-const $$url = "/workspace/demo-tour";
+const $$url = "/workspace/demo-tour/";
 
 const _page = /*#__PURE__*/Object.freeze(/*#__PURE__*/Object.defineProperty({
   __proto__: null,

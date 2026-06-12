@@ -1,7 +1,7 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
 import { c as createAstro, a as createComponent, f as renderComponent, r as renderTemplate, m as maybeRenderHead, b as addAttribute } from '../chunks/astro/server_CKlUuTrP.mjs';
-import { $ as $$WorkspaceLayout } from '../chunks/WorkspaceLayout_D4AJDwuY.mjs';
-import { S as SQL, D as DATE_NOW_IST, t as todayIST } from '../chunks/rfq-filters_C3sM_JAF.mjs';
+import { $ as $$WorkspaceLayout } from '../chunks/WorkspaceLayout_QAAiPSSZ.mjs';
+import { S as SQL, D as DATE_NOW_IST, t as todayIST } from '../chunks/rfq-filters_DR-3mxFu.mjs';
 export { renderers } from '../renderers.mjs';
 
 const $$Astro = createAstro("https://mfgcal.com");
@@ -23,12 +23,12 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
   const recentActivity = await db.prepare("SELECT type, entity_type, description, created_at FROM activity WHERE user_id = ? ORDER BY created_at DESC LIMIT 8").bind(user.id).all();
   const pipelineValue = await db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE user_id = ? AND estimated_value IS NOT NULL AND ${SQL.active} GROUP BY currency_code ORDER BY total DESC`).bind(user.id).all();
   const wonValue = await db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE user_id = ? AND estimated_value IS NOT NULL AND ${SQL.won} GROUP BY currency_code ORDER BY total DESC`).bind(user.id).all();
-  const upcomingRfqs = await db.prepare(`SELECT id, rfq_number, part_name, due_date, status FROM rfqs WHERE user_id = ? AND due_date <= date('now','+5 hours','+30 minutes','+1 day') AND due_date IS NOT NULL ORDER BY due_date ASC LIMIT 5`).bind(user.id).all();
+  const upcomingRfqs = await db.prepare(`SELECT id, rfq_number, part_name, due_date, status FROM rfqs WHERE user_id = ? AND due_date <= date('now','+5 hours','+30 minutes','+1 day') AND due_date IS NOT NULL AND ${SQL.active} ORDER BY due_date ASC LIMIT 5`).bind(user.id).all();
   const [overdueList, dueTodayList, dueTomorrowList, upcomingDueList] = await Promise.all([
     db.prepare(`SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND ${SQL.overdue} ORDER BY due_date ASC LIMIT 5`).bind(user.id).all(),
-    db.prepare(`SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date = ${DATE_NOW_IST} ORDER BY rfq_number`).bind(user.id).all(),
-    db.prepare(`SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date = date('now','+5 hours','+30 minutes','+1 day') ORDER BY rfq_number`).bind(user.id).all(),
-    db.prepare(`SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date BETWEEN date('now','+5 hours','+30 minutes','+2 days') AND date('now','+5 hours','+30 minutes','+7 days') ORDER BY due_date ASC LIMIT 5`).bind(user.id).all()
+    db.prepare(`SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date = ${DATE_NOW_IST} AND ${SQL.active} ORDER BY rfq_number`).bind(user.id).all(),
+    db.prepare(`SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date = date('now','+5 hours','+30 minutes','+1 day') AND ${SQL.active} ORDER BY rfq_number`).bind(user.id).all(),
+    db.prepare(`SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date BETWEEN date('now','+5 hours','+30 minutes','+2 days') AND date('now','+5 hours','+30 minutes','+7 days') AND ${SQL.active} ORDER BY due_date ASC LIMIT 5`).bind(user.id).all()
   ]);
   const kpis = [
     { label: "Active RFQs", value: activeRfqs?.c || 0, color: "primary", icon: "clipboard", href: "/workspace/rfqs?view=active" },
@@ -55,7 +55,7 @@ Reminder Center
 }, "C:/Sheet Metal Calculator/src/pages/workspace/index.astro", void 0);
 
 const $$file = "C:/Sheet Metal Calculator/src/pages/workspace/index.astro";
-const $$url = "/workspace";
+const $$url = "/workspace/";
 
 const _page = /*#__PURE__*/Object.freeze(/*#__PURE__*/Object.defineProperty({
   __proto__: null,

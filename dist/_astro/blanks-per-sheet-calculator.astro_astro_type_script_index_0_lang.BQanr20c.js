@@ -1,4 +1,4 @@
-import{c as z}from"./material-dropdown.aTjvk9ij.js";import{c as N,d as Y}from"./result-actions.CPR9_k4l.js";const F=document.getElementById("app");F.innerHTML=`
+import{c as z}from"./material-dropdown.aTjvk9ij.js";import{c as N,d as Y}from"./result-actions.QVtmY2wh.js";const F=document.getElementById("app");F.innerHTML=`
       <div class="grid lg:grid-cols-[380px_1fr] gap-8">
         <!-- Inputs Panel -->
         <div class="space-y-6">

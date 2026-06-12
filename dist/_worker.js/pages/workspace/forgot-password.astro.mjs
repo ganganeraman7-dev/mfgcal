@@ -32,7 +32,7 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
 }, "C:/Sheet Metal Calculator/src/pages/workspace/forgot-password/index.astro", void 0);
 
 const $$file = "C:/Sheet Metal Calculator/src/pages/workspace/forgot-password/index.astro";
-const $$url = "/workspace/forgot-password";
+const $$url = "/workspace/forgot-password/";
 
 const _page = /*#__PURE__*/Object.freeze(/*#__PURE__*/Object.defineProperty({
   __proto__: null,

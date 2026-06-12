@@ -32,7 +32,7 @@ const $$Save = createComponent(async ($$result, $$props, $$slots) => {
 }, "C:/Sheet Metal Calculator/src/pages/workspace/calculations/api/save.astro", void 0);
 
 const $$file = "C:/Sheet Metal Calculator/src/pages/workspace/calculations/api/save.astro";
-const $$url = "/workspace/calculations/api/save";
+const $$url = "/workspace/calculations/api/save/";
 
 const _page = /*#__PURE__*/Object.freeze(/*#__PURE__*/Object.defineProperty({
   __proto__: null,

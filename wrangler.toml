@@ -11,5 +11,9 @@ database_id = "bbf44ce8-d6b0-444b-b13b-cb070f13fefb"
 binding = "SESSION"
 id = "d30e124706494f85a4a853d62d7e92d8"
 
+[[r2_buckets]]
+binding = "STORAGE"
+bucket_name = "mfgcal-attachments"
+
 # Secrets (set via `wrangler pages secret put BREVO_API_KEY --project-name mfgcal`)
 # BREVO_API_KEY

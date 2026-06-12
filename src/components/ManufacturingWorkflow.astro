@@ -1,0 +1,123 @@
+---
+interface WorkflowStep {
+  emoji: string;
+  label: string;
+  sublabel: string;
+  href: string;
+  active?: boolean;
+}
+
+interface Props {
+  calculatorType: string;
+}
+
+const { calculatorType } = Astro.props;
+
+const workflows: Record<string, WorkflowStep[]> = {
+  'steel-weight': [
+    { emoji: '📏', label: 'Calculate Material', sublabel: 'Steel Weight Calculator', href: '/steel-weight-calculator/', active: true },
+    { emoji: '💰', label: 'Estimate Cost', sublabel: 'Material Cost Calculator', href: '/material-cost-calculator/' },
+    { emoji: '📄', label: 'Prepare Quotation', sublabel: 'RFQ Guide', href: '/rfq-tracker/' },
+    { emoji: '📋', label: 'Track RFQ', sublabel: 'RFQ Tracker', href: '/rfq-tracker/' },
+  ],
+  'coil-weight': [
+    { emoji: '📏', label: 'Calculate Coil Data', sublabel: 'Coil Weight Calculator', href: '/coil-weight-calculator/', active: true },
+    { emoji: '💰', label: 'Estimate Material Cost', sublabel: 'Material Cost Calculator', href: '/material-cost-calculator/' },
+    { emoji: '📄', label: 'Prepare Customer Quote', sublabel: 'Quotation Guide', href: '/rfq-tracker/' },
+    { emoji: '📋', label: 'Track RFQ', sublabel: 'RFQ Tracker', href: '/rfq-tracker/' },
+  ],
+  'coil-length': [
+    { emoji: '📏', label: 'Calculate Strip Length', sublabel: 'Coil Length Calculator', href: '/coil-length-calculator/', active: true },
+    { emoji: '💰', label: 'Estimate Cost', sublabel: 'Material Cost Calculator', href: '/material-cost-calculator/' },
+    { emoji: '📄', label: 'Prepare Quotation', sublabel: 'Quotation Guide', href: '/rfq-tracker/' },
+    { emoji: '📋', label: 'Track RFQ', sublabel: 'RFQ Tracker', href: '/rfq-tracker/' },
+  ],
+  'coil-thickness': [
+    { emoji: '📏', label: 'Verify Thickness', sublabel: 'Coil Thickness Calculator', href: '/coil-thickness-calculator/', active: true },
+    { emoji: '💰', label: 'Estimate Cost', sublabel: 'Material Cost Calculator', href: '/material-cost-calculator/' },
+    { emoji: '📄', label: 'Prepare Quotation', sublabel: 'Quotation Guide', href: '/rfq-tracker/' },
+    { emoji: '📋', label: 'Track RFQ', sublabel: 'RFQ Tracker', href: '/rfq-tracker/' },
+  ],
+  'coil-od': [
+    { emoji: '📏', label: 'Calculate OD', sublabel: 'Coil OD Calculator', href: '/coil-od-calculator/', active: true },
+    { emoji: '💰', label: 'Estimate Cost', sublabel: 'Material Cost Calculator', href: '/material-cost-calculator/' },
+    { emoji: '📄', label: 'Prepare Quotation', sublabel: 'Quotation Guide', href: '/rfq-tracker/' },
+    { emoji: '📋', label: 'Track RFQ', sublabel: 'RFQ Tracker', href: '/rfq-tracker/' },
+  ],
+  'coil-id': [
+    { emoji: '📏', label: 'Calculate ID', sublabel: 'Coil ID Calculator', href: '/coil-id-calculator/', active: true },
+    { emoji: '💰', label: 'Estimate Cost', sublabel: 'Material Cost Calculator', href: '/material-cost-calculator/' },
+    { emoji: '📄', label: 'Prepare Quotation', sublabel: 'Quotation Guide', href: '/rfq-tracker/' },
+    { emoji: '📋', label: 'Track RFQ', sublabel: 'RFQ Tracker', href: '/rfq-tracker/' },
+  ],
+  'coil-width': [
+    { emoji: '📏', label: 'Calculate Width', sublabel: 'Coil Width Calculator', href: '/coil-width-calculator/', active: true },
+    { emoji: '💰', label: 'Estimate Cost', sublabel: 'Material Cost Calculator', href: '/material-cost-calculator/' },
+    { emoji: '📄', label: 'Prepare Quotation', sublabel: 'Quotation Guide', href: '/rfq-tracker/' },
+    { emoji: '📋', label: 'Track RFQ', sublabel: 'RFQ Tracker', href: '/rfq-tracker/' },
+  ],
+  'material-cost': [
+    { emoji: '💰', label: 'Estimate Cost', sublabel: 'Material Cost Calculator', href: '/material-cost-calculator/', active: true },
+    { emoji: '📄', label: 'Prepare Quote', sublabel: 'Quotation Guide', href: '/rfq-tracker/' },
+    { emoji: '📋', label: 'Track RFQ', sublabel: 'RFQ Tracker', href: '/rfq-tracker/' },
+    { emoji: '🏆', label: 'Win Business', sublabel: 'RFQ Dashboard', href: '/rfq-tracker/' },
+  ],
+  'blanks-per-sheet': [
+    { emoji: '📏', label: 'Calculate Blanks', sublabel: 'Blanks Per Sheet', href: '/blanks-per-sheet-calculator/', active: true },
+    { emoji: '💰', label: 'Estimate Cost', sublabel: 'Material Cost Calculator', href: '/material-cost-calculator/' },
+    { emoji: '📄', label: 'Prepare Quotation', sublabel: 'Quotation Guide', href: '/rfq-tracker/' },
+    { emoji: '📋', label: 'Track RFQ', sublabel: 'RFQ Tracker', href: '/rfq-tracker/' },
+  ],
+  'press-tonnage': [
+    { emoji: '📏', label: 'Calculate Tonnage', sublabel: 'Press Tonnage', href: '/press-tonnage-calculator/', active: true },
+    { emoji: '💰', label: 'Estimate Cost', sublabel: 'Material Cost Calculator', href: '/material-cost-calculator/' },
+    { emoji: '📄', label: 'Prepare Quotation', sublabel: 'Quotation Guide', href: '/rfq-tracker/' },
+    { emoji: '📋', label: 'Track RFQ', sublabel: 'RFQ Tracker', href: '/rfq-tracker/' },
+  ],
+  'bend-allowance': [
+    { emoji: '📏', label: 'Calculate Bend', sublabel: 'Bend Allowance', href: '/bend-allowance-calculator/', active: true },
+    { emoji: '💰', label: 'Estimate Cost', sublabel: 'Material Cost Calculator', href: '/material-cost-calculator/' },
+    { emoji: '📄', label: 'Prepare Quotation', sublabel: 'Quotation Guide', href: '/rfq-tracker/' },
+    { emoji: '📋', label: 'Track RFQ', sublabel: 'RFQ Tracker', href: '/rfq-tracker/' },
+  ],
+  'sheet-metal': [
+    { emoji: '📏', label: 'Calculate Yield', sublabel: 'Sheet Metal Calculator', href: '/sheet-metal-calculator/', active: true },
+    { emoji: '💰', label: 'Estimate Cost', sublabel: 'Material Cost Calculator', href: '/material-cost-calculator/' },
+    { emoji: '📄', label: 'Prepare Quotation', sublabel: 'Quotation Guide', href: '/rfq-tracker/' },
+    { emoji: '📋', label: 'Track RFQ', sublabel: 'RFQ Tracker', href: '/rfq-tracker/' },
+  ],
+};
+
+const steps = workflows[calculatorType] || workflows['steel-weight'];
+---
+
+<section class="max-w-4xl mx-auto px-4 py-10 border-t border-border">
+  <h2 class="heading-2 mb-2">Manufacturing Workflow</h2>
+  <p class="text-text-muted text-sm mb-6">Most manufacturing jobs follow a simple workflow: calculate material requirements, estimate costs, prepare quotations, and track RFQs. The tools below help manage each stage.</p>
+  <div class="hidden sm:flex items-center justify-between gap-2">
+    {steps.map((step, i) => (
+      <Fragment>
+        <a href={step.href} class:list={["flex flex-col items-center text-center p-3 rounded-xl border transition-all hover:border-primary hover:-translate-y-0.5 min-w-0 flex-1", step.active ? "border-primary bg-primary/5" : "border-border hover:bg-surface-card"]} data-rfq-source="workflow">
+          <span class="text-2xl mb-1">{step.emoji}</span>
+          <span class="text-xs font-medium">{step.label}</span>
+          <span class="text-xs text-text-muted mt-0.5">{step.sublabel}</span>
+        </a>
+        {i < steps.length - 1 && <span class="text-text-muted text-lg shrink-0">→</span>}
+      </Fragment>
+    ))}
+  </div>
+  <div class="sm:hidden space-y-2">
+    {steps.map((step, i) => (
+      <Fragment>
+        <a href={step.href} class:list={["flex items-center gap-3 p-3 rounded-xl border transition-all hover:border-primary", step.active ? "border-primary bg-primary/5" : "border-border hover:bg-surface-card"]} data-rfq-source="workflow">
+          <span class="text-xl">{step.emoji}</span>
+          <div>
+            <span class="text-sm font-medium block">{step.label}</span>
+            <span class="text-xs text-text-muted">{step.sublabel}</span>
+          </div>
+        </a>
+        {i < steps.length - 1 && <div class="flex justify-center"><span class="text-text-muted text-sm">↓</span></div>}
+      </Fragment>
+    ))}
+  </div>
+</section>

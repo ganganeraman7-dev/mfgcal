@@ -67,8 +67,8 @@ export function computeMetrics(rfqs: RfqRow[], today = todayIST()) {
     if (active) activeCount++;
     if (r.status === 'won') wonCount++;
     if (r.status === 'lost') lostCount++;
-    if (r.due_date && r.due_date < today) overdueCount++;
-    if (r.due_date && r.due_date >= today && r.due_date <= endOfWeek) dueThisWeekCount++;
+    if (active && r.due_date && r.due_date < today) overdueCount++;
+    if (active && r.due_date && r.due_date >= today && r.due_date <= endOfWeek) dueThisWeekCount++;
     if (active) pipelineValue += Number(r.estimated_value) || 0;
   }
 
@@ -81,8 +81,8 @@ export const DATE_NOW_IST = "date('now','+5 hours','+30 minutes')";
 /** SQL WHERE clauses — status and date filters are independent axes */
 export const SQL = {
   active: "status NOT IN ('won','lost','expired')",
-  overdue: `due_date < ${DATE_NOW_IST}`,
-  dueThisWeek: `due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days')`,
+  overdue: `due_date < ${DATE_NOW_IST} AND status NOT IN ('won','lost','expired')`,
+  dueThisWeek: `due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days') AND status NOT IN ('won','lost','expired')`,
   won: "status = 'won'",
   lost: "status = 'lost'",
 } as const;

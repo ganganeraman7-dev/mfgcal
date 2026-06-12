@@ -19,6 +19,7 @@ declare namespace App {
     runtime: {
       env: {
         DB: D1Database;
+        STORAGE: R2Bucket;
         BREVO_API_KEY: string;
       };
     };

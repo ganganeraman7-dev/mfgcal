@@ -47,7 +47,8 @@ const priorityDots: Record<string, string> = {
 ---
 
 <WorkspaceLayout title="RFQ Pipeline" user={user}>
-  <div class="space-y-6">
+  <div class="space-y-4">
+    <!-- Header -->
     <div class="flex items-center justify-between">
       <div>
         <h1 class="heading-1-workspace">RFQ Pipeline</h1>
@@ -59,30 +60,37 @@ const priorityDots: Record<string, string> = {
       </a>
     </div>
 
+    <!-- Stage Navigation Chips -->
+    <div class="flex gap-2 flex-wrap" id="nav-chips">
+      {columns.map(col => (
+        <button data-target={col.id} class="nav-chip px-3 py-1.5 text-xs font-medium rounded-full border border-border hover:border-primary hover:text-primary transition-colors">{col.label}</button>
+      ))}
+    </div>
+
     <!-- Kanban Board -->
-    <div class="overflow-x-auto pb-4 -mx-4 px-4 lg:mx-0 lg:px-0">
-      <div class="flex gap-4 min-w-max" id="kanban-board">
+    <div class="overflow-x-auto pb-4" id="board-scroll">
+      <div class="flex gap-3 min-w-max" id="kanban-board">
         {columns.map(col => (
-          <div class="w-64 shrink-0" data-column={col.id}>
+          <div class="w-[190px] shrink-0" data-column={col.id}>
             <div class="flex items-center gap-2 mb-3 px-1">
               <div class:list={["w-2.5 h-2.5 rounded-full", `bg-${col.color}-500`]}></div>
-              <h3 class="card-title">{col.label}</h3>
+              <h3 class="card-title text-xs">{col.label}</h3>
               <span class="text-xs text-text-muted ml-auto">{rfqsByStatus[col.id].length}</span>
             </div>
             <div class="space-y-2 min-h-[200px] p-2 rounded-xl bg-surface-elevated/50 border border-border/50 kanban-column" data-status={col.id}>
               {rfqsByStatus[col.id].map(rfq => (
-                <div class="bg-surface-card border border-border rounded-lg p-3 cursor-grab active:cursor-grabbing hover:border-border-hover transition-colors kanban-card" draggable="true" data-rfq-id={rfq.id}>
-                  <div class="flex items-center gap-2 mb-1.5">
+                <div class="bg-surface-card border border-border rounded-lg p-2.5 cursor-grab active:cursor-grabbing hover:border-border-hover transition-colors kanban-card" draggable="true" data-rfq-id={rfq.id}>
+                  <div class="flex items-center gap-1.5 mb-1">
                     <div class:list={["w-1.5 h-1.5 rounded-full shrink-0", priorityDots[rfq.priority] || priorityDots.medium]}></div>
                     <a href={`/workspace/rfqs/${rfq.id}`} class="text-xs font-medium text-primary hover:underline truncate">{rfq.rfq_number}</a>
                   </div>
-                  {rfq.part_name && <p class="text-xs text-text truncate mb-1">{rfq.part_name}</p>}
-                  <div class="flex items-center justify-between text-xs text-text-muted">
+                  {rfq.part_name && <p class="text-[11px] text-text truncate mb-0.5">{rfq.part_name}</p>}
+                  <div class="flex items-center justify-between text-[11px] text-text-muted">
                     <span class="truncate">{rfq.company_name || '—'}</span>
-                    {rfq.estimated_value && <span>{rfq.currency_code || 'INR'} {Number(rfq.estimated_value).toLocaleString()}</span>}
+                    {rfq.estimated_value && <span class="shrink-0">{rfq.currency_code || 'INR'} {Number(rfq.estimated_value).toLocaleString()}</span>}
                   </div>
                   {rfq.due_date && (
-                    <p class:list={["text-xs mt-1.5", rfq.due_date < today && !['won','lost'].includes(rfq.status) ? 'text-danger' : 'text-text-muted']}>
+                    <p class:list={["text-[11px] mt-1", rfq.due_date < today && !['won','lost'].includes(rfq.status) ? 'text-danger' : 'text-text-muted']}>
                       Due: {new Date(rfq.due_date + 'T00:00:00Z').toLocaleDateString()}
                     </p>
                   )}
@@ -95,52 +103,91 @@ const priorityDots: Record<string, string> = {
     </div>
   </div>
 
+  <style>
+    #board-scroll {
+      scroll-behavior: smooth;
+      scrollbar-width: auto;
+    }
+    #board-scroll::-webkit-scrollbar { height: 12px; }
+    #board-scroll::-webkit-scrollbar-track { background: var(--color-surface-elevated, #1e293b); border-radius: 6px; }
+    #board-scroll::-webkit-scrollbar-thumb { background: var(--color-border, #475569); border-radius: 6px; }
+    .nav-chip.active { border-color: var(--color-primary, #3b82f6); color: var(--color-primary, #3b82f6); background: rgba(59,130,246,0.1); }
+  </style>
+
   <script is:inline>
     (function() {
-      let draggedCard = null;
+      const board = document.getElementById('board-scroll');
+      const colIds = ['new','reviewing','costing','quote_ready','quote_sent','won','lost'];
+      const chips = document.querySelectorAll('#nav-chips .nav-chip');
+      let currentIdx = 0;
 
-      document.querySelectorAll('.kanban-card').forEach(card => {
-        card.addEventListener('dragstart', (e) => {
+      function scrollToCol(idx) {
+        idx = Math.max(0, Math.min(colIds.length - 1, idx));
+        currentIdx = idx;
+        const col = document.querySelector('[data-column="' + colIds[idx] + '"]');
+        if (col) board.scrollTo({ left: col.offsetLeft, behavior: 'smooth' });
+        chips.forEach((c, i) => c.classList.toggle('active', i === currentIdx));
+      }
+
+      // Detect current column on scroll
+      board.addEventListener('scroll', function() {
+        for (let i = colIds.length - 1; i >= 0; i--) {
+          const col = document.querySelector('[data-column="' + colIds[i] + '"]');
+          if (col && col.offsetLeft <= board.scrollLeft + 50) { currentIdx = i; break; }
+        }
+        chips.forEach((c, i) => c.classList.toggle('active', i === currentIdx));
+      });
+
+      // Chips = direct jump
+      chips.forEach(function(btn, i) {
+        btn.addEventListener('click', function() { scrollToCol(i); });
+      });
+
+      // Shift+Wheel = column jump
+      board.addEventListener('wheel', function(e) {
+        if (e.shiftKey) {
+          e.preventDefault();
+          scrollToCol(currentIdx + (e.deltaY > 0 ? 1 : -1));
+        }
+      }, { passive: false });
+
+      // Initialize
+      chips[0].classList.add('active');
+
+      // Drag & drop
+      let draggedCard = null;
+      document.querySelectorAll('.kanban-card').forEach(function(card) {
+        card.addEventListener('dragstart', function(e) {
           draggedCard = e.target;
           e.target.style.opacity = '0.5';
           e.dataTransfer.effectAllowed = 'move';
         });
-        card.addEventListener('dragend', (e) => {
+        card.addEventListener('dragend', function(e) {
           e.target.style.opacity = '1';
           draggedCard = null;
-          document.querySelectorAll('.kanban-column').forEach(col => col.classList.remove('ring-2', 'ring-primary/50'));
+          document.querySelectorAll('.kanban-column').forEach(function(col) { col.classList.remove('ring-2', 'ring-primary/50'); });
         });
       });
-
-      document.querySelectorAll('.kanban-column').forEach(column => {
-        column.addEventListener('dragover', (e) => {
+      document.querySelectorAll('.kanban-column').forEach(function(column) {
+        column.addEventListener('dragover', function(e) {
           e.preventDefault();
-          e.dataTransfer.dropEffect = 'move';
           column.classList.add('ring-2', 'ring-primary/50');
         });
-        column.addEventListener('dragleave', () => {
+        column.addEventListener('dragleave', function() {
           column.classList.remove('ring-2', 'ring-primary/50');
         });
-        column.addEventListener('drop', async (e) => {
+        column.addEventListener('drop', async function(e) {
           e.preventDefault();
           column.classList.remove('ring-2', 'ring-primary/50');
           if (!draggedCard) return;
-
-          const rfqId = draggedCard.dataset.rfqId;
-          const newStatus = column.dataset.status;
           column.appendChild(draggedCard);
-
-          // Update count badges
-          document.querySelectorAll('[data-column]').forEach(col => {
-            const count = col.querySelector('.kanban-column').children.length;
-            col.querySelector('.text-text-muted').textContent = count;
+          document.querySelectorAll('[data-column]').forEach(function(col) {
+            col.querySelector('.text-text-muted').textContent = col.querySelector('.kanban-column').children.length;
           });
-
-          // Send update to server
-          const formData = new FormData();
-          formData.append('rfq_id', rfqId);
-          formData.append('status', newStatus);
-          await fetch(window.location.pathname, { method: 'POST', body: formData });
+          const fd = new FormData();
+          fd.append('rfq_id', draggedCard.dataset.rfqId);
+          fd.append('status', column.dataset.status);
+          await fetch(window.location.pathname, { method: 'POST', body: fd });
         });
       });
     })();

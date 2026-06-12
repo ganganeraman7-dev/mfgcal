@@ -72,6 +72,22 @@ if (Astro.request.method === 'POST') {
       }
     }
 
+    // Timeline validation for edit
+    let editErrors: Record<string, string> = {};
+    const receivedDate = rfq.rfq_received_date || null;
+    if (receivedDate) {
+      if (fields.due_date && fields.due_date < receivedDate)
+        editErrors.due_date = 'Due Date cannot be before RFQ Received Date.';
+      if (fields.follow_up_date && fields.follow_up_date < receivedDate)
+        editErrors.follow_up_date = 'Next Follow-Up Date cannot be before RFQ Received Date.';
+    }
+    if (fields.follow_up_date && fields.due_date && fields.follow_up_date > fields.due_date)
+      editErrors.follow_up_date = editErrors.follow_up_date || 'Next Follow-Up Date cannot be after Due Date.';
+
+    if (Object.keys(editErrors).length > 0) {
+      return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent(Object.values(editErrors).join(' '))}`);
+    }
+
     // Perform update
     await db.prepare(`UPDATE rfqs SET customer_id=?, customer_rfq_number=?, rfq_type=?, rfq_source=?, part_name=?, quantity=?, quantity_unit=?, due_date=?, priority=?, status=?, estimated_value=?, currency_code=?, material=?, thickness=?, win_probability=?, follow_up_date=?, notes=?, updated_at=datetime('now') WHERE id=? AND user_id=?`)
       .bind(fields.customer_id, fields.customer_rfq_number, fields.rfq_type, fields.rfq_source, fields.part_name, fields.quantity, fields.quantity_unit, fields.due_date, fields.priority, fields.status, fields.estimated_value, fields.currency_code, fields.material, fields.thickness, fields.win_probability, fields.follow_up_date, fields.notes, rfqId, user.id).run();
@@ -163,13 +179,18 @@ ${fields.part_name ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="pad
 
   if (action === 'upload_attachment') {
     const file = form.get('file') as File | null;
+    const allowedExts = ['.pdf','.xlsx','.docx','.step','.stp','.dxf','.dwg','.zip'];
     if (file && file.size > 0) {
+      const ext = '.' + file.name.split('.').pop()!.toLowerCase();
+      if (!allowedExts.includes(ext)) return Astro.redirect(`/workspace/rfqs/${rfqId}`);
       const attachId = crypto.randomUUID();
       const storageKey = `rfq/${rfqId}/${attachId}-${file.name}`;
+      const storage = Astro.locals.runtime.env.STORAGE;
+      await storage.put(storageKey, await file.arrayBuffer(), { httpMetadata: { contentType: file.type || 'application/octet-stream' } });
       await db.prepare("INSERT INTO rfq_attachments (id, rfq_id, user_id, file_name, file_size, file_type, storage_key) VALUES (?, ?, ?, ?, ?, ?, ?)")
         .bind(attachId, rfqId, user.id, file.name, file.size, file.type || 'application/octet-stream', storageKey).run();
       await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'attachment_uploaded', 'rfq', ?, ?)")
-        .bind(crypto.randomUUID(), user.id, rfqId, `Uploaded: ${file.name}`).run();
+        .bind(crypto.randomUUID(), user.id, rfqId, `Uploaded ${file.name}`).run();
     }
     return Astro.redirect(`/workspace/rfqs/${rfqId}`);
   }
@@ -177,11 +198,12 @@ ${fields.part_name ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="pad
   if (action === 'delete_attachment') {
     const attachId = form.get('attachment_id')?.toString();
     if (attachId) {
-      const att = await db.prepare("SELECT file_name FROM rfq_attachments WHERE id = ? AND user_id = ?").bind(attachId, user.id).first<any>();
+      const att = await db.prepare("SELECT file_name, storage_key FROM rfq_attachments WHERE id = ? AND user_id = ?").bind(attachId, user.id).first<any>();
       await db.prepare("DELETE FROM rfq_attachments WHERE id = ? AND user_id = ?").bind(attachId, user.id).run();
       if (att) {
+        await Astro.locals.runtime.env.STORAGE.delete(att.storage_key);
         await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'attachment_deleted', 'rfq', ?, ?)")
-          .bind(crypto.randomUUID(), user.id, rfqId, `Deleted: ${att.file_name}`).run();
+          .bind(crypto.randomUUID(), user.id, rfqId, `Deleted ${att.file_name}`).run();
       }
     }
     return Astro.redirect(`/workspace/rfqs/${rfqId}`);
@@ -295,6 +317,7 @@ if (rfq.due_date) {
 
 const isWonLost = ['won', 'lost'].includes(rfq.status);
 const isQuoteSent = rfq.status === 'quote_sent';
+const rfqReceivedDate = rfq.rfq_received_date || '';
 const canDelete = rfq.is_draft === 1 || rfq.status === 'new';
 const showSaved = Astro.url.searchParams.get('saved') === '1';
 const showSent = Astro.url.searchParams.get('sent');
@@ -503,7 +526,8 @@ const canSendFollowup = rfq.customer_email && rfq.status === 'quote_sent';
             </div>
             <div>
               <label class="block text-xs font-medium mb-1.5">Due Date</label>
-              <input type="date" name="due_date" value={rfq.due_date || ''} class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+              <input type="date" name="due_date" id="edit_due_date" value={rfq.due_date || ''} class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+              <p id="err_edit_due_date" class="text-xs text-danger mt-1 hidden"></p>
             </div>
             <div>
               <label class="block text-xs font-medium mb-1.5">Priority</label>
@@ -549,7 +573,8 @@ const canSendFollowup = rfq.customer_email && rfq.status === 'quote_sent';
             </div>
             <div>
               <label class="block text-xs font-medium mb-1.5">Follow-Up Date</label>
-              <input type="date" name="follow_up_date" value={rfq.follow_up_date || ''} class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+              <input type="date" name="follow_up_date" id="edit_follow_up_date" value={rfq.follow_up_date || ''} class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+              <p id="err_edit_follow_up_date" class="text-xs text-danger mt-1 hidden"></p>
             </div>
             <div class="sm:col-span-2">
               <label class="block text-xs font-medium mb-1.5">Notes</label>
@@ -612,34 +637,91 @@ const canSendFollowup = rfq.customer_email && rfq.status === 'quote_sent';
 
         <!-- Attachments -->
         <div class="bg-surface-card border border-border rounded-xl">
-          <div class="p-4 border-b border-border"><h2 class="heading-2-workspace">Attachments</h2></div>
+          <div class="p-4 border-b border-border flex items-center justify-between">
+            <h2 class="heading-2-workspace">Attachments ({attachments.results.length})</h2>
+            <button type="button" id="add-attachment-btn" class="px-3 py-1.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-medium transition-colors inline-flex items-center gap-1.5">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+              Add Attachment
+            </button>
+          </div>
           <div class="p-4 space-y-4">
-            <form method="POST" enctype="multipart/form-data" class="flex items-center gap-3">
+            <!-- Upload area (hidden by default) -->
+            <form method="POST" enctype="multipart/form-data" id="attachment-form" class="hidden">
               <input type="hidden" name="action" value="upload_attachment" />
-              <input type="file" name="file" required class="text-sm text-text-muted file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-primary/10 file:text-primary hover:file:bg-primary/20 file:transition-colors file:cursor-pointer" />
-              <button type="submit" class="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-medium transition-colors shrink-0">Upload</button>
+              <div id="drop-zone" class="border-2 border-dashed border-border rounded-lg p-6 text-center hover:border-primary/50 transition-colors cursor-pointer">
+                <svg class="w-8 h-8 mx-auto text-text-muted mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+                <p class="text-sm font-medium mb-1">Drag & drop files here</p>
+                <p class="text-xs text-text-muted mb-3">or click to browse</p>
+                <p class="text-xs text-text-muted">PDF, XLSX, DOCX, STEP, STP, DXF, DWG, ZIP</p>
+                <input type="file" name="file" id="file-input" required class="hidden" accept=".pdf,.xlsx,.docx,.step,.stp,.dxf,.dwg,.zip" />
+              </div>
+              <div id="file-preview" class="hidden mt-3 flex items-center justify-between p-3 bg-surface-elevated rounded-lg">
+                <span id="file-preview-name" class="text-sm truncate"></span>
+                <div class="flex items-center gap-2 shrink-0">
+                  <button type="button" id="file-clear" class="text-xs text-text-muted hover:text-danger">Remove</button>
+                  <button type="submit" class="px-3 py-1.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-medium transition-colors">Upload</button>
+                </div>
+              </div>
             </form>
+
             {attachments.results.length === 0 ? (
-              <p class="text-sm text-text-muted">No attachments.</p>
+              <p class="text-sm text-text-muted">No attachments uploaded yet.</p>
             ) : (
               <div class="space-y-2">
                 {attachments.results.map((a: any) => (
                   <div class="flex items-center justify-between p-3 bg-surface-elevated rounded-lg group">
                     <div class="min-w-0">
                       <p class="text-sm font-medium truncate">{a.file_name}</p>
-                      <p class="text-xs text-text-muted">{(a.file_size / 1024).toFixed(1)} KB · {new Date(a.created_at + 'Z').toLocaleDateString('en-IN')}</p>
+                      <p class="text-xs text-text-muted">{a.file_size < 1024 * 1024 ? `${(a.file_size / 1024).toFixed(1)} KB` : `${(a.file_size / (1024 * 1024)).toFixed(1)} MB`} · {new Date(a.created_at + 'Z').toLocaleDateString('en-IN')}</p>
                     </div>
-                    <form method="POST" onsubmit="return confirm('Delete this attachment?')" class="hidden group-hover:block shrink-0 ml-2">
-                      <input type="hidden" name="action" value="delete_attachment" />
-                      <input type="hidden" name="attachment_id" value={a.id} />
-                      <button type="submit" class="text-xs text-danger hover:underline">Delete</button>
-                    </form>
+                    <div class="flex items-center gap-2 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <a href={`/workspace/rfqs/${rfqId}/attachments/${a.id}?preview=1`} class="text-xs text-primary hover:underline">Preview</a>
+                      <a href={`/workspace/rfqs/${rfqId}/attachments/${a.id}?download=1`} class="text-xs text-primary hover:underline">Download</a>
+                      <form method="POST" onsubmit="return confirm('Delete this attachment?')">
+                        <input type="hidden" name="action" value="delete_attachment" />
+                        <input type="hidden" name="attachment_id" value={a.id} />
+                        <button type="submit" class="text-xs text-danger hover:underline">Delete</button>
+                      </form>
+                    </div>
                   </div>
                 ))}
               </div>
             )}
           </div>
         </div>
+
+        <script>
+          const addBtn = document.getElementById('add-attachment-btn')!;
+          const form = document.getElementById('attachment-form')!;
+          const dropZone = document.getElementById('drop-zone')!;
+          const fileInput = document.getElementById('file-input') as HTMLInputElement;
+          const filePreview = document.getElementById('file-preview')!;
+          const filePreviewName = document.getElementById('file-preview-name')!;
+          const fileClear = document.getElementById('file-clear')!;
+          const allowed = ['.pdf','.xlsx','.docx','.step','.stp','.dxf','.dwg','.zip'];
+
+          addBtn.addEventListener('click', () => { form.classList.toggle('hidden'); });
+          dropZone.addEventListener('click', () => fileInput.click());
+          dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('border-primary', 'bg-primary/5'); });
+          dropZone.addEventListener('dragleave', () => { dropZone.classList.remove('border-primary', 'bg-primary/5'); });
+          dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('border-primary', 'bg-primary/5');
+            if (e.dataTransfer?.files.length) { fileInput.files = e.dataTransfer.files; showPreview(); }
+          });
+          fileInput.addEventListener('change', showPreview);
+          fileClear.addEventListener('click', () => { fileInput.value = ''; filePreview.classList.add('hidden'); dropZone.classList.remove('hidden'); });
+
+          function showPreview() {
+            const file = fileInput.files?.[0];
+            if (!file) return;
+            const ext = '.' + file.name.split('.').pop()!.toLowerCase();
+            if (!allowed.includes(ext)) { alert('Unsupported file type. Allowed: ' + allowed.join(', ')); fileInput.value = ''; return; }
+            filePreviewName.textContent = file.name;
+            filePreview.classList.remove('hidden');
+            dropZone.classList.add('hidden');
+          }
+        </script>
       </div>
 
       <!-- Sidebar -->
@@ -685,7 +767,7 @@ const canSendFollowup = rfq.customer_email && rfq.status === 'quote_sent';
     </div>
   </div>
 
-  <script define:vars={{ isWonLost, isQuoteSent }}>
+  <script define:vars={{ isWonLost, isQuoteSent, rfqReceivedDate }}>
     // Edit Mode Toggle
     const viewDetails = document.getElementById('view-details');
     const editForm = document.getElementById('edit-form');
@@ -769,7 +851,34 @@ const canSendFollowup = rfq.customer_email && rfq.status === 'quote_sent';
 
     // Loading state on save
     const btnSave = document.getElementById('btn-save');
-    editForm?.addEventListener('submit', () => {
+    editForm?.addEventListener('submit', (e) => {
+      // Timeline validation
+      const dueInput = document.getElementById('edit_due_date');
+      const followInput = document.getElementById('edit_follow_up_date');
+      const errDue = document.getElementById('err_edit_due_date');
+      const errFollow = document.getElementById('err_edit_follow_up_date');
+      let valid = true;
+
+      if (errDue) { errDue.textContent = ''; errDue.classList.add('hidden'); dueInput?.classList.remove('border-danger'); dueInput?.classList.add('border-border'); }
+      if (errFollow) { errFollow.textContent = ''; errFollow.classList.add('hidden'); followInput?.classList.remove('border-danger'); followInput?.classList.add('border-border'); }
+
+      const dueVal = dueInput?.value || '';
+      const followVal = followInput?.value || '';
+
+      if (rfqReceivedDate) {
+        if (dueVal && dueVal < rfqReceivedDate) {
+          errDue.textContent = 'Due Date cannot be before RFQ Received Date.'; errDue.classList.remove('hidden'); dueInput.classList.add('border-danger'); dueInput.classList.remove('border-border'); valid = false;
+        }
+        if (followVal && followVal < rfqReceivedDate) {
+          errFollow.textContent = 'Next Follow-Up Date cannot be before RFQ Received Date.'; errFollow.classList.remove('hidden'); followInput.classList.add('border-danger'); followInput.classList.remove('border-border'); valid = false;
+        }
+      }
+      if (followVal && dueVal && followVal > dueVal) {
+        errFollow.textContent = 'Next Follow-Up Date cannot be after Due Date.'; errFollow.classList.remove('hidden'); followInput.classList.add('border-danger'); followInput.classList.remove('border-border'); valid = false;
+      }
+
+      if (!valid) { e.preventDefault(); return; }
+
       if (btnSave) {
         btnSave.textContent = 'Saving...';
         btnSave.setAttribute('disabled', 'true');

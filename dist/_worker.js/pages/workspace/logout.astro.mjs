@@ -18,7 +18,7 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
 }, "C:/Sheet Metal Calculator/src/pages/workspace/logout/index.astro", void 0);
 
 const $$file = "C:/Sheet Metal Calculator/src/pages/workspace/logout/index.astro";
-const $$url = "/workspace/logout";
+const $$url = "/workspace/logout/";
 
 const _page = /*#__PURE__*/Object.freeze(/*#__PURE__*/Object.defineProperty({
   __proto__: null,

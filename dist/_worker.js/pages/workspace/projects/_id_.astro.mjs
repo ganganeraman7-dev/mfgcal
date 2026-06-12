@@ -1,6 +1,6 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
 import { c as createAstro, a as createComponent, f as renderComponent, r as renderTemplate, m as maybeRenderHead, b as addAttribute } from '../../../chunks/astro/server_CKlUuTrP.mjs';
-import { $ as $$WorkspaceLayout } from '../../../chunks/WorkspaceLayout_D4AJDwuY.mjs';
+import { $ as $$WorkspaceLayout } from '../../../chunks/WorkspaceLayout_QAAiPSSZ.mjs';
 export { renderers } from '../../../renderers.mjs';
 
 const $$Astro = createAstro("https://mfgcal.com");
@@ -56,7 +56,7 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
 }, "C:/Sheet Metal Calculator/src/pages/workspace/projects/[id]/index.astro", void 0);
 
 const $$file = "C:/Sheet Metal Calculator/src/pages/workspace/projects/[id]/index.astro";
-const $$url = "/workspace/projects/[id]";
+const $$url = "/workspace/projects/[id]/";
 
 const _page = /*#__PURE__*/Object.freeze(/*#__PURE__*/Object.defineProperty({
   __proto__: null,

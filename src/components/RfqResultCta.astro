@@ -1,0 +1,20 @@
+---
+/**
+ * RfqResultCta - Post-calculation CTA card.
+ * Rendered server-side but hidden until JS reveals it after a successful calculation.
+ * Uses id="rfqResultCta" so result-actions.ts can show it.
+ */
+---
+
+<div id="rfqResultCta" class="hidden max-w-6xl mx-auto px-4 mt-6">
+  <div class="bg-surface-card border border-border rounded-xl p-5 flex flex-col sm:flex-row sm:items-center gap-4">
+    <div class="flex-1">
+      <p class="font-semibold text-sm mb-1">Ready to Quote This Job?</p>
+      <p class="text-text-muted text-xs leading-relaxed">After calculating material requirements, many manufacturers track RFQs, due dates, customer follow-ups, and quotation status using the RFQ Tracker.</p>
+    </div>
+    <a href="/rfq-tracker/" class="shrink-0 inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium bg-primary hover:bg-primary-hover text-white rounded-lg transition-colors" data-rfq-source="calculator-result-cta">
+      Open RFQ Tracker
+      <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+    </a>
+  </div>
+</div>

@@ -48,6 +48,17 @@ if (typeof document !== 'undefined') {
   obs.observe(document.documentElement, { childList: true, subtree: true });
 }
 
+/** Reveal the RFQ CTA card after a successful calculation */
+let _rfqCtaShown = false;
+export function showRfqCta() {
+  if (_rfqCtaShown) return;
+  const el = document.getElementById('rfqResultCta');
+  if (!el) return;
+  _rfqCtaShown = true;
+  el.classList.remove('hidden');
+  el.classList.add('result-fade-in');
+}
+
 /** Renders the action buttons HTML. Insert after result display. */
 export function renderActionButtons(): string {
   return `<div id="resultActions" class="flex gap-3 mt-4">
@@ -70,6 +81,7 @@ export function renderActionButtons(): string {
 export function copyResults(config: ResultActionsConfig) {
   _lastConfig = config;
   injectSaveButton();
+  showRfqCta();
   const lines = [
     `MfgCal - ${config.calculatorName}`,
     '',
@@ -91,6 +103,7 @@ export function copyResults(config: ResultActionsConfig) {
 export function downloadPdf(config: ResultActionsConfig) {
   _lastConfig = config;
   injectSaveButton();
+  showRfqCta();
   const date = new Date().toLocaleString();
   const inputRows = config.inputs.map(i => `<tr><td>${i.label}</td><td>${i.value}</td></tr>`).join('');
   const resultRows = config.results.map(r => `<tr><td>${r.label}</td><td><strong>${r.value}</strong></td></tr>`).join('');

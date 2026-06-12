@@ -5,6 +5,7 @@ import cloudflare from '@astrojs/cloudflare';
 
 export default defineConfig({
   site: 'https://mfgcal.com',
+  trailingSlash: 'always',
   output: 'server',
   adapter: cloudflare({
     platformProxy: { enabled: true },

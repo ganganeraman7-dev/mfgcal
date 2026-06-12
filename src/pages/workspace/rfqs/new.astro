@@ -63,6 +63,22 @@ if (Astro.request.method === 'POST') {
     if (!rfq_number) errors.rfq_number = 'RFQ Number is required even for drafts';
   }
 
+  // Timeline validation
+  if (rfq_received_date) {
+    if (quote_submission_due_date && quote_submission_due_date < rfq_received_date)
+      errors.quote_submission_due_date = 'Quote Submission Due Date cannot be before RFQ Received Date.';
+    if (due_date && due_date < rfq_received_date)
+      errors.due_date = 'Due Date cannot be before RFQ Received Date.';
+    if (follow_up_date && follow_up_date < rfq_received_date)
+      errors.follow_up_date = 'Next Follow-Up Date cannot be before RFQ Received Date.';
+  }
+  if (quote_submission_due_date && customer_decision_date && customer_decision_date < quote_submission_due_date)
+    errors.customer_decision_date = 'Customer Decision Date cannot be earlier than Quote Submission Due Date.';
+  if (customer_decision_date && sop_date && sop_date < customer_decision_date)
+    errors.sop_date = 'SOP Date cannot be earlier than Customer Decision Date.';
+  if (follow_up_date && due_date && follow_up_date > due_date)
+    errors.follow_up_date = errors.follow_up_date || 'Next Follow-Up Date cannot be after Due Date.';
+
   if (Object.keys(errors).length === 0) {
     const id = crypto.randomUUID();
     const is_draft = isDraft ? 1 : 0;
@@ -406,30 +422,47 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
           <div class="grid sm:grid-cols-3 gap-4">
             <div>
               <label for="rfq_received_date" class={labelClass}>RFQ Received Date</label>
-              <input type="date" id="rfq_received_date" name="rfq_received_date" class={inputClass} />
+              <input type="date" id="rfq_received_date" name="rfq_received_date" class={errors.rfq_received_date ? errorInputClass : inputClass} />
+              {errors.rfq_received_date && <p class="text-xs text-danger mt-1">{errors.rfq_received_date}</p>}
+              <p id="err_rfq_received_date" class="text-xs text-danger mt-1 hidden"></p>
             </div>
             <div>
               <label for="quote_submission_due_date" class={labelClass}>Quote Submission Due</label>
-              <input type="date" id="quote_submission_due_date" name="quote_submission_due_date" class={inputClass} />
+              <input type="date" id="quote_submission_due_date" name="quote_submission_due_date" class={errors.quote_submission_due_date ? errorInputClass : inputClass} />
+              {errors.quote_submission_due_date && <p class="text-xs text-danger mt-1">{errors.quote_submission_due_date}</p>}
+              <p id="err_quote_submission_due_date" class="text-xs text-danger mt-1 hidden"></p>
             </div>
             <div>
               <label for="customer_decision_date" class={labelClass}>Customer Decision Date</label>
-              <input type="date" id="customer_decision_date" name="customer_decision_date" class={inputClass} />
+              <input type="date" id="customer_decision_date" name="customer_decision_date" class={errors.customer_decision_date ? errorInputClass : inputClass} />
+              {errors.customer_decision_date && <p class="text-xs text-danger mt-1">{errors.customer_decision_date}</p>}
+              <p id="err_customer_decision_date" class="text-xs text-danger mt-1 hidden"></p>
             </div>
           </div>
           <div class="grid sm:grid-cols-3 gap-4">
             <div>
               <label for="sop_date" class={labelClass}>SOP Date</label>
-              <input type="date" id="sop_date" name="sop_date" class={inputClass} />
+              <input type="date" id="sop_date" name="sop_date" class={errors.sop_date ? errorInputClass : inputClass} />
+              {errors.sop_date && <p class="text-xs text-danger mt-1">{errors.sop_date}</p>}
+              <p id="err_sop_date" class="text-xs text-danger mt-1 hidden"></p>
             </div>
             <div>
               <label for="follow_up_date" class={labelClass}>Next Follow-Up Date</label>
-              <input type="date" id="follow_up_date" name="follow_up_date" class={inputClass} />
+              <input type="date" id="follow_up_date" name="follow_up_date" class={errors.follow_up_date ? errorInputClass : inputClass} />
+              {errors.follow_up_date && <p class="text-xs text-danger mt-1">{errors.follow_up_date}</p>}
+              <p id="err_follow_up_date" class="text-xs text-danger mt-1 hidden"></p>
             </div>
             <div>
               <label for="due_date" class={labelClass}>Due Date</label>
-              <input type="date" id="due_date" name="due_date" class={inputClass} />
+              <input type="date" id="due_date" name="due_date" class={errors.due_date ? errorInputClass : inputClass} />
+              {errors.due_date && <p class="text-xs text-danger mt-1">{errors.due_date}</p>}
+              <p id="err_due_date" class="text-xs text-danger mt-1 hidden"></p>
             </div>
+          </div>
+          <!-- Auto-suggestion banner -->
+          <div id="date-suggestions" class="hidden p-3 bg-primary/5 border border-primary/20 rounded-lg text-sm">
+            <p class="font-medium text-primary mb-2">Suggested timeline based on RFQ Received Date:</p>
+            <div class="flex flex-wrap gap-3" id="suggestion-buttons"></div>
           </div>
         </div>
       </details>
@@ -708,4 +741,96 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
     show('cs-award', award ? new Date(award).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '', !!award);
     show('cs-priority', bp, bp !== 'normal');
   }
+
+  // --- Timeline Validation & Auto-Suggestions ---
+  const dateFields = ['rfq_received_date', 'quote_submission_due_date', 'customer_decision_date', 'sop_date', 'follow_up_date', 'due_date'];
+  const dateInputs = Object.fromEntries(dateFields.map(f => [f, document.getElementById(f) as HTMLInputElement]));
+  const dateErrors = Object.fromEntries(dateFields.map(f => [f, document.getElementById('err_' + f)!]));
+  const errorBorder = 'border-danger';
+  const normalBorder = 'border-border';
+
+  function validateTimeline() {
+    const vals = Object.fromEntries(dateFields.map(f => [f, dateInputs[f].value]));
+    const errs: Record<string, string> = {};
+
+    if (vals.rfq_received_date) {
+      if (vals.quote_submission_due_date && vals.quote_submission_due_date < vals.rfq_received_date)
+        errs.quote_submission_due_date = 'Quote Submission Due Date cannot be before RFQ Received Date.';
+      if (vals.due_date && vals.due_date < vals.rfq_received_date)
+        errs.due_date = 'Due Date cannot be before RFQ Received Date.';
+      if (vals.follow_up_date && vals.follow_up_date < vals.rfq_received_date)
+        errs.follow_up_date = 'Next Follow-Up Date cannot be before RFQ Received Date.';
+    }
+    if (vals.quote_submission_due_date && vals.customer_decision_date && vals.customer_decision_date < vals.quote_submission_due_date)
+      errs.customer_decision_date = 'Customer Decision Date cannot be earlier than Quote Submission Due Date.';
+    if (vals.customer_decision_date && vals.sop_date && vals.sop_date < vals.customer_decision_date)
+      errs.sop_date = 'SOP Date cannot be earlier than Customer Decision Date.';
+    if (vals.follow_up_date && vals.due_date && vals.follow_up_date > vals.due_date)
+      errs.follow_up_date = errs.follow_up_date || 'Next Follow-Up Date cannot be after Due Date.';
+
+    // Update UI
+    for (const f of dateFields) {
+      const hasErr = !!errs[f];
+      dateErrors[f].textContent = errs[f] || '';
+      dateErrors[f].classList.toggle('hidden', !hasErr);
+      dateInputs[f].classList.toggle(errorBorder, hasErr);
+      dateInputs[f].classList.toggle(normalBorder, !hasErr);
+    }
+    return Object.keys(errs).length === 0;
+  }
+
+  dateFields.forEach(f => dateInputs[f].addEventListener('change', validateTimeline));
+
+  // Prevent form submission with invalid timeline
+  document.querySelector('form')?.addEventListener('submit', (e) => {
+    if (!validateTimeline()) {
+      e.preventDefault();
+      // Open the timeline section if closed
+      const details = dateInputs.rfq_received_date.closest('details');
+      if (details && !details.open) details.setAttribute('open', '');
+      dateInputs[Object.keys(dateErrors).find(f => !dateErrors[f].classList.contains('hidden')) || 'rfq_received_date'].focus();
+    }
+  });
+
+  // Auto-suggestions when RFQ Received Date is set
+  function addDays(date: string, days: number) {
+    const d = new Date(date);
+    d.setDate(d.getDate() + days);
+    return d.toISOString().slice(0, 10);
+  }
+
+  dateInputs.rfq_received_date.addEventListener('change', () => {
+    const received = dateInputs.rfq_received_date.value;
+    if (!received) { document.getElementById('date-suggestions')!.classList.add('hidden'); return; }
+
+    const suggestions = [
+      { field: 'quote_submission_due_date', label: 'Quote Submission Due', days: 7 },
+      { field: 'customer_decision_date', label: 'Customer Decision', days: 14 },
+      { field: 'sop_date', label: 'SOP Date', days: 30 },
+    ];
+
+    const empty = suggestions.filter(s => !dateInputs[s.field].value);
+    const container = document.getElementById('date-suggestions')!;
+    const btns = document.getElementById('suggestion-buttons')!;
+
+    if (empty.length === 0) { container.classList.add('hidden'); return; }
+    container.classList.remove('hidden');
+    btns.innerHTML = empty.map(s => `<button type="button" data-field="${s.field}" data-value="${addDays(received, s.days)}" class="px-3 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary rounded-md text-xs font-medium transition-colors">${s.label}: ${addDays(received, s.days)}</button>`).join('') +
+      `<button type="button" id="apply-all-suggestions" class="px-3 py-1.5 bg-primary text-white rounded-md text-xs font-medium hover:bg-primary-hover transition-colors">Apply All</button>`;
+
+    btns.querySelectorAll('button[data-field]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const el = btn as HTMLElement;
+        dateInputs[el.dataset.field!].value = el.dataset.value!;
+        el.remove();
+        validateTimeline();
+        if (!btns.querySelector('button[data-field]')) container.classList.add('hidden');
+      });
+    });
+    document.getElementById('apply-all-suggestions')?.addEventListener('click', () => {
+      empty.forEach(s => { dateInputs[s.field].value = addDays(received, s.days); });
+      container.classList.add('hidden');
+      validateTimeline();
+    });
+  });
 </script>

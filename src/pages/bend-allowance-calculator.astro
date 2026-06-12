@@ -1,6 +1,8 @@
 ---
 export const prerender = true;
 import Layout from '../layouts/Layout.astro';
+import ManufacturingWorkflow from '../components/ManufacturingWorkflow.astro';
+import RfqResultCta from '../components/RfqResultCta.astro';
 import '../styles/global.css';
 
 const faqs = [
@@ -815,4 +817,6 @@ const structuredData = {
       document.getElementById('legHelpPanel')!.classList.toggle('hidden');
     });
   </script>
+  <RfqResultCta />
+  <ManufacturingWorkflow calculatorType="bend-allowance" />
 </Layout>

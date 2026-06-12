@@ -16,6 +16,7 @@ const currentPath = Astro.url.pathname;
 
 const navLinks = [
   { label: 'Home', href: '/' },
+  { label: 'RFQ Tracker', href: '/rfq-tracker/' },
   { label: 'Workspace', href: '/workspace' },
   { label: 'About', href: '/about-us' },
   { label: 'Contact', href: '/contact-us' },
@@ -129,7 +130,7 @@ const navLinks = [
     </main>
 
     <footer class="border-t border-border py-10">
-      <div class="max-w-6xl mx-auto px-4 grid sm:grid-cols-3 gap-8 text-sm">
+      <div class="max-w-6xl mx-auto px-4 grid sm:grid-cols-2 lg:grid-cols-4 gap-8 text-sm">
         <div>
           <p class="font-semibold mb-2">MfgCal</p>
           <p class="text-text-muted">Manufacturing calculators and RFQ management tools for modern manufacturing companies.</p>
@@ -142,6 +143,11 @@ const navLinks = [
             <li><a href="/about-us" class="hover:text-primary transition-colors">About Us</a></li>
             <li><a href="/contact-us" class="hover:text-primary transition-colors">Contact Us</a></li>
           </ul>
+        </div>
+        <div>
+          <p class="font-semibold mb-2">RFQ Tracker for Manufacturers</p>
+          <p class="text-text-muted mb-2">Track requests for quotation, due dates, customer follow-ups, communications, and quote status from one dashboard.</p>
+          <a href="/rfq-tracker/" class="text-primary hover:text-primary-hover transition-colors text-sm font-medium" data-rfq-source="footer">Open RFQ Tracker →</a>
         </div>
         <div>
           <p class="font-semibold mb-2">Legal</p>
@@ -184,6 +190,17 @@ const navLinks = [
           menuBtn.setAttribute('aria-expanded', String(!open));
         });
       })();
+    </script>
+    <script is:inline>
+      document.addEventListener('click', function(e) {
+        var el = e.target.closest('[data-rfq-source]');
+        if (!el || !window.gtag) return;
+        window.gtag('event', 'rfq_click', {
+          event_category: 'RFQ Promotion',
+          event_label: el.getAttribute('data-rfq-source'),
+          transport_type: 'beacon'
+        });
+      });
     </script>
   </body>
 </html>

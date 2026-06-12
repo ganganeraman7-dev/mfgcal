@@ -124,8 +124,8 @@ describe('computeMetrics', () => {
     expect(m.activeCount).toBe(4);
   });
 
-  it('counts overdueCount (purely date-based, includes won/lost)', () => {
-    expect(m.overdueCount).toBe(3); // new(06-11) + won(06-10) + lost(06-10)
+  it('counts overdueCount (only active RFQs)', () => {
+    expect(m.overdueCount).toBe(1); // new(06-11) only; won and lost excluded
   });
 
   it('counts dueThisWeekCount (purely date-based)', () => {
@@ -155,11 +155,11 @@ describe('dashboard-filter parity', () => {
   ];
 
   const metrics = computeMetrics(data, today);
-  const filtered = data.filter(r => isOverdue(r, today));
+  const filtered = data.filter(r => isActive(r) && isOverdue(r, today));
 
   it('overdue metric matches overdue filter count', () => {
     expect(metrics.overdueCount).toBe(filtered.length);
-    expect(metrics.overdueCount).toBe(3); // new(06-10) + costing(06-11) + won(06-01)
+    expect(metrics.overdueCount).toBe(2); // new(06-10) + costing(06-11); won excluded
   });
 
   it('due this week metric matches filter count', () => {
@@ -218,7 +218,7 @@ describe('detail page daysRemaining agrees with isOverdue', () => {
     expect(isOverdue(r, today)).toBe(true);
   });
 
-  it('overdue count matches between detail page logic and computeMetrics', () => {
+  it('overdue count matches between detail page logic and computeMetrics for active RFQs', () => {
     const data: RfqRow[] = [
       rfq({ status: 'new', due_date: '2026-06-10' }),
       rfq({ status: 'costing', due_date: '2026-06-11' }),
@@ -228,7 +228,7 @@ describe('detail page daysRemaining agrees with isOverdue', () => {
     const metrics = computeMetrics(data, today);
     const detailOverdueCount = data.filter(r => {
       if (!r.due_date) return false;
-      return detailPageOverdue(r.due_date, today).isOverdue;
+      return isActive(r) && detailPageOverdue(r.due_date, today).isOverdue;
     }).length;
     expect(detailOverdueCount).toBe(metrics.overdueCount);
   });

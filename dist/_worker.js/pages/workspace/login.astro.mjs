@@ -45,7 +45,7 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
 }, "C:/Sheet Metal Calculator/src/pages/workspace/login/index.astro", void 0);
 
 const $$file = "C:/Sheet Metal Calculator/src/pages/workspace/login/index.astro";
-const $$url = "/workspace/login";
+const $$url = "/workspace/login/";
 
 const _page = /*#__PURE__*/Object.freeze(/*#__PURE__*/Object.defineProperty({
   __proto__: null,

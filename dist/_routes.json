@@ -8,7 +8,6 @@
   "exclude": [
     "/",
     "/_astro/*",
-    "/sheet-metal-calculator",
     "/bending-allowance-calculator",
     "/apple-touch-icon.png",
     "/favicon-96x96.png",
@@ -43,6 +42,7 @@
     "/material-cost-calculator",
     "/privacy-policy",
     "/rfq-tracker",
+    "/sheet-metal-calculator",
     "/steel-weight-calculator",
     "/terms-and-conditions",
     "/press-tonnage-calculator"

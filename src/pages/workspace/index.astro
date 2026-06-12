@@ -25,14 +25,14 @@ const pipelineValue = await db.prepare(`SELECT currency_code, SUM(estimated_valu
 const wonValue = await db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE user_id = ? AND estimated_value IS NOT NULL AND ${SQL.won} GROUP BY currency_code ORDER BY total DESC`).bind(user.id).all<{currency_code:string,total:number}>();
 
 // Upcoming actions (due tomorrow + overdue + reminders)
-const upcomingRfqs = await db.prepare(`SELECT id, rfq_number, part_name, due_date, status FROM rfqs WHERE user_id = ? AND due_date <= date('now','+5 hours','+30 minutes','+1 day') AND due_date IS NOT NULL ORDER BY due_date ASC LIMIT 5`).bind(user.id).all<{id:string,rfq_number:string,part_name:string,due_date:string,status:string}>();
+const upcomingRfqs = await db.prepare(`SELECT id, rfq_number, part_name, due_date, status FROM rfqs WHERE user_id = ? AND due_date <= date('now','+5 hours','+30 minutes','+1 day') AND due_date IS NOT NULL AND ${SQL.active} ORDER BY due_date ASC LIMIT 5`).bind(user.id).all<{id:string,rfq_number:string,part_name:string,due_date:string,status:string}>();
 
 // Reminder Center data
 const [overdueList, dueTodayList, dueTomorrowList, upcomingDueList] = await Promise.all([
   db.prepare(`SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND ${SQL.overdue} ORDER BY due_date ASC LIMIT 5`).bind(user.id).all<any>(),
-  db.prepare(`SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date = ${DATE_NOW_IST} ORDER BY rfq_number`).bind(user.id).all<any>(),
-  db.prepare(`SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date = date('now','+5 hours','+30 minutes','+1 day') ORDER BY rfq_number`).bind(user.id).all<any>(),
-  db.prepare(`SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date BETWEEN date('now','+5 hours','+30 minutes','+2 days') AND date('now','+5 hours','+30 minutes','+7 days') ORDER BY due_date ASC LIMIT 5`).bind(user.id).all<any>(),
+  db.prepare(`SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date = ${DATE_NOW_IST} AND ${SQL.active} ORDER BY rfq_number`).bind(user.id).all<any>(),
+  db.prepare(`SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date = date('now','+5 hours','+30 minutes','+1 day') AND ${SQL.active} ORDER BY rfq_number`).bind(user.id).all<any>(),
+  db.prepare(`SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date BETWEEN date('now','+5 hours','+30 minutes','+2 days') AND date('now','+5 hours','+30 minutes','+7 days') AND ${SQL.active} ORDER BY due_date ASC LIMIT 5`).bind(user.id).all<any>(),
 ]);
 
 const kpis = [

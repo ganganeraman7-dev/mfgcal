@@ -2,6 +2,8 @@
 export const prerender = true;
 import Layout from '../layouts/Layout.astro';
 import RelatedCalculators from '../components/RelatedCalculators.astro';
+import ManufacturingWorkflow from '../components/ManufacturingWorkflow.astro';
+import RfqResultCta from '../components/RfqResultCta.astro';
 import '../styles/global.css';
 
 const faqs = [
@@ -75,6 +77,8 @@ const structuredData = {
     <p id="mobileStickyWeight" class="text-lg font-bold text-primary">—</p>
   </div>
 
+  <RfqResultCta />
+  <ManufacturingWorkflow calculatorType="steel-weight" />
   <RelatedCalculators currentPath="/steel-weight-calculator" />
 
   <!-- SEO Content -->

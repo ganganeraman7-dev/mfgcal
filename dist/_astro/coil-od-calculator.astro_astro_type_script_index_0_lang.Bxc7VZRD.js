@@ -1,4 +1,4 @@
-import{c as b}from"./material-dropdown.aTjvk9ij.js";import{c as x,a as g,d as f}from"./coil-validation.S1nyVHRF.js";import{c as v,d as h}from"./result-actions.CPR9_k4l.js";const y=document.getElementById("app");y.innerHTML=`
+import{c as b}from"./material-dropdown.aTjvk9ij.js";import{c as x,a as g,d as f}from"./coil-validation.S1nyVHRF.js";import{c as v,d as h}from"./result-actions.QVtmY2wh.js";const y=document.getElementById("app");y.innerHTML=`
       <div class="grid lg:grid-cols-[1fr_340px] gap-6 mb-8">
         <div class="space-y-4">
           <div class="bg-surface-card border border-border rounded-xl p-4 flex items-center justify-center"><div id="coilVis" class="w-full"></div></div>

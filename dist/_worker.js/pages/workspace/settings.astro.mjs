@@ -1,6 +1,6 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
 import { c as createAstro, a as createComponent, f as renderComponent, r as renderTemplate, b as addAttribute, m as maybeRenderHead } from '../../chunks/astro/server_CKlUuTrP.mjs';
-import { $ as $$WorkspaceLayout } from '../../chunks/WorkspaceLayout_D4AJDwuY.mjs';
+import { $ as $$WorkspaceLayout } from '../../chunks/WorkspaceLayout_QAAiPSSZ.mjs';
 export { renderers } from '../../renderers.mjs';
 
 var __freeze = Object.freeze;
@@ -89,7 +89,7 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
 }, "C:/Sheet Metal Calculator/src/pages/workspace/settings/index.astro", void 0);
 
 const $$file = "C:/Sheet Metal Calculator/src/pages/workspace/settings/index.astro";
-const $$url = "/workspace/settings";
+const $$url = "/workspace/settings/";
 
 const _page = /*#__PURE__*/Object.freeze(/*#__PURE__*/Object.defineProperty({
   __proto__: null,

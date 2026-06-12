@@ -5,26 +5,100 @@ import { computeMetrics, todayIST, DATE_NOW_IST } from '../../../lib/rfq-filters
 
 const user = Astro.locals.user!;
 const db = Astro.locals.runtime.env.DB;
-const search = Astro.url.searchParams.get('q') || '';
-const statusFilter = Astro.url.searchParams.get('status') || '';
-const viewFilter = Astro.url.searchParams.get('view') || '';
 
+// Read filter params
+const statusFilter = Astro.url.searchParams.get('status') || '';
+const customerFilter = Astro.url.searchParams.get('customer') || '';
+const rfqDateFilter = Astro.url.searchParams.get('rfq_date') || '';
+const dueDateFilter = Astro.url.searchParams.get('due_date') || '';
+const priorityFilter = Astro.url.searchParams.get('priority') || '';
+const valueFilter = Astro.url.searchParams.get('value') || '';
+const search = Astro.url.searchParams.get('q') || '';
+
+const today = todayIST();
+
+// Build query
 let query = "SELECT r.*, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.user_id = ?";
 const params: any[] = [user.id];
 
-if (viewFilter === 'active') { query += " AND r.status NOT IN ('won','lost','expired')"; }
-else if (viewFilter === 'due_this_week') { query += ` AND r.due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days')`; }
-else if (viewFilter === 'overdue') { query += ` AND r.due_date < ${DATE_NOW_IST}`; }
-else if (statusFilter) { query += " AND r.status = ?"; params.push(statusFilter); }
-if (search) { query += " AND (r.rfq_number LIKE ? OR r.part_name LIKE ?)"; params.push(`%${search}%`, `%${search}%`); }
+// Dropdown filters
+if (statusFilter) { query += " AND r.status = ?"; params.push(statusFilter); }
+if (customerFilter) { query += " AND c.company_name = ?"; params.push(customerFilter); }
+if (priorityFilter) { query += " AND r.priority = ?"; params.push(priorityFilter); }
+
+if (rfqDateFilter === 'today') { query += ` AND r.created_at >= ${DATE_NOW_IST}`; }
+else if (rfqDateFilter === 'last_7') { query += ` AND r.created_at >= date('now','+5 hours','+30 minutes','-7 days')`; }
+else if (rfqDateFilter === 'last_30') { query += ` AND r.created_at >= date('now','+5 hours','+30 minutes','-30 days')`; }
+else if (rfqDateFilter === 'this_month') { query += ` AND strftime('%Y-%m', r.created_at) = strftime('%Y-%m', ${DATE_NOW_IST})`; }
+
+if (dueDateFilter === 'overdue') { query += ` AND r.due_date < ${DATE_NOW_IST}`; }
+else if (dueDateFilter === 'due_today') { query += ` AND r.due_date = ${DATE_NOW_IST}`; }
+else if (dueDateFilter === 'due_tomorrow') { query += ` AND r.due_date = date('now','+5 hours','+30 minutes','+1 day')`; }
+else if (dueDateFilter === 'due_this_week') { query += ` AND r.due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days')`; }
+else if (dueDateFilter === 'upcoming') { query += ` AND r.due_date > ${DATE_NOW_IST}`; }
+
+if (valueFilter === '0_10k') { query += " AND r.estimated_value BETWEEN 0 AND 10000"; }
+else if (valueFilter === '10k_50k') { query += " AND r.estimated_value BETWEEN 10000 AND 50000"; }
+else if (valueFilter === '50k_1L') { query += " AND r.estimated_value BETWEEN 50000 AND 100000"; }
+else if (valueFilter === '1L_plus') { query += " AND r.estimated_value > 100000"; }
+
+if (search) { query += " AND (r.rfq_number LIKE ? OR r.part_name LIKE ? OR c.company_name LIKE ?)"; params.push(`%${search}%`, `%${search}%`, `%${search}%`); }
+
 query += " ORDER BY r.created_at DESC";
 
 const rfqs = await db.prepare(query).bind(...params).all<any>();
 
-// Dashboard stats — use shared computeMetrics to guarantee parity with SQL filters
-const allRfqs = await db.prepare("SELECT status, due_date, estimated_value, currency_code FROM rfqs WHERE user_id = ?").bind(user.id).all<any>();
-const { totalRfqs, pipelineValue, dueThisWeekCount: dueThisWeek, overdueCount } = computeMetrics(allRfqs.results);
-const today = todayIST();
+// Dashboard metrics from FILTERED results
+const filteredRows = rfqs.results.map((r: any) => ({ status: r.status, due_date: r.due_date, estimated_value: r.estimated_value, currency_code: r.currency_code }));
+const metrics = computeMetrics(filteredRows, today);
+
+// Get unique customers for dropdown
+const customersResult = await db.prepare("SELECT DISTINCT c.company_name FROM rfqs r JOIN customers c ON r.customer_id = c.id WHERE r.user_id = ? AND c.company_name IS NOT NULL ORDER BY c.company_name").bind(user.id).all<any>();
+const customers = customersResult.results.map((c: any) => c.company_name);
+
+// Determine if any filter is active
+const hasFilters = !!(statusFilter || customerFilter || rfqDateFilter || dueDateFilter || priorityFilter || valueFilter);
+
+// Smart label for dashboard
+function getSmartLabel(): string {
+  if (statusFilter) return `${statusFilter.replace('_', ' ')} RFQs`;
+  if (customerFilter) return `${customerFilter} RFQs`;
+  if (dueDateFilter === 'overdue') return 'Overdue RFQs';
+  if (dueDateFilter === 'due_today') return 'Due Today';
+  if (dueDateFilter === 'due_this_week') return 'Due This Week';
+  return 'Total RFQs';
+}
+const smartLabel = getSmartLabel();
+
+// Build active filter chips
+const activeChips: { label: string; key: string; value: string }[] = [];
+if (statusFilter) activeChips.push({ label: `Status: ${statusFilter.replace('_', ' ')}`, key: 'status', value: statusFilter });
+if (customerFilter) activeChips.push({ label: `Customer: ${customerFilter}`, key: 'customer', value: customerFilter });
+if (rfqDateFilter) {
+  const rfqDateLabels: Record<string, string> = { today: 'Today', last_7: 'Last 7 Days', last_30: 'Last 30 Days', this_month: 'This Month' };
+  activeChips.push({ label: `RFQ Date: ${rfqDateLabels[rfqDateFilter] || rfqDateFilter}`, key: 'rfq_date', value: rfqDateFilter });
+}
+if (dueDateFilter) {
+  const dueDateLabels: Record<string, string> = { overdue: 'Overdue', due_today: 'Due Today', due_tomorrow: 'Due Tomorrow', due_this_week: 'Due This Week', upcoming: 'Upcoming' };
+  activeChips.push({ label: `Due Date: ${dueDateLabels[dueDateFilter] || dueDateFilter}`, key: 'due_date', value: dueDateFilter });
+}
+if (priorityFilter) activeChips.push({ label: `Priority: ${priorityFilter}`, key: 'priority', value: priorityFilter });
+if (valueFilter) {
+  const valueLabels: Record<string, string> = { '0_10k': '₹0–10k', '10k_50k': '₹10k–50k', '50k_1L': '₹50k–1L', '1L_plus': '₹1L+' };
+  activeChips.push({ label: `Value: ${valueLabels[valueFilter] || valueFilter}`, key: 'value', value: valueFilter });
+}
+
+// Build URL helper for removing a single filter
+function removeFilterUrl(key: string): string {
+  const params = new URLSearchParams(Astro.url.searchParams);
+  params.delete(key);
+  const qs = params.toString();
+  return `/workspace/rfqs${qs ? '?' + qs : ''}`;
+}
+
+function clearAllUrl(): string {
+  return '/workspace/rfqs';
+}
 
 const statusColors: Record<string, string> = {
   new: 'bg-blue-500/10 text-blue-400',
@@ -51,7 +125,7 @@ const priorityColors: Record<string, string> = {
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
       <div>
         <h1 class="heading-1-workspace">RFQ Tracker</h1>
-        <p class="text-text-muted text-sm mt-1">{rfqs.results.length} RFQ{rfqs.results.length !== 1 ? 's' : ''}</p>
+        <p class="text-text-muted text-sm mt-1">{rfqs.results.length} RFQ{rfqs.results.length !== 1 ? 's' : ''}{hasFilters ? ' (filtered)' : ''}</p>
       </div>
       <div class="flex gap-2">
         <a href="/workspace/rfqs/pipeline" class="inline-flex items-center gap-2 px-4 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-card transition-colors">
@@ -65,45 +139,107 @@ const priorityColors: Record<string, string> = {
       </div>
     </div>
 
-    <!-- Dashboard Summary -->
+    <!-- Dashboard Summary (reactive to filters) -->
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
       <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-        <p class="text-text-muted text-xs">Total RFQs</p>
-        <p class="text-xl font-semibold mt-1">{totalRfqs}</p>
+        <p class="text-text-muted text-xs capitalize">{smartLabel}</p>
+        <p class="text-xl font-semibold mt-1">{metrics.totalRfqs}</p>
       </div>
       <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
         <p class="text-text-muted text-xs">Pipeline Value</p>
-        <p class="text-xl font-semibold mt-1">₹{pipelineValue.toLocaleString()}</p>
+        <p class="text-xl font-semibold mt-1">₹{metrics.pipelineValue.toLocaleString()}</p>
       </div>
       <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
         <p class="text-text-muted text-xs">Due This Week</p>
-        <p class="text-xl font-semibold mt-1">{dueThisWeek}</p>
+        <p class="text-xl font-semibold mt-1">{metrics.dueThisWeekCount}</p>
       </div>
       <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
         <p class="text-text-muted text-xs">Overdue</p>
-        <p class:list={["text-xl font-semibold mt-1", overdueCount > 0 ? "text-danger" : ""]}>{overdueCount}</p>
+        <p class:list={["text-xl font-semibold mt-1", metrics.overdueCount > 0 ? "text-danger" : ""]}>{metrics.overdueCount}</p>
       </div>
     </div>
 
-    <!-- Search -->
-    <form method="GET" class="relative">
-      <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-      <input type="text" name="q" value={search} placeholder="Search RFQs..." class="w-full pl-10 pr-4 py-2.5 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
-      {statusFilter && <input type="hidden" name="status" value={statusFilter} />}
-    </form>
+    <!-- Filter Bar (Dropdowns) -->
+    <div class="bg-surface-card border border-border rounded-lg p-3">
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+        <!-- Status -->
+        <select id="filter-status" class="w-full px-3 py-2 pr-7 bg-surface border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors appearance-none cursor-pointer" data-key="status">
+          <option value="">Status</option>
+          <option value="new" selected={statusFilter === 'new'}>New</option>
+          <option value="reviewing" selected={statusFilter === 'reviewing'}>Reviewing</option>
+          <option value="costing" selected={statusFilter === 'costing'}>Costing</option>
+          <option value="quote_ready" selected={statusFilter === 'quote_ready'}>Quote Ready</option>
+          <option value="quote_sent" selected={statusFilter === 'quote_sent'}>Quote Sent</option>
+          <option value="won" selected={statusFilter === 'won'}>Won</option>
+          <option value="lost" selected={statusFilter === 'lost'}>Lost</option>
+        </select>
+        <!-- Customer -->
+        <select id="filter-customer" class="w-full px-3 py-2 pr-7 bg-surface border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors appearance-none cursor-pointer" data-key="customer">
+          <option value="">Customer</option>
+          {customers.map((c: string) => <option value={c} selected={customerFilter === c}>{c}</option>)}
+        </select>
+        <!-- RFQ Date -->
+        <select id="filter-rfq-date" class="w-full px-3 py-2 pr-7 bg-surface border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors appearance-none cursor-pointer" data-key="rfq_date">
+          <option value="">RFQ Date</option>
+          <option value="today" selected={rfqDateFilter === 'today'}>Today</option>
+          <option value="last_7" selected={rfqDateFilter === 'last_7'}>Last 7 Days</option>
+          <option value="last_30" selected={rfqDateFilter === 'last_30'}>Last 30 Days</option>
+          <option value="this_month" selected={rfqDateFilter === 'this_month'}>This Month</option>
+        </select>
+        <!-- Due Date -->
+        <select id="filter-due-date" class="w-full px-3 py-2 pr-7 bg-surface border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors appearance-none cursor-pointer" data-key="due_date">
+          <option value="">Due Date</option>
+          <option value="overdue" selected={dueDateFilter === 'overdue'}>Overdue</option>
+          <option value="due_today" selected={dueDateFilter === 'due_today'}>Due Today</option>
+          <option value="due_tomorrow" selected={dueDateFilter === 'due_tomorrow'}>Due Tomorrow</option>
+          <option value="due_this_week" selected={dueDateFilter === 'due_this_week'}>Due This Week</option>
+          <option value="upcoming" selected={dueDateFilter === 'upcoming'}>Upcoming</option>
+        </select>
+        <!-- Priority -->
+        <select id="filter-priority" class="w-full px-3 py-2 pr-7 bg-surface border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors appearance-none cursor-pointer" data-key="priority">
+          <option value="">Priority</option>
+          <option value="high" selected={priorityFilter === 'high'}>High</option>
+          <option value="medium" selected={priorityFilter === 'medium'}>Medium</option>
+          <option value="low" selected={priorityFilter === 'low'}>Low</option>
+        </select>
+        <!-- Value -->
+        <select id="filter-value" class="w-full px-3 py-2 pr-7 bg-surface border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors appearance-none cursor-pointer" data-key="value">
+          <option value="">Value</option>
+          <option value="0_10k" selected={valueFilter === '0_10k'}>₹0–10k</option>
+          <option value="10k_50k" selected={valueFilter === '10k_50k'}>₹10k–50k</option>
+          <option value="50k_1L" selected={valueFilter === '50k_1L'}>₹50k–1L</option>
+          <option value="1L_plus" selected={valueFilter === '1L_plus'}>₹1L+</option>
+        </select>
+      </div>
 
-    <!-- Scrollable Chip Filters -->
-    <div class="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 scrollbar-hide">
-      <div class="flex gap-2 w-max sm:w-auto sm:flex-wrap">
-        <a href="/workspace/rfqs" class:list={["px-3 py-1.5 rounded-full text-xs border whitespace-nowrap transition-colors", !statusFilter && !viewFilter ? "border-primary bg-primary/10 text-primary" : "border-border text-text-muted hover:text-text"]}>All</a>
-        <a href="/workspace/rfqs?view=active" class:list={["px-3 py-1.5 rounded-full text-xs border whitespace-nowrap transition-colors", viewFilter === 'active' ? "border-primary bg-primary/10 text-primary" : "border-border text-text-muted hover:text-text"]}>Active</a>
-        <a href="/workspace/rfqs?view=due_this_week" class:list={["px-3 py-1.5 rounded-full text-xs border whitespace-nowrap transition-colors", viewFilter === 'due_this_week' ? "border-primary bg-primary/10 text-primary" : "border-border text-text-muted hover:text-text"]}>Due This Week</a>
-        <a href="/workspace/rfqs?view=overdue" class:list={["px-3 py-1.5 rounded-full text-xs border whitespace-nowrap transition-colors", viewFilter === 'overdue' ? "border-primary bg-primary/10 text-primary" : "border-border text-text-muted hover:text-text"]}>Overdue</a>
-        {['new','reviewing','costing','quote_ready','quote_sent','won','lost'].map(s => (
-          <a href={`/workspace/rfqs?status=${s}`} class:list={["px-3 py-1.5 rounded-full text-xs border whitespace-nowrap transition-colors capitalize", statusFilter === s ? "border-primary bg-primary/10 text-primary" : "border-border text-text-muted hover:text-text"]}>{s.replace('_', ' ')}</a>
+      <!-- Advanced Search (collapsed) -->
+      <details class="mt-3">
+        <summary class="text-xs text-text-muted cursor-pointer hover:text-text transition-colors select-none">Advanced Search</summary>
+        <form method="GET" class="mt-2 relative">
+          <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+          <input type="text" name="q" value={search} placeholder="Search by RFQ#, part name, customer..." class="w-full pl-10 pr-4 py-2 bg-surface border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+          {statusFilter && <input type="hidden" name="status" value={statusFilter} />}
+          {customerFilter && <input type="hidden" name="customer" value={customerFilter} />}
+          {rfqDateFilter && <input type="hidden" name="rfq_date" value={rfqDateFilter} />}
+          {dueDateFilter && <input type="hidden" name="due_date" value={dueDateFilter} />}
+          {priorityFilter && <input type="hidden" name="priority" value={priorityFilter} />}
+          {valueFilter && <input type="hidden" name="value" value={valueFilter} />}
+        </form>
+      </details>
+    </div>
+
+    <!-- Filter Chips -->
+    {activeChips.length > 0 && (
+      <div class="flex flex-wrap items-center gap-2">
+        {activeChips.map(chip => (
+          <a href={removeFilterUrl(chip.key)} class="inline-flex items-center gap-1 px-2.5 py-1 bg-primary/10 border border-primary/30 rounded-full text-xs text-primary hover:bg-primary/20 transition-colors capitalize">
+            {chip.label}
+            <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M6 18L18 6M6 6l12 12"/></svg>
+          </a>
         ))}
+        <a href={clearAllUrl()} class="text-xs text-text-muted hover:text-danger transition-colors">Clear All</a>
       </div>
-    </div>
+    )}
 
     <!-- RFQ List -->
     {rfqs.results.length === 0 ? (
@@ -111,8 +247,8 @@ const priorityColors: Record<string, string> = {
         <div class="w-16 h-16 bg-surface-elevated rounded-full flex items-center justify-center mx-auto mb-4">
           <svg class="w-8 h-8 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
         </div>
-        <p class="text-text-muted">{search || statusFilter || viewFilter ? 'No RFQs match your filters.' : 'No RFQs yet.'}</p>
-        {!search && !statusFilter && !viewFilter && <a href="/workspace/rfqs/new" class="inline-block mt-3 text-sm text-primary hover:underline">Create your first RFQ →</a>}
+        <p class="text-text-muted">{hasFilters || search ? 'No RFQs match your filters.' : 'No RFQs yet.'}</p>
+        {!hasFilters && !search && <a href="/workspace/rfqs/new" class="inline-block mt-3 text-sm text-primary hover:underline">Create your first RFQ →</a>}
       </div>
     ) : (
       <>
@@ -129,6 +265,7 @@ const priorityColors: Record<string, string> = {
               </div>
               <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-muted">
                 {r.customer_name && <span>{r.customer_name}</span>}
+                {r.created_at && <span>Created {new Date(r.created_at).toLocaleDateString()}</span>}
                 {r.due_date && (
                   <span class:list={[r.due_date < today && !['won','lost','expired'].includes(r.status) ? 'text-danger' : '']}>
                     Due {new Date(r.due_date + 'T00:00:00Z').toLocaleDateString()}
@@ -149,7 +286,8 @@ const priorityColors: Record<string, string> = {
                 <th class="pb-3 font-medium text-text-muted text-xs">RFQ #</th>
                 <th class="pb-3 font-medium text-text-muted text-xs">Part</th>
                 <th class="pb-3 font-medium text-text-muted text-xs">Customer</th>
-                <th class="pb-3 font-medium text-text-muted text-xs">Due</th>
+                <th class="pb-3 font-medium text-text-muted text-xs">RFQ Date</th>
+                <th class="pb-3 font-medium text-text-muted text-xs">Due Date</th>
                 <th class="pb-3 font-medium text-text-muted text-xs">Status</th>
                 <th class="pb-3 font-medium text-text-muted text-xs">Priority</th>
                 <th class="pb-3 font-medium text-text-muted text-xs">Value</th>
@@ -161,6 +299,7 @@ const priorityColors: Record<string, string> = {
                   <td class="py-3 pr-4"><a href={`/workspace/rfqs/${r.id}`} class="font-medium text-primary hover:underline">{r.rfq_number}</a></td>
                   <td class="py-3 pr-4 truncate max-w-[150px]">{r.part_name || '—'}</td>
                   <td class="py-3 pr-4 text-text-muted truncate max-w-[120px]">{r.customer_name || '—'}</td>
+                  <td class="py-3 pr-4 text-text-muted">{r.created_at ? new Date(r.created_at).toLocaleDateString() : '—'}</td>
                   <td class="py-3 pr-4 text-text-muted">
                     {r.due_date ? (
                       <span class:list={[r.due_date < today && !['won','lost','expired'].includes(r.status) ? 'text-danger' : '']}>
@@ -169,7 +308,7 @@ const priorityColors: Record<string, string> = {
                     ) : '—'}
                   </td>
                   <td class="py-3 pr-4"><span class:list={["text-xs px-2 py-0.5 rounded-full capitalize", statusColors[r.status] || '']}>{r.status.replace('_', ' ')}</span></td>
-                  <td class="py-3 pr-4"><span class:list={["text-xs capitalize", priorityColors[r.priority] || '']}>{r.priority}</span></td>
+                  <td class="py-3 pr-4"><span class:list={["text-xs capitalize", priorityColors[r.priority] || '']}>{r.priority || '—'}</span></td>
                   <td class="py-3 text-text-muted">{r.estimated_value ? `${r.currency_code || 'INR'} ${Number(r.estimated_value).toLocaleString()}` : '—'}</td>
                 </tr>
               ))}
@@ -181,7 +320,20 @@ const priorityColors: Record<string, string> = {
   </div>
 </WorkspaceLayout>
 
-<style>
-  .scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
-  .scrollbar-hide::-webkit-scrollbar { display: none; }
-</style>
+
+
+<script>
+  document.querySelectorAll('select[data-key]').forEach(select => {
+    select.addEventListener('change', (e) => {
+      const el = e.target as HTMLSelectElement;
+      const key = el.dataset.key!;
+      const url = new URL(window.location.href);
+      if (el.value) {
+        url.searchParams.set(key, el.value);
+      } else {
+        url.searchParams.delete(key);
+      }
+      window.location.href = url.toString();
+    });
+  });
+</script>
