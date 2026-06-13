@@ -1,7 +1,7 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
 import { c as createAstro, a as createComponent, r as renderTemplate, f as renderComponent, F as Fragment, e as renderHead } from '../../chunks/astro/server_CKlUuTrP.mjs';
 /* empty css                                  */
-import { c as createPasswordReset } from '../../chunks/auth_WYlVFFci.mjs';
+import { c as createPasswordReset } from '../../chunks/auth_qT9GAn18.mjs';
 export { renderers } from '../../renderers.mjs';
 
 var __freeze = Object.freeze;

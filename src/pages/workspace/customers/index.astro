@@ -1,12 +1,16 @@
 ---
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
+import { formatCurrency } from '../../../lib/currency';
+import { todayIST } from '../../../lib/rfq-filters';
 
 const user = Astro.locals.user!;
 const db = Astro.locals.runtime.env.DB;
+const settings = await db.prepare("SELECT default_currency FROM user_settings WHERE user_id = ?").bind(user.id).first<any>();
+const defaultCurrency = settings?.default_currency || 'INR';
 const search = Astro.url.searchParams.get('q') || '';
 
-// Handle create inline
+// Handle create/delete
 if (Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
   const action = form.get('action')?.toString();
@@ -42,11 +46,17 @@ if (search) {
   customers = await db.prepare("SELECT * FROM customers WHERE user_id = ? ORDER BY company_name").bind(user.id).all<any>();
 }
 
-// Get RFQ stats per customer
+// Get RFQ stats per customer including last RFQ date
+const today = todayIST();
 const customerStats: Record<string, any> = {};
+let activeCount = 0, coolingCount = 0, dormantCount = 0;
+
 for (const c of customers.results) {
   const stats = await db.prepare("SELECT status, COUNT(*) as c, SUM(estimated_value) as v FROM rfqs WHERE customer_id = ? AND user_id = ? GROUP BY status")
     .bind(c.id, user.id).all<any>();
+  const lastRfq = await db.prepare("SELECT created_at FROM rfqs WHERE customer_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 1")
+    .bind(c.id, user.id).first<any>();
+
   let total = 0, won = 0, lost = 0, totalValue = 0;
   stats.results.forEach((s: any) => {
     total += s.c;
@@ -54,7 +64,15 @@ for (const c of customers.results) {
     if (s.status === 'lost') lost = s.c;
     totalValue += s.v || 0;
   });
-  customerStats[c.id] = { total, won, lost, winRate: total > 0 ? Math.round((won / (won + lost || 1)) * 100) : 0, totalValue };
+
+  const lastRfqDate = lastRfq?.created_at?.slice(0, 10) || null;
+  let daysSince = lastRfqDate ? Math.floor((new Date(today + 'T00:00:00Z').getTime() - new Date(lastRfqDate + 'T00:00:00Z').getTime()) / 86400000) : null;
+  let healthStatus: 'active' | 'cooling' | 'dormant' = 'dormant';
+  if (daysSince !== null && daysSince <= 30) { healthStatus = 'active'; activeCount++; }
+  else if (daysSince !== null && daysSince <= 90) { healthStatus = 'cooling'; coolingCount++; }
+  else { dormantCount++; }
+
+  customerStats[c.id] = { total, won, lost, winRate: (won + lost) > 0 ? Math.round((won / (won + lost)) * 100) : 0, totalValue, lastRfqDate, daysSince, healthStatus };
 }
 ---
 
@@ -70,6 +88,36 @@ for (const c of customers.results) {
         New Customer
       </button>
     </div>
+
+    <!-- Health Summary Bar -->
+    {customers.results.length > 0 && (
+      <div class="flex flex-wrap gap-3">
+        <div class="group relative inline-flex items-center gap-2 px-4 py-2.5 bg-success/10 border border-success/20 rounded-lg">
+          <span class="w-2.5 h-2.5 rounded-full bg-success"></span>
+          <span class="text-sm font-medium">Active: {activeCount}</span>
+          <div class="invisible group-hover:visible absolute bottom-full left-0 mb-2 w-56 p-3 bg-surface-elevated border border-border rounded-lg shadow-lg text-xs z-10">
+            <p class="font-medium mb-1">Active Customers</p>
+            <p class="text-text-muted">Customer is actively sending RFQs. Received at least one RFQ within the last 30 days.</p>
+          </div>
+        </div>
+        <div class="group relative inline-flex items-center gap-2 px-4 py-2.5 bg-warning/10 border border-warning/20 rounded-lg">
+          <span class="w-2.5 h-2.5 rounded-full bg-warning"></span>
+          <span class="text-sm font-medium">Cooling: {coolingCount}</span>
+          <div class="invisible group-hover:visible absolute bottom-full left-0 mb-2 w-56 p-3 bg-surface-elevated border border-border rounded-lg shadow-lg text-xs z-10">
+            <p class="font-medium mb-1">Cooling Customers</p>
+            <p class="text-text-muted">Customer activity is decreasing. No RFQs received for 31–90 days.</p>
+          </div>
+        </div>
+        <div class="group relative inline-flex items-center gap-2 px-4 py-2.5 bg-danger/10 border border-danger/20 rounded-lg">
+          <span class="w-2.5 h-2.5 rounded-full bg-danger"></span>
+          <span class="text-sm font-medium">Dormant: {dormantCount}</span>
+          <div class="invisible group-hover:visible absolute bottom-full left-0 mb-2 w-56 p-3 bg-surface-elevated border border-border rounded-lg shadow-lg text-xs z-10">
+            <p class="font-medium mb-1">Dormant Customers</p>
+            <p class="text-text-muted">Customer may require re-engagement. No RFQs received for more than 90 days.</p>
+          </div>
+        </div>
+      </div>
+    )}
 
     <!-- New Customer Form (hidden by default) -->
     <div id="newCustomerForm" class="hidden bg-surface-card border border-border rounded-xl p-6">
@@ -122,18 +170,22 @@ for (const c of customers.results) {
     ) : (
       <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {customers.results.map((c: any) => {
-          const stats = customerStats[c.id] || { total: 0, won: 0, lost: 0, winRate: 0, totalValue: 0 };
+          const stats = customerStats[c.id] || { total: 0, won: 0, lost: 0, winRate: 0, totalValue: 0, lastRfqDate: null, daysSince: null, healthStatus: 'dormant' };
+          const statusColor = stats.healthStatus === 'active' ? 'bg-success' : stats.healthStatus === 'cooling' ? 'bg-warning' : 'bg-danger';
           return (
-            <div class="bg-surface-card border border-border rounded-xl p-4 hover:border-border-hover transition-colors">
+            <a href={`/workspace/customers/${c.id}`} class="group block bg-surface-card border border-border rounded-xl p-4 hover:border-primary/50 hover:shadow-sm transition-all cursor-pointer">
               <div class="flex items-start justify-between mb-3">
-                <div class="min-w-0">
-                  <h3 class="card-title truncate">{c.company_name}</h3>
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center gap-2">
+                    <h3 class="card-title truncate">{c.company_name}</h3>
+                    <span class={`w-2 h-2 rounded-full ${statusColor} shrink-0`}></span>
+                  </div>
                   {c.contact_person && <p class="text-xs text-text-muted mt-0.5">{c.contact_person}</p>}
                 </div>
-                <form method="POST" onsubmit="return confirm('Delete this customer?')">
+                <form method="POST" onsubmit="event.stopPropagation(); return confirm('Delete this customer?');" onclick="event.preventDefault(); event.stopPropagation();">
                   <input type="hidden" name="action" value="delete" />
                   <input type="hidden" name="id" value={c.id} />
-                  <button type="submit" class="p-1 text-text-muted hover:text-danger transition-colors" aria-label="Delete">
+                  <button type="submit" class="p-1 text-text-muted hover:text-danger transition-colors opacity-0 group-hover:opacity-100" aria-label="Delete">
                     <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M6 18L18 6M6 6l12 12"/></svg>
                   </button>
                 </form>
@@ -145,13 +197,20 @@ for (const c of customers.results) {
                 <div><p class="text-sm font-bold">{stats.winRate}%</p><p class="text-xs text-text-muted">Win</p></div>
               </div>
               {stats.totalValue > 0 && (
-                <p class="text-xs text-text-muted mt-3 pt-3 border-t border-border">Total Value: <span class="text-text font-medium">${stats.totalValue.toLocaleString()}</span></p>
+                <p class="text-xs text-text-muted mt-3 pt-3 border-t border-border">Total Value: <span class="text-text font-medium">{formatCurrency(stats.totalValue, defaultCurrency)}</span></p>
               )}
-              <div class="flex gap-2 mt-3 text-xs text-text-muted">
-                {c.email && <span class="truncate">{c.email}</span>}
-                {c.phone && <span>• {c.phone}</span>}
+              <div class="mt-3 pt-3 border-t border-border space-y-1.5">
+                {(c.email || c.phone) && (
+                  <div class="space-y-1">
+                    {c.email && <p class="flex items-center gap-1.5 text-xs text-text-muted min-w-0"><span class="shrink-0">📧</span><span class="truncate">{c.email}</span></p>}
+                    {c.phone && <p class="flex items-center gap-1.5 text-xs text-text-muted"><span class="shrink-0">📞</span><span class="whitespace-nowrap">{c.phone}</span></p>}
+                  </div>
+                )}
+                {stats.lastRfqDate && (
+                  <p class="text-xs text-text-muted whitespace-nowrap">Last RFQ: {new Date(stats.lastRfqDate + 'T00:00:00Z').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</p>
+                )}
               </div>
-            </div>
+            </a>
           );
         })}
       </div>

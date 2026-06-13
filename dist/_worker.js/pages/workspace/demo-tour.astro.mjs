@@ -1,6 +1,7 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
 import { c as createAstro, a as createComponent, r as renderTemplate, b as addAttribute, f as renderComponent, F as Fragment, e as renderHead } from '../../chunks/astro/server_CKlUuTrP.mjs';
 /* empty css                                  */
+import { c as currencySymbol } from '../../chunks/currency_Bu2grnLS.mjs';
 /* empty css                                        */
 export { renderers } from '../../renderers.mjs';
 
@@ -137,10 +138,11 @@ const $$DemoTour = createComponent(async ($$result, $$props, $$slots) => {
     attachments = { results: FALLBACK.attachments };
   }
   function formatCurrency(val) {
-    if (!val) return "\u20B90";
-    if (val >= 1e7) return `\u20B9${(val / 1e7).toFixed(2)} Cr`;
-    if (val >= 1e5) return `\u20B9${(val / 1e5).toFixed(1)} L`;
-    return `\u20B9${val.toLocaleString("en-IN")}`;
+    const sym = currencySymbol("INR");
+    if (!val) return `${sym}0`;
+    if (val >= 1e7) return `${sym}${(val / 1e7).toFixed(2)} Cr`;
+    if (val >= 1e5) return `${sym}${(val / 1e5).toFixed(1)} L`;
+    return `${sym}${val.toLocaleString("en-IN")}`;
   }
   function formatDate(d) {
     return d ? new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "\u2014";

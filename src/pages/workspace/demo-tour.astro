@@ -1,6 +1,7 @@
 ---
 export const prerender = false;
 import '../../styles/global.css';
+import { currencySymbol } from '../../lib/currency';
 
 const DEMO_USER_ID = 'demo-user-precision-mfg';
 
@@ -115,10 +116,11 @@ try {
 
 // Format helpers
 function formatCurrency(val: number) {
-  if (!val) return '₹0';
-  if (val >= 10000000) return `₹${(val / 10000000).toFixed(2)} Cr`;
-  if (val >= 100000) return `₹${(val / 100000).toFixed(1)} L`;
-  return `₹${val.toLocaleString('en-IN')}`;
+  const sym = currencySymbol('INR');
+  if (!val) return `${sym}0`;
+  if (val >= 10000000) return `${sym}${(val / 10000000).toFixed(2)} Cr`;
+  if (val >= 100000) return `${sym}${(val / 100000).toFixed(1)} L`;
+  return `${sym}${val.toLocaleString('en-IN')}`;
 }
 function formatDate(d: string) { return d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '—'; }
 ---

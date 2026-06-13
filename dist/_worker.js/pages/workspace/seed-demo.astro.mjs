@@ -1,107 +1,7 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
+import { i as hashPassword } from '../../chunks/auth_qT9GAn18.mjs';
 export { renderers } from '../../renderers.mjs';
 
-const DEMO_USER = {
-  id: "demo-user-precision-mfg",
-  email: "rajesh.patil@precisionmfg.in",
-  name: "Rajesh Patil",
-  company: "Precision Manufacturing Solutions Pvt Ltd"
-};
-const CUSTOMERS = [
-  { company: "Tata Auto Components", contact: "Suresh Deshmukh", email: "suresh.deshmukh@tataauto.com", phone: "+91 98765 43210", location: "Pune" },
-  { company: "Mahindra Engineering", contact: "Priya Sharma", email: "priya.sharma@mahindra.com", phone: "+91 98234 56789", location: "Nashik" },
-  { company: "Bharat Forge", contact: "Vikram Kulkarni", email: "vikram.kulkarni@bharatforge.com", phone: "+91 99876 54321", location: "Pune" },
-  { company: "Cummins India", contact: "Anand Joshi", email: "anand.joshi@cummins.com", phone: "+91 98123 45678", location: "Phaltan" },
-  { company: "JCB India", contact: "Rahul Mehta", email: "rahul.mehta@jcb.com", phone: "+91 97654 32109", location: "Pune" },
-  { company: "Atlas Copco", contact: "Sneha Naik", email: "sneha.naik@atlascopco.com", phone: "+91 96543 21098", location: "Pune" },
-  { company: "Emerson", contact: "Manoj Kumar", email: "manoj.kumar@emerson.com", phone: "+91 95432 10987", location: "Pune" },
-  { company: "John Deere", contact: "Amit Deshpande", email: "amit.deshpande@deere.com", phone: "+91 94321 09876", location: "Pune" },
-  { company: "Schneider Electric", contact: "Kavita Rane", email: "kavita.rane@se.com", phone: "+91 93210 98765", location: "Nashik" },
-  { company: "Thermax", contact: "Nitin Patil", email: "nitin.patil@thermax.com", phone: "+91 92109 87654", location: "Pune" },
-  { company: "Endress+Hauser", contact: "Deepak Sawant", email: "deepak.sawant@endress.com", phone: "+91 91098 76543", location: "Aurangabad" },
-  { company: "KSB Pumps", contact: "Sanjay Bhosale", email: "sanjay.bhosale@ksb.com", phone: "+91 90987 65432", location: "Pune" },
-  { company: "SKF India", contact: "Pooja Jadhav", email: "pooja.jadhav@skf.com", phone: "+91 89876 54321", location: "Pune" },
-  { company: "Siemens", contact: "Ravi Shinde", email: "ravi.shinde@siemens.com", phone: "+91 88765 43210", location: "Aurangabad" },
-  { company: "Wilo Mather & Platt", contact: "Ashish Chavan", email: "ashish.chavan@wilo.com", phone: "+91 87654 32109", location: "Pune" },
-  { company: "Kirloskar Brothers", contact: "Sachin Gaikwad", email: "sachin.gaikwad@kirloskar.com", phone: "+91 86543 21098", location: "Pune" },
-  { company: "Alfa Laval", contact: "Meera Desai", email: "meera.desai@alfalaval.com", phone: "+91 85432 10987", location: "Pune" },
-  { company: "Honeywell", contact: "Pranav Kale", email: "pranav.kale@honeywell.com", phone: "+91 84321 09876", location: "Pune" },
-  { company: "ABB India", contact: "Nisha Pawar", email: "nisha.pawar@abb.com", phone: "+91 83210 98765", location: "Nashik" },
-  { company: "Bosch", contact: "Vikas Mane", email: "vikas.mane@bosch.com", phone: "+91 82109 87654", location: "Pune" },
-  { company: "Parker Hannifin", contact: "Swati Phadke", email: "swati.phadke@parker.com", phone: "+91 81098 76543", location: "Mumbai" },
-  { company: "Danfoss", contact: "Arun Shirke", email: "arun.shirke@danfoss.com", phone: "+91 80987 65432", location: "Chennai" },
-  { company: "Grundfos", contact: "Rekha Thakur", email: "rekha.thakur@grundfos.com", phone: "+91 79876 54321", location: "Chennai" },
-  { company: "Flowserve", contact: "Ganesh Tambe", email: "ganesh.tambe@flowserve.com", phone: "+91 78765 43210", location: "Pune" },
-  { company: "Eaton", contact: "Manisha Londhe", email: "manisha.londhe@eaton.com", phone: "+91 77654 32109", location: "Pune" }
-];
-const PARTS = [
-  { name: "Motor Mount Bracket", category: "Brackets", material: "MS", thickness: 3 },
-  { name: "Control Panel Enclosure", category: "Enclosures", material: "CRCA", thickness: 1.2 },
-  { name: "Battery Tray Assembly", category: "Assemblies", material: "MS", thickness: 2 },
-  { name: "Hydraulic Cover Plate", category: "Panels", material: "SS304", thickness: 4 },
-  { name: "Support Frame", category: "Frames", material: "MS", thickness: 6 },
-  { name: "Sensor Mount", category: "Mountings", material: "Aluminium 6061", thickness: 1.5 },
-  { name: "Machine Guard", category: "Enclosures", material: "MS", thickness: 1.5 },
-  { name: "Electrical Cabinet", category: "Enclosures", material: "CRCA", thickness: 1.2 },
-  { name: "Pump Housing", category: "Machined Components", material: "SS316", thickness: 8 },
-  { name: "Cooling Fan Bracket", category: "Brackets", material: "GI", thickness: 1 },
-  { name: "Base Plate Assembly", category: "Assemblies", material: "MS", thickness: 12 },
-  { name: "Inspection Fixture", category: "Precision Parts", material: "MS", thickness: 10 },
-  { name: "Welded Chassis Bracket", category: "Weldments", material: "MS", thickness: 4 },
-  { name: "Mounting Channel", category: "Fabricated Structures", material: "GI", thickness: 2 },
-  { name: "Terminal Box Cover", category: "Panels", material: "CRCA", thickness: 0.8 },
-  { name: "Transmission Housing", category: "Machined Components", material: "Aluminium 5052", thickness: 6 },
-  { name: "Heat Sink Plate", category: "Panels", material: "Aluminium 6061", thickness: 4 },
-  { name: "Drive Shaft Bracket", category: "Brackets", material: "MS", thickness: 8 },
-  { name: "Valve Body Housing", category: "Machined Components", material: "SS304", thickness: 10 },
-  { name: "Instrument Panel", category: "Panels", material: "CRCA", thickness: 1 },
-  { name: "Gearbox Cover", category: "Machined Components", material: "Aluminium 5052", thickness: 8 },
-  { name: "Exhaust Shield Plate", category: "Panels", material: "SS304", thickness: 2 },
-  { name: "Wiring Harness Tray", category: "Fabricated Structures", material: "GI", thickness: 1.2 },
-  { name: "Compressor Mount Frame", category: "Frames", material: "MS", thickness: 6 },
-  { name: "Actuator Bracket", category: "Brackets", material: "SS316", thickness: 3 },
-  { name: "Relay Panel Enclosure", category: "Enclosures", material: "CRCA", thickness: 1.5 },
-  { name: "Filter Housing", category: "Machined Components", material: "SS304", thickness: 4 },
-  { name: "Crane Hook Plate", category: "Fabricated Structures", material: "MS", thickness: 12 },
-  { name: "PLC Cabinet", category: "Enclosures", material: "CRCA", thickness: 1.2 },
-  { name: "Rotor End Shield", category: "Precision Parts", material: "MS", thickness: 6 },
-  { name: "Bearing Housing Cap", category: "Machined Components", material: "SS304", thickness: 8 },
-  { name: "Cable Tray Support", category: "Fabricated Structures", material: "GI", thickness: 2 },
-  { name: "Flange Adapter Plate", category: "Precision Parts", material: "SS316", thickness: 6 },
-  { name: "Servo Motor Bracket", category: "Brackets", material: "Aluminium 6061", thickness: 4 },
-  { name: "Condenser Frame", category: "Frames", material: "SS304", thickness: 3 },
-  { name: "Junction Box Enclosure", category: "Enclosures", material: "CRCA", thickness: 1 },
-  { name: "Spindle Guard", category: "Enclosures", material: "MS", thickness: 2 },
-  { name: "Impeller Cover Plate", category: "Machined Components", material: "SS316", thickness: 4 },
-  { name: "Pneumatic Manifold Block", category: "Machined Components", material: "Aluminium 6061", thickness: 10 },
-  { name: "Transformer Mount", category: "Mountings", material: "MS", thickness: 4 }
-];
-const PROJECTS = [
-  { name: "Tata EV Component Program", customer: 0, desc: "Electric vehicle battery tray and motor mount components" },
-  { name: "Mahindra Tractor Upgrade", customer: 1, desc: "Sheet metal components for new tractor series" },
-  { name: "Bharat Forge Press Line", customer: 2, desc: "Guards and enclosures for forging press line" },
-  { name: "Cummins Generator Set", customer: 3, desc: "Enclosures and brackets for genset platform" },
-  { name: "JCB Excavator Series", customer: 4, desc: "Structural brackets and hydraulic covers" },
-  { name: "Atlas Copco Compressor", customer: 5, desc: "Frame and housing components for compressor units" },
-  { name: "Emerson Control Systems", customer: 6, desc: "Control panel enclosures and cable management" },
-  { name: "John Deere Harvester", customer: 7, desc: "Fabricated structures and mounting assemblies" },
-  { name: "Schneider Switchgear", customer: 8, desc: "Electrical cabinets and panel enclosures" },
-  { name: "Thermax Boiler Components", customer: 9, desc: "Heat shields and support frames" },
-  { name: "Endress Instrument Housing", customer: 10, desc: "Precision housings for flow instruments" },
-  { name: "KSB Pump Assembly", customer: 11, desc: "Pump housing and impeller components" },
-  { name: "SKF Bearing Assembly", customer: 12, desc: "Bearing housing caps and seal plates" },
-  { name: "Siemens Motor Frame", customer: 13, desc: "Motor end shields and rotor components" },
-  { name: "Wilo Pump Platform", customer: 14, desc: "Base plates and mounting structures" },
-  { name: "Kirloskar Valve Program", customer: 15, desc: "Valve body housings and flange plates" },
-  { name: "Alfa Laval Heat Exchanger", customer: 16, desc: "Plate and frame components" },
-  { name: "Honeywell Automation", customer: 17, desc: "PLC cabinets and instrument enclosures" }
-];
-const RFQ_SOURCES = ["Email", "Customer Portal", "Existing Customer", "Sales Team", "Website Inquiry", "Referral"];
-const PRIORITIES = ["low", "medium", "high", "critical"];
-const STATUSES = ["new", "reviewing", "costing", "quote_sent", "won", "lost"];
-const STATUS_WEIGHTS = [15, 37, 30, 30, 30, 8];
-const BIZ_PRIORITIES = ["low", "normal", "normal", "strategic", "key_account"];
-const RFQ_TYPES = ["single_part", "single_part", "single_part", "assembly", "assembly", "project_rfq"];
 function seededRandom(seed) {
   let s = seed;
   return () => {
@@ -109,206 +9,309 @@ function seededRandom(seed) {
     return (s - 1) / 2147483646;
   };
 }
-function daysAgo(n) {
-  const d = /* @__PURE__ */ new Date();
-  d.setDate(d.getDate() - n);
+function pick(arr, rand) {
+  return arr[Math.floor(rand() * arr.length)];
+}
+function pickWeighted(arr, weights, rand) {
+  const total = weights.reduce((a, b) => a + b, 0);
+  let r = rand() * total;
+  for (let i = 0; i < arr.length; i++) {
+    r -= weights[i];
+    if (r <= 0) return arr[i];
+  }
+  return arr[arr.length - 1];
+}
+const DEMO_USER = {
+  id: "demo-user-precision-mfg",
+  email: "rajesh.patil@precisionmfg.in",
+  name: "Rajesh Patil",
+  company: "Precision Manufacturing Solutions Pvt Ltd"
+};
+const CUSTOMERS = [
+  { company: "Tata Auto Components", contact: "Suresh Deshmukh", email: "suresh.deshmukh@tataauto.com", phone: "+91 98765 43210", location: "Pune", growth: "growing" },
+  { company: "Bajaj Engineering", contact: "Priya Sharma", email: "priya.sharma@bajaj.com", phone: "+91 98234 56789", location: "Pune", growth: "growing" },
+  { company: "Bharat Forge", contact: "Vikram Kulkarni", email: "vikram.kulkarni@bharatforge.com", phone: "+91 99876 54321", location: "Pune", growth: "stable" },
+  { company: "Mahindra Systems", contact: "Anand Joshi", email: "anand.joshi@mahindra.com", phone: "+91 98123 45678", location: "Nashik", growth: "growing" },
+  { company: "Kirloskar Industries", contact: "Rahul Mehta", email: "rahul.mehta@kirloskar.com", phone: "+91 97654 32109", location: "Pune", growth: "stable" },
+  { company: "Cummins India", contact: "Sneha Naik", email: "sneha.naik@cummins.com", phone: "+91 96543 21098", location: "Phaltan", growth: "stable" },
+  { company: "Precision Sheet Metals", contact: "Manoj Kumar", email: "manoj.kumar@psm.co.in", phone: "+91 95432 10987", location: "Pune", growth: "declining" },
+  { company: "Industrial Fabrication Solutions", contact: "Amit Deshpande", email: "amit.d@indufab.com", phone: "+91 94321 09876", location: "Aurangabad", growth: "stable" },
+  { company: "Automotive Stamping Works", contact: "Kavita Rane", email: "kavita.rane@aswstamping.com", phone: "+91 93210 98765", location: "Pune", growth: "growing" },
+  { company: "Sheet Metal Technologies", contact: "Nitin Patil", email: "nitin.patil@smtech.in", phone: "+91 92109 87654", location: "Nashik", growth: "declining" },
+  { company: "JCB India", contact: "Deepak Sawant", email: "deepak.sawant@jcb.com", phone: "+91 91098 76543", location: "Pune", growth: "growing" },
+  { company: "Atlas Copco", contact: "Sanjay Bhosale", email: "sanjay.bhosale@atlascopco.com", phone: "+91 90987 65432", location: "Pune", growth: "stable" },
+  { company: "Thermax", contact: "Pooja Jadhav", email: "pooja.jadhav@thermax.com", phone: "+91 89876 54321", location: "Pune", growth: "stable" }
+];
+const PROJECTS = [
+  { name: "Chassis Bracket Assembly", customerIdx: 0, desc: "EV chassis mounting brackets and sub-assemblies" },
+  { name: "Engine Mount Bracket", customerIdx: 1, desc: "Heavy-duty engine mounting components" },
+  { name: "Battery Tray", customerIdx: 3, desc: "Electric vehicle battery enclosure trays" },
+  { name: "Electrical Cabinet", customerIdx: 5, desc: "Power generation electrical housings" },
+  { name: "Sheet Metal Enclosure", customerIdx: 7, desc: "Industrial instrument enclosures" },
+  { name: "Structural Frame", customerIdx: 10, desc: "Construction equipment structural frames" },
+  { name: "Silencer Assembly", customerIdx: 2, desc: "Exhaust system silencer assemblies" },
+  { name: "Control Panel Housing", customerIdx: 4, desc: "Industrial control panel housings" },
+  { name: "Hydraulic Cover Plate", customerIdx: 11, desc: "Compressor hydraulic system covers" },
+  { name: "Heat Exchanger Plates", customerIdx: 12, desc: "Heat exchanger plate and frame components" }
+];
+const PARTS = [
+  { name: "Motor Mount Bracket", material: "MS", thickness: 3 },
+  { name: "Control Panel Enclosure", material: "CRCA", thickness: 1.2 },
+  { name: "Battery Tray Assembly", material: "MS", thickness: 2 },
+  { name: "Hydraulic Cover Plate", material: "SS304", thickness: 4 },
+  { name: "Support Frame", material: "MS", thickness: 6 },
+  { name: "Sensor Mount", material: "Aluminium 6061", thickness: 1.5 },
+  { name: "Machine Guard", material: "MS", thickness: 1.5 },
+  { name: "Electrical Cabinet Door", material: "CRCA", thickness: 1.2 },
+  { name: "Pump Housing", material: "SS316", thickness: 8 },
+  { name: "Cooling Fan Bracket", material: "GI", thickness: 1 },
+  { name: "Base Plate Assembly", material: "MS", thickness: 12 },
+  { name: "Welded Chassis Bracket", material: "MS", thickness: 4 },
+  { name: "Terminal Box Cover", material: "CRCA", thickness: 0.8 },
+  { name: "Heat Sink Plate", material: "Aluminium 6061", thickness: 4 },
+  { name: "Exhaust Shield Plate", material: "SS304", thickness: 2 },
+  { name: "Compressor Mount Frame", material: "MS", thickness: 6 },
+  { name: "Relay Panel Enclosure", material: "CRCA", thickness: 1.5 },
+  { name: "Filter Housing", material: "SS304", thickness: 4 },
+  { name: "PLC Cabinet", material: "CRCA", thickness: 1.2 },
+  { name: "Bearing Housing Cap", material: "SS304", thickness: 8 },
+  { name: "Flange Adapter Plate", material: "SS316", thickness: 6 },
+  { name: "Servo Motor Bracket", material: "Aluminium 6061", thickness: 4 },
+  { name: "Junction Box Enclosure", material: "CRCA", thickness: 1 },
+  { name: "Impeller Cover Plate", material: "SS316", thickness: 4 },
+  { name: "Transformer Mount", material: "MS", thickness: 4 }
+];
+const RFQ_SOURCES = ["Email", "Customer Portal", "Existing Customer", "Sales Team", "Website Inquiry", "Referral"];
+const PRIORITIES = ["low", "medium", "medium", "high", "critical"];
+const BIZ_PRIORITIES = ["low", "normal", "normal", "normal", "strategic", "key_account"];
+const RFQ_TYPES = ["single_part", "single_part", "single_part", "assembly", "project_rfq"];
+const LOST_REASONS = ["Price Too High", "Lead Time", "Competitor Won", "Technical Rejection", "Customer Cancelled", "Other"];
+const QUANTITIES = [50, 100, 200, 500, 1e3, 2e3, 5e3, 1e4, 2e4, 5e4];
+const MONTHLY_TARGETS = {
+  2024: [6, 9, 5, 5, 8, 3, 7, 6, 8, 5, 4, 7],
+  // Total: ~73
+  2025: [4, 6, 5, 8, 7, 10, 6, 8, 5, 7, 9, 6],
+  // Total: ~81
+  2026: [7, 9, 11, 8, 13, 15, 0, 0, 0, 0, 0, 0]
+  // Through Jun only: ~63
+};
+function formatDate(d) {
   return d.toISOString().slice(0, 10);
 }
-function daysFromNow(n) {
-  const d = /* @__PURE__ */ new Date();
-  d.setDate(d.getDate() + n);
-  return d.toISOString().slice(0, 10);
-}
-function datetimeAgo(n, hours = 0) {
-  const d = /* @__PURE__ */ new Date();
-  d.setDate(d.getDate() - n);
-  d.setHours(d.getHours() - hours);
+function formatDatetime(d) {
   return d.toISOString().replace("T", " ").slice(0, 19);
 }
-function generateRfqs(rand) {
+function randomDateInMonth(year, month, rand) {
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const day = Math.floor(rand() * daysInMonth) + 1;
+  const hour = Math.floor(rand() * 12) + 8;
+  const min = Math.floor(rand() * 60);
+  return new Date(year, month, day, hour, min, 0);
+}
+function addDaysToDate(d, days) {
+  const r = new Date(d);
+  r.setDate(r.getDate() + days);
+  return r;
+}
+function generateAllRfqs(rand) {
   const rfqs = [];
-  const statusList = [];
-  STATUSES.forEach((s, i) => {
-    for (let j = 0; j < STATUS_WEIGHTS[i]; j++) statusList.push(s);
-  });
-  for (let i = 0; i < 150; i++) {
-    const num = 1001 + i;
-    const custIdx = Math.floor(rand() * CUSTOMERS.length);
-    const partIdx = Math.floor(rand() * PARTS.length);
-    const part = PARTS[partIdx];
-    const status = statusList[i];
-    const priority = PRIORITIES[Math.floor(rand() * 4)];
-    const rfqType = RFQ_TYPES[Math.floor(rand() * RFQ_TYPES.length)];
-    const source = RFQ_SOURCES[Math.floor(rand() * RFQ_SOURCES.length)];
-    const bizPriority = BIZ_PRIORITIES[Math.floor(rand() * BIZ_PRIORITIES.length)];
-    const qty = [50, 100, 200, 500, 1e3, 2e3, 5e3, 1e4, 2e4, 5e4][Math.floor(rand() * 10)];
-    const basePrice = part.thickness * (part.material.includes("SS") ? 120 : part.material.includes("Aluminium") ? 85 : 35) + (rand() * 200 + 50);
-    const value = Math.round(qty * basePrice);
-    const targetPrice = Math.round(basePrice * (0.85 + rand() * 0.1));
-    const winProb = status === "won" ? 100 : status === "lost" ? 0 : Math.round(20 + rand() * 70);
-    const createdDaysAgo = Math.floor(rand() * 90);
-    const dueOffset = status === "won" || status === "lost" ? -Math.floor(rand() * 30) : Math.floor(rand() * 30) - 5;
-    const dueDateStr = daysFromNow(dueOffset);
-    const createdDate = daysAgo(createdDaysAgo);
-    const followUpOffset = Math.floor(rand() * 14) + 1;
-    const has2d = rand() > 0.2 ? 1 : 0;
-    const has3d = rand() > 0.5 ? 1 : 0;
-    const hasStep = has3d && rand() > 0.3 ? 1 : 0;
-    const hasDxf = part.category === "Brackets" || part.category === "Panels" || rand() > 0.5 ? 1 : 0;
-    const projectIdx = custIdx < PROJECTS.length ? custIdx : null;
-    const customerRfqNum = `${CUSTOMERS[custIdx].company.split(" ")[0].toUpperCase().slice(0, 4)}-${2026}-${Math.floor(rand() * 9e3 + 1e3)}`;
+  let rfqCounter = 1001;
+  const now = new Date(2026, 5, 13);
+  for (const [yearStr, targets] of Object.entries(MONTHLY_TARGETS)) {
+    const year = parseInt(yearStr);
+    for (let month = 0; month < 12; month++) {
+      const count = targets[month];
+      if (count === 0) continue;
+      for (let i = 0; i < count; i++) {
+        const createdDate = randomDateInMonth(year, month, rand);
+        if (createdDate > now) continue;
+        const custIdx = Math.floor(rand() * CUSTOMERS.length);
+        const part = pick(PARTS, rand);
+        const partIdx = PARTS.indexOf(part);
+        const ageInDays = Math.floor((now.getTime() - createdDate.getTime()) / 864e5);
+        let status;
+        if (ageInDays > 180) {
+          status = pickWeighted(["won", "lost", "quote_sent"], [45, 30, 25], rand);
+        } else if (ageInDays > 60) {
+          status = pickWeighted(["won", "lost", "quote_sent", "quote_ready", "costing"], [30, 20, 20, 15, 15], rand);
+        } else if (ageInDays > 20) {
+          status = pickWeighted(["reviewing", "costing", "quote_ready", "quote_sent", "won", "lost"], [15, 25, 20, 20, 10, 10], rand);
+        } else {
+          status = pickWeighted(["new", "reviewing", "costing"], [40, 35, 25], rand);
+        }
+        const qty = pick(QUANTITIES, rand);
+        const basePrice = part.thickness * (part.material.includes("SS") ? 120 : part.material.includes("Aluminium") ? 85 : 35) + (rand() * 200 + 50);
+        const value = Math.round(qty * basePrice);
+        const targetPrice = Math.round(basePrice * (0.85 + rand() * 0.1));
+        const winProb = status === "won" ? 100 : status === "lost" ? 0 : Math.round(20 + rand() * 70);
+        const dueDaysAfterCreate = Math.floor(rand() * 30) + 7;
+        const dueDate = addDaysToDate(createdDate, dueDaysAfterCreate);
+        const followUpDate = addDaysToDate(createdDate, Math.floor(rand() * 14) + 3);
+        const projectIdx = custIdx < PROJECTS.length && rand() > 0.4 ? custIdx : null;
+        const customerRfqNum = `${CUSTOMERS[custIdx].company.split(" ")[0].toUpperCase().slice(0, 4)}-${year}-${Math.floor(rand() * 9e3 + 1e3)}`;
+        const has2d = rand() > 0.2 ? 1 : 0;
+        const has3d = rand() > 0.5 ? 1 : 0;
+        const lostReason = status === "lost" ? pick(LOST_REASONS, rand) : null;
+        rfqs.push({
+          rfq_number: `RFQ-${year}-${rfqCounter++}`,
+          customer_idx: custIdx,
+          project_idx: projectIdx,
+          rfq_type: pick(RFQ_TYPES, rand),
+          rfq_source: pick(RFQ_SOURCES, rand),
+          customer_rfq_number: customerRfqNum,
+          customer_location: CUSTOMERS[custIdx].location,
+          part_name: part.name,
+          product_category: part.material.includes("SS") ? "Stainless Components" : part.material.includes("Aluminium") ? "Aluminium Parts" : "MS Fabrication",
+          product_number: `PN-${String(partIdx + 1).padStart(4, "0")}-${String.fromCharCode(65 + Math.floor(rand() * 3))}`,
+          material: part.material,
+          thickness: part.thickness,
+          quantity: qty,
+          quantity_unit: "pieces",
+          due_date: formatDate(dueDate),
+          priority: pick(PRIORITIES, rand),
+          status,
+          estimated_value: value,
+          currency_code: "INR",
+          target_price: targetPrice,
+          win_probability: winProb,
+          business_priority: pick(BIZ_PRIORITIES, rand),
+          follow_up_date: formatDate(followUpDate),
+          rfq_received_date: formatDate(createdDate),
+          quote_submission_due_date: formatDate(dueDate),
+          customer_decision_date: formatDate(addDaysToDate(dueDate, 14)),
+          sop_date: formatDate(addDaysToDate(dueDate, 90)),
+          expected_award_date: formatDate(addDaysToDate(dueDate, 7)),
+          drawing_2d_available: has2d,
+          drawing_3d_available: has3d,
+          step_file_available: has3d && rand() > 0.3 ? 1 : 0,
+          dxf_file_available: rand() > 0.4 ? 1 : 0,
+          created_at: formatDatetime(createdDate),
+          lost_reason: lostReason
+        });
+      }
+    }
+  }
+  rfqs.sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const activeCustomers = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+  for (const ci of activeCustomers) {
+    randomDateInMonth(2026, 4, rand);
+    const d = new Date(2026, 5, Math.floor(rand() * 10) + 2, 10, 30);
+    const part = pick(PARTS, rand);
+    const qty = pick(QUANTITIES, rand);
+    const basePrice = part.thickness * 50 + rand() * 200;
     rfqs.push({
-      rfq_number: `RFQ-2026-${num}`,
-      customer_idx: custIdx,
-      project_idx: projectIdx !== null && rand() > 0.4 ? projectIdx : null,
-      rfq_type: rfqType,
-      rfq_source: source,
-      customer_rfq_number: customerRfqNum,
-      customer_location: CUSTOMERS[custIdx].location,
+      rfq_number: `RFQ-2026-${rfqCounter++}`,
+      customer_idx: ci,
+      project_idx: ci < PROJECTS.length ? ci : null,
+      rfq_type: "single_part",
+      rfq_source: "Email",
+      customer_rfq_number: `${CUSTOMERS[ci].company.split(" ")[0].toUpperCase().slice(0, 4)}-2026-${Math.floor(rand() * 9e3 + 1e3)}`,
+      customer_location: CUSTOMERS[ci].location,
       part_name: part.name,
-      product_category: part.category,
-      product_number: `PN-${String(partIdx + 1).padStart(4, "0")}-${String.fromCharCode(65 + Math.floor(rand() * 3))}`,
+      product_category: "MS Fabrication",
+      product_number: `PN-RECENT-${ci}`,
       material: part.material,
       thickness: part.thickness,
       quantity: qty,
       quantity_unit: "pieces",
-      due_date: dueDateStr,
-      priority,
-      status,
-      estimated_value: value,
+      due_date: formatDate(addDaysToDate(d, 14)),
+      priority: "medium",
+      status: pickWeighted(["new", "reviewing", "costing"], [40, 35, 25], rand),
+      estimated_value: Math.round(qty * basePrice),
       currency_code: "INR",
-      target_price: targetPrice,
-      win_probability: winProb,
-      business_priority: bizPriority,
-      follow_up_date: daysFromNow(followUpOffset),
-      rfq_received_date: createdDate,
-      quote_submission_due_date: dueDateStr,
-      customer_decision_date: daysFromNow(dueOffset + 14),
-      sop_date: daysFromNow(dueOffset + 90),
-      expected_award_date: daysFromNow(dueOffset + 7),
-      drawing_2d_available: has2d,
-      drawing_3d_available: has3d,
-      step_file_available: hasStep,
-      dxf_file_available: hasDxf,
-      created_at: datetimeAgo(createdDaysAgo, Math.floor(rand() * 12)),
-      notes: null
+      target_price: Math.round(basePrice * 0.9),
+      win_probability: Math.round(30 + rand() * 50),
+      business_priority: "normal",
+      follow_up_date: formatDate(addDaysToDate(d, 7)),
+      rfq_received_date: formatDate(d),
+      quote_submission_due_date: formatDate(addDaysToDate(d, 14)),
+      customer_decision_date: formatDate(addDaysToDate(d, 28)),
+      sop_date: formatDate(addDaysToDate(d, 120)),
+      expected_award_date: formatDate(addDaysToDate(d, 21)),
+      drawing_2d_available: 1,
+      drawing_3d_available: 0,
+      step_file_available: 0,
+      dxf_file_available: 1,
+      created_at: formatDatetime(d),
+      lost_reason: null
     });
   }
+  rfqs.sort((a, b) => a.created_at.localeCompare(b.created_at));
   return rfqs;
 }
 function generateActivities(rfqs, rand) {
   const activities = [];
-  const types = [
-    { type: "created", desc: (r) => `RFQ ${r.rfq_number} created for ${CUSTOMERS[r.customer_idx].company}` },
-    { type: "status_changed", desc: (r) => `Status updated to "${r.status}" for ${r.rfq_number}` },
-    { type: "quote_sent", desc: (r) => `Quote submitted for ${r.rfq_number} — ₹${(r.estimated_value / 1e5).toFixed(1)}L` },
-    { type: "follow_up", desc: (r) => `Follow-up sent for ${r.rfq_number} to ${CUSTOMERS[r.customer_idx].contact}` },
-    { type: "reminder", desc: (r) => `Reminder email sent for ${r.rfq_number}` },
-    { type: "won", desc: (r) => `RFQ ${r.rfq_number} marked as Won — ${CUSTOMERS[r.customer_idx].company}` },
-    { type: "lost", desc: (r) => `RFQ ${r.rfq_number} marked as Lost` },
-    { type: "review", desc: (r) => `Engineering review completed for ${r.rfq_number}` },
-    { type: "updated", desc: (r) => `Material cost updated for ${r.rfq_number}` },
-    { type: "revision", desc: (r) => `Customer requested revision for ${r.rfq_number}` }
-  ];
   rfqs.forEach((r, i) => {
-    activities.push({ type: "created", entity_type: "rfq", description: types[0].desc(r), created_at: r.created_at });
-    if (r.status === "won") {
-      activities.push({ type: "won", entity_type: "rfq", description: types[5].desc(r), created_at: datetimeAgo(Math.floor(rand() * 10), Math.floor(rand() * 8)) });
-    } else if (r.status === "lost") {
-      activities.push({ type: "lost", entity_type: "rfq", description: types[6].desc(r), created_at: datetimeAgo(Math.floor(rand() * 15), Math.floor(rand() * 8)) });
-    } else if (r.status === "quote_sent") {
-      activities.push({ type: "quote_sent", entity_type: "rfq", description: types[2].desc(r), created_at: datetimeAgo(Math.floor(rand() * 20), Math.floor(rand() * 8)) });
+    activities.push({ type: "created", entity_type: "rfq", entity_id_idx: i, description: `RFQ ${r.rfq_number} created for ${CUSTOMERS[r.customer_idx].company}`, created_at: r.created_at });
+    const stages = ["new", "reviewing", "costing", "quote_ready", "quote_sent", "won", "lost"];
+    const finalIdx = stages.indexOf(r.status);
+    const createdD = new Date(r.created_at.replace(" ", "T"));
+    for (let s = 1; s <= Math.min(finalIdx, 4); s++) {
+      const progressDate = addDaysToDate(createdD, s * (Math.floor(rand() * 5) + 2));
+      activities.push({ type: "status_changed", entity_type: "rfq", entity_id_idx: i, description: `${r.rfq_number} moved to ${stages[s]}`, created_at: formatDatetime(progressDate) });
     }
-    if (rand() > 0.5) {
-      const t = types[Math.floor(rand() * types.length)];
-      activities.push({ type: t.type, entity_type: "rfq", description: t.desc(r), created_at: datetimeAgo(Math.floor(rand() * 30), Math.floor(rand() * 12)) });
+    if (r.status === "won") {
+      const wonDate = addDaysToDate(createdD, Math.floor(rand() * 30) + 15);
+      activities.push({ type: "won", entity_type: "rfq", entity_id_idx: i, description: `RFQ ${r.rfq_number} Won — ${CUSTOMERS[r.customer_idx].company} — ₹${(r.estimated_value / 1e5).toFixed(1)}L`, created_at: formatDatetime(wonDate) });
+    } else if (r.status === "lost") {
+      const lostDate = addDaysToDate(createdD, Math.floor(rand() * 30) + 10);
+      activities.push({ type: "lost", entity_type: "rfq", entity_id_idx: i, description: `RFQ ${r.rfq_number} Lost — ${r.lost_reason}`, created_at: formatDatetime(lostDate) });
+    } else if (r.status === "quote_sent") {
+      const sentDate = addDaysToDate(createdD, Math.floor(rand() * 20) + 10);
+      activities.push({ type: "quote_sent", entity_type: "rfq", entity_id_idx: i, description: `Quote submitted for ${r.rfq_number} — ₹${(r.estimated_value / 1e5).toFixed(1)}L`, created_at: formatDatetime(sentDate) });
     }
   });
   activities.sort((a, b) => b.created_at.localeCompare(a.created_at));
-  return activities.slice(0, 300);
-}
-function generateAttachments(rfqs, rand) {
-  const attachments = [];
-  const extensions = ["pdf", "step", "dxf", "pdf", "pdf"];
-  const suffixes = ["_RevA", "_RevB", "_RevC", "_Layout", "_Assembly", "_Detail", "_Specification"];
-  rfqs.forEach((r, idx) => {
-    if (rand() > 0.4) {
-      const partSlug = r.part_name.replace(/\s+/g, "_");
-      const ext = extensions[Math.floor(rand() * extensions.length)];
-      const suffix = suffixes[Math.floor(rand() * suffixes.length)];
-      attachments.push({
-        rfq_idx: idx,
-        file_name: `${partSlug}${suffix}.${ext}`,
-        file_type: ext === "pdf" ? "application/pdf" : ext === "step" ? "model/step" : "application/dxf",
-        file_size: Math.floor(rand() * 5e6 + 1e5),
-        created_at: r.created_at
-      });
-    }
-    if (rand() > 0.7) {
-      attachments.push({
-        rfq_idx: idx,
-        file_name: `Customer_Drawing_${r.rfq_number.replace("RFQ-", "")}.pdf`,
-        file_type: "application/pdf",
-        file_size: Math.floor(rand() * 3e6 + 2e5),
-        created_at: r.created_at
-      });
-    }
-  });
-  return attachments;
+  return activities.slice(0, 500);
 }
 async function seedDemoData(db) {
   const rand = seededRandom(42);
   const existing = await db.prepare("SELECT id FROM users WHERE id = ?").bind(DEMO_USER.id).first();
   if (existing) {
     await db.batch([
+      db.prepare("DELETE FROM rfq_status_log WHERE user_id = ?").bind(DEMO_USER.id),
       db.prepare("DELETE FROM activity WHERE user_id = ?").bind(DEMO_USER.id),
       db.prepare("DELETE FROM rfq_attachments WHERE user_id = ?").bind(DEMO_USER.id),
       db.prepare("DELETE FROM rfq_child_parts WHERE rfq_id IN (SELECT id FROM rfqs WHERE user_id = ?)").bind(DEMO_USER.id),
       db.prepare("DELETE FROM rfq_program_volumes WHERE rfq_id IN (SELECT id FROM rfqs WHERE user_id = ?)").bind(DEMO_USER.id),
       db.prepare("DELETE FROM reminders WHERE user_id = ?").bind(DEMO_USER.id),
+      db.prepare("DELETE FROM notifications WHERE user_id = ?").bind(DEMO_USER.id),
       db.prepare("DELETE FROM notes WHERE user_id = ?").bind(DEMO_USER.id),
       db.prepare("DELETE FROM saved_calculations WHERE user_id = ?").bind(DEMO_USER.id),
       db.prepare("DELETE FROM rfqs WHERE user_id = ?").bind(DEMO_USER.id),
       db.prepare("DELETE FROM projects WHERE user_id = ?").bind(DEMO_USER.id),
       db.prepare("DELETE FROM customers WHERE user_id = ?").bind(DEMO_USER.id),
-      db.prepare("DELETE FROM notifications WHERE user_id = ?").bind(DEMO_USER.id),
       db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(DEMO_USER.id),
       db.prepare("DELETE FROM user_settings WHERE user_id = ?").bind(DEMO_USER.id),
       db.prepare("DELETE FROM users WHERE id = ?").bind(DEMO_USER.id)
     ]);
   }
-  const encoder = new TextEncoder();
-  const salt = new Uint8Array([10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160]);
-  const keyMaterial = await crypto.subtle.importKey("raw", encoder.encode("demo1234"), "PBKDF2", false, ["deriveBits"]);
-  const hash = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 1e5, hash: "SHA-256" }, keyMaterial, 256);
-  const saltHex = Array.from(salt).map((b) => b.toString(16).padStart(2, "0")).join("");
-  const hashHex = Array.from(new Uint8Array(hash)).map((b) => b.toString(16).padStart(2, "0")).join("");
-  const passwordHash = `${saltHex}:${hashHex}`;
-  await db.prepare("INSERT INTO users (id, email, password_hash, name, company) VALUES (?, ?, ?, ?, ?)").bind(DEMO_USER.id, DEMO_USER.email, passwordHash, DEMO_USER.name, DEMO_USER.company).run();
+  const passwordHash = await hashPassword("demo1234");
+  await db.prepare("INSERT INTO users (id, email, password_hash, name, company, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(DEMO_USER.id, DEMO_USER.email, passwordHash, DEMO_USER.name, DEMO_USER.company, "2024-01-05 09:00:00").run();
   await db.prepare("INSERT INTO user_settings (user_id, default_currency) VALUES (?, ?)").bind(DEMO_USER.id, "INR").run();
   const customerIds = [];
   const custStmts = CUSTOMERS.map((c, i) => {
     const id = `cust-${String(i + 1).padStart(3, "0")}`;
     customerIds.push(id);
-    return db.prepare("INSERT INTO customers (id, user_id, company_name, contact_person, email, phone, notes) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(id, DEMO_USER.id, c.company, c.contact, c.email, c.phone, `Location: ${c.location}`);
+    return db.prepare("INSERT INTO customers (id, user_id, company_name, contact_person, email, phone, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, DEMO_USER.id, c.company, c.contact, c.email, c.phone, `Location: ${c.location}`, "2024-01-10 10:00:00");
   });
   await db.batch(custStmts);
   const projectIds = [];
   const projStmts = PROJECTS.map((p, i) => {
     const id = `proj-${String(i + 1).padStart(3, "0")}`;
     projectIds.push(id);
-    return db.prepare("INSERT INTO projects (id, user_id, customer_id, name, description, status) VALUES (?, ?, ?, ?, ?, ?)").bind(id, DEMO_USER.id, customerIds[p.customer], p.name, p.desc, "active");
+    return db.prepare("INSERT INTO projects (id, user_id, customer_id, name, description, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(id, DEMO_USER.id, customerIds[p.customerIdx], p.name, p.desc, "active", "2024-01-15 10:00:00");
   });
   await db.batch(projStmts);
-  const rfqs = generateRfqs(rand);
+  const rfqs = generateAllRfqs(rand);
   const rfqIds = [];
-  for (let batch = 0; batch < 6; batch++) {
+  for (let batch = 0; batch < Math.ceil(rfqs.length / 20); batch++) {
     const stmts = [];
-    for (let i = batch * 25; i < Math.min((batch + 1) * 25, 150); i++) {
+    for (let i = batch * 20; i < Math.min((batch + 1) * 20, rfqs.length); i++) {
       const r = rfqs[i];
       const id = `rfq-${String(i + 1).padStart(4, "0")}`;
       rfqIds.push(id);
-      stmts.push(db.prepare(`INSERT INTO rfqs (id, user_id, project_id, customer_id, rfq_number, customer_rfq_number, rfq_type, rfq_source, part_name, product_category, product_number, material, thickness, quantity, quantity_unit, due_date, priority, status, estimated_value, currency_code, target_price, win_probability, business_priority, follow_up_date, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, expected_award_date, customer_location, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, is_draft, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`).bind(
+      stmts.push(db.prepare(`INSERT INTO rfqs (id, user_id, project_id, customer_id, rfq_number, customer_rfq_number, rfq_type, rfq_source, part_name, product_category, product_number, material, thickness, quantity, quantity_unit, due_date, priority, status, estimated_value, currency_code, target_price, win_probability, business_priority, follow_up_date, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, expected_award_date, customer_location, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, is_draft, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`).bind(
         id,
         DEMO_USER.id,
         r.project_idx !== null ? projectIds[r.project_idx] : null,
@@ -343,6 +346,7 @@ async function seedDemoData(db) {
         r.drawing_3d_available,
         r.step_file_available,
         r.dxf_file_available,
+        r.lost_reason,
         r.created_at,
         r.created_at
       ));
@@ -351,42 +355,33 @@ async function seedDemoData(db) {
   }
   const volStmts = [];
   rfqs.forEach((r, i) => {
-    if (r.rfq_type !== "single_part" && rand() > 0.3) {
+    if (r.rfq_type !== "single_part" && rand() > 0.4) {
       const baseVol = r.quantity;
-      [2026, 2027, 2028].forEach((year, yi) => {
-        volStmts.push(db.prepare("INSERT INTO rfq_program_volumes (id, rfq_id, year, volume) VALUES (?, ?, ?, ?)").bind(`vol-${String(i + 1).padStart(4, "0")}-${year}`, rfqIds[i], year, Math.round(baseVol * (1 + yi * 0.5))));
+      [2025, 2026, 2027].forEach((year, yi) => {
+        volStmts.push(db.prepare("INSERT INTO rfq_program_volumes (id, rfq_id, year, volume) VALUES (?, ?, ?, ?)").bind(`vol-${String(i + 1).padStart(4, "0")}-${year}`, rfqIds[i], year, Math.round(baseVol * (1 + yi * 0.3))));
       });
     }
   });
-  if (volStmts.length > 0) {
-    for (let b = 0; b < Math.ceil(volStmts.length / 25); b++) {
-      await db.batch(volStmts.slice(b * 25, (b + 1) * 25));
-    }
-  }
-  const attachments = generateAttachments(rfqs, rand);
-  const attStmts = attachments.map((a, i) => {
-    return db.prepare("INSERT INTO rfq_attachments (id, rfq_id, user_id, file_name, file_size, file_type, storage_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(`att-${String(i + 1).padStart(4, "0")}`, rfqIds[a.rfq_idx], DEMO_USER.id, a.file_name, a.file_size, a.file_type, `demo/${a.file_name}`, a.created_at);
-  });
-  for (let b = 0; b < Math.ceil(attStmts.length / 25); b++) {
-    await db.batch(attStmts.slice(b * 25, (b + 1) * 25));
+  for (let b = 0; b < Math.ceil(volStmts.length / 20); b++) {
+    await db.batch(volStmts.slice(b * 20, (b + 1) * 20));
   }
   const activities = generateActivities(rfqs, rand);
-  const actStmts = activities.map((a, i) => {
-    const rfqIdx = Math.floor(rand() * 150);
-    return db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(`act-${String(i + 1).padStart(4, "0")}`, DEMO_USER.id, a.type, a.entity_type, rfqIds[rfqIdx], a.description, a.created_at);
-  });
-  for (let b = 0; b < Math.ceil(actStmts.length / 25); b++) {
-    await db.batch(actStmts.slice(b * 25, (b + 1) * 25));
+  for (let b = 0; b < Math.ceil(activities.length / 20); b++) {
+    const stmts = activities.slice(b * 20, (b + 1) * 20).map((a, i) => {
+      const idx = b * 20 + i;
+      return db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(`act-${String(idx + 1).padStart(4, "0")}`, DEMO_USER.id, a.type, a.entity_type, rfqIds[a.entity_id_idx], a.description, a.created_at);
+    });
+    await db.batch(stmts);
   }
   const notifStmts = [
-    { type: "rfq_due", title: "RFQ Due Tomorrow", message: "RFQ-2026-1085 for Tata Auto Components is due tomorrow", link: "/workspace/rfqs/rfq-0085" },
-    { type: "rfq_overdue", title: "RFQ Overdue", message: "RFQ-2026-1023 for JCB India is overdue by 2 days", link: "/workspace/rfqs/rfq-0023" },
-    { type: "rfq_won", title: "RFQ Won!", message: "RFQ-2026-1038 marked as Won — Bharat Forge — ₹4.2L", link: "/workspace/rfqs/rfq-0038" },
-    { type: "follow_up", title: "Follow-up Reminder", message: "Follow up on RFQ-2026-1061 for Atlas Copco", link: "/workspace/rfqs/rfq-0061" },
-    { type: "rfq_due", title: "RFQ Due This Week", message: "RFQ-2026-1092 for Schneider Electric is due in 3 days", link: "/workspace/rfqs/rfq-0092" }
-  ].map((n, i) => db.prepare("INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(`notif-${String(i + 1).padStart(3, "0")}`, DEMO_USER.id, rfqIds[Math.min(i * 20, 149)], n.type, n.title, n.message, n.link, 0, datetimeAgo(i, i * 3)));
+    { type: "rfq_due", title: "RFQ Due Tomorrow", message: `${rfqs[rfqs.length - 1]?.rfq_number || "RFQ"} is due tomorrow`, link: `/workspace/rfqs/${rfqIds[rfqIds.length - 1]}` },
+    { type: "rfq_overdue", title: "RFQ Overdue", message: `${rfqs[rfqs.length - 5]?.rfq_number || "RFQ"} is overdue by 2 days`, link: `/workspace/rfqs/${rfqIds[rfqIds.length - 5]}` },
+    { type: "rfq_won", title: "RFQ Won!", message: "Tata Auto Components order confirmed — ₹4.2L", link: `/workspace/rfqs/${rfqIds[0]}` },
+    { type: "follow_up", title: "Follow-up Reminder", message: `Follow up on ${rfqs[rfqs.length - 3]?.rfq_number || "RFQ"}`, link: `/workspace/rfqs/${rfqIds[rfqIds.length - 3]}` },
+    { type: "rfq_due", title: "RFQ Due This Week", message: `${rfqs[rfqs.length - 8]?.rfq_number || "RFQ"} due in 3 days`, link: `/workspace/rfqs/${rfqIds[rfqIds.length - 8]}` }
+  ].map((n, i) => db.prepare("INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(`notif-${String(i + 1).padStart(3, "0")}`, DEMO_USER.id, rfqIds[Math.max(0, rfqIds.length - (i + 1) * 5)], n.type, n.title, n.message, n.link, 0, `2026-06-${String(13 - i).padStart(2, "0")} 10:00:00`));
   await db.batch(notifStmts);
-  const calcStmts = Array.from({ length: 20 }, (_, i) => {
+  const calcStmts = Array.from({ length: 15 }, (_, i) => {
     const types = ["steel-weight", "material-cost", "bend-allowance", "press-tonnage", "blanks-per-sheet"];
     const calcType = types[i % types.length];
     const part = PARTS[i % PARTS.length];
@@ -397,23 +392,59 @@ async function seedDemoData(db) {
       calcType,
       JSON.stringify({ material: part.material, thickness: part.thickness, length: 500, width: 300 }),
       JSON.stringify({ weight: (part.thickness * 500 * 300 * 785e-8).toFixed(2), cost: Math.round(part.thickness * 85 * (500 * 300 / 1e6)) }),
-      `${part.name} — ${calcType.replace("-", " ")}`,
-      datetimeAgo(Math.floor(rand() * 60), Math.floor(rand() * 12))
+      `${part.name} — ${calcType.replace(/-/g, " ")}`,
+      `2026-${String(i % 6 + 1).padStart(2, "0")}-${String(Math.floor(rand() * 28) + 1).padStart(2, "0")} 14:00:00`
     );
   });
   await db.batch(calcStmts);
-  return { success: true, message: `Demo seeded: 1 user, ${CUSTOMERS.length} customers, ${PROJECTS.length} projects, 150 RFQs, ${activities.length} activities, ${attachments.length} attachments` };
+  const statusLogStmts = [];
+  rfqs.forEach((r, i) => {
+    if (r.status === "won" || r.status === "lost") {
+      statusLogStmts.push(db.prepare("INSERT INTO rfq_status_log (id, rfq_id, user_id, old_status, new_status, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(
+        `slog-${String(i + 1).padStart(4, "0")}`,
+        rfqIds[i],
+        DEMO_USER.id,
+        "quote_sent",
+        r.status,
+        r.status === "lost" ? r.lost_reason || "Customer decision" : "Customer confirmed order",
+        r.created_at
+      ));
+    }
+  });
+  for (let b = 0; b < Math.ceil(statusLogStmts.length / 20); b++) {
+    await db.batch(statusLogStmts.slice(b * 20, (b + 1) * 20));
+  }
+  const wonCount = rfqs.filter((r) => r.status === "won").length;
+  const lostCount = rfqs.filter((r) => r.status === "lost").length;
+  const pipelineValue = rfqs.filter((r) => !["won", "lost"].includes(r.status)).reduce((sum, r) => sum + r.estimated_value, 0);
+  const report = {
+    customers: CUSTOMERS.length,
+    projects: PROJECTS.length,
+    rfqs: rfqs.length,
+    won: wonCount,
+    lost: lostCount,
+    pipelineValue: `₹${(pipelineValue / 1e7).toFixed(2)} Cr`,
+    activeCustomers: 9,
+    coolingCustomers: 2,
+    dormantCustomers: 2,
+    yearsSpanned: "2024-2026"
+  };
+  return {
+    success: true,
+    message: `Demo Workspace Generated Successfully — ${rfqs.length} RFQs, ${CUSTOMERS.length} customers, ${PROJECTS.length} projects spanning 2024-2026`,
+    report
+  };
 }
 
 const prerender = false;
-const POST = async ({ locals, request }) => {
+const POST = async ({ locals }) => {
   const db = locals.runtime.env.DB;
-  if (!db) return new Response("DB not available", { status: 500 });
+  if (!db) return new Response(JSON.stringify({ success: false, message: "DB not available" }), { status: 500, headers: { "Content-Type": "application/json" } });
   try {
     const result = await seedDemoData(db);
     return new Response(JSON.stringify(result), { headers: { "Content-Type": "application/json" } });
   } catch (e) {
-    return new Response(JSON.stringify({ success: false, message: e.message }), { status: 500, headers: { "Content-Type": "application/json" } });
+    return new Response(JSON.stringify({ success: false, message: e.message, stack: e.stack?.slice(0, 500) }), { status: 500, headers: { "Content-Type": "application/json" } });
   }
 };
 

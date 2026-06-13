@@ -20,7 +20,7 @@ export interface Session {
 const SESSION_DURATION = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 // Password hashing using Web Crypto API (Cloudflare Workers compatible)
-async function hashPassword(password: string): Promise<string> {
+export async function hashPassword(password: string): Promise<string> {
   const encoder = new TextEncoder();
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const keyMaterial = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);

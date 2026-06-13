@@ -1,10 +1,12 @@
 ---
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
-import { computeMetrics, todayIST, DATE_NOW_IST } from '../../../lib/rfq-filters';
+import { SQL, todayIST, DATE_NOW_IST } from '../../../lib/rfq-filters';
+import { formatCurrency } from '../../../lib/currency';
 
 const user = Astro.locals.user!;
 const db = Astro.locals.runtime.env.DB;
+const defaultCurrency = (await db.prepare("SELECT default_currency FROM user_settings WHERE user_id = ?").bind(user.id).first<any>())?.default_currency || 'INR';
 
 // Read filter params
 const statusFilter = Astro.url.searchParams.get('status') || '';
@@ -14,6 +16,8 @@ const dueDateFilter = Astro.url.searchParams.get('due_date') || '';
 const priorityFilter = Astro.url.searchParams.get('priority') || '';
 const valueFilter = Astro.url.searchParams.get('value') || '';
 const search = Astro.url.searchParams.get('q') || '';
+const page = Math.max(1, parseInt(Astro.url.searchParams.get('page') || '1'));
+const perPage = [10, 25, 50, 100].includes(Number(Astro.url.searchParams.get('per_page'))) ? Number(Astro.url.searchParams.get('per_page')) : 10;
 
 const today = todayIST();
 
@@ -44,13 +48,61 @@ else if (valueFilter === '1L_plus') { query += " AND r.estimated_value > 100000"
 
 if (search) { query += " AND (r.rfq_number LIKE ? OR r.part_name LIKE ? OR c.company_name LIKE ?)"; params.push(`%${search}%`, `%${search}%`, `%${search}%`); }
 
+// Capture filtered base (before ORDER/LIMIT) for KPI reuse
+const filteredBase = query;
+
 query += " ORDER BY r.created_at DESC";
 
-const rfqs = await db.prepare(query).bind(...params).all<any>();
+// Get total count for pagination
+const countQuery = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT COUNT(*) as total");
+const countResult = await db.prepare(countQuery).bind(...params).first<any>();
+const totalRfqs = countResult?.total || 0;
+const totalPages = Math.ceil(totalRfqs / perPage);
+const currentPage = Math.min(page, Math.max(1, totalPages));
+const offset = (currentPage - 1) * perPage;
 
-// Dashboard metrics from FILTERED results
-const filteredRows = rfqs.results.map((r: any) => ({ status: r.status, due_date: r.due_date, estimated_value: r.estimated_value, currency_code: r.currency_code }));
-const metrics = computeMetrics(filteredRows, today);
+query += " LIMIT ? OFFSET ?";
+const rfqs = await db.prepare(query).bind(...params, perPage, offset).all<any>();
+
+// KPI metrics — computed from the same filtered dataset as the table
+const kpiBase = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT COUNT(*) as cnt");
+
+let metrics: Record<string, number>;
+if (dueDateFilter === 'overdue') {
+  const kpiSum = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT SUM(r.estimated_value) as v");
+  const kpiDueWeekBase = kpiBase.replace(`AND r.due_date < ${DATE_NOW_IST}`, `AND r.due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days')`);
+  const [kpiOpen, kpiClosed, kpiDueWeek, kpiPipe] = await Promise.all([
+    db.prepare(kpiBase + ` AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + ` AND r.status IN ('won','lost','expired')`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiDueWeekBase + ` AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiSum + ` AND ${SQL.active}`).bind(...params).first<{v:number}>(),
+  ]);
+  metrics = {
+    totalOverdue: totalRfqs,
+    openOverdue: kpiOpen?.cnt || 0,
+    closedOverdue: kpiClosed?.cnt || 0,
+    dueThisWeekCount: kpiDueWeek?.cnt || 0,
+    pipelineValue: Number(kpiPipe?.v) || 0,
+  };
+} else {
+  const kpiSum = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT SUM(r.estimated_value) as v");
+  const isRevenueView = statusFilter === 'won' || statusFilter === 'lost';
+  const [kpiOverdue, kpiAllOverdue, kpiDueThisWeek, kpiPipeline] = await Promise.all([
+    db.prepare(kpiBase + ` AND r.due_date < ${DATE_NOW_IST} AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + ` AND r.due_date < ${DATE_NOW_IST}`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + ` AND r.due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days') AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
+    isRevenueView
+      ? db.prepare(kpiSum).bind(...params).first<{v:number}>()
+      : db.prepare(kpiSum + ` AND ${SQL.active}`).bind(...params).first<{v:number}>(),
+  ]);
+  metrics = {
+    totalRfqs: totalRfqs,
+    overdueCount: kpiOverdue?.cnt || 0,
+    allOverdueCount: kpiAllOverdue?.cnt || 0,
+    dueThisWeekCount: kpiDueThisWeek?.cnt || 0,
+    pipelineValue: Number(kpiPipeline?.v) || 0,
+  };
+}
 
 // Get unique customers for dropdown
 const customersResult = await db.prepare("SELECT DISTINCT c.company_name FROM rfqs r JOIN customers c ON r.customer_id = c.id WHERE r.user_id = ? AND c.company_name IS NOT NULL ORDER BY c.company_name").bind(user.id).all<any>();
@@ -100,6 +152,29 @@ function clearAllUrl(): string {
   return '/workspace/rfqs';
 }
 
+function paginationUrl(p: number, pp?: number): string {
+  const params = new URLSearchParams(Astro.url.searchParams);
+  params.set('page', String(p));
+  if (pp) params.set('per_page', String(pp));
+  const qs = params.toString();
+  return `/workspace/rfqs?${qs}`;
+}
+
+// Generate page numbers with ellipsis
+function getPageNumbers(current: number, total: number): (number | '...')[] {
+  if (total <= 7) return Array.from({length: total}, (_, i) => i + 1);
+  const pages: (number | '...')[] = [1];
+  if (current > 3) pages.push('...');
+  for (let i = Math.max(2, current - 1); i <= Math.min(total - 1, current + 1); i++) pages.push(i);
+  if (current < total - 2) pages.push('...');
+  pages.push(total);
+  return pages;
+}
+
+const pageNumbers = getPageNumbers(currentPage, totalPages);
+const showFrom = totalRfqs === 0 ? 0 : offset + 1;
+const showTo = Math.min(offset + perPage, totalRfqs);
+
 const statusColors: Record<string, string> = {
   new: 'bg-blue-500/10 text-blue-400',
   reviewing: 'bg-purple-500/10 text-purple-400',
@@ -125,7 +200,7 @@ const priorityColors: Record<string, string> = {
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
       <div>
         <h1 class="heading-1-workspace">RFQ Tracker</h1>
-        <p class="text-text-muted text-sm mt-1">{rfqs.results.length} RFQ{rfqs.results.length !== 1 ? 's' : ''}{hasFilters ? ' (filtered)' : ''}</p>
+        <p class="text-text-muted text-sm mt-1">{totalRfqs} RFQ{totalRfqs !== 1 ? 's' : ''}{hasFilters ? ' (filtered)' : ''}</p>
       </div>
       <div class="flex gap-2">
         <a href="/workspace/rfqs/pipeline" class="inline-flex items-center gap-2 px-4 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-card transition-colors">
@@ -140,24 +215,53 @@ const priorityColors: Record<string, string> = {
     </div>
 
     <!-- Dashboard Summary (reactive to filters) -->
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-      <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-        <p class="text-text-muted text-xs capitalize">{smartLabel}</p>
-        <p class="text-xl font-semibold mt-1">{metrics.totalRfqs}</p>
+    {dueDateFilter === 'overdue' ? (
+      <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <div class="bg-surface-card border border-danger/30 rounded-lg p-3 sm:p-4" title="Count of all RFQs whose due date has passed, including both open and closed">
+          <p class="text-text-muted text-xs">Total Overdue RFQs</p>
+          <p class:list={["text-xl font-semibold mt-1", metrics.totalOverdue > 0 ? "text-danger" : ""]}>{metrics.totalOverdue}</p>
+        </div>
+        <div class="bg-surface-card border border-orange-500/30 rounded-lg p-3 sm:p-4" title="Overdue RFQs still requiring action (New, Reviewing, Costing, Quote Ready, Quote Sent)">
+          <p class="text-text-muted text-xs">Open Overdue RFQs</p>
+          <p class:list={["text-xl font-semibold mt-1", metrics.openOverdue > 0 ? "text-orange-400" : ""]}>{metrics.openOverdue}</p>
+        </div>
+        <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4" title="Overdue RFQs no longer active (Won, Lost, Cancelled, Closed)">
+          <p class="text-text-muted text-xs">Closed Overdue RFQs</p>
+          <p class="text-xl font-semibold mt-1">{metrics.closedOverdue}</p>
+        </div>
+        <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4" title="Active RFQs with due dates within the next 7 days">
+          <p class="text-text-muted text-xs">Due This Week</p>
+          <p class="text-xl font-semibold mt-1">{metrics.dueThisWeekCount}</p>
+        </div>
+        <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4" title="Total estimated value of active overdue RFQs (Indian numbering)">
+          <p class="text-text-muted text-xs">Pipeline Value</p>
+          <p class="text-xl font-semibold mt-1">{formatCurrency(metrics.pipelineValue, defaultCurrency)}</p>
+        </div>
       </div>
-      <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-        <p class="text-text-muted text-xs">Pipeline Value</p>
-        <p class="text-xl font-semibold mt-1">₹{metrics.pipelineValue.toLocaleString()}</p>
+    ) : (
+      <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4" title="Total RFQs matching current filters">
+          <p class="text-text-muted text-xs capitalize">{smartLabel}</p>
+          <p class="text-xl font-semibold mt-1">{metrics.totalRfqs}</p>
+        </div>
+        <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4" title={statusFilter === 'won' ? 'Total value of Won RFQs' : statusFilter === 'lost' ? 'Total value of Lost RFQs' : 'Sum of estimated values for active RFQs in current view'}>
+          <p class="text-text-muted text-xs">{statusFilter === 'won' ? 'Revenue Won' : statusFilter === 'lost' ? 'Revenue Lost' : 'Pipeline Value'}</p>
+          <p class="text-xl font-semibold mt-1">{formatCurrency(metrics.pipelineValue, defaultCurrency)}</p>
+        </div>
+        <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4" title="Active RFQs with due dates within the next 7 days">
+          <p class="text-text-muted text-xs">Due This Week</p>
+          <p class="text-xl font-semibold mt-1">{metrics.dueThisWeekCount}</p>
+        </div>
+        <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4" title="Active RFQs past their due date that still need action">
+          <p class="text-text-muted text-xs">Open Overdue RFQs</p>
+          <p class:list={["text-xl font-semibold mt-1", metrics.overdueCount > 0 ? "text-danger" : ""]}>{metrics.overdueCount}</p>
+        </div>
+        <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4" title="All RFQs past their due date, regardless of status">
+          <p class="text-text-muted text-xs">Overdue RFQs</p>
+          <p class:list={["text-xl font-semibold mt-1", metrics.allOverdueCount > 0 ? "text-danger" : ""]}>{metrics.allOverdueCount}</p>
+        </div>
       </div>
-      <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-        <p class="text-text-muted text-xs">Due This Week</p>
-        <p class="text-xl font-semibold mt-1">{metrics.dueThisWeekCount}</p>
-      </div>
-      <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-        <p class="text-text-muted text-xs">Overdue</p>
-        <p class:list={["text-xl font-semibold mt-1", metrics.overdueCount > 0 ? "text-danger" : ""]}>{metrics.overdueCount}</p>
-      </div>
-    </div>
+    )}
 
     <!-- Filter Bar (Dropdowns) -->
     <div class="bg-surface-card border border-border rounded-lg p-3">
@@ -272,7 +376,7 @@ const priorityColors: Record<string, string> = {
                   </span>
                 )}
                 {r.priority && <span class:list={["capitalize", priorityColors[r.priority] || '']}>{r.priority}</span>}
-                {r.estimated_value && <span>{r.currency_code || 'INR'} {Number(r.estimated_value).toLocaleString()}</span>}
+                {r.estimated_value && <span>{formatCurrency(Number(r.estimated_value), r.currency_code || 'INR')}</span>}
               </div>
             </a>
           ))}
@@ -309,13 +413,42 @@ const priorityColors: Record<string, string> = {
                   </td>
                   <td class="py-3 pr-4"><span class:list={["text-xs px-2 py-0.5 rounded-full capitalize", statusColors[r.status] || '']}>{r.status.replace('_', ' ')}</span></td>
                   <td class="py-3 pr-4"><span class:list={["text-xs capitalize", priorityColors[r.priority] || '']}>{r.priority || '—'}</span></td>
-                  <td class="py-3 text-text-muted">{r.estimated_value ? `${r.currency_code || 'INR'} ${Number(r.estimated_value).toLocaleString()}` : '—'}</td>
+                  <td class="py-3 text-text-muted">{r.estimated_value ? formatCurrency(Number(r.estimated_value), r.currency_code || 'INR') : '—'}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </>
+    )}
+
+    {/* Pagination */}
+    {totalPages > 0 && (
+      <div class="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
+        <div class="flex items-center gap-2 text-xs text-text-muted">
+          <span>Showing {showFrom}–{showTo} of {totalRfqs} RFQs</span>
+          <select id="per-page-select" class="ml-2 px-2 py-1 bg-surface border border-border rounded text-xs focus:outline-none focus:border-primary">
+            {[10, 25, 50, 100].map(n => <option value={n} selected={perPage === n}>{n} per page</option>)}
+          </select>
+        </div>
+        {totalPages > 1 && (
+          <nav class="flex items-center gap-1" aria-label="Pagination">
+            <a href={currentPage > 1 ? paginationUrl(currentPage - 1) : undefined}
+              class:list={["px-2.5 py-1.5 text-xs rounded border transition-colors", currentPage <= 1 ? "border-border text-text-muted/40 pointer-events-none" : "border-border text-text-muted hover:bg-surface-card hover:text-text"]}
+              aria-disabled={currentPage <= 1}>Previous</a>
+            {pageNumbers.map(p => p === '...' ? (
+              <span class="px-2 py-1.5 text-xs text-text-muted">…</span>
+            ) : (
+              <a href={paginationUrl(p as number)}
+                class:list={["px-2.5 py-1.5 text-xs rounded border transition-colors", p === currentPage ? "border-primary bg-primary text-white" : "border-border text-text-muted hover:bg-surface-card hover:text-text"]}
+                aria-current={p === currentPage ? "page" : undefined}>{p}</a>
+            ))}
+            <a href={currentPage < totalPages ? paginationUrl(currentPage + 1) : undefined}
+              class:list={["px-2.5 py-1.5 text-xs rounded border transition-colors", currentPage >= totalPages ? "border-border text-text-muted/40 pointer-events-none" : "border-border text-text-muted hover:bg-surface-card hover:text-text"]}
+              aria-disabled={currentPage >= totalPages}>Next</a>
+          </nav>
+        )}
+      </div>
     )}
   </div>
 </WorkspaceLayout>
@@ -333,7 +466,16 @@ const priorityColors: Record<string, string> = {
       } else {
         url.searchParams.delete(key);
       }
+      url.searchParams.delete('page');
       window.location.href = url.toString();
     });
+  });
+
+  document.getElementById('per-page-select')?.addEventListener('change', (e) => {
+    const el = e.target as HTMLSelectElement;
+    const url = new URL(window.location.href);
+    url.searchParams.set('per_page', el.value);
+    url.searchParams.delete('page');
+    window.location.href = url.toString();
   });
 </script>

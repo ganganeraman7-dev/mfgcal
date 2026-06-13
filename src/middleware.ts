@@ -8,7 +8,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
   if (!pathname.startsWith('/workspace')) return next();
 
   // Auth pages and demo tour don't need protection
-  if (pathname.startsWith('/workspace/login') || pathname.startsWith('/workspace/signup') || pathname.startsWith('/workspace/forgot-password') || pathname.startsWith('/workspace/reset-password') || pathname.startsWith('/workspace/demo-tour')) {
+  if (pathname.startsWith('/workspace/login') || pathname.startsWith('/workspace/signup') || pathname.startsWith('/workspace/forgot-password') || pathname.startsWith('/workspace/reset-password') || pathname.startsWith('/workspace/demo-tour') || pathname.startsWith('/workspace/seed-demo')) {
     return next();
   }
 

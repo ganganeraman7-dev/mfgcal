@@ -3,6 +3,7 @@ export const prerender = false;
 import WorkspaceLayout from '../../../../layouts/WorkspaceLayout.astro';
 import { sendEmail, buildQuoteEmailHtml, buildFollowUpEmailHtml } from '../../../../lib/email';
 import { isOverdue as checkOverdue, todayIST, addDays } from '../../../../lib/rfq-filters';
+import { formatCurrency } from '../../../../lib/currency';
 
 const user = Astro.locals.user!;
 const db = Astro.locals.runtime.env.DB;
@@ -63,7 +64,7 @@ if (Astro.request.method === 'POST') {
         if (key === 'status') {
           changes.push(`Status changed: ${oldNorm || 'none'} → ${newNorm}`);
         } else if (key === 'estimated_value') {
-          changes.push(`${label} changed: ${oldNorm ? `${rfq.currency_code || 'INR'} ${Number(oldNorm).toLocaleString()}` : '—'} → ${newNorm ? `${fields.currency_code || 'INR'} ${Number(newNorm).toLocaleString()}` : '—'}`);
+          changes.push(`${label} changed: ${oldNorm ? formatCurrency(Number(oldNorm), rfq.currency_code || 'INR') : '—'} → ${newNorm ? formatCurrency(Number(newNorm), fields.currency_code || 'INR') : '—'}`);
         } else if (key === 'due_date' || key === 'follow_up_date') {
           changes.push(`${label} changed: ${oldNorm ? new Date(oldNorm).toLocaleDateString('en-IN') : '—'} → ${newNorm ? new Date(newNorm).toLocaleDateString('en-IN') : '—'}`);
         } else {
@@ -447,7 +448,7 @@ const canSendFollowup = rfq.customer_email && rfq.status === 'quote_sent';
             <div class="min-w-0"><dt class="text-text-muted text-xs">Due Date</dt><dd class="mt-0.5 break-words">{rfq.due_date ? new Date(rfq.due_date).toLocaleDateString('en-IN') : '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Priority</dt><dd class="mt-0.5 break-words capitalize">{rfq.priority}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Status</dt><dd class="mt-0.5 break-words capitalize">{rfq.status.replace('_', ' ')}</dd></div>
-            <div class="min-w-0"><dt class="text-text-muted text-xs">Estimated Value</dt><dd class="mt-0.5 break-words">{rfq.estimated_value ? `${rfq.currency_code || 'INR'} ${Number(rfq.estimated_value).toLocaleString()}` : '—'}</dd></div>
+            <div class="min-w-0"><dt class="text-text-muted text-xs">Estimated Value</dt><dd class="mt-0.5 break-words">{rfq.estimated_value ? formatCurrency(Number(rfq.estimated_value), rfq.currency_code || 'INR') : '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Material</dt><dd class="mt-0.5 break-words">{rfq.material || '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Thickness</dt><dd class="mt-0.5 break-words">{rfq.thickness ? `${rfq.thickness} mm` : '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Win Probability</dt><dd class="mt-0.5 break-words">{rfq.win_probability != null ? `${rfq.win_probability}%` : '—'}</dd></div>

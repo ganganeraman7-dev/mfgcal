@@ -26,7 +26,9 @@ if (Astro.request.method === 'POST') {
   }
 }
 
-const calcTypes = [...new Set(calculations.results.map((c: any) => c.calculator_type))];
+// Get ALL calculator types (unfiltered) so filter tabs always remain visible
+const allTypes = await db.prepare("SELECT DISTINCT calculator_type FROM saved_calculations WHERE user_id = ?").bind(user.id).all<any>();
+const calcTypes = allTypes.results.map((r: any) => r.calculator_type);
 ---
 
 <WorkspaceLayout title="Saved Calculations" user={user}>
@@ -49,11 +51,11 @@ const calcTypes = [...new Set(calculations.results.map((c: any) => c.calculator_
         <input type="text" name="q" value={search} placeholder="Search calculations..." class="w-full pl-10 pr-4 py-2.5 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
         {typeFilter && <input type="hidden" name="type" value={typeFilter} />}
       </form>
-      {calcTypes.length > 1 && (
+      {calcTypes.length > 0 && (
         <div class="flex gap-2 flex-wrap">
           <a href="/workspace/calculations" class:list={["px-3 py-2 rounded-lg text-xs border transition-colors", !typeFilter ? "border-primary bg-primary/10 text-primary" : "border-border text-text-muted hover:text-text"]}>All</a>
           {calcTypes.map((t: any) => (
-            <a href={`/workspace/calculations?type=${encodeURIComponent(t)}`} class:list={["px-3 py-2 rounded-lg text-xs border transition-colors", typeFilter === t ? "border-primary bg-primary/10 text-primary" : "border-border text-text-muted hover:text-text"]}>{t}</a>
+            <a href={`/workspace/calculations?type=${encodeURIComponent(t)}${search ? `&q=${encodeURIComponent(search)}` : ''}`} class:list={["px-3 py-2 rounded-lg text-xs border transition-colors", typeFilter === t ? "border-primary bg-primary/10 text-primary" : "border-border text-text-muted hover:text-text"]}>{t}</a>
           ))}
         </div>
       )}
@@ -65,7 +67,7 @@ const calcTypes = [...new Set(calculations.results.map((c: any) => c.calculator_
         <div class="w-16 h-16 bg-surface-elevated rounded-full flex items-center justify-center mx-auto mb-4">
           <svg class="w-8 h-8 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg>
         </div>
-        <p class="text-text-muted">{search ? 'No calculations match your search.' : 'No saved calculations yet.'}</p>
+        <p class="text-text-muted">{search ? 'No calculations match your search.' : typeFilter ? 'No saved calculations found for this calculator type.' : 'No saved calculations yet.'}</p>
         <a href="/" class="inline-block mt-3 text-sm text-primary hover:underline">Run a calculator and save the result →</a>
       </div>
     ) : (

@@ -224,6 +224,57 @@ const successMsg = Astro.url.searchParams.get('success') || success;
       </div>
     </section>
 
+    <!-- Development -->
+    <section class="bg-surface-card border border-border rounded-xl p-6">
+      <h2 class="heading-2-workspace mb-2">Development</h2>
+      <p class="text-sm text-text-muted mb-4">Tools for development, testing, and demo environments.</p>
+      <div class="space-y-3">
+        <div class="flex items-center gap-4">
+          <button id="btn-seed-demo" type="button" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Generate Demo Workspace</button>
+          <button id="btn-reset-demo" type="button" class="px-5 py-2.5 border border-danger/50 text-danger hover:bg-danger/10 rounded-lg text-sm font-medium transition-colors">Reset Demo Workspace</button>
+        </div>
+        <div id="seed-status" class="hidden p-3 rounded-lg text-sm"></div>
+      </div>
+    </section>
+
+    <script is:inline>
+    (function() {
+      const btnSeed = document.getElementById('btn-seed-demo');
+      const btnReset = document.getElementById('btn-reset-demo');
+      const status = document.getElementById('seed-status');
+
+      function showStatus(msg, type) {
+        status.className = 'p-3 rounded-lg text-sm ' + (type === 'success' ? 'bg-success/10 border border-success/30 text-success' : type === 'error' ? 'bg-danger/10 border border-danger/30 text-danger' : 'bg-primary/10 border border-primary/30 text-primary');
+        status.textContent = msg;
+        status.classList.remove('hidden');
+      }
+
+      async function runSeed() {
+        btnSeed.disabled = true;
+        btnSeed.textContent = 'Generating...';
+        showStatus('Generating demo workspace — this may take a few seconds...', 'info');
+        try {
+          const res = await fetch('/workspace/seed-demo', { method: 'POST' });
+          const data = await res.json();
+          if (data.success) {
+            let msg = data.message;
+            if (data.report) msg += '\n\nCustomers: ' + data.report.customers + ' | Projects: ' + data.report.projects + ' | RFQs: ' + data.report.rfqs + ' | Won: ' + data.report.won + ' | Lost: ' + data.report.lost + ' | Pipeline: ' + data.report.pipelineValue + ' | Active: ' + data.report.activeCustomers + ' | Cooling: ' + data.report.coolingCustomers + ' | Dormant: ' + data.report.dormantCustomers;
+            showStatus(msg, 'success');
+          } else {
+            showStatus('Error: ' + data.message, 'error');
+          }
+        } catch (e) {
+          showStatus('Network error: ' + e.message, 'error');
+        }
+        btnSeed.disabled = false;
+        btnSeed.textContent = 'Generate Demo Workspace';
+      }
+
+      btnSeed.addEventListener('click', runSeed);
+      btnReset.addEventListener('click', runSeed); // Reset re-generates (idempotent)
+    })();
+    </script>
+
     <!-- Account Info -->
     <section class="bg-surface-card border border-border rounded-xl p-6">
       <h2 class="heading-2-workspace mb-2">Account</h2>

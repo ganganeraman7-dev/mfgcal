@@ -50,11 +50,14 @@ export function hasStatus(r: RfqRow, status: string): boolean {
   return r.status === status;
 }
 
-/** Compute all dashboard metrics from a list of RFQs */
+/** Compute all dashboard metrics from a list of RFQs.
+ * Invariant: allOverdueCount === overdueCount + closedOverdueCount
+ * (every overdue RFQ is either open/active OR closed, never both) */
 export function computeMetrics(rfqs: RfqRow[], today = todayIST()) {
   let totalRfqs = rfqs.length;
   let activeCount = 0;
   let overdueCount = 0;
+  let closedOverdueCount = 0;
   let dueThisWeekCount = 0;
   let wonCount = 0;
   let lostCount = 0;
@@ -67,21 +70,28 @@ export function computeMetrics(rfqs: RfqRow[], today = todayIST()) {
     if (active) activeCount++;
     if (r.status === 'won') wonCount++;
     if (r.status === 'lost') lostCount++;
-    if (active && r.due_date && r.due_date < today) overdueCount++;
+    if (r.due_date && r.due_date < today) {
+      if (active) overdueCount++;
+      else closedOverdueCount++;
+    }
     if (active && r.due_date && r.due_date >= today && r.due_date <= endOfWeek) dueThisWeekCount++;
     if (active) pipelineValue += Number(r.estimated_value) || 0;
   }
 
-  return { totalRfqs, activeCount, overdueCount, dueThisWeekCount, wonCount, lostCount, pipelineValue };
+  const allOverdueCount = overdueCount + closedOverdueCount;
+  return { totalRfqs, activeCount, overdueCount, closedOverdueCount, allOverdueCount, dueThisWeekCount, wonCount, lostCount, pipelineValue };
 }
 
 /** SQLite expression for current IST date */
 export const DATE_NOW_IST = "date('now','+5 hours','+30 minutes')";
 
-/** SQL WHERE clauses — status and date filters are independent axes */
+/** SQL WHERE clauses — status and date filters are independent axes.
+ * Invariant: allOverdue = overdue + closedOverdue (mutually exclusive, exhaustive) */
 export const SQL = {
   active: "status NOT IN ('won','lost','expired')",
   overdue: `due_date < ${DATE_NOW_IST} AND status NOT IN ('won','lost','expired')`,
+  closedOverdue: `due_date < ${DATE_NOW_IST} AND status IN ('won','lost','expired')`,
+  allOverdue: `due_date < ${DATE_NOW_IST}`,
   dueThisWeek: `due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days') AND status NOT IN ('won','lost','expired')`,
   won: "status = 'won'",
   lost: "status = 'lost'",

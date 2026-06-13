@@ -1,7 +1,7 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
 import { c as createAstro, a as createComponent, r as renderTemplate, e as renderHead } from '../../chunks/astro/server_CKlUuTrP.mjs';
 /* empty css                                  */
-import { g as getSessionIdFromCookie, v as validateSession, a as authenticateUser, b as createSession, d as getSessionCookie } from '../../chunks/auth_WYlVFFci.mjs';
+import { g as getSessionIdFromCookie, v as validateSession, a as authenticateUser, b as createSession, d as getSessionCookie } from '../../chunks/auth_qT9GAn18.mjs';
 export { renderers } from '../../renderers.mjs';
 
 var __freeze = Object.freeze;

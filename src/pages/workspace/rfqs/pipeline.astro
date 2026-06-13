@@ -2,19 +2,51 @@
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 import { todayIST } from '../../../lib/rfq-filters';
+import { formatCurrency } from '../../../lib/currency';
+import { canTransition, isTerminal, BACKWARD_MSG } from '../../../lib/rfq-pipeline';
 
 const user = Astro.locals.user!;
 const db = Astro.locals.runtime.env.DB;
 
-// Handle AJAX status update
+// Handle AJAX status update with server-side validation
 if (Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
-  const rfqId = form.get('rfq_id')?.toString();
-  const newStatus = form.get('status')?.toString();
-  if (rfqId && newStatus) {
-    await db.prepare("UPDATE rfqs SET status = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?").bind(newStatus, rfqId, user.id).run();
+  const action = form.get('action')?.toString();
+
+  if (action === 'reopen') {
+    const rfqId = form.get('rfq_id')?.toString();
+    const newStatus = form.get('status')?.toString();
+    const reason = form.get('reason')?.toString();
+    if (!rfqId || !newStatus || !reason) {
+      return new Response(JSON.stringify({ error: 'Missing fields' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+    }
+    const rfq = await db.prepare("SELECT status FROM rfqs WHERE id = ? AND user_id = ?").bind(rfqId, user.id).first<{status:string}>();
+    if (!rfq || !isTerminal(rfq.status)) {
+      return new Response(JSON.stringify({ error: 'RFQ not in terminal state' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+    }
+    const logId = crypto.randomUUID();
+    await db.batch([
+      db.prepare("INSERT INTO rfq_status_log (id, rfq_id, user_id, old_status, new_status, reason) VALUES (?,?,?,?,?,?)").bind(logId, rfqId, user.id, rfq.status, newStatus, reason),
+      db.prepare("UPDATE rfqs SET status = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?").bind(newStatus, rfqId, user.id),
+    ]);
     return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } });
   }
+
+  // Normal drag transition
+  const rfqId = form.get('rfq_id')?.toString();
+  const newStatus = form.get('status')?.toString();
+  if (!rfqId || !newStatus) {
+    return new Response(JSON.stringify({ error: 'Missing fields' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+  }
+  const rfq = await db.prepare("SELECT status FROM rfqs WHERE id = ? AND user_id = ?").bind(rfqId, user.id).first<{status:string}>();
+  if (!rfq) {
+    return new Response(JSON.stringify({ error: 'RFQ not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+  }
+  if (!canTransition(rfq.status, newStatus)) {
+    return new Response(JSON.stringify({ error: BACKWARD_MSG }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+  }
+  await db.prepare("UPDATE rfqs SET status = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?").bind(newStatus, rfqId, user.id).run();
+  return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } });
 }
 
 const rfqs = await db.prepare("SELECT r.*, c.company_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.user_id = ? AND r.status NOT IN ('expired') ORDER BY r.updated_at DESC")
@@ -67,38 +99,77 @@ const priorityDots: Record<string, string> = {
       ))}
     </div>
 
+    <!-- Toast for error messages -->
+    <div id="pipeline-toast" class="fixed top-4 right-4 z-50 hidden max-w-sm">
+      <div class="bg-danger/90 text-white px-4 py-3 rounded-lg shadow-lg text-sm flex items-center gap-2">
+        <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+        <span id="toast-msg"></span>
+      </div>
+    </div>
+
+    <!-- Reopen Modal -->
+    <div id="reopen-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50">
+      <div class="bg-surface-card border border-border rounded-xl p-6 w-full max-w-md mx-4 shadow-xl">
+        <h3 class="text-lg font-semibold mb-2">Reopen RFQ</h3>
+        <p class="text-sm text-text-muted mb-4">This RFQ is in a terminal state. Provide a reason to reopen it.</p>
+        <input type="hidden" id="reopen-rfq-id" />
+        <label class="block text-sm font-medium mb-1">Reopen to stage</label>
+        <select id="reopen-stage" class="w-full rounded-lg border border-border bg-surface-elevated px-3 py-2 text-sm mb-3">
+          <option value="new">New</option>
+          <option value="reviewing">Reviewing</option>
+          <option value="costing">Costing</option>
+          <option value="quote_ready">Quote Ready</option>
+          <option value="quote_sent">Quote Sent</option>
+        </select>
+        <label class="block text-sm font-medium mb-1">Reason <span class="text-danger">*</span></label>
+        <textarea id="reopen-reason" rows="3" class="w-full rounded-lg border border-border bg-surface-elevated px-3 py-2 text-sm" placeholder="Why is this RFQ being reopened?"></textarea>
+        <div class="flex justify-end gap-2 mt-4">
+          <button id="reopen-cancel" class="px-4 py-2 text-sm rounded-lg border border-border hover:bg-surface-elevated transition-colors">Cancel</button>
+          <button id="reopen-confirm" class="px-4 py-2 text-sm rounded-lg bg-primary text-white hover:bg-primary/90 transition-colors">Reopen</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Kanban Board -->
     <div class="overflow-x-auto pb-4" id="board-scroll">
       <div class="flex gap-3 min-w-max" id="kanban-board">
-        {columns.map(col => (
-          <div class="w-[190px] shrink-0" data-column={col.id}>
-            <div class="flex items-center gap-2 mb-3 px-1">
-              <div class:list={["w-2.5 h-2.5 rounded-full", `bg-${col.color}-500`]}></div>
-              <h3 class="card-title text-xs">{col.label}</h3>
-              <span class="text-xs text-text-muted ml-auto">{rfqsByStatus[col.id].length}</span>
-            </div>
-            <div class="space-y-2 min-h-[200px] p-2 rounded-xl bg-surface-elevated/50 border border-border/50 kanban-column" data-status={col.id}>
-              {rfqsByStatus[col.id].map(rfq => (
-                <div class="bg-surface-card border border-border rounded-lg p-2.5 cursor-grab active:cursor-grabbing hover:border-border-hover transition-colors kanban-card" draggable="true" data-rfq-id={rfq.id}>
-                  <div class="flex items-center gap-1.5 mb-1">
-                    <div class:list={["w-1.5 h-1.5 rounded-full shrink-0", priorityDots[rfq.priority] || priorityDots.medium]}></div>
-                    <a href={`/workspace/rfqs/${rfq.id}`} class="text-xs font-medium text-primary hover:underline truncate">{rfq.rfq_number}</a>
+        {columns.map(col => {
+          const terminal = isTerminal(col.id);
+          return (
+            <div class="w-[190px] shrink-0" data-column={col.id}>
+              <div class="flex items-center gap-2 mb-3 px-1">
+                <div class:list={["w-2.5 h-2.5 rounded-full", `bg-${col.color}-500`]}></div>
+                <h3 class="card-title text-xs">{col.label}</h3>
+                {terminal && <svg class="w-3.5 h-3.5 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>}
+                <span class="text-xs text-text-muted ml-auto">{rfqsByStatus[col.id].length}</span>
+              </div>
+              <div class:list={["space-y-2 min-h-[200px] p-2 rounded-xl border border-border/50 kanban-column transition-all", terminal ? "bg-surface-elevated/30" : "bg-surface-elevated/50"]} data-status={col.id}>
+                {rfqsByStatus[col.id].map(rfq => (
+                  <div class:list={["bg-surface-card border border-border rounded-lg p-2.5 transition-colors kanban-card", terminal ? "cursor-default opacity-80" : "cursor-grab active:cursor-grabbing hover:border-border-hover"]} draggable={terminal ? "false" : "true"} data-rfq-id={rfq.id} data-rfq-status={col.id}>
+                    <div class="flex items-center gap-1.5 mb-1">
+                      {terminal && <svg class="w-3 h-3 text-text-muted shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>}
+                      <div class:list={["w-1.5 h-1.5 rounded-full shrink-0", priorityDots[rfq.priority] || priorityDots.medium]}></div>
+                      <a href={`/workspace/rfqs/${rfq.id}`} class="text-xs font-medium text-primary hover:underline truncate">{rfq.rfq_number}</a>
+                    </div>
+                    {rfq.part_name && <p class="text-[11px] text-text truncate mb-0.5">{rfq.part_name}</p>}
+                    <div class="flex items-center justify-between text-[11px] text-text-muted">
+                      <span class="truncate">{rfq.company_name || '—'}</span>
+                      {rfq.estimated_value && <span class="shrink-0">{formatCurrency(Number(rfq.estimated_value), rfq.currency_code || 'INR')}</span>}
+                    </div>
+                    {rfq.due_date && (
+                      <p class:list={["text-[11px] mt-1", rfq.due_date < today && !['won','lost'].includes(rfq.status) ? 'text-danger' : 'text-text-muted']}>
+                        Due: {new Date(rfq.due_date + 'T00:00:00Z').toLocaleDateString()}
+                      </p>
+                    )}
+                    {terminal && (
+                      <button class="reopen-btn text-[10px] text-primary hover:underline mt-1" data-rfq-id={rfq.id}>Reopen</button>
+                    )}
                   </div>
-                  {rfq.part_name && <p class="text-[11px] text-text truncate mb-0.5">{rfq.part_name}</p>}
-                  <div class="flex items-center justify-between text-[11px] text-text-muted">
-                    <span class="truncate">{rfq.company_name || '—'}</span>
-                    {rfq.estimated_value && <span class="shrink-0">{rfq.currency_code || 'INR'} {Number(rfq.estimated_value).toLocaleString()}</span>}
-                  </div>
-                  {rfq.due_date && (
-                    <p class:list={["text-[11px] mt-1", rfq.due_date < today && !['won','lost'].includes(rfq.status) ? 'text-danger' : 'text-text-muted']}>
-                      Due: {new Date(rfq.due_date + 'T00:00:00Z').toLocaleDateString()}
-                    </p>
-                  )}
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   </div>
@@ -112,6 +183,8 @@ const priorityDots: Record<string, string> = {
     #board-scroll::-webkit-scrollbar-track { background: var(--color-surface-elevated, #1e293b); border-radius: 6px; }
     #board-scroll::-webkit-scrollbar-thumb { background: var(--color-border, #475569); border-radius: 6px; }
     .nav-chip.active { border-color: var(--color-primary, #3b82f6); color: var(--color-primary, #3b82f6); background: rgba(59,130,246,0.1); }
+    .kanban-column.drop-invalid { ring: 2px; outline: 2px solid rgb(239 68 68 / 0.6); background: rgb(239 68 68 / 0.05); }
+    .kanban-column.drop-valid { outline: 2px solid rgb(59 130 246 / 0.6); background: rgb(59 130 246 / 0.05); }
   </style>
 
   <script is:inline>
@@ -121,6 +194,18 @@ const priorityDots: Record<string, string> = {
       const chips = document.querySelectorAll('#nav-chips .nav-chip');
       let currentIdx = 0;
 
+      // Valid forward transitions
+      const VALID = { new:['reviewing'], reviewing:['costing'], costing:['quote_ready'], quote_ready:['quote_sent'], quote_sent:['won','lost'], won:[], lost:[] };
+      const TERMINAL = ['won','lost'];
+      const BACKWARD_MSG = "RFQs can only move forward in the pipeline. Use Reopen RFQ if a previous stage is required.";
+
+      function showToast(msg) {
+        const t = document.getElementById('pipeline-toast');
+        document.getElementById('toast-msg').textContent = msg;
+        t.classList.remove('hidden');
+        setTimeout(() => t.classList.add('hidden'), 4000);
+      }
+
       function scrollToCol(idx) {
         idx = Math.max(0, Math.min(colIds.length - 1, idx));
         currentIdx = idx;
@@ -129,7 +214,6 @@ const priorityDots: Record<string, string> = {
         chips.forEach((c, i) => c.classList.toggle('active', i === currentIdx));
       }
 
-      // Detect current column on scroll
       board.addEventListener('scroll', function() {
         for (let i = colIds.length - 1; i >= 0; i--) {
           const col = document.querySelector('[data-column="' + colIds[i] + '"]');
@@ -138,57 +222,107 @@ const priorityDots: Record<string, string> = {
         chips.forEach((c, i) => c.classList.toggle('active', i === currentIdx));
       });
 
-      // Chips = direct jump
-      chips.forEach(function(btn, i) {
-        btn.addEventListener('click', function() { scrollToCol(i); });
-      });
+      chips.forEach(function(btn, i) { btn.addEventListener('click', function() { scrollToCol(i); }); });
 
-      // Shift+Wheel = column jump
       board.addEventListener('wheel', function(e) {
-        if (e.shiftKey) {
-          e.preventDefault();
-          scrollToCol(currentIdx + (e.deltaY > 0 ? 1 : -1));
-        }
+        if (e.shiftKey) { e.preventDefault(); scrollToCol(currentIdx + (e.deltaY > 0 ? 1 : -1)); }
       }, { passive: false });
 
-      // Initialize
       chips[0].classList.add('active');
 
-      // Drag & drop
+      // Drag & drop with validation
       let draggedCard = null;
-      document.querySelectorAll('.kanban-card').forEach(function(card) {
+      let draggedFrom = null;
+
+      document.querySelectorAll('.kanban-card[draggable="true"]').forEach(function(card) {
         card.addEventListener('dragstart', function(e) {
           draggedCard = e.target;
+          draggedFrom = e.target.dataset.rfqStatus;
           e.target.style.opacity = '0.5';
           e.dataTransfer.effectAllowed = 'move';
         });
         card.addEventListener('dragend', function(e) {
           e.target.style.opacity = '1';
           draggedCard = null;
-          document.querySelectorAll('.kanban-column').forEach(function(col) { col.classList.remove('ring-2', 'ring-primary/50'); });
+          draggedFrom = null;
+          document.querySelectorAll('.kanban-column').forEach(function(col) { col.classList.remove('drop-valid', 'drop-invalid'); });
         });
       });
+
       document.querySelectorAll('.kanban-column').forEach(function(column) {
         column.addEventListener('dragover', function(e) {
           e.preventDefault();
-          column.classList.add('ring-2', 'ring-primary/50');
+          if (!draggedFrom) return;
+          const target = column.dataset.status;
+          const valid = VALID[draggedFrom] && VALID[draggedFrom].includes(target);
+          column.classList.remove('drop-valid', 'drop-invalid');
+          column.classList.add(valid ? 'drop-valid' : 'drop-invalid');
+          e.dataTransfer.dropEffect = valid ? 'move' : 'none';
         });
         column.addEventListener('dragleave', function() {
-          column.classList.remove('ring-2', 'ring-primary/50');
+          column.classList.remove('drop-valid', 'drop-invalid');
         });
         column.addEventListener('drop', async function(e) {
           e.preventDefault();
-          column.classList.remove('ring-2', 'ring-primary/50');
-          if (!draggedCard) return;
+          column.classList.remove('drop-valid', 'drop-invalid');
+          if (!draggedCard || !draggedFrom) return;
+          const target = column.dataset.status;
+          const valid = VALID[draggedFrom] && VALID[draggedFrom].includes(target);
+          if (!valid) { showToast(BACKWARD_MSG); return; }
+          // Optimistic move
           column.appendChild(draggedCard);
+          draggedCard.dataset.rfqStatus = target;
+          // If moved to terminal, disable dragging and add lock
+          if (TERMINAL.includes(target)) {
+            draggedCard.setAttribute('draggable', 'false');
+            draggedCard.classList.remove('cursor-grab', 'active:cursor-grabbing', 'hover:border-border-hover');
+            draggedCard.classList.add('cursor-default', 'opacity-80');
+          }
+          // Update counts
           document.querySelectorAll('[data-column]').forEach(function(col) {
-            col.querySelector('.text-text-muted').textContent = col.querySelector('.kanban-column').children.length;
+            const count = col.querySelector('.kanban-column').children.length;
+            col.querySelector('.text-text-muted.ml-auto') && (col.querySelector('.ml-auto').textContent = count);
           });
           const fd = new FormData();
           fd.append('rfq_id', draggedCard.dataset.rfqId);
-          fd.append('status', column.dataset.status);
-          await fetch(window.location.pathname, { method: 'POST', body: fd });
+          fd.append('status', target);
+          const res = await fetch(window.location.pathname, { method: 'POST', body: fd });
+          if (!res.ok) {
+            const data = await res.json();
+            showToast(data.error || 'Update failed');
+            location.reload();
+          }
         });
+      });
+
+      // Reopen modal
+      const modal = document.getElementById('reopen-modal');
+      document.querySelectorAll('.reopen-btn').forEach(function(btn) {
+        btn.addEventListener('click', function(e) {
+          e.preventDefault();
+          document.getElementById('reopen-rfq-id').value = btn.dataset.rfqId;
+          document.getElementById('reopen-reason').value = '';
+          modal.classList.remove('hidden');
+          modal.classList.add('flex');
+        });
+      });
+      document.getElementById('reopen-cancel').addEventListener('click', function() {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      });
+      document.getElementById('reopen-confirm').addEventListener('click', async function() {
+        const rfqId = document.getElementById('reopen-rfq-id').value;
+        const stage = document.getElementById('reopen-stage').value;
+        const reason = document.getElementById('reopen-reason').value.trim();
+        if (!reason) { showToast('Reason is required to reopen an RFQ'); return; }
+        const fd = new FormData();
+        fd.append('action', 'reopen');
+        fd.append('rfq_id', rfqId);
+        fd.append('status', stage);
+        fd.append('reason', reason);
+        const res = await fetch(window.location.pathname, { method: 'POST', body: fd });
+        if (res.ok) { location.reload(); }
+        else { const d = await res.json(); showToast(d.error || 'Reopen failed'); }
       });
     })();
   </script>
