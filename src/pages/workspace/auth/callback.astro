@@ -1,0 +1,54 @@
+---
+export const prerender = false;
+import { createSession, getSessionCookie } from '../../../lib/auth';
+import { getSupabaseClient } from '../../../lib/supabase';
+
+// Handle POST from client-side JS with access_token
+if (Astro.request.method === 'POST') {
+  const { access_token } = await Astro.request.json();
+  if (!access_token) return new Response('Missing token', { status: 400 });
+
+  const env = Astro.locals.runtime.env;
+  const supabase = getSupabaseClient(env);
+  const { data: { user }, error } = await supabase.auth.getUser(access_token);
+  if (error || !user) return new Response('Invalid token', { status: 401 });
+
+  const db = env.DB;
+  const email = user.email!.toLowerCase();
+  const name = user.user_metadata?.full_name || user.user_metadata?.name || email.split('@')[0];
+
+  let localUser = await db.prepare('SELECT id FROM users WHERE email = ?').bind(email).first<any>();
+
+  if (!localUser) {
+    const id = crypto.randomUUID().replace(/-/g, '').slice(0, 21);
+    await db.prepare('INSERT INTO users (id, email, password_hash, name, company) VALUES (?, ?, ?, ?, ?)').bind(id, email, '', name, null).run();
+    await db.prepare('INSERT INTO user_settings (user_id) VALUES (?)').bind(id).run();
+    localUser = { id };
+  }
+
+  const session = await createSession(db, localUser.id);
+  return new Response(JSON.stringify({ ok: true }), {
+    headers: { 'Set-Cookie': getSessionCookie(session.id), 'Content-Type': 'application/json' },
+  });
+}
+---
+
+<!doctype html>
+<html><head><title>Signing in...</title></head>
+<body>
+<p>Signing in...</p>
+<script is:inline>
+  const hash = window.location.hash.substring(1);
+  const params = new URLSearchParams(hash);
+  const access_token = params.get('access_token');
+  if (access_token) {
+    fetch('/workspace/auth/callback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ access_token })
+    }).then(r => { if (r.ok) window.location.href = '/workspace'; else window.location.href = '/workspace/login'; });
+  } else {
+    window.location.href = '/workspace/login';
+  }
+</script>
+</body></html>

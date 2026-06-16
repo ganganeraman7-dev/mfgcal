@@ -17,3 +17,5 @@ bucket_name = "mfgcal-attachments"
 
 # Secrets (set via `wrangler pages secret put BREVO_API_KEY --project-name mfgcal`)
 # BREVO_API_KEY
+# SUPABASE_URL
+# SUPABASE_ANON_KEY

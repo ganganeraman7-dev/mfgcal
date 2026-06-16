@@ -99,6 +99,20 @@ export function buildFollowUpEmailHtml(data: FollowUpEmailData): string {
 </div></body></html>`;
 }
 
+export function buildPasswordResetEmailHtml(resetUrl: string): string {
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f4f4f5;color:#18181b">
+<div style="max-width:600px;margin:0 auto;padding:32px 16px">
+  <div style="background:#fff;border-radius:12px;border:1px solid #e4e4e7;padding:32px">
+    <h1 style="font-size:20px;margin:0 0 16px">Reset Your Password</h1>
+    <p style="font-size:14px;line-height:1.6;margin:0 0 24px">You requested a password reset for your MfgCal account. Click the button below to set a new password:</p>
+    <a href="${escHtml(resetUrl)}" style="display:inline-block;padding:12px 24px;background:#6366f1;color:#fff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:500">Reset Password</a>
+    <p style="font-size:13px;color:#71717a;margin:24px 0 0;line-height:1.5">This link expires in 1 hour. If you didn't request this, you can safely ignore this email.</p>
+  </div>
+  <p style="text-align:center;font-size:12px;color:#a1a1aa;margin:16px 0 0">Sent by <a href="https://mfgcal.com" style="color:#6366f1;text-decoration:none">MfgCal</a></p>
+</div></body></html>`;
+}
+
 function escHtml(str: string): string {
   return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }

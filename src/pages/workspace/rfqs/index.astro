@@ -15,6 +15,9 @@ const rfqDateFilter = Astro.url.searchParams.get('rfq_date') || '';
 const dueDateFilter = Astro.url.searchParams.get('due_date') || '';
 const priorityFilter = Astro.url.searchParams.get('priority') || '';
 const valueFilter = Astro.url.searchParams.get('value') || '';
+const yearFilter = Astro.url.searchParams.get('year') || '';
+const fromDate = Astro.url.searchParams.get('from_date') || '';
+const toDate = Astro.url.searchParams.get('to_date') || '';
 const search = Astro.url.searchParams.get('q') || '';
 const page = Math.max(1, parseInt(Astro.url.searchParams.get('page') || '1'));
 const perPage = [10, 25, 50, 100].includes(Number(Astro.url.searchParams.get('per_page'))) ? Number(Astro.url.searchParams.get('per_page')) : 10;
@@ -26,14 +29,37 @@ let query = "SELECT r.*, c.company_name as customer_name FROM rfqs r LEFT JOIN c
 const params: any[] = [user.id];
 
 // Dropdown filters
-if (statusFilter) { query += " AND r.status = ?"; params.push(statusFilter); }
-if (customerFilter) { query += " AND c.company_name = ?"; params.push(customerFilter); }
+if (statusFilter) {
+  if (statusFilter === 'open') { query += ` AND ${SQL.active}`; }
+  else { query += " AND r.status = ?"; params.push(statusFilter); }
+}
+if (customerFilter) {
+  if (customerFilter.startsWith('cust-')) { query += " AND r.customer_id = ?"; params.push(customerFilter); }
+  else { query += " AND c.company_name = ?"; params.push(customerFilter); }
+}
 if (priorityFilter) { query += " AND r.priority = ?"; params.push(priorityFilter); }
 
 if (rfqDateFilter === 'today') { query += ` AND r.created_at >= ${DATE_NOW_IST}`; }
+else if (rfqDateFilter === 'yesterday') { query += ` AND date(r.created_at) = date('now','+5 hours','+30 minutes','-1 day')`; }
 else if (rfqDateFilter === 'last_7') { query += ` AND r.created_at >= date('now','+5 hours','+30 minutes','-7 days')`; }
 else if (rfqDateFilter === 'last_30') { query += ` AND r.created_at >= date('now','+5 hours','+30 minutes','-30 days')`; }
 else if (rfqDateFilter === 'this_month') { query += ` AND strftime('%Y-%m', r.created_at) = strftime('%Y-%m', ${DATE_NOW_IST})`; }
+else if (rfqDateFilter === 'last_month') { query += ` AND strftime('%Y-%m', r.created_at) = strftime('%Y-%m', ${DATE_NOW_IST}, '-1 month')`; }
+else if (rfqDateFilter === 'this_quarter') { query += ` AND r.created_at >= date(${DATE_NOW_IST}, 'start of month', '-' || ((cast(strftime('%m', ${DATE_NOW_IST}) as integer) - 1) % 3) || ' months')`; }
+else if (rfqDateFilter === 'last_quarter') {
+  query += ` AND r.created_at >= date(${DATE_NOW_IST}, 'start of month', '-' || (((cast(strftime('%m', ${DATE_NOW_IST}) as integer) - 1) % 3) + 3) || ' months')`;
+  query += ` AND r.created_at < date(${DATE_NOW_IST}, 'start of month', '-' || ((cast(strftime('%m', ${DATE_NOW_IST}) as integer) - 1) % 3) || ' months')`;
+}
+else if (rfqDateFilter === 'this_year') { query += ` AND strftime('%Y', r.created_at) = strftime('%Y', ${DATE_NOW_IST})`; }
+else if (rfqDateFilter === 'last_year') { query += ` AND strftime('%Y', r.created_at) = cast(strftime('%Y', ${DATE_NOW_IST}) as integer) - 1`; }
+// all_time = no date filter needed
+
+// Year filter
+if (yearFilter) { query += ` AND strftime('%Y', r.created_at) = ?`; params.push(yearFilter); }
+
+// Custom date range
+if (fromDate) { query += ` AND r.created_at >= ?`; params.push(fromDate); }
+if (toDate) { query += ` AND r.created_at <= ? || ' 23:59:59'`; params.push(toDate); }
 
 if (dueDateFilter === 'overdue') { query += ` AND r.due_date < ${DATE_NOW_IST}`; }
 else if (dueDateFilter === 'due_today') { query += ` AND r.due_date = ${DATE_NOW_IST}`; }
@@ -51,7 +77,8 @@ if (search) { query += " AND (r.rfq_number LIKE ? OR r.part_name LIKE ? OR c.com
 // Capture filtered base (before ORDER/LIMIT) for KPI reuse
 const filteredBase = query;
 
-query += " ORDER BY r.created_at DESC";
+const sortParam = Astro.url.searchParams.get('sort') || '';
+query += sortParam === 'value' ? " ORDER BY r.estimated_value DESC" : " ORDER BY r.created_at DESC";
 
 // Get total count for pagination
 const countQuery = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT COUNT(*) as total");
@@ -108,13 +135,24 @@ if (dueDateFilter === 'overdue') {
 const customersResult = await db.prepare("SELECT DISTINCT c.company_name FROM rfqs r JOIN customers c ON r.customer_id = c.id WHERE r.user_id = ? AND c.company_name IS NOT NULL ORDER BY c.company_name").bind(user.id).all<any>();
 const customers = customersResult.results.map((c: any) => c.company_name);
 
+// Resolve customer name when filtering by ID
+let customerDisplayName = customerFilter;
+if (customerFilter.startsWith('cust-')) {
+  const cust = await db.prepare("SELECT company_name FROM customers WHERE id = ? AND user_id = ?").bind(customerFilter, user.id).first<any>();
+  if (cust) customerDisplayName = cust.company_name;
+}
+
+// Get distinct years for Year filter dropdown
+const yearsResult = await db.prepare("SELECT DISTINCT strftime('%Y', created_at) as yr FROM rfqs WHERE user_id = ? ORDER BY yr DESC").bind(user.id).all<any>();
+const years: string[] = yearsResult.results.map((y: any) => y.yr).filter(Boolean);
+
 // Determine if any filter is active
-const hasFilters = !!(statusFilter || customerFilter || rfqDateFilter || dueDateFilter || priorityFilter || valueFilter);
+const hasFilters = !!(statusFilter || customerFilter || rfqDateFilter || dueDateFilter || priorityFilter || valueFilter || yearFilter || fromDate || toDate);
 
 // Smart label for dashboard
 function getSmartLabel(): string {
   if (statusFilter) return `${statusFilter.replace('_', ' ')} RFQs`;
-  if (customerFilter) return `${customerFilter} RFQs`;
+  if (customerFilter) return `${customerDisplayName} RFQs`;
   if (dueDateFilter === 'overdue') return 'Overdue RFQs';
   if (dueDateFilter === 'due_today') return 'Due Today';
   if (dueDateFilter === 'due_this_week') return 'Due This Week';
@@ -125,9 +163,9 @@ const smartLabel = getSmartLabel();
 // Build active filter chips
 const activeChips: { label: string; key: string; value: string }[] = [];
 if (statusFilter) activeChips.push({ label: `Status: ${statusFilter.replace('_', ' ')}`, key: 'status', value: statusFilter });
-if (customerFilter) activeChips.push({ label: `Customer: ${customerFilter}`, key: 'customer', value: customerFilter });
+if (customerFilter) activeChips.push({ label: `Customer: ${customerDisplayName}`, key: 'customer', value: customerFilter });
 if (rfqDateFilter) {
-  const rfqDateLabels: Record<string, string> = { today: 'Today', last_7: 'Last 7 Days', last_30: 'Last 30 Days', this_month: 'This Month' };
+  const rfqDateLabels: Record<string, string> = { today: 'Today', yesterday: 'Yesterday', last_7: 'Last 7 Days', last_30: 'Last 30 Days', this_month: 'This Month', last_month: 'Last Month', this_quarter: 'This Quarter', last_quarter: 'Last Quarter', this_year: 'This Year', last_year: 'Last Year', all_time: 'All Time' };
   activeChips.push({ label: `RFQ Date: ${rfqDateLabels[rfqDateFilter] || rfqDateFilter}`, key: 'rfq_date', value: rfqDateFilter });
 }
 if (dueDateFilter) {
@@ -139,6 +177,9 @@ if (valueFilter) {
   const valueLabels: Record<string, string> = { '0_10k': '₹0–10k', '10k_50k': '₹10k–50k', '50k_1L': '₹50k–1L', '1L_plus': '₹1L+' };
   activeChips.push({ label: `Value: ${valueLabels[valueFilter] || valueFilter}`, key: 'value', value: valueFilter });
 }
+if (yearFilter) activeChips.push({ label: `Year: ${yearFilter}`, key: 'year', value: yearFilter });
+if (fromDate) activeChips.push({ label: `From: ${fromDate}`, key: 'from_date', value: fromDate });
+if (toDate) activeChips.push({ label: `To: ${toDate}`, key: 'to_date', value: toDate });
 
 // Build URL helper for removing a single filter
 function removeFilterUrl(key: string): string {
@@ -265,7 +306,7 @@ const priorityColors: Record<string, string> = {
 
     <!-- Filter Bar (Dropdowns) -->
     <div class="bg-surface-card border border-border rounded-lg p-3">
-      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2">
         <!-- Status -->
         <select id="filter-status" class="w-full px-3 py-2 pr-7 bg-surface border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors appearance-none cursor-pointer" data-key="status">
           <option value="">Status</option>
@@ -286,9 +327,21 @@ const priorityColors: Record<string, string> = {
         <select id="filter-rfq-date" class="w-full px-3 py-2 pr-7 bg-surface border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors appearance-none cursor-pointer" data-key="rfq_date">
           <option value="">RFQ Date</option>
           <option value="today" selected={rfqDateFilter === 'today'}>Today</option>
+          <option value="yesterday" selected={rfqDateFilter === 'yesterday'}>Yesterday</option>
           <option value="last_7" selected={rfqDateFilter === 'last_7'}>Last 7 Days</option>
           <option value="last_30" selected={rfqDateFilter === 'last_30'}>Last 30 Days</option>
           <option value="this_month" selected={rfqDateFilter === 'this_month'}>This Month</option>
+          <option value="last_month" selected={rfqDateFilter === 'last_month'}>Last Month</option>
+          <option value="this_quarter" selected={rfqDateFilter === 'this_quarter'}>This Quarter</option>
+          <option value="last_quarter" selected={rfqDateFilter === 'last_quarter'}>Last Quarter</option>
+          <option value="this_year" selected={rfqDateFilter === 'this_year'}>This Year</option>
+          <option value="last_year" selected={rfqDateFilter === 'last_year'}>Last Year</option>
+          <option value="all_time" selected={rfqDateFilter === 'all_time'}>All Time</option>
+        </select>
+        <!-- Year -->
+        <select id="filter-year" class="w-full px-3 py-2 pr-7 bg-surface border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors appearance-none cursor-pointer" data-key="year">
+          <option value="">Year</option>
+          {years.map((y: string) => <option value={y} selected={yearFilter === y}>{y}</option>)}
         </select>
         <!-- Due Date -->
         <select id="filter-due-date" class="w-full px-3 py-2 pr-7 bg-surface border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors appearance-none cursor-pointer" data-key="due_date">
@@ -317,18 +370,37 @@ const priorityColors: Record<string, string> = {
       </div>
 
       <!-- Advanced Search (collapsed) -->
-      <details class="mt-3">
+      <details class="mt-3" open={!!(fromDate || toDate)}>
         <summary class="text-xs text-text-muted cursor-pointer hover:text-text transition-colors select-none">Advanced Search</summary>
-        <form method="GET" class="mt-2 relative">
-          <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-          <input type="text" name="q" value={search} placeholder="Search by RFQ#, part name, customer..." class="w-full pl-10 pr-4 py-2 bg-surface border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
-          {statusFilter && <input type="hidden" name="status" value={statusFilter} />}
-          {customerFilter && <input type="hidden" name="customer" value={customerFilter} />}
-          {rfqDateFilter && <input type="hidden" name="rfq_date" value={rfqDateFilter} />}
-          {dueDateFilter && <input type="hidden" name="due_date" value={dueDateFilter} />}
-          {priorityFilter && <input type="hidden" name="priority" value={priorityFilter} />}
-          {valueFilter && <input type="hidden" name="value" value={valueFilter} />}
-        </form>
+        <div class="mt-2 space-y-2">
+          <!-- Custom Date Range -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
+            <div>
+              <label for="from-date" class="text-xs text-text-muted block mb-1">From Date</label>
+              <input type="date" id="from-date" value={fromDate} class="w-full px-3 py-2 bg-surface border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+            </div>
+            <div>
+              <label for="to-date" class="text-xs text-text-muted block mb-1">To Date</label>
+              <input type="date" id="to-date" value={toDate} class="w-full px-3 py-2 bg-surface border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+            </div>
+            <button id="apply-date-range" class="px-3 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-medium transition-colors">Apply Range</button>
+            {(fromDate || toDate) && <button id="clear-date-range" class="px-3 py-2 border border-border hover:bg-surface-card rounded-lg text-xs transition-colors">Clear Range</button>}
+          </div>
+          <!-- Text Search -->
+          <form method="GET" class="relative">
+            <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+            <input type="text" name="q" value={search} placeholder="Search by RFQ#, part name, customer..." class="w-full pl-10 pr-4 py-2 bg-surface border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+            {statusFilter && <input type="hidden" name="status" value={statusFilter} />}
+            {customerFilter && <input type="hidden" name="customer" value={customerFilter} />}
+            {rfqDateFilter && <input type="hidden" name="rfq_date" value={rfqDateFilter} />}
+            {dueDateFilter && <input type="hidden" name="due_date" value={dueDateFilter} />}
+            {priorityFilter && <input type="hidden" name="priority" value={priorityFilter} />}
+            {valueFilter && <input type="hidden" name="value" value={valueFilter} />}
+            {yearFilter && <input type="hidden" name="year" value={yearFilter} />}
+            {fromDate && <input type="hidden" name="from_date" value={fromDate} />}
+            {toDate && <input type="hidden" name="to_date" value={toDate} />}
+          </form>
+        </div>
       </details>
     </div>
 
@@ -475,6 +547,24 @@ const priorityColors: Record<string, string> = {
     const el = e.target as HTMLSelectElement;
     const url = new URL(window.location.href);
     url.searchParams.set('per_page', el.value);
+    url.searchParams.delete('page');
+    window.location.href = url.toString();
+  });
+
+  document.getElementById('apply-date-range')?.addEventListener('click', () => {
+    const from = (document.getElementById('from-date') as HTMLInputElement).value;
+    const to = (document.getElementById('to-date') as HTMLInputElement).value;
+    const url = new URL(window.location.href);
+    if (from) url.searchParams.set('from_date', from); else url.searchParams.delete('from_date');
+    if (to) url.searchParams.set('to_date', to); else url.searchParams.delete('to_date');
+    url.searchParams.delete('page');
+    window.location.href = url.toString();
+  });
+
+  document.getElementById('clear-date-range')?.addEventListener('click', () => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('from_date');
+    url.searchParams.delete('to_date');
     url.searchParams.delete('page');
     window.location.href = url.toString();
   });

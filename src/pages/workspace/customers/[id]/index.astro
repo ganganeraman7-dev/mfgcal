@@ -183,30 +183,30 @@ const analyticsRfqs = allRfqs.map((r: any) => ({
 
     <!-- SECTION 2: Overview KPIs -->
     <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
-      <div class="bg-surface-card border border-border rounded-lg p-3 text-center">
+      <a href={`/workspace/rfqs?customer=${customerId}`} class="bg-surface-card border border-border rounded-lg p-3 text-center cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors focus:outline-none focus:ring-2 focus:ring-primary/30 min-h-[44px]">
         <p class="text-lg font-bold">{totalRfqs}</p><p class="text-xs text-text-muted">Total RFQs</p>
-      </div>
-      <div class="bg-surface-card border border-border rounded-lg p-3 text-center">
+      </a>
+      <a href={`/workspace/rfqs?customer=${customerId}&status=open`} class="bg-surface-card border border-border rounded-lg p-3 text-center cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors focus:outline-none focus:ring-2 focus:ring-primary/30 min-h-[44px]">
         <p class="text-lg font-bold">{openRfqs}</p><p class="text-xs text-text-muted">Open</p>
-      </div>
-      <div class="bg-surface-card border border-border rounded-lg p-3 text-center">
+      </a>
+      <a href={`/workspace/rfqs?customer=${customerId}&status=won`} class="bg-surface-card border border-border rounded-lg p-3 text-center cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors focus:outline-none focus:ring-2 focus:ring-primary/30 min-h-[44px]">
         <p class="text-lg font-bold text-success">{wonRfqs}</p><p class="text-xs text-text-muted">Won</p>
-      </div>
-      <div class="bg-surface-card border border-border rounded-lg p-3 text-center">
+      </a>
+      <a href={`/workspace/rfqs?customer=${customerId}&status=lost`} class="bg-surface-card border border-border rounded-lg p-3 text-center cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors focus:outline-none focus:ring-2 focus:ring-primary/30 min-h-[44px]">
         <p class="text-lg font-bold text-danger">{lostRfqs}</p><p class="text-xs text-text-muted">Lost</p>
-      </div>
-      <div class="bg-surface-card border border-border rounded-lg p-3 text-center">
+      </a>
+      <button type="button" onclick="document.getElementById('analytics-section')?.scrollIntoView({behavior:'smooth'})" class="bg-surface-card border border-border rounded-lg p-3 text-center cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors focus:outline-none focus:ring-2 focus:ring-primary/30 min-h-[44px]">
         <p class="text-lg font-bold">{winRate}%</p><p class="text-xs text-text-muted">Win Rate</p>
-      </div>
-      <div class="bg-surface-card border border-border rounded-lg p-3 text-center">
+      </button>
+      <a href={`/workspace/rfqs?customer=${customerId}&sort=value`} class="bg-surface-card border border-border rounded-lg p-3 text-center cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors focus:outline-none focus:ring-2 focus:ring-primary/30 min-h-[44px]">
         <p class="text-sm font-bold">{formatCurrency(totalValue, defaultCurrency)}</p><p class="text-xs text-text-muted">Total Value</p>
-      </div>
-      <div class="bg-surface-card border border-border rounded-lg p-3 text-center">
+      </a>
+      <a href={`/workspace/rfqs?customer=${customerId}&status=won&sort=value`} class="bg-surface-card border border-border rounded-lg p-3 text-center cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors focus:outline-none focus:ring-2 focus:ring-primary/30 min-h-[44px]">
         <p class="text-sm font-bold text-success">{formatCurrency(wonValue, defaultCurrency)}</p><p class="text-xs text-text-muted">Won Value</p>
-      </div>
-      <div class="bg-surface-card border border-border rounded-lg p-3 text-center">
+      </a>
+      <button type="button" onclick="document.getElementById('opportunityTracker')?.scrollIntoView({behavior:'smooth'})" class="bg-surface-card border border-border rounded-lg p-3 text-center cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors focus:outline-none focus:ring-2 focus:ring-primary/30 min-h-[44px]">
         <p class="text-sm font-bold">{formatCurrency(pipelineValue, defaultCurrency)}</p><p class="text-xs text-text-muted">Pipeline</p>
-      </div>
+      </button>
     </div>
 
     <!-- SECTION 3: Customer Activity + SECTION 4: Opportunity Tracker -->
@@ -226,7 +226,7 @@ const analyticsRfqs = allRfqs.map((r: any) => ({
       </div>
 
       <div class="bg-surface-card border border-border rounded-xl p-5">
-        <h2 class="text-sm font-semibold mb-4">Opportunity Tracker</h2>
+        <h2 class="text-sm font-semibold mb-4" id="opportunityTracker">Opportunity Tracker</h2>
         <div class="space-y-4">
           <div class="flex items-center justify-between p-3 bg-primary/5 rounded-lg">
             <div><p class="text-xs text-text-muted">Active Pipeline</p><p class="text-lg font-bold">{formatCurrency(pipelineValue, defaultCurrency)}</p></div>
@@ -306,7 +306,7 @@ const analyticsRfqs = allRfqs.map((r: any) => ({
           </div>
         </div>
         <!-- Metric Selector -->
-        <div class="flex flex-wrap items-center gap-2 mb-4" id="metric-selector-wrap">
+        <div class="flex flex-wrap items-center gap-2 mb-6 relative z-10" id="metric-selector-wrap">
           <span class="text-xs text-text-muted">Metric:</span>
           <div class="flex items-center gap-1 overflow-x-auto">
             <button type="button" data-metric="count" class="metric-btn px-2.5 py-1 rounded-md text-xs font-medium bg-primary/10 text-primary border border-primary/30">RFQs Received</button>
@@ -316,7 +316,7 @@ const analyticsRfqs = allRfqs.map((r: any) => ({
           </div>
         </div>
         <!-- Single Chart Area -->
-        <div id="chart-area" class="h-44 relative mb-4"></div>
+        <div id="chart-area" class="h-44 relative overflow-hidden mb-4"></div>
         <!-- Compare KPI Table (shown in compare mode) -->
         <div id="compare-kpi-table" class="hidden mb-4"></div>
         <div id="growth-analysis" class="hidden mb-4"></div>
@@ -331,39 +331,56 @@ const analyticsRfqs = allRfqs.map((r: any) => ({
     )}
 
     <!-- SECTION 5: RFQ History -->
-    <div class="bg-surface-card border border-border rounded-xl p-5">
+    <div class="bg-surface-card border border-border rounded-xl p-5" id="rfq-history-section">
       <div class="flex items-center justify-between mb-4">
         <h2 class="text-sm font-semibold">RFQ History</h2>
-        <span class="text-xs text-text-muted">{totalRfqs} total</span>
+        <div class="flex items-center gap-3">
+          <div class="flex items-center gap-1.5">
+            <span class="text-xs text-text-muted">Show:</span>
+            <select id="rfq-page-size" class="px-2 py-1 bg-surface-elevated border border-border rounded-lg text-xs focus:outline-none focus:border-primary">
+              <option value="10">10</option>
+              <option value="25">25</option>
+              <option value="50">50</option>
+              <option value="100">100</option>
+            </select>
+          </div>
+          <span class="text-xs text-text-muted">{totalRfqs} total</span>
+        </div>
       </div>
       {allRfqs.length === 0 ? (
         <p class="text-sm text-text-muted text-center py-8">No RFQs yet. Create one to get started.</p>
       ) : (
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm">
-            <thead>
-              <tr class="border-b border-border text-left text-xs text-text-muted">
-                <th class="pb-2 pr-3">RFQ #</th>
-                <th class="pb-2 pr-3">Date</th>
-                <th class="pb-2 pr-3">Due</th>
-                <th class="pb-2 pr-3">Status</th>
-                <th class="pb-2 pr-3">Priority</th>
-                <th class="pb-2 pr-3 text-right">Value</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-border">
-              {allRfqs.map((r: any) => (
-                <tr class="hover:bg-surface-elevated/50">
-                  <td class="py-2.5 pr-3"><a href={`/workspace/rfqs/${r.id}`} class="text-primary hover:underline font-medium">{r.rfq_number}</a></td>
-                  <td class="py-2.5 pr-3 text-text-muted">{formatDate(r.created_at)}</td>
-                  <td class="py-2.5 pr-3 text-text-muted">{formatDate(r.due_date)}</td>
-                  <td class="py-2.5 pr-3"><span class={`inline-flex px-2 py-0.5 rounded text-xs font-medium ${statusBadge(r.status)}`}>{(r.status || '').replace('_', ' ')}</span></td>
-                  <td class="py-2.5 pr-3 text-text-muted capitalize">{r.priority || '—'}</td>
-                  <td class="py-2.5 text-right font-medium">{r.estimated_value ? formatCurrency(r.estimated_value, r.currency_code || defaultCurrency) : '—'}</td>
+        <div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+              <thead>
+                <tr class="border-b border-border text-left text-xs text-text-muted">
+                  <th class="pb-2 pr-3">RFQ #</th>
+                  <th class="pb-2 pr-3">Date</th>
+                  <th class="pb-2 pr-3">Due</th>
+                  <th class="pb-2 pr-3">Status</th>
+                  <th class="pb-2 pr-3">Priority</th>
+                  <th class="pb-2 pr-3 text-right">Value</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody id="rfq-table-body" class="divide-y divide-border">
+                {allRfqs.map((r: any) => (
+                  <tr class="hover:bg-surface-elevated/50 rfq-row">
+                    <td class="py-2.5 pr-3"><a href={`/workspace/rfqs/${r.id}`} class="text-primary hover:underline font-medium">{r.rfq_number}</a></td>
+                    <td class="py-2.5 pr-3 text-text-muted">{formatDate(r.created_at)}</td>
+                    <td class="py-2.5 pr-3 text-text-muted">{formatDate(r.due_date)}</td>
+                    <td class="py-2.5 pr-3"><span class={`inline-flex px-2 py-0.5 rounded text-xs font-medium ${statusBadge(r.status)}`}>{(r.status || '').replace('_', ' ')}</span></td>
+                    <td class="py-2.5 pr-3 text-text-muted capitalize">{r.priority || '—'}</td>
+                    <td class="py-2.5 text-right font-medium">{r.estimated_value ? formatCurrency(r.estimated_value, r.currency_code || defaultCurrency) : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div class="flex flex-col sm:flex-row items-center justify-between gap-3 mt-4 pt-4 border-t border-border">
+            <span id="rfq-page-info" class="text-xs text-text-muted"></span>
+            <div id="rfq-pagination" class="flex items-center gap-1"></div>
+          </div>
         </div>
       )}
     </div>
@@ -480,7 +497,7 @@ const analyticsRfqs = allRfqs.map((r: any) => ({
       function getMetricValue(d) {
         if (metric === 'count') return d.count;
         if (metric === 'value') return d.value;
-        if (metric === 'winRate') return d.winRate ?? 0;
+        if (metric === 'winRate') return d.winRate;
         return d.pipeline;
       }
 
@@ -506,7 +523,8 @@ const analyticsRfqs = allRfqs.map((r: any) => ({
       // Standard chart (bar/line)
       function renderKPIOnly(data, color) {
         const el = document.getElementById('chart-area');
-        const populated = data.filter(d => getMetricValue(d) > 0);
+        const populated = data.filter(d => (getMetricValue(d) ?? 0) > 0);
+        if (!populated.length) { el.innerHTML = '<div class="flex items-center justify-center h-full text-sm text-text-muted">No data available for selected metric</div>'; return; }
         const d = populated[0];
         const val = getMetricValue(d);
         el.innerHTML = `<div class="flex items-center justify-center h-full">
@@ -519,15 +537,17 @@ const analyticsRfqs = allRfqs.map((r: any) => ({
 
       function renderBarChart(data, color) {
         const el = document.getElementById('chart-area');
-        const populated = data.filter(d => getMetricValue(d) > 0);
+        const populated = data.filter(d => (getMetricValue(d) ?? 0) > 0);
+        if (!populated.length) { el.innerHTML = '<div class="flex items-center justify-center h-full text-sm text-text-muted">No data available for selected metric</div>'; return; }
         const max = Math.max(...populated.map(d => getMetricValue(d)), 1);
-        el.innerHTML = '<div class="flex items-end gap-3 h-full justify-center px-4">' + populated.map(d => {
+        const barAreaH = el.clientHeight - 40;
+        el.innerHTML = '<div class="flex items-end gap-3 justify-center px-4" style="height:' + barAreaH + 'px">' + populated.map(d => {
           const val = getMetricValue(d);
-          const h = Math.max(12, (val / max) * 100);
+          const h = Math.max(8, Math.round((val / max) * barAreaH));
           const tooltip = `${d.label}\n${metricLabel()}: ${fmtMetric(val)}\nRFQs: ${d.count}\nValue: ${fmtVal(d.value)}\nWin Rate: ${d.winRate !== null ? d.winRate + '%' : '—'}\nPipeline: ${fmtVal(d.pipeline)}`;
           return `<div class="flex flex-col items-center gap-1 group cursor-default" style="flex:1;max-width:120px" title="${tooltip}">
             <span class="text-[11px] font-medium">${fmtMetric(val)}</span>
-            <div class="w-full ${color} rounded transition-all group-hover:opacity-80" style="height:${h}%"></div>
+            <div class="w-full ${color} rounded transition-all group-hover:opacity-80" style="height:${h}px"></div>
             <span class="text-[10px] text-text-muted font-medium">${d.label}</span>
           </div>`;
         }).join('') + '</div>';
@@ -536,25 +556,27 @@ const analyticsRfqs = allRfqs.map((r: any) => ({
       function renderStandardChart(data, color) {
         const el = document.getElementById('chart-area');
         const values = data.map(d => getMetricValue(d));
-        const max = Math.max(...values, 1);
-        const hasData = values.some(v => v > 0);
+        const numericValues = values.map(v => v ?? 0);
+        const max = Math.max(...numericValues, 1);
+        const hasData = numericValues.some(v => v > 0) || (metric === 'winRate' && values.some(v => v !== null));
         if (!hasData) {
-          el.innerHTML = '<div class="flex items-center justify-center h-full text-xs text-text-muted">No data for this period</div>';
+          el.innerHTML = '<div class="flex items-center justify-center h-full text-sm text-text-muted">No activity recorded for selected year</div>';
           return;
         }
-        const populatedCount = values.filter(v => v > 0).length;
-        // Adaptive: 1 point = KPI card, 2-3 = bar chart, 4+ = line/bar
-        if (populatedCount === 1) { renderKPIOnly(data, color); return; }
-        if (populatedCount <= 3 && data.length > 4) { renderBarChart(data, color); return; }
+        const populatedCount = numericValues.filter(v => v > 0).length;
+        // For yearly view with very few data points, use compact display
+        if (populatedCount === 1 && view === 'yearly') { renderKPIOnly(data, color); return; }
+        if (populatedCount <= 3 && data.length > 4 && view === 'yearly') { renderBarChart(data, color); return; }
 
+        const barAreaH = el.clientHeight - 40;
         if (view === 'monthly' && populatedCount > 3) {
           // Line chart via SVG
           const w = el.clientWidth || 500;
-          const h = 160;
+          const h = el.clientHeight || 176;
           const padX = 30, padY = 20;
           const chartW = w - padX * 2, chartH = h - padY * 2;
-          const points = values.map((v, i) => {
-            const x = padX + (i / (values.length - 1 || 1)) * chartW;
+          const points = numericValues.map((v, i) => {
+            const x = padX + (i / (numericValues.length - 1 || 1)) * chartW;
             const y = padY + chartH - (v / max) * chartH;
             return { x, y, v, label: data[i].label };
           });
@@ -566,7 +588,7 @@ const analyticsRfqs = allRfqs.map((r: any) => ({
           }
           svg += `<path d="${pathD}" fill="none" stroke="${LINE_COLORS[0]}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`;
           points.forEach(p => {
-            const tooltip = `${p.label}\n${metricLabel()}: ${fmtMetric(p.v)}`;
+            const tooltip = `${p.label}\n${metricLabel()}: ${p.v !== null ? fmtMetric(p.v) : 'N/A'}`;
             svg += `<circle cx="${p.x}" cy="${p.y}" r="3.5" fill="${LINE_COLORS[0]}"><title>${tooltip}</title></circle>`;
           });
           points.forEach(p => {
@@ -575,15 +597,17 @@ const analyticsRfqs = allRfqs.map((r: any) => ({
           svg += '</svg>';
           el.innerHTML = svg;
         } else {
-          // Bar chart (full data)
-          el.innerHTML = '<div class="flex items-end gap-1 h-full">' + data.map((d, i) => {
-            const val = getMetricValue(d);
-            const h = Math.max(4, (val / max) * 100);
-            const display = val > 0 ? fmtMetric(val) : '';
-            const tooltip = `${d.label}\n${metricLabel()}: ${fmtMetric(val)}\nRFQs: ${d.count}\nValue: ${fmtVal(d.value)}\nWin Rate: ${d.winRate !== null ? d.winRate + '%' : '—'}\nPipeline: ${fmtVal(d.pipeline)}`;
+          // Bar chart (full data) - use pixel heights, show all periods
+          el.innerHTML = '<div class="flex items-end gap-1" style="height:' + barAreaH + 'px">' + data.map((d, i) => {
+            const rawVal = values[i];
+            const val = numericValues[i];
+            const h = val > 0 ? Math.max(4, Math.round((val / max) * barAreaH)) : 0;
+            const isNA = metric === 'winRate' && rawVal === null;
+            const display = isNA ? 'N/A' : (val > 0 ? fmtMetric(val) : '');
+            const tooltip = `${d.label}\n${metricLabel()}: ${isNA ? 'N/A' : fmtMetric(val)}\nWon: ${d.won}\nLost: ${d.lost}\nRFQs: ${d.count}`;
             return `<div class="flex-1 flex flex-col items-center gap-1 group cursor-default" title="${tooltip}">
-              <span class="text-[10px] text-text-muted opacity-0 group-hover:opacity-100 transition-opacity">${display}</span>
-              <div class="w-full ${color} rounded-sm transition-all group-hover:opacity-80" style="height:${h}%"></div>
+              <span class="text-[10px] text-text-muted ${isNA ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'} transition-opacity">${display}</span>
+              <div class="w-full ${val > 0 ? color : 'bg-border/30'} rounded-sm transition-all group-hover:opacity-80" style="height:${val > 0 ? h : 2}px"></div>
               <span class="text-[9px] text-text-muted">${d.label}</span>
             </div>`;
           }).join('') + '</div>';
@@ -594,15 +618,15 @@ const analyticsRfqs = allRfqs.map((r: any) => ({
       function renderCompareChart() {
         const el = document.getElementById('chart-area');
         const allData = compareYears.map(y => ({ year: y, data: aggregate(y) }));
-        const allValues = allData.flatMap(d => d.data.map(p => getMetricValue(p)));
+        const allValues = allData.flatMap(d => d.data.map(p => getMetricValue(p) ?? 0));
         const max = Math.max(...allValues, 1);
         const hasData = allValues.some(v => v > 0);
         if (!hasData) {
-          el.innerHTML = '<div class="flex items-center justify-center h-full text-xs text-text-muted">No data for compared years</div>';
+          el.innerHTML = '<div class="flex items-center justify-center h-full text-sm text-text-muted">No data available for selected metric</div>';
           return;
         }
         const w = el.clientWidth || 500;
-        const h = 160;
+        const h = el.clientHeight || 176;
         const padX = 30, padY = 20;
         const chartW = w - padX * 2, chartH = h - padY * 2;
         let svg = `<svg width="100%" height="${h}" viewBox="0 0 ${w} ${h}" class="overflow-visible">`;
@@ -616,14 +640,14 @@ const analyticsRfqs = allRfqs.map((r: any) => ({
           const color = LINE_COLORS[yi % LINE_COLORS.length];
           const points = yd.data.map((d, i) => {
             const x = padX + (i / (yd.data.length - 1 || 1)) * chartW;
-            const v = getMetricValue(d);
+            const v = getMetricValue(d) ?? 0;
             const y = padY + chartH - (v / max) * chartH;
             return { x, y, v, label: d.label };
           });
           const pathD = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x},${p.y}`).join(' ');
           svg += `<path d="${pathD}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.85"/>`;
           points.forEach(p => {
-            const tooltip = `${yd.year} - ${p.label}\n${metricLabel()}: ${fmtMetric(p.v)}`;
+            const tooltip = `${yd.year} - ${p.label}\n${metricLabel()}: ${p.v !== null ? fmtMetric(p.v) : 'N/A'}`;
             svg += `<circle cx="${p.x}" cy="${p.y}" r="3" fill="${color}"><title>${tooltip}</title></circle>`;
           });
         });
@@ -880,6 +904,64 @@ const analyticsRfqs = allRfqs.map((r: any) => ({
       // Year select
       yearSelect.addEventListener('change', () => { selectedYear = yearSelect.value; render(); });
 
+      render();
+    })();
+    </script>
+  )}
+
+  {allRfqs.length > 0 && (
+    <script is:inline>
+    (function() {
+      const rows = Array.from(document.querySelectorAll('#rfq-table-body .rfq-row'));
+      const total = rows.length;
+      if (!total) return;
+      const sizeSelect = document.getElementById('rfq-page-size');
+      const info = document.getElementById('rfq-page-info');
+      const nav = document.getElementById('rfq-pagination');
+
+      const params = new URLSearchParams(window.location.search);
+      let pageSize = parseInt(params.get('pageSize')) || 10;
+      let page = parseInt(params.get('page')) || 1;
+      sizeSelect.value = String([10,25,50,100].includes(pageSize) ? pageSize : 10);
+
+      function render() {
+        const totalPages = Math.ceil(total / pageSize);
+        page = Math.max(1, Math.min(page, totalPages));
+        const start = (page - 1) * pageSize;
+        const end = Math.min(start + pageSize, total);
+
+        rows.forEach((r, i) => r.style.display = (i >= start && i < end) ? '' : 'none');
+        info.textContent = `Showing ${start + 1}–${end} of ${total} RFQs`;
+
+        // Pagination buttons
+        let btns = '';
+        const btnCls = 'px-2.5 py-1 rounded text-xs font-medium transition-colors';
+        const act = `${btnCls} bg-primary text-white`;
+        const def = `${btnCls} hover:bg-surface-elevated text-text-muted`;
+        const dis = `${btnCls} text-text-muted/40 pointer-events-none`;
+
+        btns += `<button class="${page === 1 ? dis : def}" data-p="${page - 1}">&laquo; Prev</button>`;
+        // Show max 5 page buttons
+        let s = Math.max(1, page - 2), e = Math.min(totalPages, s + 4);
+        s = Math.max(1, e - 4);
+        for (let i = s; i <= e; i++) {
+          btns += `<button class="${i === page ? act : def}" data-p="${i}">${i}</button>`;
+        }
+        btns += `<button class="${page === totalPages ? dis : def}" data-p="${page + 1}">Next &raquo;</button>`;
+        nav.innerHTML = btns;
+
+        // Update URL without reload
+        const url = new URL(window.location);
+        url.searchParams.set('page', page);
+        url.searchParams.set('pageSize', pageSize);
+        history.replaceState(null, '', url);
+      }
+
+      nav.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-p]');
+        if (btn) { page = parseInt(btn.dataset.p); render(); }
+      });
+      sizeSelect.addEventListener('change', () => { pageSize = parseInt(sizeSelect.value); page = 1; render(); });
       render();
     })();
     </script>

@@ -1,6 +1,6 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
-import { c as createAstro, a as createComponent, f as renderComponent, r as renderTemplate, b as addAttribute, m as maybeRenderHead } from '../../chunks/astro/server_CKlUuTrP.mjs';
-import { $ as $$WorkspaceLayout } from '../../chunks/WorkspaceLayout_BwxO8ofz.mjs';
+import { c as createAstro, a as createComponent, f as renderComponent, r as renderTemplate, b as addAttribute, m as maybeRenderHead } from '../../chunks/astro/server_mi8S-P_H.mjs';
+import { $ as $$WorkspaceLayout } from '../../chunks/WorkspaceLayout_D0GvfZBO.mjs';
 export { renderers } from '../../renderers.mjs';
 
 var __freeze = Object.freeze;

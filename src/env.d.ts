@@ -21,6 +21,8 @@ declare namespace App {
         DB: D1Database;
         STORAGE: R2Bucket;
         BREVO_API_KEY: string;
+        SUPABASE_URL: string;
+        SUPABASE_ANON_KEY: string;
       };
     };
     user?: User;

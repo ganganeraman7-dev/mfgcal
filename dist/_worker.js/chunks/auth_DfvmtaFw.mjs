@@ -91,4 +91,4 @@ function getSessionIdFromCookie(cookie) {
   return match ? match[1] : null;
 }
 
-export { authenticateUser as a, createSession as b, createPasswordReset as c, getSessionCookie as d, deleteSession as e, clearSessionCookie as f, getSessionIdFromCookie as g, createUser as h, hashPassword as i, resetPassword as r, validateSession as v };
+export { getSessionIdFromCookie as a, createPasswordReset as b, createSession as c, authenticateUser as d, deleteSession as e, clearSessionCookie as f, getSessionCookie as g, createUser as h, hashPassword as i, resetPassword as r, validateSession as v };

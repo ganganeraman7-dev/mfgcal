@@ -83,10 +83,30 @@ for (const c of customers.results) {
         <h1 class="heading-1-workspace">Customers</h1>
         <p class="text-text-muted text-sm mt-1">{customers.results.length} customer{customers.results.length !== 1 ? 's' : ''}</p>
       </div>
-      <button type="button" id="newCustomerBtn" class="inline-flex items-center gap-2 px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">
-        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
-        New Customer
-      </button>
+      <div class="flex items-center gap-3">
+        <button type="button" id="compareBtn" class="hidden items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium transition-colors">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6m6 0h6m-6 0V9a2 2 0 012-2h2a2 2 0 012 2v10m6 0v-4a2 2 0 00-2-2h-2a2 2 0 00-2 2v4"/></svg>
+          Compare (<span id="compareCount">0</span>)
+        </button>
+        <button type="button" id="toggleSelectBtn" class="inline-flex items-center gap-2 px-4 py-2.5 border border-border hover:bg-surface-elevated rounded-lg text-sm font-medium transition-colors">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
+          Select
+        </button>
+        <button type="button" id="newCustomerBtn" class="inline-flex items-center gap-2 px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+          New Customer
+        </button>
+      </div>
+    </div>
+
+    <!-- Selection toolbar (hidden until select mode) -->
+    <div id="selectionToolbar" class="hidden flex items-center gap-3 p-3 bg-indigo-600/10 border border-indigo-500/30 rounded-lg">
+      <label class="inline-flex items-center gap-2 cursor-pointer text-sm">
+        <input type="checkbox" id="selectAllCheckbox" class="w-4 h-4 rounded border-border text-indigo-600 focus:ring-indigo-500" />
+        Select All Visible
+      </label>
+      <button type="button" id="clearSelectionBtn" class="text-sm text-text-muted hover:text-text transition-colors">Clear</button>
+      <span class="ml-auto text-xs text-text-muted"><span id="selectedInfo">0</span> of {customers.results.length} selected (min 2, max 10)</span>
     </div>
 
     <!-- Health Summary Bar -->
@@ -173,7 +193,9 @@ for (const c of customers.results) {
           const stats = customerStats[c.id] || { total: 0, won: 0, lost: 0, winRate: 0, totalValue: 0, lastRfqDate: null, daysSince: null, healthStatus: 'dormant' };
           const statusColor = stats.healthStatus === 'active' ? 'bg-success' : stats.healthStatus === 'cooling' ? 'bg-warning' : 'bg-danger';
           return (
-            <a href={`/workspace/customers/${c.id}`} class="group block bg-surface-card border border-border rounded-xl p-4 hover:border-primary/50 hover:shadow-sm transition-all cursor-pointer">
+            <div class="group relative bg-surface-card border border-border rounded-xl p-4 hover:border-primary/50 hover:shadow-sm transition-all">
+              <input type="checkbox" data-customer-id={c.id} data-customer-name={c.company_name} class="customer-checkbox hidden absolute top-3 left-3 w-4 h-4 rounded border-border text-indigo-600 focus:ring-indigo-500 z-10" />
+              <a href={`/workspace/customers/${c.id}`} class="customer-link block">
               <div class="flex items-start justify-between mb-3">
                 <div class="min-w-0 flex-1">
                   <div class="flex items-center gap-2">
@@ -211,6 +233,7 @@ for (const c of customers.results) {
                 )}
               </div>
             </a>
+            </div>
           );
         })}
       </div>
@@ -223,6 +246,80 @@ for (const c of customers.results) {
     });
     document.getElementById('cancelCustomer')?.addEventListener('click', () => {
       document.getElementById('newCustomerForm')?.classList.add('hidden');
+    });
+
+    // Compare Customers multi-select logic
+    let selectMode = false;
+    const selectedIds = new Set();
+    const toggleBtn = document.getElementById('toggleSelectBtn');
+    const toolbar = document.getElementById('selectionToolbar');
+    const compareBtn = document.getElementById('compareBtn');
+    const countEl = document.getElementById('compareCount');
+    const infoEl = document.getElementById('selectedInfo');
+    const selectAllCb = document.getElementById('selectAllCheckbox');
+    const clearBtn = document.getElementById('clearSelectionBtn');
+    const checkboxes = document.querySelectorAll('.customer-checkbox');
+
+    function updateUI() {
+      const n = selectedIds.size;
+      if (countEl) countEl.textContent = n;
+      if (infoEl) infoEl.textContent = n;
+      if (compareBtn) {
+        if (n >= 2) { compareBtn.classList.remove('hidden'); compareBtn.classList.add('inline-flex'); }
+        else { compareBtn.classList.add('hidden'); compareBtn.classList.remove('inline-flex'); }
+      }
+      if (selectAllCb) selectAllCb.checked = checkboxes.length > 0 && selectedIds.size === checkboxes.length;
+    }
+
+    toggleBtn?.addEventListener('click', () => {
+      selectMode = !selectMode;
+      if (selectMode) {
+        toolbar?.classList.remove('hidden');
+        toolbar?.classList.add('flex');
+        toggleBtn.textContent = 'Cancel';
+        checkboxes.forEach(cb => { cb.classList.remove('hidden'); cb.closest('.group')?.classList.add('pl-9'); });
+      } else {
+        toolbar?.classList.add('hidden');
+        toolbar?.classList.remove('flex');
+        toggleBtn.innerHTML = '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg> Select';
+        checkboxes.forEach(cb => { cb.checked = false; cb.classList.add('hidden'); cb.closest('.group')?.classList.remove('pl-9'); });
+        selectedIds.clear();
+        updateUI();
+      }
+    });
+
+    checkboxes.forEach(cb => {
+      cb.addEventListener('change', (e) => {
+        const id = cb.dataset.customerId;
+        if (cb.checked) {
+          if (selectedIds.size >= 10) { cb.checked = false; return; }
+          selectedIds.add(id);
+        } else { selectedIds.delete(id); }
+        updateUI();
+      });
+      cb.addEventListener('click', e => e.stopPropagation());
+    });
+
+    selectAllCb?.addEventListener('change', () => {
+      if (selectAllCb.checked) {
+        checkboxes.forEach(cb => { if (selectedIds.size < 10) { cb.checked = true; selectedIds.add(cb.dataset.customerId); } });
+      } else {
+        checkboxes.forEach(cb => { cb.checked = false; });
+        selectedIds.clear();
+      }
+      updateUI();
+    });
+
+    clearBtn?.addEventListener('click', () => {
+      checkboxes.forEach(cb => { cb.checked = false; });
+      selectedIds.clear();
+      updateUI();
+    });
+
+    compareBtn?.addEventListener('click', () => {
+      if (selectedIds.size >= 2) {
+        window.location.href = '/workspace/customers/compare?ids=' + Array.from(selectedIds).join(',');
+      }
     });
   </script>
 </WorkspaceLayout>

@@ -2,10 +2,12 @@
 export const prerender = false;
 import '../../../styles/global.css';
 import { createPasswordReset } from '../../../lib/auth';
+import { sendEmail, buildPasswordResetEmailHtml } from '../../../lib/email';
 
 let success = false;
 let error = '';
 const db = Astro.locals.runtime.env.DB;
+const brevoKey = Astro.locals.runtime.env.BREVO_API_KEY;
 
 if (Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
@@ -14,7 +16,15 @@ if (Astro.request.method === 'POST') {
   if (!email) {
     error = 'Please enter your email.';
   } else {
-    await createPasswordReset(db, email);
+    const token = await createPasswordReset(db, email);
+    if (token) {
+      const resetUrl = new URL(`/workspace/reset-password?token=${token}`, Astro.url.origin).toString();
+      const html = buildPasswordResetEmailHtml(resetUrl);
+      const result = await sendEmail(brevoKey, { to: email, subject: 'Reset your MfgCal password', html });
+      if (!result.success) {
+        console.error('Password reset email failed:', result.error);
+      }
+    }
     success = true; // Always show success to prevent email enumeration
   }
 }

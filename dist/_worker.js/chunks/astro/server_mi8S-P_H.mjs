@@ -2810,6 +2810,35 @@ async function renderPage(result, componentFactory, props, children, streaming, 
   }
 }
 
+function getDefaultExportFromCjs (x) {
+	return x && x.__esModule && Object.prototype.hasOwnProperty.call(x, 'default') ? x['default'] : x;
+}
+
+function getAugmentedNamespace(n) {
+  if (Object.prototype.hasOwnProperty.call(n, '__esModule')) return n;
+  var f = n.default;
+	if (typeof f == "function") {
+		var a = function a () {
+			if (this instanceof a) {
+        return Reflect.construct(f, arguments, this.constructor);
+			}
+			return f.apply(this, arguments);
+		};
+		a.prototype = f.prototype;
+  } else a = {};
+  Object.defineProperty(a, '__esModule', {value: true});
+	Object.keys(n).forEach(function (k) {
+		var d = Object.getOwnPropertyDescriptor(n, k);
+		Object.defineProperty(a, k, d.get ? d : {
+			enumerable: true,
+			get: function () {
+				return n[k];
+			}
+		});
+	});
+	return a;
+}
+
 /*! https://mths.be/cssesc v3.0.0 by @mathias */
 
 var cssesc_1;
@@ -2950,4 +2979,4 @@ function spreadAttributes(values = {}, _name, { class: scopedClassName } = {}) {
   return markHTMLString(output);
 }
 
-export { isRenderInstruction as $, AstroError as A, createSlotValueFromString as B, isAstroComponentFactory as C, DEFAULT_404_COMPONENT as D, i18nNoLocaleFoundInPath as E, Fragment as F, ResponseSentError as G, MiddlewareNoDataOrNextCalled as H, MiddlewareNotAResponse as I, originPathnameSymbol as J, RewriteWithBodyUsed as K, LocalsNotAnObject as L, MissingSharp as M, NOOP_MIDDLEWARE_HEADER as N, GetStaticPathsRequired as O, InvalidGetStaticPathsReturn as P, InvalidGetStaticPathsEntry as Q, REDIRECT_STATUS_CODES as R, GetStaticPathsExpectedParams as S, GetStaticPathsInvalidRouteParam as T, PageNumberParamNotFound as U, NoMatchingStaticPathFound as V, PrerenderDynamicEndpointPathCollide as W, ReservedSlotName as X, renderSlotToString as Y, renderJSX as Z, chunkToString as _, createComponent as a, ForbiddenRewrite as a0, SessionStorageSaveError as a1, SessionStorageInitError as a2, ASTRO_VERSION as a3, green as a4, LocalsReassigned as a5, PrerenderClientAddressNotAvailable as a6, ClientAddressNotAvailable as a7, StaticClientAddressNotAvailable as a8, AstroResponseHeadersReassigned as a9, renderPage as aa, REWRITE_DIRECTIVE_HEADER_KEY as ab, REWRITE_DIRECTIVE_HEADER_VALUE as ac, renderEndpoint as ad, ExpectedImage as ae, LocalImageUsedWrongly as af, MissingImageDimension as ag, UnsupportedImageFormat as ah, IncompatibleDescriptorOptions as ai, UnsupportedImageConversion as aj, toStyleString as ak, NoImageMetadata as al, FailedToFetchRemoteImageDimensions as am, ExpectedImageOptions as an, ExpectedNotESMImage as ao, InvalidImageService as ap, ImageMissingAlt as aq, spreadAttributes as ar, ExperimentalFontsNotEnabled as as, FontFamilyNotFound as at, addAttribute as b, createAstro as c, renderSlot as d, renderHead as e, renderComponent as f, renderScript as g, defineScriptVars as h, decodeKey as i, ActionsReturnedInvalidDataError as j, escape as k, ROUTE_TYPE_HEADER as l, maybeRenderHead as m, REROUTE_DIRECTIVE_HEADER as n, bold as o, red as p, dim as q, renderTemplate as r, blue as s, ActionNotFoundError as t, unescapeHTML as u, clientAddressSymbol as v, REROUTABLE_STATUS_CODES as w, responseSentSymbol as x, yellow as y, decryptString as z };
+export { chunkToString as $, AstroError as A, decryptString as B, createSlotValueFromString as C, DEFAULT_404_COMPONENT as D, isAstroComponentFactory as E, Fragment as F, i18nNoLocaleFoundInPath as G, ResponseSentError as H, MiddlewareNoDataOrNextCalled as I, MiddlewareNotAResponse as J, originPathnameSymbol as K, LocalsNotAnObject as L, MissingSharp as M, NOOP_MIDDLEWARE_HEADER as N, RewriteWithBodyUsed as O, GetStaticPathsRequired as P, InvalidGetStaticPathsReturn as Q, REDIRECT_STATUS_CODES as R, InvalidGetStaticPathsEntry as S, GetStaticPathsExpectedParams as T, GetStaticPathsInvalidRouteParam as U, PageNumberParamNotFound as V, NoMatchingStaticPathFound as W, PrerenderDynamicEndpointPathCollide as X, ReservedSlotName as Y, renderSlotToString as Z, renderJSX as _, createComponent as a, isRenderInstruction as a0, ForbiddenRewrite as a1, SessionStorageSaveError as a2, SessionStorageInitError as a3, ASTRO_VERSION as a4, green as a5, LocalsReassigned as a6, PrerenderClientAddressNotAvailable as a7, ClientAddressNotAvailable as a8, StaticClientAddressNotAvailable as a9, AstroResponseHeadersReassigned as aa, renderPage as ab, REWRITE_DIRECTIVE_HEADER_KEY as ac, REWRITE_DIRECTIVE_HEADER_VALUE as ad, renderEndpoint as ae, ExpectedImage as af, LocalImageUsedWrongly as ag, MissingImageDimension as ah, UnsupportedImageFormat as ai, IncompatibleDescriptorOptions as aj, UnsupportedImageConversion as ak, toStyleString as al, NoImageMetadata as am, FailedToFetchRemoteImageDimensions as an, ExpectedImageOptions as ao, ExpectedNotESMImage as ap, InvalidImageService as aq, ImageMissingAlt as ar, spreadAttributes as as, ExperimentalFontsNotEnabled as at, FontFamilyNotFound as au, getAugmentedNamespace as av, addAttribute as b, createAstro as c, renderSlot as d, renderHead as e, renderComponent as f, renderScript as g, defineScriptVars as h, getDefaultExportFromCjs as i, decodeKey as j, ActionsReturnedInvalidDataError as k, escape as l, maybeRenderHead as m, ROUTE_TYPE_HEADER as n, REROUTE_DIRECTIVE_HEADER as o, bold as p, red as q, renderTemplate as r, dim as s, blue as t, unescapeHTML as u, ActionNotFoundError as v, clientAddressSymbol as w, REROUTABLE_STATUS_CODES as x, yellow as y, responseSentSymbol as z };

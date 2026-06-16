@@ -1,0 +1,3 @@
+-- Allow empty password_hash for OAuth-only users
+-- SQLite doesn't support ALTER COLUMN, but empty string '' is used instead of NULL
+-- No schema change needed; OAuth users get password_hash = ''

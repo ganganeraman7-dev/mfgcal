@@ -1,7 +1,8 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
-import { c as createAstro, a as createComponent, r as renderTemplate, f as renderComponent, F as Fragment, e as renderHead } from '../../chunks/astro/server_CKlUuTrP.mjs';
+import { c as createAstro, a as createComponent, r as renderTemplate, f as renderComponent, F as Fragment, e as renderHead } from '../../chunks/astro/server_mi8S-P_H.mjs';
 /* empty css                                  */
-import { c as createPasswordReset } from '../../chunks/auth_qT9GAn18.mjs';
+import { b as createPasswordReset } from '../../chunks/auth_DfvmtaFw.mjs';
+import { b as buildPasswordResetEmailHtml, s as sendEmail } from '../../chunks/email_C11lvzjh.mjs';
 export { renderers } from '../../renderers.mjs';
 
 var __freeze = Object.freeze;
@@ -16,13 +17,22 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
   let success = false;
   let error = "";
   const db = Astro2.locals.runtime.env.DB;
+  const brevoKey = Astro2.locals.runtime.env.BREVO_API_KEY;
   if (Astro2.request.method === "POST") {
     const form = await Astro2.request.formData();
     const email = form.get("email")?.toString().trim() || "";
     if (!email) {
       error = "Please enter your email.";
     } else {
-      await createPasswordReset(db, email);
+      const token = await createPasswordReset(db, email);
+      if (token) {
+        const resetUrl = new URL(`/workspace/reset-password?token=${token}`, Astro2.url.origin).toString();
+        const html = buildPasswordResetEmailHtml(resetUrl);
+        const result = await sendEmail(brevoKey, { to: email, subject: "Reset your MfgCal password", html });
+        if (!result.success) {
+          console.error("Password reset email failed:", result.error);
+        }
+      }
       success = true;
     }
   }

@@ -25,6 +25,7 @@ const recentActivity = await db.prepare("SELECT type, entity_type, description, 
 // Pipeline value grouped by currency
 const pipelineValue = await db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE user_id = ? AND estimated_value IS NOT NULL AND ${SQL.active} GROUP BY currency_code ORDER BY total DESC`).bind(user.id).all<{currency_code:string,total:number}>();
 const wonValue = await db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE user_id = ? AND estimated_value IS NOT NULL AND ${SQL.won} GROUP BY currency_code ORDER BY total DESC`).bind(user.id).all<{currency_code:string,total:number}>();
+const lostValue = await db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE user_id = ? AND estimated_value IS NOT NULL AND ${SQL.lost} GROUP BY currency_code ORDER BY total DESC`).bind(user.id).all<{currency_code:string,total:number}>();
 
 // Upcoming actions (due tomorrow + overdue + reminders)
 const upcomingRfqs = await db.prepare(`SELECT id, rfq_number, part_name, due_date, status FROM rfqs WHERE user_id = ? AND due_date <= date('now','+5 hours','+30 minutes','+1 day') AND due_date IS NOT NULL AND ${SQL.active} ORDER BY due_date ASC LIMIT 5`).bind(user.id).all<{id:string,rfq_number:string,part_name:string,due_date:string,status:string}>();
@@ -92,35 +93,51 @@ function timeAgo(date: string) {
 
     <!-- Two-column layout for activity and upcoming -->
     <div class="grid lg:grid-cols-3 gap-6">
-      <!-- Pipeline Value by Currency -->
-      {(pipelineValue.results.length > 0 || wonValue.results.length > 0) && (
-        <div class="lg:col-span-3 grid sm:grid-cols-2 gap-4">
-          {pipelineValue.results.length > 0 && (
-            <div class="bg-surface-card border border-border rounded-xl p-5">
-              <h3 class="heading-3-label mb-3">Active Pipeline Value</h3>
-              <div class="space-y-2">
-                {pipelineValue.results.map(row => (
-                  <div class="flex items-center justify-between">
-                    <span class="text-xs text-text-muted">{row.currency_code}</span>
-                    <span class="text-sm font-semibold">{formatCurrency(Number(row.total), row.currency_code)}</span>
-                  </div>
-                ))}
-              </div>
+      <!-- Pipeline / Won / Lost Value -->
+      {(pipelineValue.results.length > 0 || wonValue.results.length > 0 || lostValue.results.length > 0) && (
+        <div class="lg:col-span-3 grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div class="bg-surface-card border border-border rounded-xl p-5 flex flex-col">
+            <div class="flex items-center gap-2 mb-3">
+              <span class="w-2 h-2 rounded-full bg-blue-500"></span>
+              <h3 class="heading-3-label">Active Pipeline</h3>
             </div>
-          )}
-          {wonValue.results.length > 0 && (
-            <div class="bg-surface-card border border-border rounded-xl p-5">
-              <h3 class="heading-3-label mb-3">Won Value</h3>
-              <div class="space-y-2">
-                {wonValue.results.map(row => (
-                  <div class="flex items-center justify-between">
-                    <span class="text-xs text-text-muted">{row.currency_code}</span>
-                    <span class="text-sm font-semibold text-success">{formatCurrency(Number(row.total), row.currency_code)}</span>
-                  </div>
-                ))}
-              </div>
+            <div class="space-y-2 flex-1">
+              {pipelineValue.results.length > 0 ? pipelineValue.results.map(row => (
+                <div class="flex items-center justify-between">
+                  <span class="text-xs text-text-muted">{row.currency_code}</span>
+                  <span class="text-sm font-semibold text-blue-500">{formatCurrency(Number(row.total), row.currency_code)}</span>
+                </div>
+              )) : <p class="text-xs text-text-muted">No data</p>}
             </div>
-          )}
+          </div>
+          <div class="bg-surface-card border border-border rounded-xl p-5 flex flex-col">
+            <div class="flex items-center gap-2 mb-3">
+              <span class="w-2 h-2 rounded-full bg-success"></span>
+              <h3 class="heading-3-label">Won Value</h3>
+            </div>
+            <div class="space-y-2 flex-1">
+              {wonValue.results.length > 0 ? wonValue.results.map(row => (
+                <div class="flex items-center justify-between">
+                  <span class="text-xs text-text-muted">{row.currency_code}</span>
+                  <span class="text-sm font-semibold text-success">{formatCurrency(Number(row.total), row.currency_code)}</span>
+                </div>
+              )) : <p class="text-xs text-text-muted">No data</p>}
+            </div>
+          </div>
+          <div class="bg-surface-card border border-border rounded-xl p-5 flex flex-col">
+            <div class="flex items-center gap-2 mb-3">
+              <span class="w-2 h-2 rounded-full bg-danger"></span>
+              <h3 class="heading-3-label">Lost Value</h3>
+            </div>
+            <div class="space-y-2 flex-1">
+              {lostValue.results.length > 0 ? lostValue.results.map(row => (
+                <div class="flex items-center justify-between">
+                  <span class="text-xs text-text-muted">{row.currency_code}</span>
+                  <span class="text-sm font-semibold text-danger">{formatCurrency(Number(row.total), row.currency_code)}</span>
+                </div>
+              )) : <p class="text-xs text-text-muted">No data</p>}
+            </div>
+          </div>
         </div>
       )}
 

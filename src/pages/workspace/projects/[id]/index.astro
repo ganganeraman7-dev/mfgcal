@@ -6,6 +6,7 @@ const user = Astro.locals.user!;
 const db = Astro.locals.runtime.env.DB;
 const projectId = Astro.params.id!;
 const tab = Astro.url.searchParams.get('tab') || 'overview';
+const rfqStatusFilter = Astro.url.searchParams.get('status') || 'all';
 
 const project = await db.prepare("SELECT p.*, c.company_name as customer_name FROM projects p LEFT JOIN customers c ON p.customer_id = c.id WHERE p.id = ? AND p.user_id = ?")
   .bind(projectId, user.id).first<any>();
@@ -41,10 +42,181 @@ if (Astro.request.method === 'POST') {
 }
 
 // Load tab data
-const rfqs = tab === 'rfqs' ? await db.prepare("SELECT * FROM rfqs WHERE project_id = ? AND user_id = ? ORDER BY created_at DESC").bind(projectId, user.id).all<any>() : null;
-const calculations = tab === 'calculations' ? await db.prepare("SELECT * FROM saved_calculations WHERE project_id = ? AND user_id = ? ORDER BY created_at DESC").bind(projectId, user.id).all<any>() : null;
+const rfqs = tab === 'overview' || tab === 'rfqs' || tab === 'activity' ? await db.prepare("SELECT * FROM rfqs WHERE project_id = ? AND user_id = ? ORDER BY created_at DESC").bind(projectId, user.id).all<any>() : null;
+const calculations = tab === 'calculations' || tab === 'activity' ? await db.prepare("SELECT * FROM saved_calculations WHERE project_id = ? AND user_id = ? ORDER BY created_at DESC").bind(projectId, user.id).all<any>() : null;
 const notes = tab === 'notes' ? await db.prepare("SELECT * FROM notes WHERE project_id = ? AND user_id = ? ORDER BY created_at DESC").bind(projectId, user.id).all<any>() : null;
-const activity = tab === 'activity' ? await db.prepare("SELECT * FROM activity WHERE entity_type = 'project' AND entity_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 20").bind(projectId, user.id).all<any>() : null;
+
+// Overview dashboard data
+let overviewData = { totalRfqs: 0, activeRfqs: 0, wonRfqs: 0, lostRfqs: 0, totalValue: 0, activeValue: 0, wonValue: 0, lostValue: 0, winRate: 0, lossRate: 0, avgValue: 0, avgResponseDays: 0, statusCounts: {} as Record<string, number>, recentRfqs: [] as any[], recentActivity: [] as any[] };
+if (tab === 'overview' && rfqs) {
+  const allRfqs = rfqs.results;
+  overviewData.totalRfqs = allRfqs.length;
+  overviewData.wonRfqs = allRfqs.filter((r: any) => r.status === 'won').length;
+  overviewData.lostRfqs = allRfqs.filter((r: any) => r.status === 'lost').length;
+  overviewData.activeRfqs = allRfqs.filter((r: any) => !['won', 'lost'].includes(r.status)).length;
+  overviewData.totalValue = allRfqs.reduce((s: number, r: any) => s + (r.estimated_value || 0), 0);
+  overviewData.wonValue = allRfqs.filter((r: any) => r.status === 'won').reduce((s: number, r: any) => s + (r.estimated_value || 0), 0);
+  overviewData.lostValue = allRfqs.filter((r: any) => r.status === 'lost').reduce((s: number, r: any) => s + (r.estimated_value || 0), 0);
+  overviewData.activeValue = allRfqs.filter((r: any) => !['won', 'lost'].includes(r.status)).reduce((s: number, r: any) => s + (r.estimated_value || 0), 0);
+  const decided = overviewData.wonRfqs + overviewData.lostRfqs;
+  overviewData.winRate = decided > 0 ? Math.round((overviewData.wonRfqs / decided) * 100) : 0;
+  overviewData.lossRate = decided > 0 ? Math.round((overviewData.lostRfqs / decided) * 100) : 0;
+  overviewData.avgValue = overviewData.totalRfqs > 0 ? Math.round(overviewData.totalValue / overviewData.totalRfqs) : 0;
+  // Avg response time (days between created_at and first status change from 'new')
+  let totalDays = 0; let responded = 0;
+  for (const r of allRfqs) {
+    const log = await db.prepare("SELECT created_at FROM rfq_status_log WHERE rfq_id = ? AND old_status = 'new' ORDER BY created_at ASC LIMIT 1").bind(r.id).first<any>();
+    if (log) { totalDays += (new Date(log.created_at + 'Z').getTime() - new Date(r.created_at + 'Z').getTime()) / 86400000; responded++; }
+  }
+  overviewData.avgResponseDays = responded > 0 ? Math.round(totalDays / responded) : -1;
+  // Status counts
+  for (const s of ['new', 'reviewing', 'costing', 'quote_ready', 'quote_sent', 'won', 'lost']) {
+    overviewData.statusCounts[s] = allRfqs.filter((r: any) => r.status === s).length;
+  }
+  overviewData.recentRfqs = allRfqs.slice(0, 5);
+  // Recent activity - aggregated from project, rfqs, and calculations
+  const projectActs = (await db.prepare("SELECT * FROM activity WHERE entity_type = 'project' AND entity_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 5").bind(projectId, user.id).all<any>()).results;
+  let rfqActs: any[] = [];
+  for (const r of allRfqs.slice(0, 10)) {
+    const res = await db.prepare("SELECT * FROM activity WHERE entity_type = 'rfq' AND entity_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 3").bind(r.id, user.id).all<any>();
+    rfqActs.push(...res.results);
+  }
+  const calcs = await db.prepare("SELECT id FROM saved_calculations WHERE project_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 5").bind(projectId, user.id).all<any>();
+  let calcActs: any[] = [];
+  for (const c of calcs.results) {
+    const res = await db.prepare("SELECT * FROM activity WHERE entity_type = 'calculation' AND entity_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 3").bind(c.id, user.id).all<any>();
+    calcActs.push(...res.results);
+  }
+  overviewData.recentActivity = [...projectActs, ...rfqActs, ...calcActs]
+    .sort((a: any, b: any) => b.created_at.localeCompare(a.created_at))
+    .slice(0, 5);
+}
+
+// Consolidated activity for the Activity tab
+const activityFilter = tab === 'activity' ? (Astro.url.searchParams.get('filter') || 'all') : 'all';
+let allActivities: any[] = [];
+let activityCounts = { all: 0, project: 0, rfq: 0, calculation: 0, customer: 0 };
+let dateGroups: { label: string; items: any[] }[] = [];
+
+if (tab === 'activity') {
+  const rfqList = rfqs?.results || [];
+  const calcList = calculations?.results || [];
+  const rfqMap = Object.fromEntries(rfqList.map((r: any) => [r.id, r]));
+  const calcMap = Object.fromEntries(calcList.map((c: any) => [c.id, c]));
+
+  // Build customer lookup
+  const customerMap: Record<string, string> = {};
+  if (project.customer_id && project.customer_name) customerMap[project.customer_id] = project.customer_name;
+  for (const r of rfqList) {
+    if (r.customer_id && !customerMap[r.customer_id]) {
+      const c = await db.prepare("SELECT company_name FROM customers WHERE id = ?").bind(r.customer_id).first<any>();
+      if (c) customerMap[r.customer_id] = c.company_name;
+    }
+  }
+
+  // Project activities
+  const projectActs = (await db.prepare("SELECT id, type, entity_type, entity_id, description, metadata, created_at FROM activity WHERE entity_type = 'project' AND entity_id = ? AND user_id = ?").bind(projectId, user.id).all<any>()).results.map((a: any) => ({
+    ...a, source_type: 'project', user_name: user.name, link: null,
+  }));
+
+  // RFQ activities
+  let rfqActs: any[] = [];
+  for (const r of rfqList) {
+    const res = await db.prepare("SELECT id, type, entity_type, entity_id, description, metadata, created_at FROM activity WHERE entity_type = 'rfq' AND entity_id = ? AND user_id = ?").bind(r.id, user.id).all<any>();
+    rfqActs.push(...res.results.map((a: any) => ({
+      ...a, source_type: 'rfq', user_name: user.name,
+      rfq_number: r.rfq_number, rfq_id: r.id,
+      customer_name: customerMap[r.customer_id] || null,
+      estimated_value: r.estimated_value,
+      link: `/workspace/rfqs/${r.id}`,
+    })));
+  }
+
+  // RFQ status log (rich: old→new, rfq_number, customer, value)
+  let statusLogActs: any[] = [];
+  for (const r of rfqList) {
+    const res = await db.prepare("SELECT id, old_status, new_status, reason, created_at FROM rfq_status_log WHERE rfq_id = ? AND user_id = ?").bind(r.id, user.id).all<any>();
+    statusLogActs.push(...res.results.map((sl: any) => ({
+      id: sl.id, type: 'status_change', entity_type: 'rfq', entity_id: r.id,
+      source_type: 'rfq', user_name: user.name,
+      rfq_number: r.rfq_number, rfq_id: r.id,
+      customer_name: customerMap[r.customer_id] || null,
+      estimated_value: r.estimated_value,
+      old_status: sl.old_status, new_status: sl.new_status,
+      reason: sl.reason, created_at: sl.created_at,
+      link: `/workspace/rfqs/${r.id}`,
+      description: null,
+    })));
+  }
+
+  // Calculation activities
+  let calcActs: any[] = [];
+  for (const c of calcList) {
+    const res = await db.prepare("SELECT id, type, entity_type, entity_id, description, metadata, created_at FROM activity WHERE entity_type = 'calculation' AND entity_id = ? AND user_id = ?").bind(c.id, user.id).all<any>();
+    calcActs.push(...res.results.map((a: any) => ({
+      ...a, source_type: 'calculation', user_name: user.name,
+      calc_name: c.name || c.calculator_type, calc_id: c.id,
+      link: `/workspace/calculations/${c.id}`,
+    })));
+  }
+
+  // Customer activities
+  let customerActs: any[] = [];
+  if (project.customer_id) {
+    const res = await db.prepare("SELECT id, type, entity_type, entity_id, description, metadata, created_at FROM activity WHERE entity_type = 'customer' AND entity_id = ? AND user_id = ?").bind(project.customer_id, user.id).all<any>();
+    customerActs = res.results.map((a: any) => ({
+      ...a, source_type: 'customer', user_name: user.name,
+      customer_name: project.customer_name,
+      link: `/workspace/customers/${project.customer_id}`,
+    }));
+  }
+
+  activityCounts.project = projectActs.length;
+  activityCounts.rfq = rfqActs.length + statusLogActs.length;
+  activityCounts.calculation = calcActs.length;
+  activityCounts.customer = customerActs.length;
+  activityCounts.all = activityCounts.project + activityCounts.rfq + activityCounts.calculation + activityCounts.customer;
+
+  allActivities = [...projectActs, ...rfqActs, ...statusLogActs, ...calcActs, ...customerActs];
+
+  if (activityFilter !== 'all') {
+    allActivities = allActivities.filter((a: any) => a.source_type === activityFilter);
+  }
+
+  allActivities.sort((a: any, b: any) => b.created_at.localeCompare(a.created_at));
+
+  // Date grouping
+  const now = new Date();
+  const todayStr = now.toISOString().slice(0, 10);
+  const yesterday = new Date(now); yesterday.setDate(now.getDate() - 1);
+  const yesterdayStr = yesterday.toISOString().slice(0, 10);
+  const weekAgo = new Date(now); weekAgo.setDate(now.getDate() - 7);
+
+  const groupMap = new Map<string, any[]>();
+  for (const a of allActivities) {
+    const d = new Date(a.created_at + 'Z');
+    const dateStr = d.toISOString().slice(0, 10);
+    let label: string;
+    if (dateStr === todayStr) label = 'Today';
+    else if (dateStr === yesterdayStr) label = 'Yesterday';
+    else if (d >= weekAgo) label = 'Last 7 Days';
+    else label = d.toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });
+    if (!groupMap.has(label)) groupMap.set(label, []);
+    groupMap.get(label)!.push(a);
+  }
+  dateGroups = Array.from(groupMap.entries()).map(([label, items]) => ({ label, items }));
+}
+
+// Helper: format currency
+function formatINR(v: number | null) {
+  if (!v) return null;
+  return '₹' + v.toLocaleString('en-IN');
+}
+
+// Helper: status display name
+function statusLabel(s: string) {
+  return s.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+}
 
 const tabs = [
   { id: 'overview', label: 'Overview' },
@@ -105,9 +277,159 @@ const statusColors: Record<string, string> = {
 
     <!-- Tab Content -->
     {tab === 'overview' && (
-      <div class="bg-surface-card border border-border rounded-xl p-6">
-        <h3 class="heading-3 mb-2">Description</h3>
-        <p class="text-sm text-text-muted">{project.description || 'No description added.'}</p>
+      <div class="space-y-6">
+        {/* Description */}
+        {project.description && (
+          <div class="bg-surface-card border border-border rounded-xl p-4">
+            <p class="text-sm text-text-muted">{project.description}</p>
+          </div>
+        )}
+
+        {/* Section 1: RFQ Summary */}
+        <div>
+          <h3 class="text-sm font-semibold text-text mb-3">RFQ Summary</h3>
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <a href={`/workspace/projects/${projectId}?tab=rfqs&status=all`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
+              <p class="text-xs text-text-muted">Total RFQs</p>
+              <p class="text-2xl font-bold text-text mt-1">{overviewData.totalRfqs}</p>
+            </a>
+            <a href={`/workspace/projects/${projectId}?tab=rfqs&status=active`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
+              <p class="text-xs text-text-muted">Active</p>
+              <p class="text-2xl font-bold text-blue-400 mt-1">{overviewData.activeRfqs}</p>
+            </a>
+            <a href={`/workspace/projects/${projectId}?tab=rfqs&status=won`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
+              <p class="text-xs text-text-muted">Won</p>
+              <p class="text-2xl font-bold text-success mt-1">{overviewData.wonRfqs}</p>
+            </a>
+            <a href={`/workspace/projects/${projectId}?tab=rfqs&status=lost`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
+              <p class="text-xs text-text-muted">Lost</p>
+              <p class="text-2xl font-bold text-danger mt-1">{overviewData.lostRfqs}</p>
+            </a>
+          </div>
+        </div>
+
+        {/* Section 2: Value Summary */}
+        <div>
+          <h3 class="text-sm font-semibold text-text mb-3">Value Summary</h3>
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <a href={`/workspace/projects/${projectId}?tab=rfqs&status=all`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
+              <p class="text-xs text-text-muted">Total RFQ Value</p>
+              <p class="text-lg font-bold text-text mt-1">{formatINR(overviewData.totalValue) || '₹0'}</p>
+            </a>
+            <a href={`/workspace/projects/${projectId}?tab=rfqs&status=active`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
+              <p class="text-xs text-text-muted">Active Pipeline</p>
+              <p class="text-lg font-bold text-blue-400 mt-1">{formatINR(overviewData.activeValue) || '₹0'}</p>
+            </a>
+            <a href={`/workspace/projects/${projectId}?tab=rfqs&status=won`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
+              <p class="text-xs text-text-muted">Won Value</p>
+              <p class="text-lg font-bold text-success mt-1">{formatINR(overviewData.wonValue) || '₹0'}</p>
+            </a>
+            <a href={`/workspace/projects/${projectId}?tab=rfqs&status=lost`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
+              <p class="text-xs text-text-muted">Lost Value</p>
+              <p class="text-lg font-bold text-danger mt-1">{formatINR(overviewData.lostValue) || '₹0'}</p>
+            </a>
+          </div>
+        </div>
+
+        {/* Section 3: Performance */}
+        <div>
+          <h3 class="text-sm font-semibold text-text mb-3">Performance</h3>
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div class="bg-surface-card border border-border rounded-xl p-4">
+              <p class="text-xs text-text-muted">Win Rate (Closed RFQs)</p>
+              <p class="text-2xl font-bold text-success mt-1">{overviewData.winRate}%</p>
+              <p class="text-xs text-text-muted mt-0.5">Won: {overviewData.wonRfqs}/{overviewData.wonRfqs + overviewData.lostRfqs}</p>
+            </div>
+            <div class="bg-surface-card border border-border rounded-xl p-4">
+              <p class="text-xs text-text-muted">Loss Rate (Closed RFQs)</p>
+              <p class="text-2xl font-bold text-danger mt-1">{overviewData.lossRate}%</p>
+              <p class="text-xs text-text-muted mt-0.5">Lost: {overviewData.lostRfqs}/{overviewData.wonRfqs + overviewData.lostRfqs}</p>
+            </div>
+            <div class="bg-surface-card border border-border rounded-xl p-4">
+              <p class="text-xs text-text-muted">Avg RFQ Value</p>
+              <p class="text-lg font-bold text-text mt-1">{formatINR(overviewData.avgValue) || '₹0'}</p>
+            </div>
+            <div class="bg-surface-card border border-border rounded-xl p-4">
+              <p class="text-xs text-text-muted">Avg Response Time</p>
+              <p class="text-2xl font-bold text-text mt-1">{overviewData.avgResponseDays >= 0 ? <>{overviewData.avgResponseDays}<span class="text-sm font-normal text-text-muted ml-1">days</span></> : <span class="text-lg text-text-muted">N/A</span>}</p>
+            </div>
+          </div>
+        </div>
+
+        {/* Section 4: Status Breakdown */}
+        <div>
+          <h3 class="text-sm font-semibold text-text mb-3">Status Breakdown</h3>
+          <div class="bg-surface-card border border-border rounded-xl p-4">
+            <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+              {Object.entries(overviewData.statusCounts).map(([status, count]) => (
+                <div class="text-center">
+                  <p class="text-lg font-bold text-text">{count}</p>
+                  <p class="text-xs text-text-muted mt-0.5">{statusLabel(status)}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Section 5: Recent RFQs */}
+        <div>
+          <h3 class="text-sm font-semibold text-text mb-3">Recent RFQs</h3>
+          {overviewData.recentRfqs.length === 0 ? (
+            <div class="bg-surface-card border border-border rounded-xl p-6 text-center">
+              <p class="text-sm text-text-muted">No RFQs linked to this project.</p>
+            </div>
+          ) : (
+            <div class="bg-surface-card border border-border rounded-xl overflow-hidden">
+              <div class="overflow-x-auto">
+                <table class="w-full text-sm">
+                  <thead><tr class="border-b border-border text-left">
+                    <th class="px-4 py-2.5 text-xs font-medium text-text-muted">RFQ Number</th>
+                    <th class="px-4 py-2.5 text-xs font-medium text-text-muted">Name</th>
+                    <th class="px-4 py-2.5 text-xs font-medium text-text-muted">Status</th>
+                    <th class="px-4 py-2.5 text-xs font-medium text-text-muted">Value</th>
+                    <th class="px-4 py-2.5 text-xs font-medium text-text-muted">Date</th>
+                  </tr></thead>
+                  <tbody>
+                    {overviewData.recentRfqs.map((r: any) => (
+                      <tr class="border-b border-border last:border-0 hover:bg-surface-elevated/50">
+                        <td class="px-4 py-2.5"><a href={`/workspace/rfqs/${r.id}`} class="text-primary hover:underline font-medium">{r.rfq_number}</a></td>
+                        <td class="px-4 py-2.5 text-text">{r.part_name || '-'}</td>
+                        <td class="px-4 py-2.5"><span class:list={["text-xs px-2 py-0.5 rounded-full", r.status === 'won' ? 'bg-success/10 text-success' : r.status === 'lost' ? 'bg-danger/10 text-danger' : 'bg-primary/10 text-primary']}>{statusLabel(r.status)}</span></td>
+                        <td class="px-4 py-2.5 text-text">{formatINR(r.estimated_value) || '-'}</td>
+                        <td class="px-4 py-2.5 text-text-muted">{new Date(r.created_at + 'Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Section 6: Recent Activity */}
+        <div>
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-sm font-semibold text-text">Recent Activity</h3>
+            <a href={`/workspace/projects/${projectId}?tab=activity`} class="text-xs text-primary hover:underline">View Full Activity</a>
+          </div>
+          {overviewData.recentActivity.length === 0 ? (
+            <div class="bg-surface-card border border-border rounded-xl p-6 text-center">
+              <p class="text-sm text-text-muted">No activity recorded yet.</p>
+            </div>
+          ) : (
+            <div class="space-y-2">
+              {overviewData.recentActivity.map((a: any) => (
+                <div class="bg-surface-card border border-border rounded-xl p-3.5 flex items-center gap-3">
+                  <div class="w-2 h-2 rounded-full bg-primary flex-shrink-0"></div>
+                  <div class="flex-1 min-w-0">
+                    <p class="text-sm text-text truncate">{a.description}</p>
+                    <p class="text-xs text-text-muted mt-0.5">{new Date(a.created_at + 'Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' })}, {new Date(a.created_at + 'Z').toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     )}
 
@@ -137,27 +459,49 @@ const statusColors: Record<string, string> = {
     )}
 
     {tab === 'rfqs' && (
-      <div>
-        {rfqs?.results.length === 0 ? (
-          <div class="text-center py-12 bg-surface-card border border-border rounded-xl">
-            <p class="text-text-muted text-sm">No RFQs linked to this project.</p>
-            <a href="/workspace/rfqs/new" class="inline-block mt-3 text-sm text-primary hover:underline">Create an RFQ →</a>
-          </div>
-        ) : (
-          <div class="space-y-3">
-            {rfqs?.results.map((r: any) => (
-              <a href={`/workspace/rfqs/${r.id}`} class="block bg-surface-card border border-border rounded-xl p-4 hover:border-border-hover transition-colors">
-                <div class="flex items-center justify-between">
-                  <div>
-                    <p class="text-sm font-medium">{r.rfq_number}</p>
-                    <p class="text-xs text-text-muted mt-0.5">{r.part_name} · {r.status}</p>
+      <div class="space-y-4">
+        {/* Filter pills */}
+        <div class="flex flex-wrap gap-2">
+          {[
+            { id: 'all', label: 'All' },
+            { id: 'active', label: 'Active' },
+            { id: 'won', label: 'Won' },
+            { id: 'lost', label: 'Lost' },
+          ].map(f => (
+            <a href={`/workspace/projects/${projectId}?tab=rfqs&status=${f.id}`}
+              class:list={["px-3 py-1.5 rounded-full text-xs font-medium border transition-colors",
+                rfqStatusFilter === f.id
+                  ? "bg-primary/10 text-primary border-primary/30"
+                  : "bg-surface-card text-text-muted border-border hover:border-border-hover"]}>
+              {f.label}
+            </a>
+          ))}
+        </div>
+        {(() => {
+          const filtered = rfqStatusFilter === 'all' ? rfqs?.results :
+            rfqStatusFilter === 'active' ? rfqs?.results.filter((r: any) => !['won','lost'].includes(r.status)) :
+            rfqs?.results.filter((r: any) => r.status === rfqStatusFilter);
+          return filtered?.length === 0 ? (
+            <div class="text-center py-12 bg-surface-card border border-border rounded-xl">
+              <p class="text-text-muted text-sm">No RFQs match this filter.</p>
+              <a href="/workspace/rfqs/new" class="inline-block mt-3 text-sm text-primary hover:underline">Create an RFQ →</a>
+            </div>
+          ) : (
+            <div class="space-y-3">
+              {filtered?.map((r: any) => (
+                <a href={`/workspace/rfqs/${r.id}`} class="block bg-surface-card border border-border rounded-xl p-4 hover:border-border-hover transition-colors">
+                  <div class="flex items-center justify-between">
+                    <div>
+                      <p class="text-sm font-medium">{r.rfq_number}</p>
+                      <p class="text-xs text-text-muted mt-0.5">{r.part_name} · {statusLabel(r.status)}</p>
+                    </div>
+                    {r.due_date && <span class="text-xs text-text-muted">{new Date(r.due_date).toLocaleDateString()}</span>}
                   </div>
-                  {r.due_date && <span class="text-xs text-text-muted">{new Date(r.due_date).toLocaleDateString()}</span>}
-                </div>
-              </a>
-            ))}
-          </div>
-        )}
+                </a>
+              ))}
+            </div>
+          );
+        })()}
       </div>
     )}
 
@@ -184,16 +528,138 @@ const statusColors: Record<string, string> = {
     )}
 
     {tab === 'activity' && (
-      <div>
-        {activity?.results.length === 0 ? (
-          <p class="text-center py-12 text-sm text-text-muted">No activity recorded yet.</p>
+      <div class="space-y-4">
+        {/* Conditional filters - only show when 2+ categories have data */}
+        {(() => {
+          const activeCats = [activityCounts.project, activityCounts.rfq, activityCounts.calculation, activityCounts.customer].filter(c => c > 0).length;
+          if (activeCats >= 2) {
+            return (
+              <div class="flex flex-wrap gap-2">
+                {([
+                  { id: 'all', label: 'All Activity', count: activityCounts.all },
+                  { id: 'project', label: 'Project', count: activityCounts.project },
+                  { id: 'rfq', label: 'RFQ', count: activityCounts.rfq },
+                  { id: 'calculation', label: 'Calculation', count: activityCounts.calculation },
+                  { id: 'customer', label: 'Customer', count: activityCounts.customer },
+                ].filter(f => f.id === 'all' || f.count > 0)).map(f => (
+                  <a href={`/workspace/projects/${projectId}?tab=activity&filter=${f.id}`}
+                    class:list={["px-3 py-1.5 rounded-full text-xs font-medium border transition-colors",
+                      activityFilter === f.id
+                        ? "bg-primary/10 text-primary border-primary/30"
+                        : "bg-surface-card text-text-muted border-border hover:border-border-hover"]}>
+                    {f.label} <span class="ml-1 opacity-70">{f.count}</span>
+                  </a>
+                ))}
+              </div>
+            );
+          } else if (activityCounts.all > 0) {
+            return <p class="text-sm font-medium text-text">Activity Timeline <span class="text-text-muted">({activityCounts.all})</span></p>;
+          }
+          return null;
+        })()}
+
+        {/* Timeline */}
+        {allActivities.length === 0 ? (
+          <div class="text-center py-16 bg-surface-card border border-border rounded-xl">
+            <svg class="mx-auto mb-3 w-10 h-10 text-text-muted opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+            <p class="text-sm text-text-muted">No activity recorded yet.</p>
+            <p class="text-xs text-text-muted mt-1">Activities from RFQs, calculations and project updates will appear here.</p>
+          </div>
         ) : (
-          <div class="space-y-3">
-            {activity?.results.map((a: any) => (
-              <div class="flex items-start gap-3 pl-4 border-l-2 border-border">
-                <div>
-                  <p class="text-sm">{a.description}</p>
-                  <p class="text-xs text-text-muted mt-0.5">{new Date(a.created_at + 'Z').toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })} {new Date(a.created_at + 'Z').toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })}</p>
+          <div class="space-y-6">
+            {dateGroups.map(group => (
+              <div>
+                <p class="text-xs font-semibold text-text-muted uppercase tracking-wide mb-3 px-1">{group.label}</p>
+                <div class="space-y-2">
+                  {group.items.map((a: any) => (
+                    <div class="flex gap-3 bg-surface-card border border-border rounded-xl p-3.5">
+                      {/* Icon */}
+                      <div class:list={["w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0",
+                        a.type === 'status_change' && a.new_status === 'won' ? 'bg-success/10' :
+                        a.type === 'status_change' && a.new_status === 'lost' ? 'bg-danger/10' :
+                        a.type === 'status_change' ? 'bg-blue-500/10' :
+                        a.type === 'won' ? 'bg-success/10' :
+                        a.type === 'lost' ? 'bg-danger/10' :
+                        a.type === 'quote_sent' ? 'bg-purple-500/10' :
+                        a.type === 'created' ? 'bg-primary/10' :
+                        a.type === 'note_added' ? 'bg-warning/10' :
+                        a.source_type === 'calculation' ? 'bg-success/10' :
+                        a.source_type === 'customer' ? 'bg-purple-500/10' :
+                        'bg-primary/10']}>
+                        {a.type === 'status_change' && a.new_status === 'won' && <svg class="w-4 h-4 text-success" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>}
+                        {a.type === 'status_change' && a.new_status === 'lost' && <svg class="w-4 h-4 text-danger" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>}
+                        {a.type === 'status_change' && !['won','lost'].includes(a.new_status) && <svg class="w-4 h-4 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4"/></svg>}
+                        {a.type === 'won' && <svg class="w-4 h-4 text-success" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>}
+                        {a.type === 'lost' && <svg class="w-4 h-4 text-danger" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>}
+                        {a.type === 'quote_sent' && <svg class="w-4 h-4 text-purple-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>}
+                        {a.type === 'created' && <svg class="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>}
+                        {a.type === 'note_added' && <svg class="w-4 h-4 text-warning" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>}
+                        {!['status_change','won','lost','quote_sent','created','note_added'].includes(a.type) && a.source_type === 'calculation' && <svg class="w-4 h-4 text-success" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>}
+                        {!['status_change','won','lost','quote_sent','created','note_added'].includes(a.type) && a.source_type === 'customer' && <svg class="w-4 h-4 text-purple-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>}
+                        {!['status_change','won','lost','quote_sent','created','note_added'].includes(a.type) && !['calculation','customer'].includes(a.source_type) && a.source_type === 'rfq' && <svg class="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>}
+                        {!['status_change','won','lost','quote_sent','created','note_added'].includes(a.type) && a.source_type === 'project' && <svg class="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/></svg>}
+                      </div>
+
+                      {/* Content */}
+                      <div class="flex-1 min-w-0">
+                        {/* RFQ number as clickable link */}
+                        {a.rfq_number && a.link && (
+                          <a href={a.link} class="text-xs font-semibold text-primary hover:underline">{a.rfq_number}</a>
+                        )}
+                        {a.calc_name && a.link && !a.rfq_number && (
+                          <a href={a.link} class="text-xs font-semibold text-primary hover:underline">{a.calc_name}</a>
+                        )}
+                        {a.source_type === 'customer' && a.link && !a.rfq_number && (
+                          <a href={a.link} class="text-xs font-semibold text-primary hover:underline">{a.customer_name}</a>
+                        )}
+
+                        {/* Activity type label */}
+                        <p class="text-sm font-medium text-text mt-0.5">
+                          {a.type === 'status_change' && a.new_status === 'won' ? 'Won' :
+                           a.type === 'status_change' && a.new_status === 'lost' ? 'Lost' :
+                           a.type === 'status_change' ? 'Status Changed' :
+                           a.type === 'won' ? 'Won' :
+                           a.type === 'lost' ? 'Lost' :
+                           a.type === 'quote_sent' ? 'Quote Sent' :
+                           a.type === 'created' ? 'Created' :
+                           a.type === 'note_added' ? 'Note Added' :
+                           a.type?.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase()) || 'Activity'}
+                        </p>
+
+                        {/* Old → New for status changes */}
+                        {a.type === 'status_change' && a.old_status && (
+                          <p class="text-xs text-text-muted mt-0.5">
+                            <span class="inline-flex items-center gap-1">
+                              {statusLabel(a.old_status)} <span class="text-text-muted">→</span> {statusLabel(a.new_status)}
+                            </span>
+                          </p>
+                        )}
+
+                        {/* Description for non-status-change */}
+                        {a.description && a.type !== 'status_change' && (
+                          <p class="text-xs text-text-muted mt-0.5">{a.description}</p>
+                        )}
+
+                        {/* Value + Customer for won/lost */}
+                        {(a.type === 'won' || a.type === 'lost' || (a.type === 'status_change' && ['won','lost'].includes(a.new_status))) && (
+                          <div class="flex flex-wrap gap-x-3 gap-y-0.5 mt-1">
+                            {a.estimated_value && <span class="text-xs text-text-muted">Value: {formatINR(a.estimated_value)}</span>}
+                            {a.customer_name && <span class="text-xs text-text-muted">Customer: {a.customer_name}</span>}
+                          </div>
+                        )}
+
+                        {/* Quote sent details */}
+                        {a.type === 'quote_sent' && a.estimated_value && (
+                          <span class="text-xs text-text-muted mt-0.5 block">Quote Value: {formatINR(a.estimated_value)}</span>
+                        )}
+
+                        {/* User + Time */}
+                        <p class="text-xs text-text-muted mt-1.5">
+                          By {a.user_name} · {new Date(a.created_at + 'Z').toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' })}, {new Date(a.created_at + 'Z').toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true })}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             ))}
@@ -203,3 +669,18 @@ const statusColors: Record<string, string> = {
     )}
   </div>
 </WorkspaceLayout>
+
+
+<style>
+  .kpi-card {
+    display: block;
+    cursor: pointer;
+    transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+    text-decoration: none;
+  }
+  .kpi-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+    border-color: var(--color-primary, #6366f1);
+  }
+</style>

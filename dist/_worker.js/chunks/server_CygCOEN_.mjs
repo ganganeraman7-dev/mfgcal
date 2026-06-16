@@ -1,9 +1,9 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
 import { f as fileExtension, j as joinPaths, s as slash, p as prependForwardSlash, r as removeTrailingForwardSlash, a as appendForwardSlash, c as collapseDuplicateTrailingSlashes, h as hasFileExtension } from './path_h5kZAkfu.mjs';
-import { r as requestIs404Or500, i as isRequestServerIsland, n as notFound, a as normalizeTheLocale, b as redirectToFallback, c as redirectToDefaultLocale, e as requestHasLocale, d as defineMiddleware, S as SERVER_ISLAND_COMPONENT, f as SERVER_ISLAND_ROUTE, g as createEndpoint, R as RouteCache, s as sequence, h as findRouteToRewrite, m as matchRoute, j as RenderContext, P as PERSIST_SYMBOL, k as getSetCookiesFromResponse } from './render-context_YopzVIAl.mjs';
-import { l as ROUTE_TYPE_HEADER, n as REROUTE_DIRECTIVE_HEADER, o as bold, p as red, y as yellow, q as dim, s as blue, D as DEFAULT_404_COMPONENT, A as AstroError, t as ActionNotFoundError, v as clientAddressSymbol, L as LocalsNotAnObject, w as REROUTABLE_STATUS_CODES, x as responseSentSymbol } from './astro/server_CKlUuTrP.mjs';
-import { N as NOOP_MIDDLEWARE_FN } from './noop-middleware_Bm4bpUvC.mjs';
-import { D as DEFAULT_404_ROUTE, d as default404Instance, e as ensure404Route } from './astro-designed-error-pages_D-MDHyvw.mjs';
+import { r as requestIs404Or500, i as isRequestServerIsland, n as notFound, a as normalizeTheLocale, b as redirectToFallback, c as redirectToDefaultLocale, e as requestHasLocale, d as defineMiddleware, S as SERVER_ISLAND_COMPONENT, f as SERVER_ISLAND_ROUTE, g as createEndpoint, R as RouteCache, s as sequence, h as findRouteToRewrite, m as matchRoute, j as RenderContext, P as PERSIST_SYMBOL, k as getSetCookiesFromResponse } from './render-context_D-sC3lzs.mjs';
+import { n as ROUTE_TYPE_HEADER, o as REROUTE_DIRECTIVE_HEADER, p as bold, q as red, y as yellow, s as dim, t as blue, D as DEFAULT_404_COMPONENT, A as AstroError, v as ActionNotFoundError, w as clientAddressSymbol, L as LocalsNotAnObject, x as REROUTABLE_STATUS_CODES, z as responseSentSymbol } from './astro/server_mi8S-P_H.mjs';
+import { N as NOOP_MIDDLEWARE_FN } from './noop-middleware_DCoi8TDX.mjs';
+import { D as DEFAULT_404_ROUTE, d as default404Instance, e as ensure404Route } from './astro-designed-error-pages_CvrMOPCr.mjs';
 import 'cloudflare:workers';
 
 function createI18nMiddleware(i18n, base, trailingSlash, format) {

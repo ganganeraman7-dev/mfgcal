@@ -1,5 +1,5 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
-import { c as createAstro, a as createComponent, r as renderTemplate, d as renderSlot, b as addAttribute, e as renderHead } from './astro/server_CKlUuTrP.mjs';
+import { c as createAstro, a as createComponent, r as renderTemplate, d as renderSlot, b as addAttribute, e as renderHead } from './astro/server_mi8S-P_H.mjs';
 /* empty css                       */
 /* empty css                         */
 
