@@ -46,8 +46,23 @@ if (Astro.request.method === 'POST') {
     return new Response(JSON.stringify({ error: BACKWARD_MSG }), { status: 403, headers: { 'Content-Type': 'application/json' } });
   }
 
-  // Costing → Quote Ready: redirect to costing review dashboard on detail page
+  // Costing → Quote Ready: auto-init reviews if needed, then redirect to costing review dashboard
   if (rfq.status === 'costing' && newStatus === 'quote_ready') {
+    const existing = await db.prepare("SELECT COUNT(*) as c FROM rfq_review_categories WHERE rfq_id = ?").bind(rfqId).first<{c:number}>();
+    if (!existing || existing.c === 0) {
+      const { REVIEW_CATEGORIES: RC, getSubActivities, MANDATORY_FOR_QUOTE_READY: MFQ } = await import('../../../lib/costing-workflow');
+      const rfqData = await db.prepare("SELECT manufacturing_process FROM rfqs WHERE id = ?").bind(rfqId).first<{manufacturing_process?:string}>();
+      const subActs = getSubActivities(rfqData?.manufacturing_process);
+      for (const c of RC) {
+        const catId = crypto.randomUUID();
+        await db.prepare("INSERT INTO rfq_review_categories (id, rfq_id, category_key, status, is_required, sort_order) VALUES (?, ?, ?, 'not_started', ?, ?)")
+          .bind(catId, rfqId, c.key, MFQ.includes(c.key) ? 1 : 0, c.sort).run();
+        for (let i = 0; i < (subActs[c.key] || []).length; i++) {
+          await db.prepare("INSERT INTO rfq_review_activities (id, review_category_id, name, status, sort_order) VALUES (?, ?, ?, 'not_started', ?)")
+            .bind(crypto.randomUUID(), catId, subActs[c.key][i], i).run();
+        }
+      }
+    }
     return new Response(JSON.stringify({ redirect: `/workspace/rfqs/${rfqId}?costing_blocked=1#costing-dashboard` }), { status: 422, headers: { 'Content-Type': 'application/json' } });
   }
 

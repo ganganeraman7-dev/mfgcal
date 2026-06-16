@@ -4,6 +4,7 @@ import WorkspaceLayout from '../../../../layouts/WorkspaceLayout.astro';
 import { sendEmail, buildQuoteEmailHtml, buildFollowUpEmailHtml } from '../../../../lib/email';
 import { isOverdue as checkOverdue, todayIST, addDays } from '../../../../lib/rfq-filters';
 import { formatCurrency } from '../../../../lib/currency';
+import { REVIEW_CATEGORIES, STATUS_LABELS, STATUS_COLORS, computeCompletion, canTransitionToQuoteReady, canTransitionToQuoteSent, isCategoryFullyComplete, getCategoryLabel, type ReviewCategoryRow, type ReviewActivityRow } from '../../../../lib/costing-workflow';
 
 const user = Astro.locals.user!;
 const db = Astro.locals.runtime.env.DB;
@@ -89,6 +90,26 @@ if (Astro.request.method === 'POST') {
       return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent(Object.values(editErrors).join(' '))}`);
     }
 
+    // Costing → Quote Ready guard: validate all mandatory reviews completed
+    if (rfq.status === 'costing' && fields.status === 'quote_ready') {
+      const catResult = await db.prepare("SELECT * FROM rfq_review_categories WHERE rfq_id = ?").bind(rfqId).all<any>();
+      const actsByCategory: Record<string, any[]> = {};
+      for (const c of catResult.results as any[]) {
+        const acts = await db.prepare("SELECT * FROM rfq_review_activities WHERE review_category_id = ?").bind(c.id).all<any>();
+        actsByCategory[c.id] = acts.results;
+      }
+      const { validateCostingToQuoteReady } = await import('../../../../lib/costing-workflow');
+      const check = validateCostingToQuoteReady(catResult.results as any[], actsByCategory);
+      if (!check.allowed) {
+        return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent(check.message)}`);
+      }
+    }
+
+    // Quote Ready → Quote Sent guard: redirect to commercial section to fill details
+    if (rfq.status === 'quote_ready' && fields.status === 'quote_sent') {
+      return Astro.redirect(`/workspace/rfqs/${rfqId}?fill_commercial=1#commercial-quotation`);
+    }
+
     // Perform update
     await db.prepare(`UPDATE rfqs SET customer_id=?, customer_rfq_number=?, rfq_type=?, rfq_source=?, part_name=?, quantity=?, quantity_unit=?, due_date=?, priority=?, status=?, estimated_value=?, currency_code=?, material=?, thickness=?, win_probability=?, follow_up_date=?, notes=?, updated_at=datetime('now') WHERE id=? AND user_id=?`)
       .bind(fields.customer_id, fields.customer_rfq_number, fields.rfq_type, fields.rfq_source, fields.part_name, fields.quantity, fields.quantity_unit, fields.due_date, fields.priority, fields.status, fields.estimated_value, fields.currency_code, fields.material, fields.thickness, fields.win_probability, fields.follow_up_date, fields.notes, rfqId, user.id).run();
@@ -159,6 +180,24 @@ ${fields.part_name ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="pad
     return Astro.redirect(`/workspace/rfqs/${rfqId}`);
   }
 
+  if (action === 'advance_status') {
+    const newStatus = form.get('new_status')?.toString();
+    if (newStatus) {
+      const { canTransition } = await import('../../../../lib/rfq-pipeline');
+      if (!canTransition(rfq.status, newStatus)) {
+        return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('Invalid status transition.')}`);
+      }
+      // Quote Ready → Quote Sent blocked here too
+      if (rfq.status === 'quote_ready' && newStatus === 'quote_sent') {
+        return Astro.redirect(`/workspace/rfqs/${rfqId}?fill_commercial=1#commercial-quotation`);
+      }
+      await db.prepare("UPDATE rfqs SET status = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?").bind(newStatus, rfqId, user.id).run();
+      await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'status_changed', 'rfq', ?, ?)")
+        .bind(crypto.randomUUID(), user.id, rfqId, `Status changed: ${rfq.status.replace('_',' ')} → ${newStatus.replace('_',' ')}`).run();
+    }
+    return Astro.redirect(`/workspace/rfqs/${rfqId}`);
+  }
+
   if (action === 'edit_note') {
     const noteId = form.get('note_id')?.toString();
     const content = form.get('content')?.toString().trim();
@@ -210,18 +249,13 @@ ${fields.part_name ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="pad
     return Astro.redirect(`/workspace/rfqs/${rfqId}`);
   }
 
-  if (action === 'delete') {
-    if (rfq.status !== 'new' && rfq.is_draft !== 1) {
-      // Only drafts and 'new' status can be deleted
-      return Astro.redirect(`/workspace/rfqs/${rfqId}`);
-    }
-    await db.prepare("DELETE FROM rfqs WHERE id = ? AND user_id = ?").bind(rfqId, user.id).run();
-    return Astro.redirect('/workspace/rfqs');
-  }
-
   if (action === 'send_quote') {
     if (!rfq.customer_email) return Astro.redirect(`/workspace/rfqs/${rfqId}?err=no_email`);
     if (!resendKey) return Astro.redirect(`/workspace/rfqs/${rfqId}?err=no_key`);
+    // Validate commercial fields before sending
+    if (!rfq.quoted_price || !rfq.total_quote_value || !rfq.quotation_reference) {
+      return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('Cannot send quote email. Complete all required Commercial & Quotation fields first.')}`);
+    }
 
     const html = buildQuoteEmailHtml({
       customerName: rfq.contact_person || rfq.company_name,
@@ -281,6 +315,233 @@ ${fields.part_name ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="pad
     }
     return Astro.redirect(`/workspace/rfqs/${rfqId}?err=send_failed`);
   }
+
+  if (action === 'init_costing_reviews') {
+    // Initialize review categories from template or defaults
+    const templateId = form.get('template_id')?.toString();
+    let categories: { key: string; isRequired: number; sort: number; dept: string | null; activities: string[] }[] = [];
+
+    if (templateId) {
+      const tCats = await db.prepare("SELECT * FROM costing_template_categories WHERE template_id = ? ORDER BY sort_order").bind(templateId).all<any>();
+      for (const tc of tCats.results) {
+        const tActs = await db.prepare("SELECT name FROM costing_template_activities WHERE template_category_id = ? ORDER BY sort_order").bind(tc.id).all<any>();
+        categories.push({ key: tc.category_key, isRequired: tc.is_required, sort: tc.sort_order, dept: tc.responsible_department, activities: tActs.results.map((a: any) => a.name) });
+      }
+    }
+
+    if (categories.length === 0) {
+      // Use process-specific activities based on manufacturing_process
+      const { REVIEW_CATEGORIES: RC, getSubActivities, MANDATORY_FOR_QUOTE_READY: MFQ } = await import('../../../../lib/costing-workflow');
+      const subActs = getSubActivities(rfq.manufacturing_process);
+      categories = RC.map(c => ({ key: c.key, isRequired: MFQ.includes(c.key) ? 1 : 0, sort: c.sort, dept: null, activities: subActs[c.key] || [] }));
+    }
+
+    // Delete existing and re-create
+    await db.prepare("DELETE FROM rfq_review_categories WHERE rfq_id = ?").bind(rfqId).run();
+
+    for (const cat of categories) {
+      const catId = crypto.randomUUID();
+      await db.prepare("INSERT INTO rfq_review_categories (id, rfq_id, category_key, status, is_required, sort_order, assigned_department) VALUES (?, ?, ?, 'not_started', ?, ?, ?)")
+        .bind(catId, rfqId, cat.key, cat.isRequired, cat.sort, cat.dept).run();
+      for (let i = 0; i < cat.activities.length; i++) {
+        await db.prepare("INSERT INTO rfq_review_activities (id, review_category_id, name, status, sort_order) VALUES (?, ?, ?, 'not_started', ?)")
+          .bind(crypto.randomUUID(), catId, cat.activities[i], i).run();
+      }
+    }
+    return Astro.redirect(`/workspace/rfqs/${rfqId}?reviews_init=1#costing-dashboard`);
+  }
+
+  if (action === 'update_review_status') {
+    const categoryId = form.get('category_id')?.toString();
+    const newStatus = form.get('new_status')?.toString();
+    if (categoryId && newStatus) {
+      // Only allow direct edit for categories WITHOUT sub-activities
+      const actCount = await db.prepare("SELECT COUNT(*) as c FROM rfq_review_activities WHERE review_category_id = ?").bind(categoryId).first<{c:number}>();
+      if (actCount && actCount.c === 0) {
+        const completedDate = newStatus === 'completed' ? todayIST() : null;
+        await db.prepare("UPDATE rfq_review_categories SET status = ?, completed_date = ?, updated_at = datetime('now') WHERE id = ?")
+          .bind(newStatus, completedDate, categoryId).run();
+
+        // Auto-transition Costing → Quote Ready
+        if (rfq.status === 'costing') {
+          const allCats = await db.prepare("SELECT * FROM rfq_review_categories WHERE rfq_id = ?").bind(rfqId).all<any>();
+          const actsByCategory: Record<string, any[]> = {};
+          for (const c of allCats.results as any[]) {
+            const acts = await db.prepare("SELECT * FROM rfq_review_activities WHERE review_category_id = ?").bind(c.id).all<any>();
+            actsByCategory[c.id] = acts.results;
+          }
+          const { canTransitionToQuoteReady: checkReady } = await import('../../../../lib/costing-workflow');
+          const check = checkReady(allCats.results as any[], actsByCategory);
+          if (check.allowed) {
+            await db.prepare("UPDATE rfqs SET status = 'quote_ready', updated_at = datetime('now') WHERE id = ?").bind(rfqId).run();
+            await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'status_changed', 'rfq', ?, ?)")
+              .bind(crypto.randomUUID(), user.id, rfqId, 'RFQ automatically moved from Costing to Quote Ready after completion of all mandatory reviews and approvals.').run();
+            await db.prepare("INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link) VALUES (?, ?, ?, 'quote_ready', 'RFQ Quote Ready', ?, ?)")
+              .bind(crypto.randomUUID(), user.id, rfqId, `${rfq.rfq_number} is now Quote Ready — all mandatory reviews completed.`, `/workspace/rfqs/${rfqId}`).run();
+          }
+        }
+      }
+    }
+    return Astro.redirect(`/workspace/rfqs/${rfqId}`);
+  }
+
+  if (action === 'management_approval') {
+    const categoryId = form.get('category_id')?.toString();
+    const decision = form.get('decision')?.toString();
+    const remarks = form.get('remarks')?.toString().trim() || null;
+    if (categoryId && decision) {
+      const statusMap: Record<string, string> = { approve: 'completed', reject: 'rejected', rework: 'rework_required' };
+      const newStatus = statusMap[decision] || 'not_started';
+      const completedDate = newStatus === 'completed' ? todayIST() : null;
+      await db.prepare("UPDATE rfq_review_categories SET status = ?, completed_date = ?, remarks = ?, updated_at = datetime('now') WHERE id = ?")
+        .bind(newStatus, completedDate, remarks, categoryId).run();
+      const actionLabel = decision === 'approve' ? 'approved' : decision === 'reject' ? 'rejected' : 'requested rework for';
+      await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'management_approval', 'rfq', ?, ?)")
+        .bind(crypto.randomUUID(), user.id, rfqId, `Management Approval status changed to ${newStatus === 'completed' ? 'Approved' : newStatus === 'rejected' ? 'Rejected' : 'Rework Required'} by ${user.name}${remarks ? ': ' + remarks : ''}`).run();
+
+      // Auto-transition Costing → Quote Ready
+      if (rfq.status === 'costing') {
+        const allCats = await db.prepare("SELECT * FROM rfq_review_categories WHERE rfq_id = ?").bind(rfqId).all<any>();
+        const actsByCategory: Record<string, any[]> = {};
+        for (const c of allCats.results as any[]) {
+          const acts = await db.prepare("SELECT * FROM rfq_review_activities WHERE review_category_id = ?").bind(c.id).all<any>();
+          actsByCategory[c.id] = acts.results;
+        }
+        const { canTransitionToQuoteReady: checkReady } = await import('../../../../lib/costing-workflow');
+        const check = checkReady(allCats.results as any[], actsByCategory);
+        if (check.allowed) {
+          await db.prepare("UPDATE rfqs SET status = 'quote_ready', updated_at = datetime('now') WHERE id = ?").bind(rfqId).run();
+          await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'status_changed', 'rfq', ?, ?)")
+            .bind(crypto.randomUUID(), user.id, rfqId, 'RFQ automatically moved from Costing to Quote Ready after completion of all mandatory reviews and approvals.').run();
+          await db.prepare("INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link) VALUES (?, ?, ?, 'quote_ready', 'RFQ Quote Ready', ?, ?)")
+            .bind(crypto.randomUUID(), user.id, rfqId, `${rfq.rfq_number} is now Quote Ready — all mandatory reviews completed.`, `/workspace/rfqs/${rfqId}`).run();
+        }
+      }
+    }
+    return Astro.redirect(`/workspace/rfqs/${rfqId}`);
+  }
+
+  if (action === 'update_activity_status') {
+    const activityId = form.get('activity_id')?.toString();
+    const newStatus = form.get('new_status')?.toString();
+    if (activityId && newStatus) {
+      const completedDate = newStatus === 'completed' ? todayIST() : null;
+      await db.prepare("UPDATE rfq_review_activities SET status = ?, completed_date = ?, updated_at = datetime('now') WHERE id = ?")
+        .bind(newStatus, completedDate, activityId).run();
+
+      // Auto-calculate parent category status
+      const act = await db.prepare("SELECT review_category_id FROM rfq_review_activities WHERE id = ?").bind(activityId).first<any>();
+      if (act) {
+        const { calculateCategoryStatus } = await import('../../../../lib/costing-workflow');
+        const siblings = await db.prepare("SELECT * FROM rfq_review_activities WHERE review_category_id = ?").bind(act.review_category_id).all<any>();
+        const derivedStatus = calculateCategoryStatus(siblings.results as any[]);
+        const catCompleted = derivedStatus === 'completed' ? todayIST() : null;
+        await db.prepare("UPDATE rfq_review_categories SET status = ?, completed_date = ?, updated_at = datetime('now') WHERE id = ?")
+          .bind(derivedStatus, catCompleted, act.review_category_id).run();
+
+        // Auto-transition Costing → Quote Ready
+        if (rfq.status === 'costing') {
+          const allCats = await db.prepare("SELECT * FROM rfq_review_categories WHERE rfq_id = ?").bind(rfqId).all<any>();
+          const actsByCategory: Record<string, any[]> = {};
+          for (const c of allCats.results as any[]) {
+            const acts = await db.prepare("SELECT * FROM rfq_review_activities WHERE review_category_id = ?").bind(c.id).all<any>();
+            actsByCategory[c.id] = acts.results;
+          }
+          const { canTransitionToQuoteReady: checkReady } = await import('../../../../lib/costing-workflow');
+          const check = checkReady(allCats.results as any[], actsByCategory);
+          if (check.allowed) {
+            await db.prepare("UPDATE rfqs SET status = 'quote_ready', updated_at = datetime('now') WHERE id = ?").bind(rfqId).run();
+            await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'status_changed', 'rfq', ?, ?)")
+              .bind(crypto.randomUUID(), user.id, rfqId, 'RFQ automatically moved from Costing to Quote Ready after completion of all mandatory reviews and approvals.').run();
+            await db.prepare("INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link) VALUES (?, ?, ?, 'quote_ready', 'RFQ Quote Ready', ?, ?)")
+              .bind(crypto.randomUUID(), user.id, rfqId, `${rfq.rfq_number} is now Quote Ready — all mandatory reviews completed.`, `/workspace/rfqs/${rfqId}`).run();
+          }
+        }
+      }
+    }
+    return Astro.redirect(`/workspace/rfqs/${rfqId}`);
+  }
+
+  if (action === 'update_commercial') {
+    const quoted_price = parseFloat(form.get('quoted_price')?.toString() || '0') || null;
+    const total_quote_value = parseFloat(form.get('total_quote_value')?.toString() || '0') || null;
+    const quotation_reference = form.get('quotation_reference')?.toString().trim() || null;
+    const customer_submission_date = form.get('customer_submission_date')?.toString() || null;
+    const win_probability = parseInt(form.get('win_probability')?.toString() || '') || null;
+    const expected_award_date = form.get('expected_award_date')?.toString() || null;
+    const commercial_remarks = form.get('commercial_remarks')?.toString().trim() || null;
+    // Process-specific cost fields
+    const press_tool_cost = parseFloat(form.get('press_tool_cost')?.toString() || '0') || null;
+    const prototype_cost = parseFloat(form.get('prototype_cost')?.toString() || '0') || null;
+    const development_cost = parseFloat(form.get('development_cost')?.toString() || '0') || null;
+    const mold_cost = parseFloat(form.get('mold_cost')?.toString() || '0') || null;
+    const hot_runner_cost = parseFloat(form.get('hot_runner_cost')?.toString() || '0') || null;
+    const prototype_mold_cost = parseFloat(form.get('prototype_mold_cost')?.toString() || '0') || null;
+    const fixture_cost = parseFloat(form.get('fixture_cost')?.toString() || '0') || null;
+    const cnc_programming_cost = parseFloat(form.get('cnc_programming_cost')?.toString() || '0') || null;
+    const jig_fixture_cost = parseFloat(form.get('jig_fixture_cost')?.toString() || '0') || null;
+
+    try {
+      await db.prepare(`UPDATE rfqs SET quoted_price=?, total_quote_value=?, quotation_reference=?, customer_submission_date=?, win_probability=?, expected_award_date=?, commercial_remarks=?, press_tool_cost=?, prototype_cost=?, development_cost=?, mold_cost=?, hot_runner_cost=?, prototype_mold_cost=?, fixture_cost=?, cnc_programming_cost=?, jig_fixture_cost=?, updated_at=datetime('now') WHERE id=? AND user_id=?`)
+        .bind(quoted_price, total_quote_value, quotation_reference, customer_submission_date, win_probability, expected_award_date, commercial_remarks, press_tool_cost, prototype_cost, development_cost, mold_cost, hot_runner_cost, prototype_mold_cost, fixture_cost, cnc_programming_cost, jig_fixture_cost, rfqId, user.id).run();
+    } catch (_) {
+      // Fallback: only update columns from earlier migrations
+      try {
+        await db.prepare(`UPDATE rfqs SET quoted_price=?, win_probability=?, expected_award_date=?, commercial_remarks=?, updated_at=datetime('now') WHERE id=? AND user_id=?`)
+          .bind(quoted_price, win_probability, expected_award_date, commercial_remarks, rfqId, user.id).run();
+      } catch (_2) {
+        await db.prepare(`UPDATE rfqs SET win_probability=?, expected_award_date=?, updated_at=datetime('now') WHERE id=? AND user_id=?`)
+          .bind(win_probability, expected_award_date, rfqId, user.id).run();
+      }
+    }
+
+    // Handle quotation PDF upload
+    const pdfFile = form.get('quotation_pdf') as File | null;
+    if (pdfFile && pdfFile.size > 0) {
+      const bucket = (Astro.locals as any).runtime?.env?.ATTACHMENTS;
+      if (bucket) {
+        const storageKey = `rfqs/${rfqId}/quotation/${pdfFile.name}`;
+        await bucket.put(storageKey, await pdfFile.arrayBuffer(), { httpMetadata: { contentType: pdfFile.type } });
+        // Remove previous quotation attachment if exists
+        const prev = await db.prepare("SELECT id FROM rfq_attachments WHERE rfq_id = ? AND user_id = ? AND category = 'quotation'").bind(rfqId, user.id).first<any>();
+        if (prev) {
+          await db.prepare("DELETE FROM rfq_attachments WHERE id = ?").bind(prev.id).run();
+        }
+        await db.prepare("INSERT INTO rfq_attachments (id, rfq_id, user_id, file_name, file_size, file_type, storage_key, category) VALUES (?, ?, ?, ?, ?, ?, ?, 'quotation')")
+          .bind(crypto.randomUUID(), rfqId, user.id, pdfFile.name, pdfFile.size, pdfFile.type, storageKey).run();
+        await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'field_changed', 'rfq', ?, ?)")
+          .bind(crypto.randomUUID(), user.id, rfqId, 'Quotation PDF uploaded').run();
+      }
+    }
+
+    await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'field_changed', 'rfq', ?, ?)")
+      .bind(crypto.randomUUID(), user.id, rfqId, 'Commercial information completed').run();
+
+    return Astro.redirect(`/workspace/rfqs/${rfqId}?saved=1`);
+  }
+
+  if (action === 'send_quotation') {
+    // Validate mandatory commercial fields
+    const missing: string[] = [];
+    if (!rfq.quoted_price) missing.push('Quoted Price Per Piece');
+    if (!rfq.total_quote_value) missing.push('Total Quote Value');
+    if (!rfq.quotation_reference) missing.push('Quotation Reference Number');
+
+    if (missing.length > 0) {
+      return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('Cannot send quotation. Missing: ' + missing.join(', '))}`);
+    }
+
+    // Transition to quote_sent
+    await db.prepare("UPDATE rfqs SET status = 'quote_sent', updated_at = datetime('now') WHERE id = ? AND user_id = ?").bind(rfqId, user.id).run();
+
+    // Activity log entries
+    await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'quote_sent', 'rfq', ?, ?)")
+      .bind(crypto.randomUUID(), user.id, rfqId, 'Quotation sent to customer').run();
+    await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'status_changed', 'rfq', ?, ?)")
+      .bind(crypto.randomUUID(), user.id, rfqId, 'RFQ status changed from Quote Ready to Quote Sent').run();
+
+    return Astro.redirect(`/workspace/rfqs/${rfqId}?sent=1`);
+  }
 }
 
 // Fetch related data
@@ -288,12 +549,34 @@ const customers = await db.prepare("SELECT id, company_name FROM customers WHERE
 const rfqNotes = await db.prepare("SELECT * FROM notes WHERE rfq_id = ? AND user_id = ? ORDER BY created_at DESC").bind(rfqId, user.id).all<any>();
 const rfqActivity = await db.prepare("SELECT * FROM activity WHERE entity_type = 'rfq' AND entity_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 30").bind(rfqId, user.id).all<any>();
 const attachments = await db.prepare("SELECT * FROM rfq_attachments WHERE rfq_id = ? AND user_id = ? ORDER BY created_at DESC").bind(rfqId, user.id).all<any>();
+const quotationAttachment = attachments.results.find((a: any) => a.category === 'quotation') || null;
+
+// Costing workflow data
+let reviewCategories: ReviewCategoryRow[] = [];
+let reviewActivities: Record<string, ReviewActivityRow[]> = {};
+let costingCompletion = 0;
+let quoteReadyCheck = { allowed: false, blockers: [] as string[] };
+
+if (rfq.status === 'costing' || rfq.status === 'quote_ready') {
+  try {
+    const catResult = await db.prepare("SELECT * FROM rfq_review_categories WHERE rfq_id = ? ORDER BY sort_order").bind(rfqId).all<any>();
+    reviewCategories = catResult.results as ReviewCategoryRow[];
+
+    for (const cat of reviewCategories) {
+      const acts = await db.prepare("SELECT * FROM rfq_review_activities WHERE review_category_id = ? ORDER BY sort_order").bind(cat.id).all<any>();
+      reviewActivities[cat.id] = acts.results as ReviewActivityRow[];
+    }
+
+    costingCompletion = computeCompletion(reviewCategories);
+    quoteReadyCheck = canTransitionToQuoteReady(reviewCategories, reviewActivities);
+  } catch (_) { /* tables may not exist yet */ }
+}
 
 const statusColors: Record<string, string> = {
   new: 'bg-blue-500/10 text-blue-400', reviewing: 'bg-purple-500/10 text-purple-400',
   costing: 'bg-amber-500/10 text-amber-400', quote_ready: 'bg-cyan-500/10 text-cyan-400',
   quote_sent: 'bg-indigo-500/10 text-indigo-400', won: 'bg-success/10 text-success',
-  lost: 'bg-danger/10 text-danger', expired: 'bg-surface-elevated text-text-muted',
+  lost: 'bg-danger/10 text-danger',
 };
 const priorityColors: Record<string, string> = {
   low: 'bg-surface-elevated text-text-muted', medium: 'bg-warning/10 text-warning',
@@ -319,12 +602,13 @@ if (rfq.due_date) {
 const isWonLost = ['won', 'lost'].includes(rfq.status);
 const isQuoteSent = rfq.status === 'quote_sent';
 const rfqReceivedDate = rfq.rfq_received_date || '';
-const canDelete = rfq.is_draft === 1 || rfq.status === 'new';
 const showSaved = Astro.url.searchParams.get('saved') === '1';
+const reviewsInit = Astro.url.searchParams.get('reviews_init') === '1';
 const showSent = Astro.url.searchParams.get('sent');
 const showErr = Astro.url.searchParams.get('err');
-const canSendQuote = rfq.customer_email && ['quote_ready', 'costing', 'reviewing'].includes(rfq.status);
-const canSendFollowup = rfq.customer_email && rfq.status === 'quote_sent';
+const showError = Astro.url.searchParams.get('error');
+const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
+const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
 ---
 
 <WorkspaceLayout title={`RFQ ${rfq.rfq_number}`} user={user}>
@@ -333,6 +617,11 @@ const canSendFollowup = rfq.customer_email && rfq.status === 'quote_sent';
     {showSaved && (
       <div id="save-toast" class="fixed top-4 right-4 z-50 px-4 py-3 bg-success/10 border border-success/30 text-success rounded-lg text-sm font-medium shadow-lg animate-fade-in">
         ✓ RFQ updated successfully.
+      </div>
+    )}
+    {reviewsInit && (
+      <div id="save-toast" class="fixed top-16 right-4 z-50 px-4 py-3 bg-success/10 border border-success/30 text-success rounded-lg text-sm font-medium shadow-lg animate-fade-in">
+        ✓ Costing reviews initialized successfully.
       </div>
     )}
     {showSent === '1' && (
@@ -348,6 +637,11 @@ const canSendFollowup = rfq.customer_email && rfq.status === 'quote_sent';
     {showErr && (
       <div id="save-toast" class="fixed top-4 right-4 z-50 px-4 py-3 bg-danger/10 border border-danger/30 text-danger rounded-lg text-sm font-medium shadow-lg animate-fade-in">
         {showErr === 'no_email' ? '✗ Customer has no email address.' : showErr === 'no_key' ? '✗ Email service not configured.' : '✗ Failed to send email. Please try again.'}
+      </div>
+    )}
+    {showError && (
+      <div id="save-toast" class="fixed top-4 right-4 z-50 max-w-md px-4 py-3 bg-amber-500/10 border border-amber-500/30 text-amber-400 rounded-lg text-sm font-medium shadow-lg animate-fade-in">
+        ⚠ {showError}
       </div>
     )}
 
@@ -373,30 +667,46 @@ const canSendFollowup = rfq.customer_email && rfq.status === 'quote_sent';
         </div>
       </div>
       <div class="flex gap-2 flex-wrap" id="header-actions">
-        <!-- View mode buttons -->
-        <div id="view-actions" class="flex gap-2">
-          {canSendQuote && (
-            <form method="POST" onsubmit="return confirm('Send quotation email to the customer?')">
-              <input type="hidden" name="action" value="send_quote" />
-              <button type="submit" class="px-3 py-2 bg-success hover:bg-success/90 text-white rounded-lg text-xs font-medium transition-colors">📧 Send Quote</button>
+        <!-- Workflow-driven action buttons -->
+        <div id="view-actions" class="flex gap-2 items-center">
+          {rfq.status === 'new' && (
+            <form method="POST">
+              <input type="hidden" name="action" value="advance_status" />
+              <input type="hidden" name="new_status" value="reviewing" />
+              <button type="submit" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-semibold transition-colors">▶ Start Review</button>
             </form>
           )}
-          {canSendFollowup && (
-            <form method="POST" onsubmit="return confirm('Send follow-up email to the customer?')">
-              <input type="hidden" name="action" value="send_followup" />
-              <button type="submit" class="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-medium transition-colors">📧 Follow Up</button>
+          {rfq.status === 'reviewing' && (
+            <form method="POST">
+              <input type="hidden" name="action" value="advance_status" />
+              <input type="hidden" name="new_status" value="costing" />
+              <button type="submit" class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold transition-colors">✓ Complete Review</button>
             </form>
+          )}
+          {rfq.status === 'costing' && (
+            <a href="#costing-dashboard" class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold transition-colors inline-flex items-center">⚙ Continue Costing</a>
+          )}
+          {rfq.status === 'quote_ready' && (
+            <a href="#commercial-quotation" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold transition-colors inline-flex items-center">📋 Prepare & Send Quote</a>
+          )}
+          {rfq.status === 'quote_sent' && (
+            <div class="flex gap-2">
+              <form method="POST">
+                <input type="hidden" name="action" value="advance_status" />
+                <input type="hidden" name="new_status" value="won" />
+                <button type="submit" class="px-4 py-2 bg-success hover:bg-success/90 text-white rounded-lg text-xs font-semibold transition-colors">🏆 Mark Won</button>
+              </form>
+              <form method="POST">
+                <input type="hidden" name="action" value="advance_status" />
+                <input type="hidden" name="new_status" value="lost" />
+                <button type="submit" class="px-4 py-2 bg-danger hover:bg-danger/90 text-white rounded-lg text-xs font-semibold transition-colors">✕ Mark Lost</button>
+              </form>
+            </div>
           )}
           {isWonLost ? (
-            <button type="button" id="btn-reopen" class="px-3 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-medium transition-colors">Reopen RFQ</button>
+            <button type="button" id="btn-reopen" class="px-3 py-2 border border-border text-text-muted rounded-lg text-xs hover:bg-surface-elevated transition-colors">Reopen RFQ</button>
           ) : (
-            <button type="button" id="btn-edit" class="px-3 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-medium transition-colors">Edit RFQ</button>
-          )}
-          {canDelete && (
-            <form method="POST" onsubmit="return confirm('Delete this RFQ?')">
-              <input type="hidden" name="action" value="delete" />
-              <button type="submit" class="px-3 py-2 border border-danger/30 text-danger rounded-lg text-xs hover:bg-danger/10 transition-colors">Delete</button>
-            </form>
+            <button type="button" id="btn-edit" class="px-3 py-2 border border-border text-text-muted rounded-lg text-xs hover:bg-surface-elevated transition-colors">Edit RFQ</button>
           )}
         </div>
         <!-- Edit mode buttons (hidden by default) -->
@@ -541,10 +851,14 @@ const canSendFollowup = rfq.customer_email && rfq.status === 'quote_sent';
             <div>
               <label class="block text-xs font-medium mb-1.5">Status</label>
               <select name="status" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors">
-                {['new','reviewing','costing','quote_ready','quote_sent','won','lost','expired'].map(s => (
-                  <option value={s} selected={rfq.status === s}>{s.replace('_', ' ')}</option>
-                ))}
+                {['new','reviewing','costing','quote_ready','quote_sent','won','lost'].map(s => {
+                  const blocked = (s === 'quote_ready' && rfq.status === 'costing' && !quoteReadyCheck.allowed && reviewCategories.length > 0);
+                  return <option value={s} selected={rfq.status === s} disabled={blocked}>{s.replace('_', ' ')}{blocked ? ' (reviews pending)' : ''}</option>;
+                })}
               </select>
+              {rfq.status === 'costing' && !quoteReadyCheck.allowed && reviewCategories.length > 0 && (
+                <p class="text-[11px] text-amber-400 mt-1">Complete all mandatory reviews to unlock Quote Ready.</p>
+              )}
             </div>
             <div class="grid grid-cols-2 gap-2">
               <div>
@@ -583,6 +897,264 @@ const canSendFollowup = rfq.customer_email && rfq.status === 'quote_sent';
             </div>
           </div>
         </form>
+
+        <!-- Costing Review Dashboard -->
+        {(rfq.status === 'costing' || rfq.status === 'quote_ready') && (
+          <div id="costing-dashboard" class:list={["bg-surface-card border rounded-xl", costingBlocked ? "border-amber-500/50 ring-2 ring-amber-500/20" : "border-border"]}>
+            {costingBlocked && (
+              <div class="p-4 bg-amber-500/10 border-b border-amber-500/30 rounded-t-xl">
+                <div class="flex items-center gap-2 mb-1">
+                  <svg class="w-5 h-5 text-amber-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
+                  <p class="text-sm font-semibold text-amber-400">Before moving this RFQ to Quote Ready, complete the pending costing reviews and approvals.</p>
+                </div>
+              </div>
+            )}
+            <div class="p-4 border-b border-border flex items-center justify-between">
+              <div class="flex items-center gap-3">
+                <h2 class="heading-2-workspace">Costing Review Dashboard</h2>
+                <span class="text-xs px-2 py-0.5 bg-amber-500/10 text-amber-400 rounded-full">{costingCompletion}% Complete</span>
+              </div>
+              {quoteReadyCheck.allowed && rfq.status === 'costing' && (
+                <span class="text-xs text-success font-medium">✓ Ready for Quote</span>
+              )}
+            </div>
+
+            {reviewCategories.length === 0 ? (
+              <div class="p-6 text-center">
+                <p class="text-text-muted text-sm mb-4">No review categories initialized. Set up the costing workflow to track review progress.</p>
+                <form method="POST">
+                  <input type="hidden" name="action" value="init_costing_reviews" />
+                  <button type="submit" class="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Initialize Reviews (Default Template)</button>
+                </form>
+              </div>
+            ) : (
+              <div class="p-4 space-y-3">
+                <!-- Progress Bar -->
+                <div class="w-full bg-surface-elevated rounded-full h-2">
+                  <div class="bg-primary h-2 rounded-full transition-all" style={`width: ${costingCompletion}%`}></div>
+                </div>
+
+                <!-- Category Grid -->
+                <div class="grid gap-3">
+                  {reviewCategories.map((cat) => {
+                    const activities = reviewActivities[cat.id] || [];
+                    const completedCount = activities.filter(a => a.status === 'completed').length;
+                    const totalCount = activities.length;
+                    const statusIcon = cat.status === 'completed' ? '✓' : cat.status === 'in_progress' ? '◐' : cat.status === 'rejected' ? '✕' : cat.status === 'rework_required' ? '↺' : '○';
+                    const badgeClass = cat.status === 'not_started' ? 'bg-gray-100 text-gray-600 border-gray-300' : cat.status === 'in_progress' ? 'bg-blue-50 text-blue-600 border-blue-300' : cat.status === 'completed' ? 'bg-green-50 text-green-600 border-green-300' : cat.status === 'rework_required' ? 'bg-orange-50 text-orange-600 border-orange-300' : 'bg-red-50 text-red-600 border-red-300';
+                    const isManagement = cat.category_key === 'management';
+                    const hasActivities = totalCount > 0;
+                    return (
+                      <div class:list={["border rounded-lg p-3", costingBlocked && cat.is_required && cat.status !== 'completed' ? "border-amber-500/50 bg-amber-500/5" : "border-border"]}>
+                        <div class="flex items-center justify-between gap-3">
+                          <div>
+                            <span class="text-sm font-medium">{getCategoryLabel(cat.category_key)}{!cat.is_required ? ' (optional)' : ''}</span>
+                            {hasActivities && <span class="text-xs text-text-muted ml-2">{completedCount}/{totalCount} Activities Completed</span>}
+                          </div>
+                          {/* Case 1: Has sub-activities → read-only badge */}
+                          {hasActivities && !isManagement && (
+                            <span class:list={["h-8 text-xs font-semibold rounded-full px-3 inline-flex items-center border", badgeClass]}>
+                              {statusIcon} {STATUS_LABELS[cat.status as keyof typeof STATUS_LABELS]}
+                            </span>
+                          )}
+                          {/* Case 2: No sub-activities, not management → editable dropdown */}
+                          {!hasActivities && !isManagement && (
+                            <form method="POST">
+                              <input type="hidden" name="action" value="update_review_status" />
+                              <input type="hidden" name="category_id" value={cat.id} />
+                              <select name="new_status" onchange="this.form.submit()" class:list={["h-8 text-xs font-semibold rounded-full px-3 pr-7 cursor-pointer appearance-none transition-all border-2 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-offset-1 focus:ring-primary", cat.status === 'not_started' ? 'bg-white border-gray-300 text-gray-600' : cat.status === 'in_progress' ? 'bg-white border-blue-400 text-blue-600' : cat.status === 'completed' ? 'bg-white border-green-400 text-green-600' : cat.status === 'rework_required' ? 'bg-white border-orange-400 text-orange-600' : 'bg-white border-red-400 text-red-600']} style="background-image:url('data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%236b7280%22 stroke-width=%222.5%22><path d=%22M6 9l6 6 6-6%22/></svg>');background-repeat:no-repeat;background-position:right 8px center;">
+                                <option value="not_started" selected={cat.status === 'not_started'}>○ Not Started</option>
+                                <option value="in_progress" selected={cat.status === 'in_progress'}>◐ In Progress</option>
+                                <option value="completed" selected={cat.status === 'completed'}>✓ Completed</option>
+                                <option value="rework_required" selected={cat.status === 'rework_required'}>↺ Rework Required</option>
+                                <option value="rejected" selected={cat.status === 'rejected'}>✕ Rejected</option>
+                              </select>
+                            </form>
+                          )}
+                          {/* Case 3: Management Approval → status badge (actions below) */}
+                          {isManagement && (
+                            <span class:list={["h-8 text-xs font-semibold rounded-full px-3 inline-flex items-center border", badgeClass]}>
+                              {statusIcon} {STATUS_LABELS[cat.status as keyof typeof STATUS_LABELS]}
+                            </span>
+                          )}
+                        </div>
+                        {/* Sub-activities (for categories that have them) */}
+                        {hasActivities && (
+                          <div class="mt-3 space-y-2 pl-2">
+                            {activities.map((act) => (
+                              <div class="flex items-center justify-between gap-3">
+                                <span class="text-sm text-text-muted">{act.name}</span>
+                                <form method="POST">
+                                  <input type="hidden" name="action" value="update_activity_status" />
+                                  <input type="hidden" name="activity_id" value={act.id} />
+                                  <select name="new_status" onchange="this.form.submit()" class:list={["h-8 text-xs font-semibold rounded-full px-3 pr-7 cursor-pointer appearance-none transition-all border-2 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-offset-1 focus:ring-primary", act.status === 'not_started' ? 'bg-white border-gray-300 text-gray-600' : act.status === 'in_progress' ? 'bg-white border-blue-400 text-blue-600' : act.status === 'completed' ? 'bg-white border-green-400 text-green-600' : act.status === 'rework_required' ? 'bg-white border-orange-400 text-orange-600' : 'bg-white border-red-400 text-red-600']} style="background-image:url('data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%236b7280%22 stroke-width=%222.5%22><path d=%22M6 9l6 6 6-6%22/></svg>');background-repeat:no-repeat;background-position:right 8px center;">
+                                    <option value="not_started" selected={act.status === 'not_started'}>○ Not Started</option>
+                                    <option value="in_progress" selected={act.status === 'in_progress'}>◐ In Progress</option>
+                                    <option value="completed" selected={act.status === 'completed'}>✓ Completed</option>
+                                    <option value="rework_required" selected={act.status === 'rework_required'}>↺ Rework</option>
+                                    <option value="rejected" selected={act.status === 'rejected'}>✕ Rejected</option>
+                                  </select>
+                                </form>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {/* Management Approval actions */}
+                        {isManagement && (
+                          <form method="POST" class="mt-3 space-y-2 border-t border-border pt-3">
+                            <input type="hidden" name="action" value="management_approval" />
+                            <input type="hidden" name="category_id" value={cat.id} />
+                            <textarea name="remarks" rows="2" placeholder="Comments (optional)" class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-xs focus:outline-none focus:border-primary resize-none"></textarea>
+                            <div class="flex gap-2">
+                              <button type="submit" name="decision" value="approve" class="px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-lg text-xs font-medium transition-colors">✓ Approve</button>
+                              <button type="submit" name="decision" value="rework" class="px-3 py-1.5 bg-orange-500 hover:bg-orange-600 text-white rounded-lg text-xs font-medium transition-colors">↺ Request Rework</button>
+                              <button type="submit" name="decision" value="reject" class="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-medium transition-colors">✕ Reject</button>
+                            </div>
+                            {cat.remarks && <p class="text-xs text-text-muted italic">Last remarks: {cat.remarks}</p>}
+                            {cat.completed_date && cat.status === 'completed' && <p class="text-xs text-success">Approved on {cat.completed_date}</p>}
+                          </form>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Quote Ready / Quote Sent validation */}
+                {!quoteReadyCheck.allowed && quoteReadyCheck.blockers.length > 0 && (
+                  <div class="mt-3 p-4 bg-amber-500/5 border border-amber-500/20 rounded-lg">
+                    <div class="flex items-center gap-2 mb-2">
+                      <svg class="w-4 h-4 text-amber-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
+                      <p class="text-sm font-medium text-amber-400">
+                        {rfq.status === 'costing' ? 'RFQ cannot be moved to Quote Ready.' : 'RFQ cannot be moved to Quote Sent.'}
+                      </p>
+                    </div>
+                    <p class="text-xs text-text-muted mb-2">Complete all mandatory costing reviews and approvals first.</p>
+                    <p class="text-xs font-medium text-text-muted mb-1">Pending Reviews:</p>
+                    <ul class="text-xs text-text-muted space-y-0.5 max-h-32 overflow-y-auto">
+                      {quoteReadyCheck.blockers.slice(0, 10).map(b => <li>• {b}</li>)}
+                      {quoteReadyCheck.blockers.length > 10 && <li class="text-amber-400">...and {quoteReadyCheck.blockers.length - 10} more</li>}
+                    </ul>
+                  </div>
+                )}
+                {quoteReadyCheck.allowed && reviewCategories.length > 0 && (
+                  <div class="mt-3 p-3 bg-success/5 border border-success/20 rounded-lg flex items-center gap-2">
+                    <svg class="w-4 h-4 text-success shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><path d="M22 4L12 14.01l-3-3"/></svg>
+                    <p class="text-xs text-success font-medium">All mandatory reviews completed. RFQ is ready to advance.</p>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        <!-- Commercial & Quotation Information (visible at Quote Ready / Quote Sent) -->
+        {(rfq.status === 'quote_ready' || rfq.status === 'quote_sent') && (
+          <div id="commercial-quotation" class:list={["bg-surface-card border rounded-xl", fillCommercial ? "border-primary ring-2 ring-primary/20" : "border-border"]}>
+            {fillCommercial && (
+              <div class="p-3 bg-primary/10 border-b border-primary/30 rounded-t-xl">
+                <p class="text-sm font-medium text-primary">📋 Complete the quotation details below to proceed with sending the quote.</p>
+              </div>
+            )}
+            <div class="p-4 border-b border-border">
+              <h2 class="heading-2-workspace">Commercial & Quotation Information</h2>
+              <p class="text-xs text-text-muted mt-1">Complete before sending quotation</p>
+            </div>
+            <form method="POST" enctype="multipart/form-data" class="p-4">
+              <input type="hidden" name="action" value="update_commercial" />
+              <div class="grid sm:grid-cols-2 gap-4 text-sm">
+                <div>
+                  <label class="block text-xs font-medium mb-1.5">Quoted Price Per Piece <span class="text-danger">*</span></label>
+                  <input type="number" name="quoted_price" value={rfq.quoted_price || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" placeholder="45" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium mb-1.5">Total Quote Value <span class="text-danger">*</span></label>
+                  <input type="number" name="total_quote_value" value={rfq.total_quote_value || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" placeholder="500000" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium mb-1.5">Quotation Reference Number <span class="text-danger">*</span></label>
+                  <input type="text" name="quotation_reference" value={rfq.quotation_reference || ''} class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" placeholder="QTN-2026-001" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium mb-1.5">Customer Submission Date</label>
+                  <input type="date" name="customer_submission_date" value={rfq.customer_submission_date || ''} class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium mb-1.5">Win Probability (%)</label>
+                  <input type="number" name="win_probability" value={rfq.win_probability ?? ''} min="0" max="100" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" placeholder="50" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium mb-1.5">Expected Award Date</label>
+                  <input type="date" name="expected_award_date" value={rfq.expected_award_date || ''} class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+                </div>
+                <div class="sm:col-span-2">
+                  <label class="block text-xs font-medium mb-1.5">Commercial Remarks</label>
+                  <textarea name="commercial_remarks" rows="2" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors resize-none" placeholder="Any additional notes on pricing, terms, or conditions...">{rfq.commercial_remarks || ''}</textarea>
+                </div>
+
+                {/* Process-specific cost fields */}
+                {(rfq.manufacturing_process === 'press_parts' || !rfq.manufacturing_process) && (<>
+                  <div><label class="block text-xs font-medium mb-1.5">Press Tool Cost</label><input type="number" name="press_tool_cost" value={rfq.press_tool_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
+                  <div><label class="block text-xs font-medium mb-1.5">Prototype Cost</label><input type="number" name="prototype_cost" value={rfq.prototype_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
+                  <div><label class="block text-xs font-medium mb-1.5">Development Cost</label><input type="number" name="development_cost" value={rfq.development_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
+                </>)}
+                {rfq.manufacturing_process === 'injection_molding' && (<>
+                  <div><label class="block text-xs font-medium mb-1.5">Mold Cost</label><input type="number" name="mold_cost" value={rfq.mold_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
+                  <div><label class="block text-xs font-medium mb-1.5">Hot Runner Cost</label><input type="number" name="hot_runner_cost" value={rfq.hot_runner_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
+                  <div><label class="block text-xs font-medium mb-1.5">Prototype Mold Cost</label><input type="number" name="prototype_mold_cost" value={rfq.prototype_mold_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
+                  <div><label class="block text-xs font-medium mb-1.5">Development Cost</label><input type="number" name="development_cost" value={rfq.development_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
+                </>)}
+                {rfq.manufacturing_process === 'machining' && (<>
+                  <div><label class="block text-xs font-medium mb-1.5">Fixture Cost</label><input type="number" name="fixture_cost" value={rfq.fixture_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
+                  <div><label class="block text-xs font-medium mb-1.5">CNC Programming Cost</label><input type="number" name="cnc_programming_cost" value={rfq.cnc_programming_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
+                  <div><label class="block text-xs font-medium mb-1.5">Development Cost</label><input type="number" name="development_cost" value={rfq.development_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
+                </>)}
+                {rfq.manufacturing_process === 'fabrication' && (<>
+                  <div><label class="block text-xs font-medium mb-1.5">Jig / Fixture Cost</label><input type="number" name="jig_fixture_cost" value={rfq.jig_fixture_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
+                  <div><label class="block text-xs font-medium mb-1.5">Development Cost</label><input type="number" name="development_cost" value={rfq.development_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
+                </>)}
+
+                <div class="sm:col-span-2">
+                  <label class="block text-xs font-medium mb-1.5">Upload Quotation PDF</label>
+                  {quotationAttachment ? (
+                    <div class="flex items-center gap-2 p-2 bg-success/5 border border-success/20 rounded-lg">
+                      <svg class="w-4 h-4 text-success shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                      <span class="text-xs text-success">{quotationAttachment.file_name}</span>
+                    </div>
+                  ) : (
+                    <input type="file" name="quotation_pdf" accept=".pdf,application/pdf" class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm file:mr-3 file:py-1 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-primary/10 file:text-primary hover:file:bg-primary/20" />
+                  )}
+                </div>
+              </div>
+              <div class="mt-4 flex items-center gap-3">
+                <button type="submit" class="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-medium transition-colors">Save Commercial Info</button>
+              </div>
+            </form>
+
+            {/* Send Quotation button - only at quote_ready with all fields complete */}
+            {rfq.status === 'quote_ready' && (
+              <div class="px-4 pb-4 border-t border-border pt-4">
+                {(rfq.quoted_price && rfq.total_quote_value && rfq.quotation_reference) ? (
+                  <form method="POST">
+                    <input type="hidden" name="action" value="send_quotation" />
+                    <button type="submit" class="w-full px-4 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-semibold transition-colors flex items-center justify-center gap-2">
+                      <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/></svg>
+                      Send Quotation
+                    </button>
+                  </form>
+                ) : (
+                  <div class="p-3 bg-amber-500/5 border border-amber-500/20 rounded-lg">
+                    <p class="text-xs font-medium text-amber-400 mb-2">⚠️ Complete the following before sending:</p>
+                    <ul class="text-xs text-text-muted space-y-0.5">
+                      {!rfq.quoted_price && <li>• Quoted Price Per Piece</li>}
+                      {!rfq.total_quote_value && <li>• Total Quote Value</li>}
+                      {!rfq.quotation_reference && <li>• Quotation Reference Number</li>}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         <!-- Notes & Updates Timeline -->
         <div class="bg-surface-card border border-border rounded-xl">
@@ -768,7 +1340,15 @@ const canSendFollowup = rfq.customer_email && rfq.status === 'quote_sent';
     </div>
   </div>
 
-  <script define:vars={{ isWonLost, isQuoteSent, rfqReceivedDate }}>
+  <script define:vars={{ isWonLost, isQuoteSent, rfqReceivedDate, costingBlocked }}>
+    // Auto-scroll to costing dashboard when redirected from list
+    if (costingBlocked) {
+      setTimeout(() => {
+        const el = document.getElementById('costing-dashboard');
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 200);
+    }
+
     // Edit Mode Toggle
     const viewDetails = document.getElementById('view-details');
     const editForm = document.getElementById('edit-form');
