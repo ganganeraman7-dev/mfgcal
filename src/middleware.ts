@@ -1,5 +1,6 @@
 import { defineMiddleware } from 'astro:middleware';
 import { validateSession, getSessionIdFromCookie } from './lib/auth';
+import { can, type Resource, type Permission } from './lib/rbac';
 
 export const onRequest = defineMiddleware(async (context, next) => {
   const { pathname } = context.url;
@@ -8,7 +9,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
   if (!pathname.startsWith('/workspace')) return next();
 
   // Auth pages and demo tour don't need protection
-  if (pathname.startsWith('/workspace/login') || pathname.startsWith('/workspace/signup') || pathname.startsWith('/workspace/forgot-password') || pathname.startsWith('/workspace/reset-password') || pathname.startsWith('/workspace/demo-tour') || pathname.startsWith('/workspace/seed-demo') || pathname.startsWith('/workspace/auth')) {
+  if (pathname.startsWith('/workspace/login') || pathname.startsWith('/workspace/signup') || pathname.startsWith('/workspace/forgot-password') || pathname.startsWith('/workspace/reset-password') || pathname.startsWith('/workspace/demo-tour') || pathname.startsWith('/workspace/invite/accept') || pathname.startsWith('/workspace/access-request') || pathname.startsWith('/workspace/auth')) {
     return next();
   }
 
@@ -23,5 +24,15 @@ export const onRequest = defineMiddleware(async (context, next) => {
 
   context.locals.user = result.user;
   context.locals.session = result.session;
+  context.locals.can = (resource: Resource, permission: Permission) => can(result.user.role, resource, permission);
+
+  // Redirect to onboarding if not completed (allow onboarding pages themselves)
+  if (!pathname.startsWith('/workspace/onboarding') && !pathname.startsWith('/workspace/logout')) {
+    const onboarded = await db.prepare("SELECT onboarding_completed FROM users WHERE id = ?").bind(result.user.id).first<any>();
+    if (onboarded && !onboarded.onboarding_completed) {
+      return context.redirect('/workspace/onboarding');
+    }
+  }
+
   return next();
 });

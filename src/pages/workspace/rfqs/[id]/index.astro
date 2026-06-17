@@ -5,8 +5,11 @@ import { sendEmail, buildQuoteEmailHtml, buildFollowUpEmailHtml } from '../../..
 import { isOverdue as checkOverdue, todayIST, addDays } from '../../../../lib/rfq-filters';
 import { formatCurrency } from '../../../../lib/currency';
 import { REVIEW_CATEGORIES, STATUS_LABELS, STATUS_COLORS, computeCompletion, canTransitionToQuoteReady, canTransitionToQuoteSent, isCategoryFullyComplete, getCategoryLabel, type ReviewCategoryRow, type ReviewActivityRow } from '../../../../lib/costing-workflow';
+import { logAudit, getClientIp } from '../../../../lib/audit';
 
 const user = Astro.locals.user!;
+const can = Astro.locals.can!;
+if (!can('rfqs', 'view')) return Astro.redirect('/workspace/403');
 const db = Astro.locals.runtime.env.DB;
 const resendKey = (Astro.locals.runtime.env.BREVO_API_KEY || '').trim() || undefined;
 const rfqId = Astro.params.id!;
@@ -119,6 +122,10 @@ if (Astro.request.method === 'POST') {
       await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description, metadata) VALUES (?, ?, 'field_changed', 'rfq', ?, ?, ?)")
         .bind(crypto.randomUUID(), user.id, rfqId, desc, JSON.stringify({ rfq_number: rfq.rfq_number })).run();
     }
+    if (changes.length > 0) {
+      const statusChanged = fields.status !== rfq.status;
+      await logAudit(db, { userId: user.id, userEmail: user.email, action: statusChanged ? 'rfq.status_changed' : 'rfq.updated', entityType: 'rfq', entityId: rfqId, oldValue: statusChanged ? { status: rfq.status } : undefined, newValue: statusChanged ? { status: fields.status } : { changes: changes.slice(0, 5) }, ipAddress: getClientIp(Astro.request) });
+    }
     if (changes.length === 0) {
       // No changes - still update timestamp
     }
@@ -194,6 +201,7 @@ ${fields.part_name ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="pad
       await db.prepare("UPDATE rfqs SET status = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?").bind(newStatus, rfqId, user.id).run();
       await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'status_changed', 'rfq', ?, ?)")
         .bind(crypto.randomUUID(), user.id, rfqId, `Status changed: ${rfq.status.replace('_',' ')} → ${newStatus.replace('_',' ')}`).run();
+      await logAudit(db, { userId: user.id, userEmail: user.email, action: 'rfq.status_changed', entityType: 'rfq', entityId: rfqId, oldValue: { status: rfq.status }, newValue: { status: newStatus }, ipAddress: getClientIp(Astro.request) });
     }
     return Astro.redirect(`/workspace/rfqs/${rfqId}`);
   }
@@ -231,6 +239,7 @@ ${fields.part_name ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="pad
         .bind(attachId, rfqId, user.id, file.name, file.size, file.type || 'application/octet-stream', storageKey).run();
       await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'attachment_uploaded', 'rfq', ?, ?)")
         .bind(crypto.randomUUID(), user.id, rfqId, `Uploaded ${file.name}`).run();
+      await logAudit(db, { userId: user.id, userEmail: user.email, action: 'file.uploaded', entityType: 'file', entityId: attachId, newValue: { file_name: file.name, rfq_id: rfqId }, ipAddress: getClientIp(Astro.request) });
     }
     return Astro.redirect(`/workspace/rfqs/${rfqId}`);
   }
@@ -322,10 +331,14 @@ ${fields.part_name ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="pad
     let categories: { key: string; isRequired: number; sort: number; dept: string | null; activities: string[] }[] = [];
 
     if (templateId) {
-      const tCats = await db.prepare("SELECT * FROM costing_template_categories WHERE template_id = ? ORDER BY sort_order").bind(templateId).all<any>();
-      for (const tc of tCats.results) {
-        const tActs = await db.prepare("SELECT name FROM costing_template_activities WHERE template_category_id = ? ORDER BY sort_order").bind(tc.id).all<any>();
-        categories.push({ key: tc.category_key, isRequired: tc.is_required, sort: tc.sort_order, dept: tc.responsible_department, activities: tActs.results.map((a: any) => a.name) });
+      // Verify template belongs to this user
+      const tmpl = await db.prepare("SELECT id FROM costing_templates WHERE id = ? AND user_id = ?").bind(templateId, user.id).first<any>();
+      if (tmpl) {
+        const tCats = await db.prepare("SELECT * FROM costing_template_categories WHERE template_id = ? ORDER BY sort_order").bind(templateId).all<any>();
+        for (const tc of tCats.results) {
+          const tActs = await db.prepare("SELECT name FROM costing_template_activities WHERE template_category_id = ? ORDER BY sort_order").bind(tc.id).all<any>();
+          categories.push({ key: tc.category_key, isRequired: tc.is_required, sort: tc.sort_order, dept: tc.responsible_department, activities: tActs.results.map((a: any) => a.name) });
+        }
       }
     }
 
@@ -355,12 +368,18 @@ ${fields.part_name ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="pad
     const categoryId = form.get('category_id')?.toString();
     const newStatus = form.get('new_status')?.toString();
     if (categoryId && newStatus) {
+      // Verify category belongs to this user's RFQ
+      const catOwnership = await db.prepare("SELECT id FROM rfq_review_categories WHERE id = ? AND rfq_id = ?").bind(categoryId, rfqId).first<any>();
+      if (!catOwnership) return Astro.redirect(`/workspace/rfqs/${rfqId}`);
       // Only allow direct edit for categories WITHOUT sub-activities
       const actCount = await db.prepare("SELECT COUNT(*) as c FROM rfq_review_activities WHERE review_category_id = ?").bind(categoryId).first<{c:number}>();
       if (actCount && actCount.c === 0) {
         const completedDate = newStatus === 'completed' ? todayIST() : null;
-        await db.prepare("UPDATE rfq_review_categories SET status = ?, completed_date = ?, updated_at = datetime('now') WHERE id = ?")
-          .bind(newStatus, completedDate, categoryId).run();
+        await db.prepare("UPDATE rfq_review_categories SET status = ?, completed_date = ?, updated_at = datetime('now') WHERE id = ? AND rfq_id = ?")
+          .bind(newStatus, completedDate, categoryId, rfqId).run();
+        if (newStatus === 'completed') {
+          await logAudit(db, { userId: user.id, userEmail: user.email, action: 'costing.approved', entityType: 'rfq', entityId: rfqId, newValue: { category_id: categoryId, status: newStatus }, ipAddress: getClientIp(Astro.request) });
+        }
 
         // Auto-transition Costing → Quote Ready
         if (rfq.status === 'costing') {
@@ -390,14 +409,18 @@ ${fields.part_name ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="pad
     const decision = form.get('decision')?.toString();
     const remarks = form.get('remarks')?.toString().trim() || null;
     if (categoryId && decision) {
+      // Verify category belongs to this user's RFQ
+      const catOwnership = await db.prepare("SELECT id FROM rfq_review_categories WHERE id = ? AND rfq_id = ?").bind(categoryId, rfqId).first<any>();
+      if (!catOwnership) return Astro.redirect(`/workspace/rfqs/${rfqId}`);
       const statusMap: Record<string, string> = { approve: 'completed', reject: 'rejected', rework: 'rework_required' };
       const newStatus = statusMap[decision] || 'not_started';
       const completedDate = newStatus === 'completed' ? todayIST() : null;
-      await db.prepare("UPDATE rfq_review_categories SET status = ?, completed_date = ?, remarks = ?, updated_at = datetime('now') WHERE id = ?")
-        .bind(newStatus, completedDate, remarks, categoryId).run();
+      await db.prepare("UPDATE rfq_review_categories SET status = ?, completed_date = ?, remarks = ?, updated_at = datetime('now') WHERE id = ? AND rfq_id = ?")
+        .bind(newStatus, completedDate, remarks, categoryId, rfqId).run();
       const actionLabel = decision === 'approve' ? 'approved' : decision === 'reject' ? 'rejected' : 'requested rework for';
       await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'management_approval', 'rfq', ?, ?)")
         .bind(crypto.randomUUID(), user.id, rfqId, `Management Approval status changed to ${newStatus === 'completed' ? 'Approved' : newStatus === 'rejected' ? 'Rejected' : 'Rework Required'} by ${user.name}${remarks ? ': ' + remarks : ''}`).run();
+      await logAudit(db, { userId: user.id, userEmail: user.email, action: 'management.approved', entityType: 'rfq', entityId: rfqId, newValue: { decision, remarks }, ipAddress: getClientIp(Astro.request) });
 
       // Auto-transition Costing → Quote Ready
       if (rfq.status === 'costing') {
@@ -425,19 +448,24 @@ ${fields.part_name ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="pad
     const activityId = form.get('activity_id')?.toString();
     const newStatus = form.get('new_status')?.toString();
     if (activityId && newStatus) {
+      // Verify the activity belongs to a category of this user's RFQ
+      const actOwnership = await db.prepare(
+        "SELECT a.id, a.review_category_id FROM rfq_review_activities a JOIN rfq_review_categories c ON a.review_category_id = c.id WHERE a.id = ? AND c.rfq_id = ?"
+      ).bind(activityId, rfqId).first<any>();
+      if (!actOwnership) return Astro.redirect(`/workspace/rfqs/${rfqId}`);
       const completedDate = newStatus === 'completed' ? todayIST() : null;
       await db.prepare("UPDATE rfq_review_activities SET status = ?, completed_date = ?, updated_at = datetime('now') WHERE id = ?")
         .bind(newStatus, completedDate, activityId).run();
 
       // Auto-calculate parent category status
-      const act = await db.prepare("SELECT review_category_id FROM rfq_review_activities WHERE id = ?").bind(activityId).first<any>();
+      const act = actOwnership;
       if (act) {
         const { calculateCategoryStatus } = await import('../../../../lib/costing-workflow');
         const siblings = await db.prepare("SELECT * FROM rfq_review_activities WHERE review_category_id = ?").bind(act.review_category_id).all<any>();
         const derivedStatus = calculateCategoryStatus(siblings.results as any[]);
         const catCompleted = derivedStatus === 'completed' ? todayIST() : null;
-        await db.prepare("UPDATE rfq_review_categories SET status = ?, completed_date = ?, updated_at = datetime('now') WHERE id = ?")
-          .bind(derivedStatus, catCompleted, act.review_category_id).run();
+        await db.prepare("UPDATE rfq_review_categories SET status = ?, completed_date = ?, updated_at = datetime('now') WHERE id = ? AND rfq_id = ?")
+          .bind(derivedStatus, catCompleted, act.review_category_id, rfqId).run();
 
         // Auto-transition Costing → Quote Ready
         if (rfq.status === 'costing') {

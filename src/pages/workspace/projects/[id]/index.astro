@@ -3,6 +3,8 @@ export const prerender = false;
 import WorkspaceLayout from '../../../../layouts/WorkspaceLayout.astro';
 
 const user = Astro.locals.user!;
+const can = Astro.locals.can!;
+if (!can('projects', 'view')) return Astro.redirect('/workspace/403');
 const db = Astro.locals.runtime.env.DB;
 const projectId = Astro.params.id!;
 const tab = Astro.url.searchParams.get('tab') || 'overview';
@@ -31,7 +33,7 @@ if (Astro.request.method === 'POST') {
 
   if (action === 'update_status') {
     const status = form.get('status')?.toString() || 'active';
-    await db.prepare("UPDATE projects SET status = ?, updated_at = datetime('now') WHERE id = ?").bind(status, projectId).run();
+    await db.prepare("UPDATE projects SET status = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?").bind(status, projectId, user.id).run();
     return Astro.redirect(`/workspace/projects/${projectId}`);
   }
 

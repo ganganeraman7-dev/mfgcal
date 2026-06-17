@@ -131,6 +131,7 @@ interface GeneratedRfq {
   drawing_2d_available: number; drawing_3d_available: number;
   step_file_available: number; dxf_file_available: number;
   created_at: string; lost_reason: string | null;
+  won_at: string | null; updated_at: string;
 }
 
 function generateAllRfqs(rand: () => number): GeneratedRfq[] {
@@ -188,6 +189,8 @@ function generateAllRfqs(rand: () => number): GeneratedRfq[] {
         const has3d = rand() > 0.5 ? 1 : 0;
 
         const lostReason = status === 'lost' ? pick(LOST_REASONS, rand) : null;
+        const wonAt = status === 'won' ? formatDatetime(addDaysToDate(createdDate, Math.floor(rand() * 30) + 15)) : null;
+        const updatedAt = status === 'won' ? wonAt! : status === 'lost' ? formatDatetime(addDaysToDate(createdDate, Math.floor(rand() * 30) + 10)) : formatDatetime(createdDate);
 
         rfqs.push({
           rfq_number: `RFQ-${year}-${rfqCounter++}`,
@@ -224,6 +227,8 @@ function generateAllRfqs(rand: () => number): GeneratedRfq[] {
           dxf_file_available: rand() > 0.4 ? 1 : 0,
           created_at: formatDatetime(createdDate),
           lost_reason: lostReason,
+          won_at: wonAt,
+          updated_at: updatedAt,
         });
       }
     }
@@ -266,7 +271,7 @@ function generateAllRfqs(rand: () => number): GeneratedRfq[] {
       customer_decision_date: formatDate(addDaysToDate(d, 28)),
       sop_date: formatDate(addDaysToDate(d, 120)), expected_award_date: formatDate(addDaysToDate(d, 21)),
       drawing_2d_available: 1, drawing_3d_available: 0, step_file_available: 0, dxf_file_available: 1,
-      created_at: formatDatetime(d), lost_reason: null,
+      created_at: formatDatetime(d), lost_reason: null, won_at: null, updated_at: formatDatetime(d),
     });
   }
 
@@ -372,7 +377,7 @@ export async function seedDemoData(db: D1Database): Promise<{ success: boolean; 
       const r = rfqs[i];
       const id = `rfq-${String(i + 1).padStart(4, '0')}`;
       rfqIds.push(id);
-      stmts.push(db.prepare(`INSERT INTO rfqs (id, user_id, project_id, customer_id, rfq_number, customer_rfq_number, rfq_type, rfq_source, part_name, product_category, product_number, material, thickness, quantity, quantity_unit, due_date, priority, status, estimated_value, currency_code, target_price, win_probability, business_priority, follow_up_date, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, expected_award_date, customer_location, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, is_draft, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`)
+      stmts.push(db.prepare(`INSERT INTO rfqs (id, user_id, project_id, customer_id, rfq_number, customer_rfq_number, rfq_type, rfq_source, part_name, product_category, product_number, material, thickness, quantity, quantity_unit, due_date, priority, status, estimated_value, currency_code, target_price, win_probability, business_priority, follow_up_date, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, expected_award_date, customer_location, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, is_draft, notes, created_at, updated_at, won_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`)
         .bind(
           id, DEMO_USER.id,
           r.project_idx !== null ? projectIds[r.project_idx] : null,
@@ -387,7 +392,7 @@ export async function seedDemoData(db: D1Database): Promise<{ success: boolean; 
           r.sop_date, r.expected_award_date, r.customer_location,
           r.drawing_2d_available, r.drawing_3d_available, r.step_file_available, r.dxf_file_available,
           r.lost_reason,
-          r.created_at, r.created_at
+          r.created_at, r.updated_at, r.won_at
         ));
     }
     await db.batch(stmts);

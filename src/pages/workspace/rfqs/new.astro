@@ -2,8 +2,11 @@
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 import { sendEmail } from '../../../lib/email';
+import { logAudit, getClientIp } from '../../../lib/audit';
 
 const user = Astro.locals.user!;
+const can = Astro.locals.can!;
+if (!can('rfqs', 'create')) return Astro.redirect('/workspace/403');
 const db = (Astro.locals as any).runtime?.env?.DB;
 const resendKey = ((Astro.locals as any).runtime?.env?.BREVO_API_KEY || '').trim() || undefined;
 let error = '';
@@ -117,6 +120,7 @@ if (Astro.request.method === 'POST') {
 
     await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, ?, 'rfq', ?, ?)")
       .bind(crypto.randomUUID(), user.id, isDraft ? 'drafted' : 'created', id, `${isDraft ? 'Drafted' : 'Created'} RFQ "${rfq_number}"`).run();
+    await logAudit(db, { userId: user.id, userEmail: user.email, action: 'rfq.created', entityType: 'rfq', entityId: id, newValue: { rfq_number, part_name, status: isDraft ? 'new' : status }, ipAddress: getClientIp(Astro.request) });
 
     // Email notification if due date set
     if (!isDraft && due_date) {

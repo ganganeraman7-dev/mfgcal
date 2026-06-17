@@ -3,18 +3,16 @@ export const prerender = true;
 import Layout from '../layouts/Layout.astro';
 
 const faqs = [
-  { q: "What is an RFQ Tracker?", a: "An RFQ Tracker is software used to manage Requests for Quotation, track due dates, monitor quotation status, store customer information and follow opportunities from receipt to final outcome." },
-  { q: "How do manufacturing companies track RFQs?", a: "Manufacturers commonly track RFQs using spreadsheets, ERP systems, CRM software or dedicated RFQ tracking tools. A dedicated RFQ Tracker provides better visibility, reminders and reporting." },
-  { q: "Why is RFQ tracking important?", a: "RFQ tracking helps manufacturers avoid missed deadlines, improve customer response times, increase quotation visibility and improve win rates." },
-  { q: "Can I track quotation due dates?", a: "Yes. MfgCal RFQ Tracker allows users to assign due dates, monitor upcoming deadlines and receive automated reminders." },
-  { q: "How can I avoid missing RFQ deadlines?", a: "Using automated reminders, centralized RFQ records, status tracking and dashboard visibility helps ensure RFQs are submitted on time." },
-  { q: "What information should be stored in an RFQ Tracker?", a: "RFQ Number, Customer, Contact Information, Part Details, Quantity, Due Date, Status, Files, Notes and Quotation Value." },
-  { q: "What is the difference between an RFQ Tracker and CRM?", a: "A CRM manages customer relationships broadly. An RFQ Tracker focuses specifically on managing quotations, deadlines and RFQ workflows." },
-  { q: "Can small manufacturing companies use an RFQ Tracker?", a: "Yes. Small manufacturers often benefit the most because RFQs are frequently managed through spreadsheets and email." },
-  { q: "How do I track RFQ status?", a: "Common statuses include New, Under Review, Costing, Quoted, Won and Lost." },
-  { q: "Is Excel enough for RFQ tracking?", a: "Excel works for very small volumes. As RFQs increase, spreadsheets become difficult to manage and make it easier to miss deadlines and lose visibility." },
-  { q: "How can I improve RFQ win rates?", a: "Improving response speed, tracking follow-ups, monitoring customer activity and ensuring quotations are submitted before deadlines can improve RFQ win rates." },
-  { q: "What is the best RFQ software for manufacturers?", a: "The best RFQ software should provide RFQ tracking, due date management, customer records, reminders, status visibility, document storage and reporting tailored for manufacturing workflows." },
+  { q: "What is RFQ Management Software?", a: "RFQ Management Software is a digital tool designed to help manufacturers manage the entire Request for Quotation lifecycle — from receiving customer inquiries to submitting quotations, tracking due dates, monitoring win/loss outcomes, and maintaining complete customer history. Unlike generic CRM or ERP systems, dedicated RFQ Management Software focuses specifically on the quotation workflow that manufacturing companies follow daily." },
+  { q: "How do OEM suppliers manage RFQs?", a: "OEM suppliers typically manage RFQs through a structured workflow: receiving the RFQ package from the OEM, conducting commercial and engineering reviews, performing detailed costing (material, manufacturing, tooling), obtaining management approval, and submitting the quotation before the deadline. Leading OEM suppliers use dedicated RFQ Tracking Software to ensure nothing falls through the cracks and response times remain competitive." },
+  { q: "What RFQ workflow should manufacturers follow?", a: "A comprehensive manufacturing RFQ workflow includes: RFQ Received → Commercial Review → Engineering Review → Manufacturing Review → Supply Chain Review → Quality Review → Management Approval → Quote Ready → Quote Sent → Customer Follow Up → Won/Lost → Archive. Each stage ensures proper evaluation before committing to pricing and delivery timelines." },
+  { q: "How do you calculate RFQ win rate?", a: "RFQ Win Rate is calculated as: (Number of RFQs Won ÷ Total RFQs Quoted) × 100. For example, if you quoted 50 RFQs in a month and won 15, your win rate is 30%. Tracking win rate by customer, product type, and value range helps identify where your company is most competitive." },
+  { q: "How do you track overdue RFQs?", a: "Overdue RFQs are tracked by comparing the assigned due date against the current date. Any RFQ that has passed its due date without a quotation being sent is marked as overdue. MfgCal RFQ Tracker automatically flags overdue RFQs, sends reminder notifications, and highlights them on the dashboard for immediate attention." },
+  { q: "RFQ Tracker vs Excel?", a: "Excel requires manual data entry, has no automated reminders, offers no real-time status visibility, cannot send notifications, and becomes unmanageable as RFQ volume grows. A dedicated RFQ Tracker provides automated workflows, email reminders, pipeline reporting, customer history, and team collaboration — all without the risk of lost or corrupted spreadsheets." },
+  { q: "RFQ Tracker vs ERP?", a: "ERP systems are designed for production planning, inventory, and accounting — not quotation management. Most ERP systems lack dedicated RFQ workflows, costing review stages, automated quote reminders, and pipeline analytics. A dedicated RFQ Tracker complements your ERP by handling the pre-order quotation process that ERPs typically ignore." },
+  { q: "RFQ Tracker vs CRM?", a: "CRM systems focus on customer relationship management and sales pipelines. They lack manufacturing-specific features like costing workflows, engineering reviews, material cost integration, and production feasibility tracking. A manufacturing RFQ Tracker understands that quotations require technical evaluation, not just sales follow-ups." },
+  { q: "What KPIs should RFQ managers monitor?", a: "Key RFQ KPIs include: RFQs Received (volume), Active RFQs (workload), Pipeline Value (potential revenue), Due This Week (urgency), Overdue RFQs (risk), Win Rate (effectiveness), Loss Rate (improvement areas), Revenue Won (business impact), Average Lead Time (efficiency), and Customer Win Rate (relationship strength)." },
+  { q: "How do automated RFQ reminders work?", a: "Automated RFQ reminders trigger email notifications based on predefined rules: when a new RFQ is assigned, when costing is pending, when engineering review is needed, when management approval is required, when quotes are due tomorrow or today, when RFQs become overdue, and when customer follow-ups are needed. This eliminates manual tracking and ensures no RFQ is forgotten." },
 ];
 
 const structuredData = {
@@ -22,9 +20,9 @@ const structuredData = {
   "@graph": [
     {
       "@type": "WebPage",
-      "name": "Free Manufacturing RFQ Tracker | Track Quotations, Due Dates & Follow-Ups",
+      "name": "Manufacturing RFQ Management Software | Track Quotations, Costing & Workflow",
       "url": "https://mfgcal.com/rfq-tracker",
-      "description": "Track RFQs, quotations, customers, due dates, follow-ups and pipeline value in one place. Free RFQ Tracker built for manufacturing companies.",
+      "description": "Complete RFQ Management Software for manufacturers. Track RFQ workflow, costing reviews, due dates, reminders, pipeline value and win rates. Free RFQ Tracker built for manufacturing companies.",
       "isPartOf": { "@type": "WebSite", "url": "https://mfgcal.com" }
     },
     {
@@ -40,9 +38,9 @@ const structuredData = {
       "url": "https://mfgcal.com/rfq-tracker",
       "applicationCategory": "BusinessApplication",
       "operatingSystem": "All",
-      "description": "Free RFQ Tracker for manufacturing companies. Track quotations, due dates, customers, follow-ups and pipeline value.",
+      "description": "Manufacturing RFQ Management Software. Track RFQ workflow, costing reviews, due dates, automated reminders, pipeline value and win/loss analytics.",
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-      "featureList": "RFQ Tracking, Customer Database, Due Date Reminders, Status Workflow, Document Management, Email Notifications, Pipeline Value Tracking, Search & Filters, Win/Loss Tracking, Activity Timeline"
+      "featureList": "RFQ Workflow Management, Costing Reviews, Due Date Reminders, Pipeline Value Tracking, Win/Loss Analytics, Customer Database, Document Management, Email Notifications, Management Approval, Activity Timeline"
     },
     {
       "@type": "FAQPage",
@@ -68,48 +66,9 @@ const features = [
   { title: "Activity Timeline", desc: "View complete RFQ history.", icon: "📅" },
 ];
 
-const industries = [
-  { name: "Machine Shops", icon: "🏭" },
-  { name: "CNC Machining", icon: "⚙️" },
-  { name: "Fabrication Companies", icon: "🔧" },
-  { name: "Contract Manufacturing", icon: "🏢" },
-  { name: "OEM Suppliers", icon: "📦" },
-  { name: "Electronics Manufacturing", icon: "💡" },
-  { name: "Industrial Equipment", icon: "🔩" },
-  { name: "Automation Integrators", icon: "🤖" },
-  { name: "Injection Molding", icon: "🧱" },
-  { name: "Tool Rooms", icon: "🛠️" },
-  { name: "General Manufacturing", icon: "🏭" },
-  { name: "Engineering Services", icon: "📐" },
-];
-
-const workflow = [
-  { stage: "RFQ Received", desc: "Customer request enters the system with all details captured." },
-  { stage: "Review", desc: "Team reviews requirements, drawings, and specifications." },
-  { stage: "Costing", desc: "Material, labor, and overhead costs are estimated." },
-  { stage: "Quotation Sent", desc: "Formal quotation is prepared and sent to the customer." },
-  { stage: "Follow Up", desc: "Automated reminders ensure timely follow-ups." },
-  { stage: "Won / Lost", desc: "Track outcome and measure win rates over time." },
-];
-
-const excelComparison = [
-  { excel: "Manual reminders", mfgcal: "Automated reminders" },
-  { excel: "Scattered files", mfgcal: "Centralized records" },
-  { excel: "No status visibility", mfgcal: "Full RFQ visibility" },
-  { excel: "No pipeline tracking", mfgcal: "Pipeline tracking" },
-  { excel: "No customer history", mfgcal: "Customer database" },
-  { excel: "Easy to miss deadlines", mfgcal: "Deadline monitoring" },
-];
-
-const calculators = [
-  { title: "Material Cost Calculator", desc: "Estimate material costs directly from RFQs.", href: "/material-cost-calculator" },
-  { title: "Steel Weight Calculator", desc: "Calculate part and material weight.", href: "/steel-weight-calculator" },
-  { title: "Press Tonnage Calculator", desc: "Estimate required press capacity.", href: "/press-tonnage-calculator" },
-  { title: "Bend Allowance Calculator", desc: "Support sheet metal development calculations.", href: "/bend-allowance-calculator" },
-];
 ---
 
-<Layout title="Free Manufacturing RFQ Tracker | Track Quotations, Due Dates & Follow-Ups" description="Track RFQs, quotations, customers, due dates, follow-ups and pipeline value in one place. Free RFQ Tracker built for manufacturing companies." breadcrumbs={[{label: 'Home', href: '/'}, {label: 'RFQ Tracker'}]}>
+<Layout title="Manufacturing RFQ Management Software | Track Quotations, Costing & Workflow" description="Complete RFQ Management Software for manufacturers. Track RFQ workflow, costing reviews, due dates, reminders, pipeline value and win rates. Free RFQ Tracker built for manufacturing companies." breadcrumbs={[{label: 'Home', href: '/'}, {label: 'RFQ Tracker'}]}>
   <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
 
   <!-- Hero -->
@@ -206,40 +165,516 @@ const calculators = [
     </div>
   </div>
 
-  <!-- Problem -->
-  <section class="max-w-6xl mx-auto px-4 py-10 sm:py-16 border-t border-border">
-    <h2 class="heading-2-lg mb-4">Why Manufacturers Need an RFQ Tracker</h2>
-    <p class="text-text-muted mb-6 max-w-3xl">Many manufacturing companies still manage RFQs through email, spreadsheets and disconnected files. As RFQ volume grows, teams struggle to:</p>
-    <ul class="grid sm:grid-cols-2 gap-2 text-text-muted mb-10 max-w-3xl">
-      {["Track quotation deadlines", "Monitor RFQ status", "Follow up with customers", "Measure win rates", "Maintain visibility across opportunities", "Find historical quotations", "Track overdue RFQs", "Manage customer communication"].map(item => (
-        <li class="flex items-start gap-2"><span class="text-danger">•</span>{item}</li>
-      ))}
-    </ul>
-    <p class="text-text-muted mb-8">MfgCal RFQ Tracker centralizes the entire RFQ process in one workspace.</p>
 
-    <div class="grid sm:grid-cols-2 gap-6">
-      <div class="bg-surface-card border border-border rounded-xl p-6">
-        <h3 class="heading-3 mb-3 text-danger">Traditional Spreadsheet Tracking</h3>
-        <ul class="space-y-2 text-sm text-text-muted">
-          <li>❌ Manual data entry across files</li>
-          <li>❌ No automated reminders</li>
-          <li>❌ Limited visibility for teams</li>
-          <li>❌ No status workflow</li>
-          <li>❌ Easy to lose information</li>
-        </ul>
+
+  <!-- Section 1: What is RFQ Management? -->
+  <section class="max-w-6xl mx-auto px-4 py-10 sm:py-16 border-t border-border">
+    <h2 class="heading-2-lg mb-4">What is RFQ Management?</h2>
+    <div class="max-w-4xl space-y-4 text-text-muted">
+      <p>RFQ Management is the systematic process of handling Requests for Quotation from initial receipt through final outcome. In manufacturing, an RFQ (Request for Quotation) is a formal document sent by a buyer — typically an OEM, Tier-1 supplier, or procurement team — to potential suppliers requesting pricing, lead times, and terms for specific parts, assemblies, or services. Effective RFQ Management ensures that every customer inquiry receives a timely, accurate, and competitive quotation.</p>
+
+      <h3 class="heading-3 text-text pt-4">Why Manufacturers Use RFQs</h3>
+      <p>The RFQ process is fundamental to manufacturing commerce. OEMs and large buyers use RFQs to standardize their procurement process, compare suppliers objectively, and negotiate competitive pricing. For manufacturers receiving RFQs, each request represents a potential revenue opportunity. A sheet metal fabricator might receive RFQs for <a href="/blanks-per-sheet-calculator" class="text-primary hover:underline">blanking operations</a>, a CNC machine shop for precision components, or an injection molding company for plastic housings. Regardless of the manufacturing process, the RFQ workflow follows similar patterns that benefit from structured tracking and management.</p>
+
+      <h3 class="heading-3 text-text pt-4">RFQ Challenges in Manufacturing</h3>
+      <p>Manufacturing companies face unique RFQ challenges that generic business tools fail to address. Technical drawings must be reviewed by engineering teams. Material costs fluctuate and require current pricing from the <a href="/material-cost-calculator" class="text-primary hover:underline">material cost calculator</a> or supplier quotations. Manufacturing feasibility must be assessed — does the shop have the right <a href="/press-tonnage-calculator" class="text-primary hover:underline">press tonnage</a> or CNC capacity? Tooling costs must be estimated. Quality requirements must be evaluated. All of this must happen before a single price is quoted, often within tight deadlines set by the customer.</p>
+
+      <h3 class="heading-3 text-text pt-4">The RFQ Lifecycle</h3>
+      <p>Every RFQ follows a lifecycle from creation to closure. The manufacturing RFQ lifecycle begins when a customer sends an inquiry — whether by email, portal, or direct communication. The RFQ is then logged, assigned, and moves through various review stages: commercial feasibility, engineering capability, manufacturing capacity, supply chain availability, and quality compliance. Once all reviews are complete and costing is finalized, management approves the quotation, which is then sent to the customer. The RFQ remains active during follow-up until the customer awards the business (Won) or selects another supplier (Lost). This complete lifecycle — from receipt to outcome — is what RFQ Tracking Software manages.</p>
+
+      <h3 class="heading-3 text-text pt-4">Common RFQ Tracking Mistakes</h3>
+      <p>Many manufacturers lose revenue not because their pricing is uncompetitive, but because their RFQ process is broken. Common mistakes include: missing submission deadlines because no one tracked the due date, losing RFQ documents in email threads, failing to follow up after sending quotations, not knowing which RFQs are stuck in internal review, duplicating effort because previous quotations cannot be found, and having no visibility into pipeline value or win rates. These mistakes compound over time — a manufacturer processing 50 RFQs per month who misses just 10% of deadlines loses 60 opportunities per year. Manufacturing RFQ Software eliminates these failures by providing structured workflows, automated reminders, and complete visibility into every active quotation.</p>
+
+      <h3 class="heading-3 text-text pt-4">RFQ Management vs. Sales Management</h3>
+      <p>RFQ Management in manufacturing is distinctly different from generic sales pipeline management. While a CRM tracks leads and deals, manufacturing RFQ Management must handle technical document review, multi-stage costing (material + manufacturing + tooling + purchased parts), engineering feasibility assessment, and production capacity planning. A quotation for a <a href="/bend-allowance-calculator" class="text-primary hover:underline">sheet metal bent component</a> requires calculating bend allowances, material weight using a <a href="/steel-weight-calculator" class="text-primary hover:underline">steel weight calculator</a>, and press requirements — none of which a generic CRM supports. This is why dedicated Manufacturing RFQ Software exists as a category distinct from general-purpose business tools.</p>
+    </div>
+  </section>
+
+
+
+  <!-- Section 2: Complete Manufacturing RFQ Workflow -->
+  <section class="max-w-6xl mx-auto px-4 py-10 sm:py-16 border-t border-border">
+    <h2 class="heading-2-lg mb-4">Complete Manufacturing RFQ Workflow</h2>
+    <p class="text-text-muted mb-8 max-w-4xl">A comprehensive RFQ Workflow Software must support every stage that a manufacturing quotation passes through. Unlike simplified sales funnels, the manufacturing RFQ process involves multiple departments, technical reviews, and approval gates. Here is the complete workflow that leading manufacturers follow:</p>
+
+    <div class="max-w-3xl space-y-0">
+      <div class="flex gap-4">
+        <div class="flex flex-col items-center">
+          <div class="w-8 h-8 rounded-full bg-primary text-white text-sm font-bold flex items-center justify-center shrink-0">1</div>
+          <div class="w-px flex-1 bg-border my-1"></div>
+        </div>
+        <div class="pb-6">
+          <h3 class="heading-3">RFQ Received</h3>
+          <p class="text-sm text-text-muted">The customer inquiry enters the system. All documents — drawings, specifications, BOMs, quality requirements — are captured. Key information is logged: customer name, part description, quantity, target price (if provided), and submission deadline. This is the entry point for every RFQ in your Manufacturing RFQ Management System.</p>
+        </div>
       </div>
-      <div class="bg-surface-card border border-primary/30 rounded-xl p-6">
-        <h3 class="heading-3 mb-3 text-primary">MfgCal RFQ Tracker</h3>
-        <ul class="space-y-2 text-sm text-text-muted">
-          <li>✓ Centralized RFQ records</li>
-          <li>✓ Automated email reminders</li>
-          <li>✓ Full team visibility</li>
-          <li>✓ Status workflow tracking</li>
-          <li>✓ Complete RFQ history</li>
-        </ul>
+      <div class="flex gap-4">
+        <div class="flex flex-col items-center">
+          <div class="w-8 h-8 rounded-full bg-primary text-white text-sm font-bold flex items-center justify-center shrink-0">2</div>
+          <div class="w-px flex-1 bg-border my-1"></div>
+        </div>
+        <div class="pb-6">
+          <h3 class="heading-3">Commercial Review</h3>
+          <p class="text-sm text-text-muted">The sales or commercial team evaluates the business opportunity. They assess customer creditworthiness, order volume potential, payment terms, delivery requirements, and strategic fit. This stage determines whether the RFQ is worth pursuing or should be declined.</p>
+        </div>
+      </div>
+      <div class="flex gap-4">
+        <div class="flex flex-col items-center">
+          <div class="w-8 h-8 rounded-full bg-primary text-white text-sm font-bold flex items-center justify-center shrink-0">3</div>
+          <div class="w-px flex-1 bg-border my-1"></div>
+        </div>
+        <div class="pb-6">
+          <h3 class="heading-3">Engineering Review</h3>
+          <p class="text-sm text-text-muted">Engineers review technical drawings, GD&T requirements, material specifications, and manufacturing feasibility. They identify potential design issues, suggest alternatives, and confirm that the part can be manufactured to specification. For sheet metal parts, this includes reviewing bend radii, tolerances, and development calculations.</p>
+        </div>
+      </div>
+      <div class="flex gap-4">
+        <div class="flex flex-col items-center">
+          <div class="w-8 h-8 rounded-full bg-primary text-white text-sm font-bold flex items-center justify-center shrink-0">4</div>
+          <div class="w-px flex-1 bg-border my-1"></div>
+        </div>
+        <div class="pb-6">
+          <h3 class="heading-3">Manufacturing Review</h3>
+          <p class="text-sm text-text-muted">Production teams assess manufacturing capability, capacity availability, cycle times, and process routing. They determine which machines, tools, and operations are required, estimate production timelines, and flag any capacity constraints that might affect delivery commitments.</p>
+        </div>
+      </div>
+      <div class="flex gap-4">
+        <div class="flex flex-col items-center">
+          <div class="w-8 h-8 rounded-full bg-primary text-white text-sm font-bold flex items-center justify-center shrink-0">5</div>
+          <div class="w-px flex-1 bg-border my-1"></div>
+        </div>
+        <div class="pb-6">
+          <h3 class="heading-3">Supply Chain Review</h3>
+          <p class="text-sm text-text-muted">Procurement evaluates material availability, lead times, supplier pricing, and any special material requirements. They obtain material quotations, check inventory for standard materials, and identify long-lead items that could impact delivery schedules.</p>
+        </div>
+      </div>
+      <div class="flex gap-4">
+        <div class="flex flex-col items-center">
+          <div class="w-8 h-8 rounded-full bg-primary text-white text-sm font-bold flex items-center justify-center shrink-0">6</div>
+          <div class="w-px flex-1 bg-border my-1"></div>
+        </div>
+        <div class="pb-6">
+          <h3 class="heading-3">Quality Review</h3>
+          <p class="text-sm text-text-muted">Quality teams review inspection requirements, PPAP level, testing needs, certifications required, and any special quality processes. They assess whether current quality systems can meet customer requirements and estimate inspection costs.</p>
+        </div>
+      </div>
+      <div class="flex gap-4">
+        <div class="flex flex-col items-center">
+          <div class="w-8 h-8 rounded-full bg-primary text-white text-sm font-bold flex items-center justify-center shrink-0">7</div>
+          <div class="w-px flex-1 bg-border my-1"></div>
+        </div>
+        <div class="pb-6">
+          <h3 class="heading-3">Management Approval</h3>
+          <p class="text-sm text-text-muted">Senior management reviews the complete quotation package — pricing, margins, terms, delivery commitments, and risk assessment. They approve, reject, or request revisions. This gate ensures that quotations align with business strategy and profitability targets.</p>
+        </div>
+      </div>
+      <div class="flex gap-4">
+        <div class="flex flex-col items-center">
+          <div class="w-8 h-8 rounded-full bg-primary text-white text-sm font-bold flex items-center justify-center shrink-0">8</div>
+          <div class="w-px flex-1 bg-border my-1"></div>
+        </div>
+        <div class="pb-6">
+          <h3 class="heading-3">Quote Ready</h3>
+          <p class="text-sm text-text-muted">The final quotation document is prepared with all pricing, terms, conditions, delivery schedules, and validity period. The quotation package is assembled for customer presentation.</p>
+        </div>
+      </div>
+      <div class="flex gap-4">
+        <div class="flex flex-col items-center">
+          <div class="w-8 h-8 rounded-full bg-primary text-white text-sm font-bold flex items-center justify-center shrink-0">9</div>
+          <div class="w-px flex-1 bg-border my-1"></div>
+        </div>
+        <div class="pb-6">
+          <h3 class="heading-3">Quote Sent</h3>
+          <p class="text-sm text-text-muted">The quotation is formally submitted to the customer. The submission date, method, and recipient are recorded. The RFQ status transitions to awaiting customer response.</p>
+        </div>
+      </div>
+      <div class="flex gap-4">
+        <div class="flex flex-col items-center">
+          <div class="w-8 h-8 rounded-full bg-primary text-white text-sm font-bold flex items-center justify-center shrink-0">10</div>
+          <div class="w-px flex-1 bg-border my-1"></div>
+        </div>
+        <div class="pb-6">
+          <h3 class="heading-3">Customer Follow Up</h3>
+          <p class="text-sm text-text-muted">Scheduled follow-ups ensure the customer has received the quotation, address any questions, and maintain engagement. Automated reminders in RFQ Reminder Software ensure no follow-up is missed.</p>
+        </div>
+      </div>
+      <div class="flex gap-4">
+        <div class="flex flex-col items-center">
+          <div class="w-8 h-8 rounded-full bg-primary text-white text-sm font-bold flex items-center justify-center shrink-0">11</div>
+          <div class="w-px flex-1 bg-border my-1"></div>
+        </div>
+        <div class="pb-6">
+          <h3 class="heading-3">Won / Lost</h3>
+          <p class="text-sm text-text-muted">The final outcome is recorded. Won RFQs transition to order processing. Lost RFQs capture the reason — price, delivery, technical capability, or relationship — for future analysis and improvement.</p>
+        </div>
+      </div>
+      <div class="flex gap-4">
+        <div class="flex flex-col items-center">
+          <div class="w-8 h-8 rounded-full bg-primary text-white text-sm font-bold flex items-center justify-center shrink-0">12</div>
+        </div>
+        <div class="pb-6">
+          <h3 class="heading-3">Archive</h3>
+          <p class="text-sm text-text-muted">Completed RFQs are archived with full history — every document, note, cost breakdown, and communication. This archive becomes invaluable for future quotations to the same customer or for similar parts, reducing costing time significantly.</p>
+        </div>
       </div>
     </div>
   </section>
+
+
+
+  <!-- Section 3: RFQ Costing Workflow -->
+  <section class="max-w-6xl mx-auto px-4 py-10 sm:py-16 border-t border-border">
+    <h2 class="heading-2-lg mb-4">RFQ Costing Workflow</h2>
+    <p class="text-text-muted mb-8 max-w-4xl">Accurate costing is the foundation of competitive quotations. The RFQ costing workflow breaks down the total part cost into distinct categories, each requiring specialized knowledge and tools. Here is how manufacturing companies structure their costing process:</p>
+
+    <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-2">Material Costing</h3>
+        <p class="text-sm text-text-muted">Calculate raw material cost based on part weight, material grade, current market rates, and scrap allowance. For sheet metal, this involves calculating blank size, nesting efficiency using a <a href="/blanks-per-sheet-calculator" class="text-primary hover:underline">blanks per sheet calculator</a>, and <a href="/coil-weight-calculator" class="text-primary hover:underline">coil weight requirements</a>. Material typically represents 40-60% of total part cost.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-2">Manufacturing Costing</h3>
+        <p class="text-sm text-text-muted">Estimate processing costs including machine time, labor, cycle time, setup time, and overhead allocation. Each operation — cutting, bending, welding, machining, finishing — contributes to the manufacturing cost. Accurate cycle time estimation directly impacts quotation competitiveness.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-2">Tooling Costing</h3>
+        <p class="text-sm text-text-muted">Estimate costs for dies, molds, jigs, fixtures, and gauges required to produce the part. Tooling costs may be amortized across the order quantity or quoted separately. For press tools, <a href="/press-tonnage-calculator" class="text-primary hover:underline">press tonnage requirements</a> influence tool design and cost.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-2">Purchased Parts Costing</h3>
+        <p class="text-sm text-text-muted">Obtain quotations for bought-out components — fasteners, inserts, bearings, electronics, surface treatments, and sub-contracted operations. Each purchased item requires supplier quotation and lead time confirmation.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-2">Commercial Review</h3>
+        <p class="text-sm text-text-muted">Apply profit margins, account for payment terms, freight costs, packaging, warranty provisions, and volume discounts. The commercial team ensures the final price is competitive while meeting profitability targets.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-2">Management Approval</h3>
+        <p class="text-sm text-text-muted">Final pricing review by management ensures strategic alignment. Large quotations, new customers, or low-margin opportunities require explicit approval before submission. This prevents pricing errors and ensures business discipline.</p>
+      </div>
+    </div>
+
+    <div class="bg-surface-card border border-primary/30 rounded-xl p-6 max-w-4xl">
+      <h3 class="heading-3 mb-2 text-primary">How MfgCal Supports RFQ Costing</h3>
+      <p class="text-sm text-text-muted">MfgCal integrates manufacturing calculators directly into the RFQ workflow. When costing an RFQ, teams can calculate <a href="/material-cost-calculator" class="text-primary hover:underline">material costs</a>, determine <a href="/steel-weight-calculator" class="text-primary hover:underline">part weights</a>, estimate <a href="/press-tonnage-calculator" class="text-primary hover:underline">press tonnage</a>, compute <a href="/bend-allowance-calculator" class="text-primary hover:underline">bend allowances</a>, and optimize <a href="/blanks-per-sheet-calculator" class="text-primary hover:underline">blank layouts</a> — all without leaving the RFQ Tracker. This integration eliminates context switching and ensures costing accuracy.</p>
+    </div>
+  </section>
+
+
+
+  <!-- Section 4: RFQ Metrics Every Manufacturer Should Track -->
+  <section class="max-w-6xl mx-auto px-4 py-10 sm:py-16 border-t border-border">
+    <h2 class="heading-2-lg mb-4">RFQ Metrics Every Manufacturer Should Track</h2>
+    <p class="text-text-muted mb-8 max-w-4xl">What gets measured gets managed. These are the essential RFQ KPIs that every manufacturing company should monitor to improve quotation performance and revenue:</p>
+
+    <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-1">RFQs Received</h3>
+        <p class="text-sm text-text-muted">Total number of RFQs received in a period. This measures market demand and sales team effectiveness in generating inquiries. Tracking trends reveals seasonal patterns and growth trajectory.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-1">Active RFQs</h3>
+        <p class="text-sm text-text-muted">Current number of RFQs in progress — not yet quoted or awaiting outcome. This measures team workload and helps identify resource constraints before deadlines are missed.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-1">Pipeline Value</h3>
+        <p class="text-sm text-text-muted">Total potential revenue from all active RFQs. This forward-looking metric helps manufacturers forecast revenue, plan capacity, and prioritize high-value opportunities.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-1">Due This Week</h3>
+        <p class="text-sm text-text-muted">Number of RFQs with submission deadlines in the current week. This urgency metric drives daily prioritization and ensures the team focuses on imminent deadlines first.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-1">Overdue RFQs</h3>
+        <p class="text-sm text-text-muted">RFQs that have passed their due date without quotation submission. Every overdue RFQ represents a potential lost opportunity. This metric should always be zero — any non-zero value requires immediate action.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-1">Win Rate</h3>
+        <p class="text-sm text-text-muted">Percentage of quoted RFQs that result in orders. Calculated as (Won ÷ Total Quoted) × 100. Industry average is 20-35%. Tracking win rate by customer, product, and value range reveals competitive strengths.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-1">Loss Rate</h3>
+        <p class="text-sm text-text-muted">Percentage of quoted RFQs lost to competitors. More importantly, tracking loss reasons (price, delivery, quality, relationship) identifies specific improvement areas.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-1">Revenue Won</h3>
+        <p class="text-sm text-text-muted">Total value of RFQs converted to orders. This is the ultimate output metric — it measures how effectively the quotation process converts opportunities into revenue.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-1">Revenue Lost</h3>
+        <p class="text-sm text-text-muted">Total value of RFQs lost to competitors. When this number is high relative to Revenue Won, it signals systemic issues in pricing, delivery, or customer relationships.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-1">Average Lead Time</h3>
+        <p class="text-sm text-text-muted">Average days from RFQ receipt to quotation submission. Faster response times correlate with higher win rates. Top manufacturers target 3-5 days for standard RFQs and 7-10 days for complex ones.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-1">Customer Win Rate</h3>
+        <p class="text-sm text-text-muted">Win rate broken down by individual customer. This reveals which customer relationships are strongest and where competitive pressure is highest. Low win rates with specific customers may indicate pricing misalignment or relationship issues.</p>
+      </div>
+    </div>
+  </section>
+
+
+
+  <!-- Section 5: Automated RFQ Reminder System -->
+  <section class="max-w-6xl mx-auto px-4 py-10 sm:py-16 border-t border-border">
+    <h2 class="heading-2-lg mb-4">Automated RFQ Reminder System</h2>
+    <p class="text-text-muted mb-8 max-w-4xl">Manual follow-ups fail at scale. An automated RFQ Reminder Software system ensures every stakeholder receives timely notifications without anyone needing to remember or manually send reminders. Here are the automated reminders that drive manufacturing RFQ performance:</p>
+
+    <div class="grid sm:grid-cols-2 gap-4 mb-8">
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-1">🆕 New RFQ Assigned</h3>
+        <p class="text-sm text-text-muted">Instantly notifies the assigned team member when a new RFQ is created and assigned to them. Eliminates delays caused by manual handoffs or missed email forwards.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-1">💰 Costing Pending</h3>
+        <p class="text-sm text-text-muted">Reminds the costing team when an RFQ is awaiting cost estimation. Prevents RFQs from stalling in the costing stage — often the longest bottleneck in the quotation process.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-1">⚙️ Engineering Review Pending</h3>
+        <p class="text-sm text-text-muted">Alerts engineering when drawings and specifications need technical review. Ensures feasibility assessment happens early, preventing costly surprises later in the process.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-1">✅ Management Approval Pending</h3>
+        <p class="text-sm text-text-muted">Notifies management when a quotation is ready for final approval. Reduces approval bottlenecks that cause missed deadlines, especially when managers are traveling or in meetings.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-1">📤 Quote Ready</h3>
+        <p class="text-sm text-text-muted">Alerts the sales team when a quotation has been approved and is ready for customer submission. Ensures immediate dispatch rather than quotations sitting in an approval queue.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-1">📅 RFQ Due Tomorrow</h3>
+        <p class="text-sm text-text-muted">Sends a warning one day before the submission deadline. Gives the team a final opportunity to expedite any pending actions and submit on time.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-1">🔴 Due Today</h3>
+        <p class="text-sm text-text-muted">Morning notification for RFQs due today. Creates urgency and ensures same-day submission. Critical for maintaining customer trust and competitive positioning.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-1">⚠️ Overdue</h3>
+        <p class="text-sm text-text-muted">Escalation alert when an RFQ has missed its deadline. Triggers immediate action — either expediting the quotation or contacting the customer to request an extension.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-1">📞 Customer Follow-Up</h3>
+        <p class="text-sm text-text-muted">Scheduled reminders to follow up with customers after quotation submission. Consistent follow-up is proven to improve win rates by 15-25% compared to single-submission approaches.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-1">⏳ Quote Expiry</h3>
+        <p class="text-sm text-text-muted">Warns when a submitted quotation is approaching its validity expiration date. Triggers proactive customer contact to either extend validity or understand their decision timeline.</p>
+      </div>
+    </div>
+
+    <div class="bg-surface-card border border-border rounded-xl p-6 max-w-4xl">
+      <h3 class="heading-3 mb-3">Benefits of Automated RFQ Reminders</h3>
+      <div class="grid sm:grid-cols-2 gap-3 text-sm text-text-muted">
+        <div class="flex items-start gap-2"><span class="text-primary">✓</span> Faster response times — quotations submitted 40% sooner</div>
+        <div class="flex items-start gap-2"><span class="text-primary">✓</span> Reduced missed quotations — zero RFQs forgotten in process</div>
+        <div class="flex items-start gap-2"><span class="text-primary">✓</span> Improved win rates — timely follow-ups increase conversion</div>
+        <div class="flex items-start gap-2"><span class="text-primary">✓</span> Better accountability — every stage has a clear owner and timeline</div>
+        <div class="flex items-start gap-2"><span class="text-primary">✓</span> Management visibility — real-time awareness of bottlenecks</div>
+        <div class="flex items-start gap-2"><span class="text-primary">✓</span> Customer satisfaction — professional, timely communication</div>
+      </div>
+    </div>
+  </section>
+
+
+
+  <!-- Section 6: Example Manufacturing RFQ -->
+  <section class="max-w-6xl mx-auto px-4 py-10 sm:py-16 border-t border-border">
+    <h2 class="heading-2-lg mb-4">Example Manufacturing RFQ</h2>
+    <p class="text-text-muted mb-8 max-w-4xl">Here is a real-world example of how a manufacturing RFQ flows through the complete workflow using MfgCal RFQ Tracker:</p>
+
+    <div class="bg-surface-card border border-border rounded-xl p-6 max-w-4xl">
+      <div class="flex flex-wrap gap-4 mb-6 text-sm">
+        <div><span class="text-text-muted">Customer:</span> <strong>Tata Auto Components</strong></div>
+        <div><span class="text-text-muted">Part:</span> <strong>Battery Tray Assembly</strong></div>
+        <div><span class="text-text-muted">Quantity:</span> <strong>5,000 pcs/month</strong></div>
+        <div><span class="text-text-muted">Value:</span> <strong>₹12,50,000</strong></div>
+      </div>
+
+      <div class="space-y-3">
+        <div class="flex items-start gap-3 text-sm">
+          <div class="w-24 shrink-0 text-text-muted">03 Mar 2025</div>
+          <div class="w-2 h-2 rounded-full bg-primary mt-1.5 shrink-0"></div>
+          <div><strong>RFQ Received</strong> — Customer sent RFQ package with drawings, BOM, and quality requirements via email. RFQ logged in MfgCal with due date of 14 Mar.</div>
+        </div>
+        <div class="flex items-start gap-3 text-sm">
+          <div class="w-24 shrink-0 text-text-muted">04 Mar 2025</div>
+          <div class="w-2 h-2 rounded-full bg-primary mt-1.5 shrink-0"></div>
+          <div><strong>Commercial Review</strong> — Sales confirmed Tata Auto Components as strategic customer. Volume and payment terms acceptable. Proceed with costing.</div>
+        </div>
+        <div class="flex items-start gap-3 text-sm">
+          <div class="w-24 shrink-0 text-text-muted">05 Mar 2025</div>
+          <div class="w-2 h-2 rounded-full bg-primary mt-1.5 shrink-0"></div>
+          <div><strong>Engineering Review</strong> — Engineering confirmed feasibility. Battery tray requires 2mm CR steel, 4 bending operations, spot welding, and powder coating. Bend allowance calculated using MfgCal tools.</div>
+        </div>
+        <div class="flex items-start gap-3 text-sm">
+          <div class="w-24 shrink-0 text-text-muted">06 Mar 2025</div>
+          <div class="w-2 h-2 rounded-full bg-primary mt-1.5 shrink-0"></div>
+          <div><strong>Manufacturing Review</strong> — Production confirmed capacity availability. 250-ton press available for blanking, 110-ton press for bending. Cycle time: 45 seconds/part.</div>
+        </div>
+        <div class="flex items-start gap-3 text-sm">
+          <div class="w-24 shrink-0 text-text-muted">07 Mar 2025</div>
+          <div class="w-2 h-2 rounded-full bg-primary mt-1.5 shrink-0"></div>
+          <div><strong>Supply Chain Review</strong> — Material costing completed: 2mm CR steel at ₹72/kg. Coil weight calculated. Blank size optimized — 8 blanks per sheet. Powder coating quoted from vendor.</div>
+        </div>
+        <div class="flex items-start gap-3 text-sm">
+          <div class="w-24 shrink-0 text-text-muted">10 Mar 2025</div>
+          <div class="w-2 h-2 rounded-full bg-primary mt-1.5 shrink-0"></div>
+          <div><strong>Quality Review</strong> — PPAP Level 3 required. Inspection gauges needed. CMM measurement plan prepared. Quality cost added to quotation.</div>
+        </div>
+        <div class="flex items-start gap-3 text-sm">
+          <div class="w-24 shrink-0 text-text-muted">11 Mar 2025</div>
+          <div class="w-2 h-2 rounded-full bg-primary mt-1.5 shrink-0"></div>
+          <div><strong>Management Approval</strong> — MD approved quotation at ₹250/part with 18% margin. Tooling quoted separately at ₹8,50,000.</div>
+        </div>
+        <div class="flex items-start gap-3 text-sm">
+          <div class="w-24 shrink-0 text-text-muted">12 Mar 2025</div>
+          <div class="w-2 h-2 rounded-full bg-primary mt-1.5 shrink-0"></div>
+          <div><strong>Quote Sent</strong> — Formal quotation submitted to Tata Auto Components procurement team. 2 days before deadline.</div>
+        </div>
+        <div class="flex items-start gap-3 text-sm">
+          <div class="w-24 shrink-0 text-text-muted">19 Mar 2025</div>
+          <div class="w-2 h-2 rounded-full bg-primary mt-1.5 shrink-0"></div>
+          <div><strong>Follow Up</strong> — Automated reminder triggered. Sales called customer. Feedback: shortlisted among top 2 suppliers.</div>
+        </div>
+        <div class="flex items-start gap-3 text-sm">
+          <div class="w-24 shrink-0 text-text-muted">28 Mar 2025</div>
+          <div class="w-2 h-2 rounded-full bg-green-500 mt-1.5 shrink-0"></div>
+          <div><strong class="text-green-600">Won</strong> — Purchase order received. Monthly revenue: ₹12,50,000. Tooling PO: ₹8,50,000. Total first-year value: ₹1,58,50,000.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+
+
+  <!-- Section 7: Industry-Specific RFQ Tracking -->
+  <section class="max-w-6xl mx-auto px-4 py-10 sm:py-16 border-t border-border">
+    <h2 class="heading-2-lg mb-8">RFQ Tracking by Industry</h2>
+
+    <div class="space-y-8 max-w-4xl">
+      <div>
+        <h3 class="heading-3 mb-2">RFQ Tracking for Sheet Metal Manufacturers</h3>
+        <p class="text-sm text-text-muted">Sheet metal manufacturers handle unique RFQ challenges — flat pattern development, <a href="/bend-allowance-calculator" class="text-primary hover:underline">bend allowance calculations</a>, nesting optimization, and multi-operation process routing. A typical sheet metal RFQ requires evaluating material gauge, <a href="/blanks-per-sheet-calculator" class="text-primary hover:underline">blanks per sheet efficiency</a>, <a href="/press-tonnage-calculator" class="text-primary hover:underline">press tonnage requirements</a>, and surface finish specifications. Without structured RFQ Tracking Software, sheet metal shops struggle to provide accurate quotations quickly — especially when handling 20-50 RFQs simultaneously. MfgCal connects sheet metal calculators directly into the RFQ workflow, enabling faster and more accurate costing. The <a href="/material-cost-calculator" class="text-primary hover:underline">material cost calculator</a> helps determine raw material costs, while the <a href="/steel-weight-calculator" class="text-primary hover:underline">steel weight calculator</a> provides instant weight estimates for shipping and pricing calculations.</p>
+      </div>
+
+      <div>
+        <h3 class="heading-3 mb-2">RFQ Tracking for Injection Molding Companies</h3>
+        <p class="text-sm text-text-muted">Injection molding companies face complex RFQ requirements: mold design evaluation, material selection (resin type, additives, colorants), cycle time estimation, multi-cavity analysis, and secondary operation planning. Tooling costs for injection molds are substantial — often ₹5-50 lakhs — making accurate quotation critical. RFQ Management Software for injection molders must track mold development timelines alongside part pricing, manage revision history as designs change during the quotation phase, and maintain records of material specifications and test requirements. The quotation process often spans 2-4 weeks due to mold design complexity, making automated reminders and deadline tracking essential for timely responses.</p>
+      </div>
+
+      <div>
+        <h3 class="heading-3 mb-2">RFQ Tracking for CNC Machine Shops</h3>
+        <p class="text-sm text-text-muted">CNC machine shops receive RFQs requiring detailed process planning — fixture design, tool selection, multi-axis programming assessment, and tolerance capability evaluation. Each RFQ demands cycle time estimation based on part geometry, material machinability, and surface finish requirements. High-mix, low-volume CNC shops may handle 30-100 active RFQs at any time, making visibility and prioritization critical. Supplier RFQ Tracking for CNC shops must support rapid quoting for repeat parts (referencing historical quotations), flag capacity constraints when the shop floor is loaded, and track setup time recovery across order quantities.</p>
+      </div>
+
+      <div>
+        <h3 class="heading-3 mb-2">RFQ Tracking for Fabrication Companies</h3>
+        <p class="text-sm text-text-muted">Metal fabrication companies handle diverse RFQs spanning cutting, bending, welding, assembly, and finishing operations. A single fabrication RFQ may involve multiple processes, sub-assemblies, and purchased components. The costing complexity increases with BOM depth — a welded assembly might require costing 15-30 individual components plus assembly labor. RFQ Workflow Software for fabricators must support multi-level BOMs, track sub-vendor quotations for specialized processes (heat treatment, plating, painting), and manage revision control as customer designs evolve during the quotation phase.</p>
+      </div>
+
+      <div>
+        <h3 class="heading-3 mb-2">RFQ Tracking for Automotive Suppliers</h3>
+        <p class="text-sm text-text-muted">Automotive suppliers operate under strict timelines, quality requirements (IATF 16949), and cost pressures. OEM RFQ Management for automotive requires tracking PPAP levels, annual volume commitments, year-over-year cost reduction expectations, and packaging specifications. Automotive RFQs often involve multi-year contracts with complex pricing structures — tooling amortization, VA/VE commitments, and raw material indexing. Missing a single automotive RFQ deadline can damage supplier ratings and future business opportunities. Tier-1 Supplier RFQ Software must handle the rigor and documentation requirements that automotive OEMs demand.</p>
+      </div>
+
+      <div>
+        <h3 class="heading-3 mb-2">RFQ Tracking for Tier-1 Suppliers</h3>
+        <p class="text-sm text-text-muted">Tier-1 suppliers manage RFQs from OEMs while simultaneously issuing RFQs to their own sub-suppliers (Tier-2, Tier-3). This dual role creates unique complexity — tracking incoming OEM deadlines while coordinating Tier-2 quotation responses to complete cost buildup. Tier-1 Supplier RFQ Software must support hierarchical RFQ management, link sub-supplier quotations to parent RFQs, manage nomination processes, and track program timelines spanning 6-18 months from RFQ to start of production. Pipeline values at Tier-1 level often run into crores, making accurate forecasting essential for capacity planning and investment decisions.</p>
+      </div>
+
+      <div>
+        <h3 class="heading-3 mb-2">RFQ Tracking for OEM Vendors</h3>
+        <p class="text-sm text-text-muted">OEM vendors — whether supplying to automotive, appliance, electronics, or industrial OEMs — must meet exacting standards for quotation quality, response time, and documentation. OEM RFQ Management requires maintaining detailed cost breakdowns (often in customer-specified formats), tracking multiple revision levels as specifications change, managing sample submission timelines, and demonstrating process capability before production approval. The quotation is often the first impression an OEM has of a vendor's capability — professional, timely, and detailed quotations differentiate winning suppliers from those who are never invited back.</p>
+      </div>
+    </div>
+  </section>
+
+
+
+  <!-- Section 8: Excel vs ERP vs CRM vs MfgCal Comparison -->
+  <section class="max-w-6xl mx-auto px-4 py-10 sm:py-16 border-t border-border">
+    <h2 class="heading-2-lg mb-4">Excel vs ERP vs CRM vs MfgCal for RFQ Management</h2>
+    <p class="text-text-muted mb-8 max-w-4xl">Manufacturers often try to manage RFQs using tools not designed for the purpose. Here is how dedicated Manufacturing RFQ Software compares to common alternatives:</p>
+
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm border border-border rounded-xl overflow-hidden">
+        <thead>
+          <tr class="bg-surface-card">
+            <th class="text-left py-3 px-4 font-medium border-b border-border">Feature</th>
+            <th class="text-center py-3 px-4 font-medium border-b border-border">Excel</th>
+            <th class="text-center py-3 px-4 font-medium border-b border-border">ERP</th>
+            <th class="text-center py-3 px-4 font-medium border-b border-border">CRM</th>
+            <th class="text-center py-3 px-4 font-medium border-b border-border text-primary">MfgCal</th>
+          </tr>
+        </thead>
+        <tbody class="text-text-muted">
+          <tr class="border-b border-border">
+            <td class="py-3 px-4 font-medium text-text">RFQ Workflow</td>
+            <td class="py-3 px-4 text-center">❌ Manual</td>
+            <td class="py-3 px-4 text-center">⚠️ Basic</td>
+            <td class="py-3 px-4 text-center">⚠️ Sales-focused</td>
+            <td class="py-3 px-4 text-center text-primary">✓ Manufacturing-specific</td>
+          </tr>
+          <tr class="border-b border-border">
+            <td class="py-3 px-4 font-medium text-text">Costing Reviews</td>
+            <td class="py-3 px-4 text-center">❌ None</td>
+            <td class="py-3 px-4 text-center">⚠️ Limited</td>
+            <td class="py-3 px-4 text-center">❌ None</td>
+            <td class="py-3 px-4 text-center text-primary">✓ Multi-stage costing</td>
+          </tr>
+          <tr class="border-b border-border">
+            <td class="py-3 px-4 font-medium text-text">Management Approval</td>
+            <td class="py-3 px-4 text-center">❌ None</td>
+            <td class="py-3 px-4 text-center">⚠️ Complex setup</td>
+            <td class="py-3 px-4 text-center">❌ None</td>
+            <td class="py-3 px-4 text-center text-primary">✓ Built-in approval gate</td>
+          </tr>
+          <tr class="border-b border-border">
+            <td class="py-3 px-4 font-medium text-text">RFQ KPIs</td>
+            <td class="py-3 px-4 text-center">❌ Manual charts</td>
+            <td class="py-3 px-4 text-center">⚠️ Generic reports</td>
+            <td class="py-3 px-4 text-center">⚠️ Sales metrics</td>
+            <td class="py-3 px-4 text-center text-primary">✓ Manufacturing KPIs</td>
+          </tr>
+          <tr class="border-b border-border">
+            <td class="py-3 px-4 font-medium text-text">Due Date Tracking</td>
+            <td class="py-3 px-4 text-center">⚠️ Manual conditional formatting</td>
+            <td class="py-3 px-4 text-center">⚠️ Not RFQ-specific</td>
+            <td class="py-3 px-4 text-center">⚠️ Deal-focused</td>
+            <td class="py-3 px-4 text-center text-primary">✓ RFQ deadline-focused</td>
+          </tr>
+          <tr class="border-b border-border">
+            <td class="py-3 px-4 font-medium text-text">Auto Reminders</td>
+            <td class="py-3 px-4 text-center">❌ None</td>
+            <td class="py-3 px-4 text-center">⚠️ Requires customization</td>
+            <td class="py-3 px-4 text-center">⚠️ Sales reminders</td>
+            <td class="py-3 px-4 text-center text-primary">✓ RFQ-specific reminders</td>
+          </tr>
+          <tr class="border-b border-border">
+            <td class="py-3 px-4 font-medium text-text">Customer History</td>
+            <td class="py-3 px-4 text-center">❌ Scattered files</td>
+            <td class="py-3 px-4 text-center">⚠️ Order history only</td>
+            <td class="py-3 px-4 text-center">✓ Good</td>
+            <td class="py-3 px-4 text-center text-primary">✓ RFQ + quotation history</td>
+          </tr>
+          <tr>
+            <td class="py-3 px-4 font-medium text-text">Pipeline Reporting</td>
+            <td class="py-3 px-4 text-center">❌ None</td>
+            <td class="py-3 px-4 text-center">❌ Not pre-order</td>
+            <td class="py-3 px-4 text-center">✓ Sales pipeline</td>
+            <td class="py-3 px-4 text-center text-primary">✓ RFQ pipeline value</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p class="text-sm text-text-muted mt-6 max-w-4xl">The key difference: MfgCal is purpose-built for the manufacturing quotation process. ERPs handle post-order operations. CRMs handle customer relationships. Excel handles nothing automatically. Only dedicated Manufacturing RFQ Software handles the complete pre-order quotation workflow that manufacturers follow daily.</p>
+  </section>
+
+
 
   <!-- Features -->
   <section class="max-w-6xl mx-auto px-4 py-10 sm:py-16 border-t border-border">
@@ -255,79 +690,6 @@ const calculators = [
     </div>
   </section>
 
-  <!-- Manufacturing Specific -->
-  <section class="max-w-6xl mx-auto px-4 py-10 sm:py-16 border-t border-border">
-    <h2 class="heading-2-lg mb-3">Built for Manufacturing Companies</h2>
-    <p class="text-text-muted mb-8">Designed specifically for manufacturers who manage quotations, customer requests and production opportunities.</p>
-    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3" id="industries-grid">
-      {industries.map((ind, i) => (
-        <div class={`bg-surface-card border border-border rounded-lg px-3 py-2 sm:px-4 sm:py-3 text-sm text-center flex items-center justify-center gap-1.5${i >= 6 ? ' hidden sm:flex' : ''}`} data-industry={i >= 6 ? 'more' : 'initial'}>
-          <span class="text-base" aria-hidden="true">{ind.icon}</span>
-          <span>{ind.name}</span>
-        </div>
-      ))}
-    </div>
-    <button id="industries-toggle" class="mt-4 text-sm text-primary hover:text-primary-hover font-medium sm:hidden" aria-expanded="false">+ 6 More Industries</button>
-  </section>
-
-  <!-- Workflow -->
-  <section class="max-w-6xl mx-auto px-4 py-10 sm:py-16 border-t border-border">
-    <h2 class="heading-2-lg mb-8">Track Every RFQ From Start to Finish</h2>
-    <div class="max-w-2xl space-y-0">
-      {workflow.map((step, i) => (
-        <div class="flex gap-4">
-          <div class="flex flex-col items-center">
-            <div class="w-8 h-8 rounded-full bg-primary text-white text-sm font-bold flex items-center justify-center shrink-0">{i + 1}</div>
-            {i < workflow.length - 1 && <div class="w-px flex-1 bg-border my-1"></div>}
-          </div>
-          <div class="pb-8">
-            <h3 class="heading-3">{step.stage}</h3>
-            <p class="text-sm text-text-muted">{step.desc}</p>
-          </div>
-        </div>
-      ))}
-    </div>
-  </section>
-
-  <!-- Calculator Integration -->
-  <section class="max-w-6xl mx-auto px-4 py-10 sm:py-16 border-t border-border">
-    <h2 class="heading-2-lg mb-3">Connected With MfgCal Engineering Tools</h2>
-    <p class="text-text-muted mb-8">Unlike generic CRM systems, MfgCal connects RFQ management with manufacturing calculations.</p>
-    <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-      {calculators.map(c => (
-        <a href={c.href} class="bg-surface-card border border-border rounded-xl p-5 hover:border-primary/50 transition-colors block">
-          <h3 class="card-title mb-1">{c.title}</h3>
-          <p class="text-xs text-text-muted">{c.desc}</p>
-        </a>
-      ))}
-    </div>
-    <div class="mt-6">
-      <a href="/" class="text-primary hover:underline text-sm font-medium">Explore Manufacturing Calculators →</a>
-    </div>
-  </section>
-
-  <!-- Benefits / Excel Comparison -->
-  <section class="max-w-6xl mx-auto px-4 py-10 sm:py-16 border-t border-border">
-    <h2 class="heading-2-lg mb-8">Stop Managing RFQs in Excel</h2>
-    <div class="overflow-x-auto">
-      <table class="w-full max-w-2xl text-sm">
-        <thead>
-          <tr class="border-b border-border">
-            <th class="text-left py-3 pr-4 text-text-muted font-medium">Excel</th>
-            <th class="text-left py-3 pl-4 font-medium text-primary">MfgCal RFQ Tracker</th>
-          </tr>
-        </thead>
-        <tbody>
-          {excelComparison.map(row => (
-            <tr class="border-b border-border">
-              <td class="py-3 pr-4 text-text-muted">❌ {row.excel}</td>
-              <td class="py-3 pl-4">✓ {row.mfgcal}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  </section>
 
   <!-- FAQ -->
   <section class="max-w-6xl mx-auto px-4 py-10 sm:py-16 border-t border-border">
@@ -345,6 +707,7 @@ const calculators = [
     </div>
   </section>
 
+
   <!-- Final CTA -->
   <section class="max-w-6xl mx-auto px-4 py-12 sm:py-20 border-t border-border text-center">
     <h2 class="heading-2-lg mb-3">Start Tracking RFQs for Free</h2>
@@ -359,6 +722,7 @@ const calculators = [
       <a href="#demo" class="inline-flex items-center px-6 py-3 border border-border hover:border-border-hover rounded-lg font-medium transition-colors">View RFQ Demo</a>
     </div>
   </section>
+
 
   <!-- Gallery Lightbox Script -->
   <script is:inline>
@@ -399,6 +763,7 @@ const calculators = [
     document.getElementById('carousel-next').addEventListener('click', function() { goTo(slide + 1); });
     // Keyboard
     carousel.addEventListener('keydown', function(e) { if (e.key === 'ArrowLeft') { goTo(slide - 1); e.preventDefault(); } if (e.key === 'ArrowRight') { goTo(slide + 1); e.preventDefault(); } });
+
     // Touch swipe
     carousel.addEventListener('touchstart', function(e) { startX = e.touches[0].clientX; dragging = true; track.style.transition = 'none'; }, { passive: true });
     carousel.addEventListener('touchmove', function(e) { if (!dragging) return; dragX = e.touches[0].clientX - startX; track.style.transform = 'translateX(calc(-' + (slide * 100) + '% + ' + dragX + 'px))'; }, { passive: true });

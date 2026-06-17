@@ -5,6 +5,8 @@ import { formatCurrency } from '../../../lib/currency';
 import { todayIST } from '../../../lib/rfq-filters';
 
 const user = Astro.locals.user!;
+const can = Astro.locals.can!;
+if (!can('customers', 'export')) return Astro.redirect('/workspace/403');
 const db = Astro.locals.runtime.env.DB;
 const settings = await db.prepare("SELECT default_currency FROM user_settings WHERE user_id = ?").bind(user.id).first<any>();
 const defaultCurrency = settings?.default_currency || 'INR';

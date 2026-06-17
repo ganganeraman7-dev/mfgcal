@@ -1,7 +1,7 @@
 ---
 export const prerender = false;
 import WorkspaceLayout from '../../layouts/WorkspaceLayout.astro';
-import { SQL, DATE_NOW_IST, todayIST } from '../../lib/rfq-filters';
+import { SQL, REMINDER_SQL, DATE_NOW_IST, todayIST } from '../../lib/rfq-filters';
 import { formatCurrency } from '../../lib/currency';
 
 const user = Astro.locals.user!;
@@ -9,31 +9,31 @@ const db = Astro.locals.runtime.env.DB;
 
 // KPI queries — use shared SQL constants to guarantee dashboard/filter parity
 const [totalRfqs, activeRfqs, dueThisWeek, overdueRfqs, wonRfqs, lostRfqs] = await Promise.all([
-  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE user_id = ?").bind(user.id).first<{c:number}>(),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND ${SQL.active}`).bind(user.id).first<{c:number}>(),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND ${SQL.dueThisWeek}`).bind(user.id).first<{c:number}>(),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND ${SQL.overdue}`).bind(user.id).first<{c:number}>(),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND ${SQL.won}`).bind(user.id).first<{c:number}>(),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND ${SQL.lost}`).bind(user.id).first<{c:number}>(),
+  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id = ?").bind(user.company_id).first<{c:number}>(),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND ${SQL.active}`).bind(user.company_id).first<{c:number}>(),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND ${SQL.dueThisWeek}`).bind(user.company_id).first<{c:number}>(),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND ${SQL.overdue}`).bind(user.company_id).first<{c:number}>(),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND ${SQL.won}`).bind(user.company_id).first<{c:number}>(),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND ${SQL.lost}`).bind(user.company_id).first<{c:number}>(),
 ]);
 
 // Recent activity
 const recentActivity = await db.prepare("SELECT type, entity_type, description, created_at FROM activity WHERE user_id = ? ORDER BY created_at DESC LIMIT 8").bind(user.id).all<{type:string,entity_type:string,description:string,created_at:string}>();
 
 // Pipeline value grouped by currency
-const pipelineValue = await db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE user_id = ? AND estimated_value IS NOT NULL AND ${SQL.active} GROUP BY currency_code ORDER BY total DESC`).bind(user.id).all<{currency_code:string,total:number}>();
-const wonValue = await db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE user_id = ? AND estimated_value IS NOT NULL AND ${SQL.won} GROUP BY currency_code ORDER BY total DESC`).bind(user.id).all<{currency_code:string,total:number}>();
-const lostValue = await db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE user_id = ? AND estimated_value IS NOT NULL AND ${SQL.lost} GROUP BY currency_code ORDER BY total DESC`).bind(user.id).all<{currency_code:string,total:number}>();
+const pipelineValue = await db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.active} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>();
+const wonValue = await db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.won} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>();
+const lostValue = await db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.lost} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>();
 
 // Upcoming actions (due tomorrow + overdue + reminders)
-const upcomingRfqs = await db.prepare(`SELECT id, rfq_number, part_name, due_date, status FROM rfqs WHERE user_id = ? AND due_date <= date('now','+5 hours','+30 minutes','+1 day') AND due_date IS NOT NULL AND ${SQL.active} ORDER BY due_date ASC LIMIT 5`).bind(user.id).all<{id:string,rfq_number:string,part_name:string,due_date:string,status:string}>();
+const upcomingRfqs = await db.prepare(`SELECT id, rfq_number, part_name, due_date, status FROM rfqs WHERE company_id = ? AND due_date <= date('now','+5 hours','+30 minutes','+1 day') AND due_date IS NOT NULL AND ${SQL.active} ORDER BY due_date ASC LIMIT 5`).bind(user.company_id).all<{id:string,rfq_number:string,part_name:string,due_date:string,status:string}>();
 
-// Reminder Center data
+// Reminder Center data — no LIMIT so badge counts always match displayed cards
 const [overdueList, dueTodayList, dueTomorrowList, upcomingDueList] = await Promise.all([
-  db.prepare(`SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND ${SQL.overdue} ORDER BY due_date ASC LIMIT 5`).bind(user.id).all<any>(),
-  db.prepare(`SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date = ${DATE_NOW_IST} AND ${SQL.active} ORDER BY rfq_number`).bind(user.id).all<any>(),
-  db.prepare(`SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date = date('now','+5 hours','+30 minutes','+1 day') AND ${SQL.active} ORDER BY rfq_number`).bind(user.id).all<any>(),
-  db.prepare(`SELECT id, rfq_number, part_name, due_date FROM rfqs WHERE user_id = ? AND due_date BETWEEN date('now','+5 hours','+30 minutes','+2 days') AND date('now','+5 hours','+30 minutes','+7 days') AND ${SQL.active} ORDER BY due_date ASC LIMIT 5`).bind(user.id).all<any>(),
+  db.prepare(`SELECT r.id, r.rfq_number, r.part_name, r.due_date, r.status, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND ${REMINDER_SQL.overdue} ORDER BY r.due_date ASC`).bind(user.company_id).all<any>(),
+  db.prepare(`SELECT r.id, r.rfq_number, r.part_name, r.due_date, r.status, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND ${REMINDER_SQL.dueToday} ORDER BY r.rfq_number`).bind(user.company_id).all<any>(),
+  db.prepare(`SELECT r.id, r.rfq_number, r.part_name, r.due_date, r.status, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND ${REMINDER_SQL.dueTomorrow} ORDER BY r.rfq_number`).bind(user.company_id).all<any>(),
+  db.prepare(`SELECT r.id, r.rfq_number, r.part_name, r.due_date, r.status, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND ${REMINDER_SQL.upcoming} ORDER BY r.due_date ASC`).bind(user.company_id).all<any>(),
 ]);
 
 const kpis = [
@@ -207,56 +207,66 @@ function timeAgo(date: string) {
         </div>
         <div class="p-4 grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {/* Overdue */}
-          <div>
+          <div data-paginated-col>
             <h4 class="text-xs font-medium text-danger mb-2 uppercase tracking-wide">🚨 Overdue ({overdueList.results.length})</h4>
-            {overdueList.results.length === 0 ? <p class="text-xs text-text-muted">None</p> : (
-              <div class="space-y-1.5">
+            {overdueList.results.length === 0 ? <p class="text-xs text-text-muted italic">No overdue RFQs — you're on track!</p> : (
+              <div class="space-y-1.5" role="list" data-paginated-list>
                 {overdueList.results.map((r: any) => (
-                  <a href={`/workspace/rfqs/${r.id}`} class="block p-2 bg-danger/5 border border-danger/20 rounded-lg hover:bg-danger/10 transition-colors">
+                  <a href={`/workspace/rfqs/${r.id}`} role="listitem" tabindex="0" class="block p-2 bg-danger/5 border border-danger/20 rounded-lg hover:bg-danger/10 focus:outline-none focus:ring-2 focus:ring-danger/50 transition-colors" data-paginated-item>
                     <p class="text-xs font-medium truncate">{r.rfq_number}</p>
-                    {r.part_name && <p class="text-[10px] text-text-muted truncate">{r.part_name}</p>}
+                    {r.customer_name && <p class="text-[10px] text-text-muted truncate">{r.customer_name}</p>}
+                    <div class="flex items-center justify-between mt-0.5">
+                      <span class="text-[10px] text-danger">{r.due_date}</span>
+                      <span class="text-[10px] px-1 rounded bg-surface-elevated text-text-muted capitalize">{r.status?.replace('_', ' ')}</span>
+                    </div>
                   </a>
                 ))}
               </div>
             )}
           </div>
           {/* Due Today */}
-          <div>
+          <div data-paginated-col>
             <h4 class="text-xs font-medium text-warning mb-2 uppercase tracking-wide">⚠ Due Today ({dueTodayList.results.length})</h4>
-            {dueTodayList.results.length === 0 ? <p class="text-xs text-text-muted">None</p> : (
-              <div class="space-y-1.5">
+            {dueTodayList.results.length === 0 ? <p class="text-xs text-text-muted italic">No RFQs due today</p> : (
+              <div class="space-y-1.5" role="list" data-paginated-list>
                 {dueTodayList.results.map((r: any) => (
-                  <a href={`/workspace/rfqs/${r.id}`} class="block p-2 bg-warning/5 border border-warning/20 rounded-lg hover:bg-warning/10 transition-colors">
+                  <a href={`/workspace/rfqs/${r.id}`} role="listitem" tabindex="0" class="block p-2 bg-warning/5 border border-warning/20 rounded-lg hover:bg-warning/10 focus:outline-none focus:ring-2 focus:ring-warning/50 transition-colors" data-paginated-item>
                     <p class="text-xs font-medium truncate">{r.rfq_number}</p>
-                    {r.part_name && <p class="text-[10px] text-text-muted truncate">{r.part_name}</p>}
+                    {r.customer_name && <p class="text-[10px] text-text-muted truncate">{r.customer_name}</p>}
+                    <span class="text-[10px] px-1 rounded bg-surface-elevated text-text-muted capitalize">{r.status?.replace('_', ' ')}</span>
                   </a>
                 ))}
               </div>
             )}
           </div>
           {/* Due Tomorrow */}
-          <div>
+          <div data-paginated-col>
             <h4 class="text-xs font-medium text-blue-400 mb-2 uppercase tracking-wide">📅 Due Tomorrow ({dueTomorrowList.results.length})</h4>
-            {dueTomorrowList.results.length === 0 ? <p class="text-xs text-text-muted">None</p> : (
-              <div class="space-y-1.5">
+            {dueTomorrowList.results.length === 0 ? <p class="text-xs text-text-muted italic">No RFQs due tomorrow</p> : (
+              <div class="space-y-1.5" role="list" data-paginated-list>
                 {dueTomorrowList.results.map((r: any) => (
-                  <a href={`/workspace/rfqs/${r.id}`} class="block p-2 bg-blue-500/5 border border-blue-500/20 rounded-lg hover:bg-blue-500/10 transition-colors">
+                  <a href={`/workspace/rfqs/${r.id}`} role="listitem" tabindex="0" class="block p-2 bg-blue-500/5 border border-blue-500/20 rounded-lg hover:bg-blue-500/10 focus:outline-none focus:ring-2 focus:ring-blue-500/50 transition-colors" data-paginated-item>
                     <p class="text-xs font-medium truncate">{r.rfq_number}</p>
-                    {r.part_name && <p class="text-[10px] text-text-muted truncate">{r.part_name}</p>}
+                    {r.customer_name && <p class="text-[10px] text-text-muted truncate">{r.customer_name}</p>}
+                    <span class="text-[10px] px-1 rounded bg-surface-elevated text-text-muted capitalize">{r.status?.replace('_', ' ')}</span>
                   </a>
                 ))}
               </div>
             )}
           </div>
           {/* Upcoming */}
-          <div>
+          <div data-paginated-col>
             <h4 class="text-xs font-medium text-text-muted mb-2 uppercase tracking-wide">📋 Upcoming ({upcomingDueList.results.length})</h4>
-            {upcomingDueList.results.length === 0 ? <p class="text-xs text-text-muted">None</p> : (
-              <div class="space-y-1.5">
+            {upcomingDueList.results.length === 0 ? <p class="text-xs text-text-muted italic">No upcoming deadlines</p> : (
+              <div class="space-y-1.5" role="list" data-paginated-list>
                 {upcomingDueList.results.map((r: any) => (
-                  <a href={`/workspace/rfqs/${r.id}`} class="block p-2 bg-surface-elevated border border-border rounded-lg hover:bg-surface-card transition-colors">
+                  <a href={`/workspace/rfqs/${r.id}`} role="listitem" tabindex="0" class="block p-2 bg-surface-elevated border border-border rounded-lg hover:bg-surface-card focus:outline-none focus:ring-2 focus:ring-primary/50 transition-colors" data-paginated-item>
                     <p class="text-xs font-medium truncate">{r.rfq_number}</p>
-                    <p class="text-[10px] text-text-muted">{new Date(r.due_date).toLocaleDateString('en-IN')}</p>
+                    {r.customer_name && <p class="text-[10px] text-text-muted truncate">{r.customer_name}</p>}
+                    <div class="flex items-center justify-between mt-0.5">
+                      <span class="text-[10px] text-text-muted">{r.due_date}</span>
+                      <span class="text-[10px] px-1 rounded bg-surface-elevated text-text-muted capitalize">{r.status?.replace('_', ' ')}</span>
+                    </div>
                   </a>
                 ))}
               </div>
@@ -297,4 +307,37 @@ function timeAgo(date: string) {
       </a>
     </div>
   </div>
+
+  <script>
+    const PAGE_SIZE = 5;
+    document.querySelectorAll('[data-paginated-col]').forEach(col => {
+      const list = col.querySelector('[data-paginated-list]');
+      if (!list) return;
+      const items = Array.from(list.querySelectorAll('[data-paginated-item]')) as HTMLElement[];
+      if (items.length <= PAGE_SIZE) return;
+
+      let page = 0;
+      const totalPages = Math.ceil(items.length / PAGE_SIZE);
+
+      const nav = document.createElement('div');
+      nav.className = 'flex items-center justify-between mt-2';
+      nav.innerHTML = `<button data-prev class="text-[10px] px-2 py-0.5 rounded bg-surface-elevated border border-border hover:bg-surface-card disabled:opacity-40 disabled:cursor-not-allowed">&larr; Prev</button><span data-info class="text-[10px] text-text-muted"></span><button data-next class="text-[10px] px-2 py-0.5 rounded bg-surface-elevated border border-border hover:bg-surface-card disabled:opacity-40 disabled:cursor-not-allowed">Next &rarr;</button>`;
+      list.after(nav);
+
+      const prevBtn = nav.querySelector('[data-prev]') as HTMLButtonElement;
+      const nextBtn = nav.querySelector('[data-next]') as HTMLButtonElement;
+      const info = nav.querySelector('[data-info]') as HTMLElement;
+
+      function render() {
+        items.forEach((el, i) => { el.style.display = (i >= page * PAGE_SIZE && i < (page + 1) * PAGE_SIZE) ? '' : 'none'; });
+        info.textContent = `${page + 1} / ${totalPages}`;
+        prevBtn.disabled = page === 0;
+        nextBtn.disabled = page === totalPages - 1;
+      }
+
+      prevBtn.addEventListener('click', () => { page--; render(); });
+      nextBtn.addEventListener('click', () => { page++; render(); });
+      render();
+    });
+  </script>
 </WorkspaceLayout>

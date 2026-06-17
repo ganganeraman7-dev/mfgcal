@@ -5,7 +5,10 @@ interface User {
   email: string;
   name: string;
   company: string | null;
+  company_id: string | null;
+  department: string | null;
   created_at: string;
+  role: import('./lib/rbac').Role;
 }
 
 interface Session {
@@ -27,5 +30,6 @@ declare namespace App {
     };
     user?: User;
     session?: Session;
+    can?: (resource: import('./lib/rbac').Resource, permission: import('./lib/rbac').Permission) => boolean;
   }
 }

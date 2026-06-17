@@ -14,6 +14,9 @@ id = "d30e124706494f85a4a853d62d7e92d8"
 [[r2_buckets]]
 binding = "STORAGE"
 bucket_name = "mfgcal-attachments"
+# SECURITY: No public access - bucket has NO custom domain or public URL configured.
+# All file access is mediated through Workers with signed URL validation.
+# Do NOT add `preview_bucket_name` or enable R2 public access in dashboard.
 
 # Secrets (set via `wrangler pages secret put BREVO_API_KEY --project-name mfgcal`)
 # BREVO_API_KEY

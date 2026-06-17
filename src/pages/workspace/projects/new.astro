@@ -3,6 +3,8 @@ export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 
 const user = Astro.locals.user!;
+const can = Astro.locals.can!;
+if (!can('projects', 'create')) return Astro.redirect('/workspace/403');
 const db = (Astro.locals as any).runtime?.env?.DB;
 let error = '';
 

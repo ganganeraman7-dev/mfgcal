@@ -13,7 +13,7 @@ export interface RfqRow {
   currency_code: string | null;
 }
 
-const CLOSED_STATUSES = ['won', 'lost'] as const;
+const CLOSED_STATUSES = ['won', 'lost', 'archived'] as const;
 
 /** IST date-only string for "today" (UTC+5:30) */
 export function todayIST(): string {
@@ -88,11 +88,29 @@ export const DATE_NOW_IST = "date('now','+5 hours','+30 minutes')";
 /** SQL WHERE clauses — status and date filters are independent axes.
  * Invariant: allOverdue = overdue + closedOverdue (mutually exclusive, exhaustive) */
 export const SQL = {
-  active: "status NOT IN ('won','lost')",
-  overdue: `due_date < ${DATE_NOW_IST} AND status NOT IN ('won','lost')`,
-  closedOverdue: `due_date < ${DATE_NOW_IST} AND status IN ('won','lost')`,
+  active: "status NOT IN ('won','lost','archived')",
+  overdue: `due_date < ${DATE_NOW_IST} AND status NOT IN ('won','lost','archived')`,
+  closedOverdue: `due_date < ${DATE_NOW_IST} AND status IN ('won','lost','archived')`,
   allOverdue: `due_date < ${DATE_NOW_IST}`,
-  dueThisWeek: `due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days') AND status NOT IN ('won','lost')`,
+  dueThisWeek: `due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days') AND status NOT IN ('won','lost','archived')`,
   won: "status = 'won'",
   lost: "status = 'lost'",
+} as const;
+
+/** Reminder Center classification — mutually exclusive categories for active RFQs with due dates */
+export function classifyForReminder(r: RfqRow, today: string): 'overdue' | 'due_today' | 'due_tomorrow' | 'upcoming' | null {
+  if (!r.due_date || !isActive(r)) return null;
+  const tomorrow = addDays(today, 1);
+  if (r.due_date < today) return 'overdue';
+  if (r.due_date === today) return 'due_today';
+  if (r.due_date === tomorrow) return 'due_tomorrow';
+  return 'upcoming';
+}
+
+/** Reminder Center SQL — mutually exclusive date categories, all exclude closed statuses */
+export const REMINDER_SQL = {
+  overdue: `due_date < ${DATE_NOW_IST} AND status NOT IN ('won','lost','archived')`,
+  dueToday: `due_date = ${DATE_NOW_IST} AND status NOT IN ('won','lost','archived')`,
+  dueTomorrow: `due_date = date('now','+5 hours','+30 minutes','+1 day') AND status NOT IN ('won','lost','archived')`,
+  upcoming: `due_date > date('now','+5 hours','+30 minutes','+1 day') AND status NOT IN ('won','lost','archived')`,
 } as const;

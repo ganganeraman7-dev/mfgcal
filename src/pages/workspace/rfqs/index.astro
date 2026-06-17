@@ -1,11 +1,15 @@
 ---
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
+import RfqKpiCards from '../../../components/RfqKpiCards.astro';
 import { SQL, todayIST, DATE_NOW_IST } from '../../../lib/rfq-filters';
 import { formatCurrency } from '../../../lib/currency';
 import { canTransition } from '../../../lib/rfq-pipeline';
+import { logAudit, getClientIp } from '../../../lib/audit';
 
 const user = Astro.locals.user!;
+const can = Astro.locals.can!;
+if (!can('rfqs', 'view')) return Astro.redirect('/workspace/403');
 const db = Astro.locals.runtime.env.DB;
 const defaultCurrency = (await db.prepare("SELECT default_currency FROM user_settings WHERE user_id = ?").bind(user.id).first<any>())?.default_currency || 'INR';
 
@@ -16,7 +20,7 @@ if (Astro.request.method === 'POST') {
   const rfqId = form.get('rfq_id')?.toString();
   const newStatus = form.get('new_status')?.toString();
   if (rfqId && newStatus) {
-    const rfq = await db.prepare("SELECT status FROM rfqs WHERE id = ? AND user_id = ?").bind(rfqId, user.id).first<any>();
+    const rfq = await db.prepare("SELECT status FROM rfqs WHERE id = ? AND company_id = ?").bind(rfqId, user.company_id).first<any>();
     if (rfq) {
       if (!canTransition(rfq.status, newStatus)) {
         const nextMap: Record<string, string> = { new: 'Reviewing', reviewing: 'Costing', costing: 'Quote Ready', quote_ready: 'Quote Sent', quote_sent: 'Won or Lost' };
@@ -39,9 +43,10 @@ if (Astro.request.method === 'POST') {
         return Astro.redirect(`/workspace/rfqs/${rfqId}?fill_commercial=1#commercial-quotation`);
       }
       if (!inlineError) {
-        await db.prepare("UPDATE rfqs SET status = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?").bind(newStatus, rfqId, user.id).run();
+        await db.prepare("UPDATE rfqs SET status = ?, updated_at = datetime('now') WHERE id = ? AND company_id = ?").bind(newStatus, rfqId, user.company_id).run();
         await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'status_changed', 'rfq', ?, ?)")
           .bind(crypto.randomUUID(), user.id, rfqId, `Status changed: ${rfq.status} → ${newStatus}`).run();
+        await logAudit(db, { userId: user.id, userEmail: user.email, action: 'rfq.status_changed', entityType: 'rfq', entityId: rfqId, oldValue: { status: rfq.status }, newValue: { status: newStatus }, ipAddress: getClientIp(Astro.request) });
       }
     }
   }
@@ -64,8 +69,8 @@ const perPage = [10, 25, 50, 100].includes(Number(Astro.url.searchParams.get('pe
 const today = todayIST();
 
 // Build query
-let query = "SELECT r.*, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.user_id = ?";
-const params: any[] = [user.id];
+let query = "SELECT r.*, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ?";
+const params: any[] = [user.company_id];
 
 // Dropdown filters
 if (statusFilter) {
@@ -100,11 +105,11 @@ if (yearFilter) { query += ` AND strftime('%Y', r.created_at) = ?`; params.push(
 if (fromDate) { query += ` AND r.created_at >= ?`; params.push(fromDate); }
 if (toDate) { query += ` AND r.created_at <= ? || ' 23:59:59'`; params.push(toDate); }
 
-if (dueDateFilter === 'overdue') { query += ` AND r.due_date < ${DATE_NOW_IST}`; }
-else if (dueDateFilter === 'due_today') { query += ` AND r.due_date = ${DATE_NOW_IST}`; }
-else if (dueDateFilter === 'due_tomorrow') { query += ` AND r.due_date = date('now','+5 hours','+30 minutes','+1 day')`; }
-else if (dueDateFilter === 'due_this_week') { query += ` AND r.due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days')`; }
-else if (dueDateFilter === 'upcoming') { query += ` AND r.due_date > ${DATE_NOW_IST}`; }
+if (dueDateFilter === 'overdue') { query += ` AND r.due_date < ${DATE_NOW_IST} AND ${SQL.active}`; }
+else if (dueDateFilter === 'due_today') { query += ` AND r.due_date = ${DATE_NOW_IST} AND ${SQL.active}`; }
+else if (dueDateFilter === 'due_tomorrow') { query += ` AND r.due_date = date('now','+5 hours','+30 minutes','+1 day') AND ${SQL.active}`; }
+else if (dueDateFilter === 'due_this_week') { query += ` AND r.due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days') AND ${SQL.active}`; }
+else if (dueDateFilter === 'upcoming') { query += ` AND r.due_date > ${DATE_NOW_IST} AND ${SQL.active}`; }
 
 if (valueFilter === '0_10k') { query += " AND r.estimated_value BETWEEN 0 AND 10000"; }
 else if (valueFilter === '10k_50k') { query += " AND r.estimated_value BETWEEN 10000 AND 50000"; }
@@ -131,58 +136,201 @@ query += " LIMIT ? OFFSET ?";
 const rfqs = await db.prepare(query).bind(...params, perPage, offset).all<any>();
 
 // KPI metrics — computed from the same filtered dataset as the table
+// Dynamic KPI logic: adapts cards based on active filter context
 const kpiBase = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT COUNT(*) as cnt");
+const kpiSum = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT SUM(r.estimated_value) as v");
+const kpiAvg = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT AVG(r.estimated_value) as v");
+const kpiMax = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT MAX(r.estimated_value) as v");
 
-let metrics: Record<string, number>;
-if (dueDateFilter === 'overdue') {
-  const kpiSum = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT SUM(r.estimated_value) as v");
-  const kpiDueWeekBase = kpiBase.replace(`AND r.due_date < ${DATE_NOW_IST}`, `AND r.due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days')`);
-  const [kpiOpen, kpiClosed, kpiDueWeek, kpiPipe] = await Promise.all([
-    db.prepare(kpiBase + ` AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
-    db.prepare(kpiBase + ` AND r.status IN ('won','lost')`).bind(...params).first<{cnt:number}>(),
-    db.prepare(kpiDueWeekBase + ` AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
-    db.prepare(kpiSum + ` AND ${SQL.active}`).bind(...params).first<{v:number}>(),
-  ]);
-  metrics = {
-    totalOverdue: totalRfqs,
-    openOverdue: kpiOpen?.cnt || 0,
-    closedOverdue: kpiClosed?.cnt || 0,
-    dueThisWeekCount: kpiDueWeek?.cnt || 0,
-    pipelineValue: Number(kpiPipe?.v) || 0,
-  };
-} else {
-  const kpiSum = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT SUM(r.estimated_value) as v");
-  const isRevenueView = statusFilter === 'won' || statusFilter === 'lost';
-  const [kpiOverdue, kpiAllOverdue, kpiDueThisWeek, kpiPipeline] = await Promise.all([
+// Helper: build a "counterpart" count query (e.g. lost count when viewing won, and vice versa)
+function buildCounterStatusQuery(targetStatus: string): { q: string; p: any[] } {
+  let q = "SELECT COUNT(*) as cnt FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND r.status = ?";
+  const p: any[] = [user.company_id, targetStatus];
+  if (customerFilter) { if (customerFilter.startsWith('cust-')) { q += " AND r.customer_id = ?"; p.push(customerFilter); } else { q += " AND c.company_name = ?"; p.push(customerFilter); } }
+  if (priorityFilter) { q += " AND r.priority = ?"; p.push(priorityFilter); }
+  if (yearFilter) { q += " AND strftime('%Y', r.created_at) = ?"; p.push(yearFilter); }
+  if (search) { q += " AND (r.rfq_number LIKE ? OR r.part_name LIKE ? OR c.company_name LIKE ?)"; p.push(`%${search}%`, `%${search}%`, `%${search}%`); }
+  return { q, p };
+}
+
+// Determine KPI mode by priority: status > customer > dueDate > priority > value > year > default
+type KpiMode = 'status_open' | 'status_reviewing' | 'status_costing' | 'status_quote_ready' | 'status_quote_sent' | 'status_won' | 'status_lost' | 'customer' | 'due_overdue' | 'due_this_week' | 'priority' | 'value' | 'year' | 'default';
+
+let kpiMode: KpiMode = 'default';
+if (dueDateFilter === 'overdue') kpiMode = 'due_overdue';
+else if (dueDateFilter === 'due_this_week' || dueDateFilter === 'due_today' || dueDateFilter === 'due_tomorrow') kpiMode = 'due_this_week';
+else if (dueDateFilter === 'upcoming') kpiMode = 'due_this_week';
+else if (statusFilter === 'open' || statusFilter === 'new') kpiMode = 'status_open';
+else if (statusFilter === 'reviewing') kpiMode = 'status_reviewing';
+else if (statusFilter === 'costing') kpiMode = 'status_costing';
+else if (statusFilter === 'quote_ready') kpiMode = 'status_quote_ready';
+else if (statusFilter === 'quote_sent') kpiMode = 'status_quote_sent';
+else if (statusFilter === 'won') kpiMode = 'status_won';
+else if (statusFilter === 'lost') kpiMode = 'status_lost';
+else if (customerFilter) kpiMode = 'customer';
+else if (yearFilter) kpiMode = 'year';
+else if (priorityFilter) kpiMode = 'priority';
+else if (valueFilter) kpiMode = 'value';
+
+let metrics: Record<string, any> = {};
+
+if (kpiMode === 'status_open') {
+  const [kpiOverdue, kpiDueWeek, kpiPipe, kpiWonYear] = await Promise.all([
     db.prepare(kpiBase + ` AND r.due_date < ${DATE_NOW_IST} AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
-    db.prepare(kpiBase + ` AND r.due_date < ${DATE_NOW_IST}`).bind(...params).first<{cnt:number}>(),
     db.prepare(kpiBase + ` AND r.due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days') AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
-    isRevenueView
-      ? db.prepare(kpiSum).bind(...params).first<{v:number}>()
-      : db.prepare(kpiSum + ` AND ${SQL.active}`).bind(...params).first<{v:number}>(),
+    db.prepare(kpiSum + ` AND ${SQL.active}`).bind(...params).first<{v:number}>(),
+    db.prepare("SELECT SUM(estimated_value) as v FROM rfqs WHERE company_id = ? AND status = 'won' AND strftime('%Y', updated_at) = ?").bind(user.company_id, new Date(Date.now() + 5.5*3600_000).getFullYear().toString()).first<{v:number}>(),
   ]);
-  metrics = {
-    totalRfqs: totalRfqs,
-    overdueCount: kpiOverdue?.cnt || 0,
-    allOverdueCount: kpiAllOverdue?.cnt || 0,
-    dueThisWeekCount: kpiDueThisWeek?.cnt || 0,
-    pipelineValue: Number(kpiPipeline?.v) || 0,
-  };
+  metrics = { totalRfqs, pipelineValue: Number(kpiPipe?.v) || 0, dueThisWeekCount: kpiDueWeek?.cnt || 0, overdueCount: kpiOverdue?.cnt || 0, wonThisYearValue: Number(kpiWonYear?.v) || 0 };
+
+} else if (kpiMode === 'status_reviewing') {
+  const [kpiOverdue, kpiCritical, kpiAvgAge] = await Promise.all([
+    db.prepare(kpiBase + ` AND r.due_date < ${DATE_NOW_IST}`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + ` AND r.priority = 'critical'`).bind(...params).first<{cnt:number}>(),
+    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, `SELECT AVG(julianday(${DATE_NOW_IST}) - julianday(r.created_at)) as d`)).bind(...params).first<{d:number}>(),
+  ]);
+  metrics = { totalRfqs, overdueCount: kpiOverdue?.cnt || 0, avgAge: Math.round(Number(kpiAvgAge?.d) || 0), criticalCount: kpiCritical?.cnt || 0 };
+
+} else if (kpiMode === 'status_costing') {
+  const [kpiVal, kpiOverdue] = await Promise.all([
+    db.prepare(kpiSum).bind(...params).first<{v:number}>(),
+    db.prepare(kpiBase + ` AND r.due_date < ${DATE_NOW_IST}`).bind(...params).first<{cnt:number}>(),
+  ]);
+  metrics = { totalRfqs, costingValue: Number(kpiVal?.v) || 0, overdueCount: kpiOverdue?.cnt || 0 };
+
+} else if (kpiMode === 'status_quote_ready') {
+  const [kpiVal, kpiAvgVal, kpiAvgWait, kpiHighPri] = await Promise.all([
+    db.prepare(kpiSum).bind(...params).first<{v:number}>(),
+    db.prepare(kpiAvg).bind(...params).first<{v:number}>(),
+    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, `SELECT AVG(julianday(${DATE_NOW_IST}) - julianday(r.updated_at)) as d`)).bind(...params).first<{d:number}>(),
+    db.prepare(kpiBase + ` AND r.priority IN ('high','critical')`).bind(...params).first<{cnt:number}>(),
+  ]);
+  metrics = { totalRfqs, quoteReadyValue: Number(kpiVal?.v) || 0, avgRfqValue: Math.round(Number(kpiAvgVal?.v) || 0), avgDaysWaiting: Math.round(Number(kpiAvgWait?.d) || 0), highPriorityCount: kpiHighPri?.cnt || 0 };
+
+} else if (kpiMode === 'status_quote_sent') {
+  const [kpiVal, kpiAvgDays, kpiAwait] = await Promise.all([
+    db.prepare(kpiSum).bind(...params).first<{v:number}>(),
+    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, `SELECT AVG(julianday(${DATE_NOW_IST}) - julianday(r.updated_at)) as d`)).bind(...params).first<{d:number}>(),
+    db.prepare(kpiBase).bind(...params).first<{cnt:number}>(),
+  ]);
+  metrics = { totalRfqs, quoteSentValue: Number(kpiVal?.v) || 0, avgDaysSinceQuote: Math.round(Number(kpiAvgDays?.d) || 0), awaitingResponse: kpiAwait?.cnt || 0, expectedAwardValue: Number(kpiVal?.v) || 0 };
+
+} else if (kpiMode === 'status_won') {
+  const kpiLeadQ = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT AVG(julianday(r.updated_at) - julianday(r.created_at)) as d") + " AND r.updated_at != r.created_at";
+  const lost = buildCounterStatusQuery('lost');
+  const [kpiRevenue, kpiLeadTime, kpiLost] = await Promise.all([
+    db.prepare(kpiSum).bind(...params).first<{v:number}>(),
+    db.prepare(kpiLeadQ).bind(...params).first<{d:number}>(),
+    db.prepare(lost.q).bind(...lost.p).first<{cnt:number}>(),
+  ]);
+  const wonCount = totalRfqs;
+  const lostCount = kpiLost?.cnt || 0;
+  const revenueWon = Number(kpiRevenue?.v) || 0;
+  metrics = { wonCount, revenueWon, avgRfqValue: wonCount > 0 ? Math.round(revenueWon / wonCount) : 0, winRate: (wonCount + lostCount) > 0 ? Math.round((wonCount / (wonCount + lostCount)) * 100) : 0, avgLeadTime: Math.round(Number(kpiLeadTime?.d) || 0) };
+
+} else if (kpiMode === 'status_lost') {
+  const kpiLeadQ = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT AVG(julianday(r.updated_at) - julianday(r.created_at)) as d") + " AND r.updated_at != r.created_at";
+  const won = buildCounterStatusQuery('won');
+  const [kpiRevenue, kpiLeadTime, kpiWon] = await Promise.all([
+    db.prepare(kpiSum).bind(...params).first<{v:number}>(),
+    db.prepare(kpiLeadQ).bind(...params).first<{d:number}>(),
+    db.prepare(won.q).bind(...won.p).first<{cnt:number}>(),
+  ]);
+  const lostCount = totalRfqs;
+  const wonCount = kpiWon?.cnt || 0;
+  const revenueLost = Number(kpiRevenue?.v) || 0;
+  metrics = { lostCount, revenueLost, avgRfqValue: lostCount > 0 ? Math.round(revenueLost / lostCount) : 0, lossRate: (wonCount + lostCount) > 0 ? Math.round((lostCount / (wonCount + lostCount)) * 100) : 0, avgLeadTime: Math.round(Number(kpiLeadTime?.d) || 0) };
+
+} else if (kpiMode === 'customer') {
+  const wonQ = buildCounterStatusQuery('won');
+  const [kpiOpen, kpiWon, kpiVal, kpiWonVal] = await Promise.all([
+    db.prepare(kpiBase + ` AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
+    db.prepare(wonQ.q).bind(...wonQ.p).first<{cnt:number}>(),
+    db.prepare(kpiSum).bind(...params).first<{v:number}>(),
+    db.prepare(wonQ.q.replace("SELECT COUNT(*) as cnt", "SELECT SUM(r.estimated_value) as v")).bind(...wonQ.p).first<{v:number}>(),
+  ]);
+  const lostQ = buildCounterStatusQuery('lost');
+  const kpiLost = await db.prepare(lostQ.q).bind(...lostQ.p).first<{cnt:number}>();
+  const wonCnt = kpiWon?.cnt || 0;
+  const lostCnt = kpiLost?.cnt || 0;
+  metrics = { totalRfqs, openCount: kpiOpen?.cnt || 0, wonCount: wonCnt, winRate: (wonCnt + lostCnt) > 0 ? Math.round((wonCnt / (wonCnt + lostCnt)) * 100) : 0, totalValue: Number(kpiVal?.v) || 0 };
+
+} else if (kpiMode === 'due_overdue') {
+  const [kpiVal, kpiCritical, kpiAvgDays, kpiOldest] = await Promise.all([
+    db.prepare(kpiSum).bind(...params).first<{v:number}>(),
+    db.prepare(kpiBase + ` AND r.priority = 'critical'`).bind(...params).first<{cnt:number}>(),
+    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, `SELECT AVG(julianday(${DATE_NOW_IST}) - julianday(r.due_date)) as d`)).bind(...params).first<{d:number}>(),
+    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, `SELECT MAX(julianday(${DATE_NOW_IST}) - julianday(r.due_date)) as d`)).bind(...params).first<{d:number}>(),
+  ]);
+  metrics = { totalRfqs, overdueValue: Number(kpiVal?.v) || 0, avgDaysOverdue: Math.round(Number(kpiAvgDays?.d) || 0), criticalOverdue: kpiCritical?.cnt || 0, oldestOverdueDays: Math.round(Number(kpiOldest?.d) || 0) };
+
+} else if (kpiMode === 'due_this_week') {
+  const [kpiOverdue, kpiCritical, kpiVal, kpiAvgRemain] = await Promise.all([
+    db.prepare(kpiBase + ` AND r.due_date < ${DATE_NOW_IST} AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + ` AND r.priority IN ('critical','high')`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiSum).bind(...params).first<{v:number}>(),
+    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, `SELECT AVG(julianday(r.due_date) - julianday(${DATE_NOW_IST})) as d`)).bind(...params).first<{d:number}>(),
+  ]);
+  metrics = { totalRfqs, overdueCount: kpiOverdue?.cnt || 0, avgDaysRemaining: Math.max(0, Math.round(Number(kpiAvgRemain?.d) || 0)), criticalDue: kpiCritical?.cnt || 0, dueValue: Number(kpiVal?.v) || 0 };
+
+} else if (kpiMode === 'priority') {
+  const [kpiOpen, kpiVal, kpiOverdue, kpiWon, kpiLost] = await Promise.all([
+    db.prepare(kpiBase + ` AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiSum + ` AND ${SQL.active}`).bind(...params).first<{v:number}>(),
+    db.prepare(kpiBase + ` AND r.due_date < ${DATE_NOW_IST} AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + ` AND r.status = 'won'`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + ` AND r.status = 'lost'`).bind(...params).first<{cnt:number}>(),
+  ]);
+  const w = kpiWon?.cnt || 0; const l = kpiLost?.cnt || 0;
+  metrics = { totalRfqs, openCount: kpiOpen?.cnt || 0, pipelineValue: Number(kpiVal?.v) || 0, overdueCount: kpiOverdue?.cnt || 0, winRate: (w + l) > 0 ? Math.round((w / (w + l)) * 100) : 0 };
+
+} else if (kpiMode === 'value') {
+  const [kpiVal, kpiAvgVal, kpiMaxVal, kpiWon, kpiLost] = await Promise.all([
+    db.prepare(kpiSum).bind(...params).first<{v:number}>(),
+    db.prepare(kpiAvg).bind(...params).first<{v:number}>(),
+    db.prepare(kpiMax).bind(...params).first<{v:number}>(),
+    db.prepare(kpiBase + ` AND r.status = 'won'`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + ` AND r.status = 'lost'`).bind(...params).first<{cnt:number}>(),
+  ]);
+  const w = kpiWon?.cnt || 0; const l = kpiLost?.cnt || 0;
+  metrics = { totalRfqs, totalValue: Number(kpiVal?.v) || 0, avgValue: Math.round(Number(kpiAvgVal?.v) || 0), winRate: (w + l) > 0 ? Math.round((w / (w + l)) * 100) : 0, largestRfq: Number(kpiMaxVal?.v) || 0 };
+
+} else if (kpiMode === 'year') {
+  const [kpiVal, kpiWonVal, kpiLostVal, kpiWon, kpiLost] = await Promise.all([
+    db.prepare(kpiSum).bind(...params).first<{v:number}>(),
+    db.prepare(kpiSum + ` AND r.status = 'won'`).bind(...params).first<{v:number}>(),
+    db.prepare(kpiSum + ` AND r.status = 'lost'`).bind(...params).first<{v:number}>(),
+    db.prepare(kpiBase + ` AND r.status = 'won'`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + ` AND r.status = 'lost'`).bind(...params).first<{cnt:number}>(),
+  ]);
+  const w = kpiWon?.cnt || 0; const l = kpiLost?.cnt || 0;
+  metrics = { totalRfqs, revenueWon: Number(kpiWonVal?.v) || 0, revenueLost: Number(kpiLostVal?.v) || 0, winRate: (w + l) > 0 ? Math.round((w / (w + l)) * 100) : 0, avgRfqValue: totalRfqs > 0 ? Math.round((Number(kpiVal?.v) || 0) / totalRfqs) : 0 };
+
+} else {
+  // Default: no specific filter active
+  const wonYearStr = new Date(Date.now() + 5.5 * 3600_000).getFullYear().toString();
+  const [kpiOverdue, kpiDueThisWeek, kpiPipeline, kpiWonThisYear] = await Promise.all([
+    db.prepare(kpiBase + ` AND r.due_date < ${DATE_NOW_IST} AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + ` AND r.due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days') AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiSum + ` AND ${SQL.active}`).bind(...params).first<{v:number}>(),
+    db.prepare("SELECT SUM(estimated_value) as v FROM rfqs WHERE company_id = ? AND status = 'won' AND strftime('%Y', updated_at) = ?").bind(user.company_id, wonYearStr).first<{v:number}>(),
+  ]);
+  metrics = { totalRfqs, overdueCount: kpiOverdue?.cnt || 0, dueThisWeekCount: kpiDueThisWeek?.cnt || 0, pipelineValue: Number(kpiPipeline?.v) || 0, wonThisYearValue: Number(kpiWonThisYear?.v) || 0 };
 }
 
 // Get unique customers for dropdown
-const customersResult = await db.prepare("SELECT DISTINCT c.company_name FROM rfqs r JOIN customers c ON r.customer_id = c.id WHERE r.user_id = ? AND c.company_name IS NOT NULL ORDER BY c.company_name").bind(user.id).all<any>();
+const customersResult = await db.prepare("SELECT DISTINCT c.company_name FROM rfqs r JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND c.company_name IS NOT NULL ORDER BY c.company_name").bind(user.company_id).all<any>();
 const customers = customersResult.results.map((c: any) => c.company_name);
 
 // Resolve customer name when filtering by ID
 let customerDisplayName = customerFilter;
 if (customerFilter.startsWith('cust-')) {
-  const cust = await db.prepare("SELECT company_name FROM customers WHERE id = ? AND user_id = ?").bind(customerFilter, user.id).first<any>();
+  const cust = await db.prepare("SELECT company_name FROM customers WHERE id = ? AND company_id = ?").bind(customerFilter, user.company_id).first<any>();
   if (cust) customerDisplayName = cust.company_name;
 }
 
 // Get distinct years for Year filter dropdown
-const yearsResult = await db.prepare("SELECT DISTINCT strftime('%Y', created_at) as yr FROM rfqs WHERE user_id = ? ORDER BY yr DESC").bind(user.id).all<any>();
+const yearsResult = await db.prepare("SELECT DISTINCT strftime('%Y', created_at) as yr FROM rfqs WHERE company_id = ? ORDER BY yr DESC").bind(user.company_id).all<any>();
 const years: string[] = yearsResult.results.map((y: any) => y.yr).filter(Boolean);
 
 // Determine if any filter is active
@@ -294,53 +442,7 @@ const priorityColors: Record<string, string> = {
     </div>
 
     <!-- Dashboard Summary (reactive to filters) -->
-    {dueDateFilter === 'overdue' ? (
-      <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <div class="bg-surface-card border border-danger/30 rounded-lg p-3 sm:p-4" title="Count of all RFQs whose due date has passed, including both open and closed">
-          <p class="text-text-muted text-xs">Total Overdue RFQs</p>
-          <p class:list={["text-xl font-semibold mt-1", metrics.totalOverdue > 0 ? "text-danger" : ""]}>{metrics.totalOverdue}</p>
-        </div>
-        <div class="bg-surface-card border border-orange-500/30 rounded-lg p-3 sm:p-4" title="Overdue RFQs still requiring action (New, Reviewing, Costing, Quote Ready, Quote Sent)">
-          <p class="text-text-muted text-xs">Open Overdue RFQs</p>
-          <p class:list={["text-xl font-semibold mt-1", metrics.openOverdue > 0 ? "text-orange-400" : ""]}>{metrics.openOverdue}</p>
-        </div>
-        <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4" title="Overdue RFQs no longer active (Won, Lost, Cancelled, Closed)">
-          <p class="text-text-muted text-xs">Closed Overdue RFQs</p>
-          <p class="text-xl font-semibold mt-1">{metrics.closedOverdue}</p>
-        </div>
-        <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4" title="Active RFQs with due dates within the next 7 days">
-          <p class="text-text-muted text-xs">Due This Week</p>
-          <p class="text-xl font-semibold mt-1">{metrics.dueThisWeekCount}</p>
-        </div>
-        <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4" title="Total estimated value of active overdue RFQs (Indian numbering)">
-          <p class="text-text-muted text-xs">Pipeline Value</p>
-          <p class="text-xl font-semibold mt-1">{formatCurrency(metrics.pipelineValue, defaultCurrency)}</p>
-        </div>
-      </div>
-    ) : (
-      <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4" title="Total RFQs matching current filters">
-          <p class="text-text-muted text-xs capitalize">{smartLabel}</p>
-          <p class="text-xl font-semibold mt-1">{metrics.totalRfqs}</p>
-        </div>
-        <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4" title={statusFilter === 'won' ? 'Total value of Won RFQs' : statusFilter === 'lost' ? 'Total value of Lost RFQs' : 'Sum of estimated values for active RFQs in current view'}>
-          <p class="text-text-muted text-xs">{statusFilter === 'won' ? 'Revenue Won' : statusFilter === 'lost' ? 'Revenue Lost' : 'Pipeline Value'}</p>
-          <p class="text-xl font-semibold mt-1">{formatCurrency(metrics.pipelineValue, defaultCurrency)}</p>
-        </div>
-        <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4" title="Active RFQs with due dates within the next 7 days">
-          <p class="text-text-muted text-xs">Due This Week</p>
-          <p class="text-xl font-semibold mt-1">{metrics.dueThisWeekCount}</p>
-        </div>
-        <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4" title="Active RFQs past their due date that still need action">
-          <p class="text-text-muted text-xs">Open Overdue RFQs</p>
-          <p class:list={["text-xl font-semibold mt-1", metrics.overdueCount > 0 ? "text-danger" : ""]}>{metrics.overdueCount}</p>
-        </div>
-        <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4" title="All RFQs past their due date, regardless of status">
-          <p class="text-text-muted text-xs">Overdue RFQs</p>
-          <p class:list={["text-xl font-semibold mt-1", metrics.allOverdueCount > 0 ? "text-danger" : ""]}>{metrics.allOverdueCount}</p>
-        </div>
-      </div>
-    )}
+    <RfqKpiCards kpiMode={kpiMode} metrics={metrics} defaultCurrency={defaultCurrency} yearFilter={yearFilter} />
 
     <!-- Filter Bar (Dropdowns) -->
     <div class="bg-surface-card border border-border rounded-lg p-3">
@@ -394,6 +496,7 @@ const priorityColors: Record<string, string> = {
         <!-- Priority -->
         <select id="filter-priority" class="w-full px-3 py-2 pr-7 bg-surface border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors appearance-none cursor-pointer" data-key="priority">
           <option value="">Priority</option>
+          <option value="critical" selected={priorityFilter === 'critical'}>Critical</option>
           <option value="high" selected={priorityFilter === 'high'}>High</option>
           <option value="medium" selected={priorityFilter === 'medium'}>Medium</option>
           <option value="low" selected={priorityFilter === 'low'}>Low</option>

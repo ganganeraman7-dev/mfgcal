@@ -26,7 +26,7 @@ if (Astro.request.method === 'POST') {
     localUser = { id };
   }
 
-  const session = await createSession(db, localUser.id);
+  const session = await createSession(db, localUser.id, Astro.request);
   return new Response(JSON.stringify({ ok: true }), {
     headers: { 'Set-Cookie': getSessionCookie(session.id), 'Content-Type': 'application/json' },
   });

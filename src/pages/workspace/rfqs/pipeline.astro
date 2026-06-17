@@ -6,6 +6,8 @@ import { formatCurrency } from '../../../lib/currency';
 import { canTransition, isTerminal, BACKWARD_MSG } from '../../../lib/rfq-pipeline';
 
 const user = Astro.locals.user!;
+const can = Astro.locals.can!;
+if (!can('rfqs', 'view')) return Astro.redirect('/workspace/403');
 const db = Astro.locals.runtime.env.DB;
 
 // Handle AJAX status update with server-side validation

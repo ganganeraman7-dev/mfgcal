@@ -1,0 +1,335 @@
+---
+import { formatCurrency } from '../lib/currency';
+interface Props {
+  kpiMode: string;
+  metrics: Record<string, any>;
+  defaultCurrency: string;
+  yearFilter?: string;
+}
+const { kpiMode, metrics, defaultCurrency, yearFilter } = Astro.props;
+const c = (v: number) => formatCurrency(v, defaultCurrency);
+---
+
+<div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
+{kpiMode === 'status_open' && <>
+  <a href="/workspace/rfqs?status=open" class="bg-surface-card border border-border rounded-lg p-3 sm:p-4 hover:border-primary/50 transition-colors">
+    <p class="text-text-muted text-xs">Active RFQs</p>
+    <p class="text-xl font-semibold mt-1">{metrics.totalRfqs}</p>
+  </a>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Pipeline Value</p>
+    <p class="text-xl font-semibold mt-1">{c(metrics.pipelineValue)}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Due This Week</p>
+    <p class="text-xl font-semibold mt-1">{metrics.dueThisWeekCount}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Open Overdue RFQs</p>
+    <p class:list={["text-xl font-semibold mt-1", metrics.overdueCount > 0 ? "text-danger" : ""]}>{metrics.overdueCount}</p>
+  </div>
+  <div class="bg-surface-card border border-success/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Won This Year</p>
+    <p class="text-xl font-semibold mt-1 text-success">{c(metrics.wonThisYearValue)}</p>
+  </div>
+</>}
+
+{kpiMode === 'status_reviewing' && <>
+  <div class="bg-surface-card border border-purple-500/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">RFQs In Review</p>
+    <p class="text-xl font-semibold mt-1 text-purple-400">{metrics.totalRfqs}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Review Backlog</p>
+    <p class="text-xl font-semibold mt-1">{metrics.totalRfqs}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Average Review Age</p>
+    <p class="text-xl font-semibold mt-1">{metrics.avgAge} Days</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Overdue Reviews</p>
+    <p class:list={["text-xl font-semibold mt-1", metrics.overdueCount > 0 ? "text-danger" : ""]}>{metrics.overdueCount}</p>
+  </div>
+  <div class="bg-surface-card border border-danger/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Critical RFQs In Review</p>
+    <p class:list={["text-xl font-semibold mt-1", metrics.criticalCount > 0 ? "text-danger" : ""]}>{metrics.criticalCount}</p>
+  </div>
+</>}
+
+{kpiMode === 'status_costing' && <>
+  <div class="bg-surface-card border border-amber-500/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">RFQs In Costing</p>
+    <p class="text-xl font-semibold mt-1 text-amber-400">{metrics.totalRfqs}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Costing Value</p>
+    <p class="text-xl font-semibold mt-1">{c(metrics.costingValue)}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Pending Reviews</p>
+    <p class="text-xl font-semibold mt-1">{metrics.totalRfqs}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Overdue Costing RFQs</p>
+    <p class:list={["text-xl font-semibold mt-1", metrics.overdueCount > 0 ? "text-danger" : ""]}>{metrics.overdueCount}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Avg Costing Value</p>
+    <p class="text-xl font-semibold mt-1">{c(metrics.totalRfqs > 0 ? Math.round(metrics.costingValue / metrics.totalRfqs) : 0)}</p>
+  </div>
+</>}
+
+{kpiMode === 'status_quote_ready' && <>
+  <div class="bg-surface-card border border-cyan-500/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Quote Ready RFQs</p>
+    <p class="text-xl font-semibold mt-1 text-cyan-400">{metrics.totalRfqs}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Quote Ready Value</p>
+    <p class="text-xl font-semibold mt-1">{c(metrics.quoteReadyValue)}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Average RFQ Value</p>
+    <p class="text-xl font-semibold mt-1">{c(metrics.avgRfqValue)}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Avg Days Waiting</p>
+    <p class="text-xl font-semibold mt-1">{metrics.avgDaysWaiting} Days</p>
+  </div>
+  <div class="bg-surface-card border border-orange-500/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">High Priority Quote Ready</p>
+    <p class:list={["text-xl font-semibold mt-1", metrics.highPriorityCount > 0 ? "text-orange-400" : ""]}>{metrics.highPriorityCount}</p>
+  </div>
+</>}
+
+{kpiMode === 'status_quote_sent' && <>
+  <div class="bg-surface-card border border-indigo-500/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Quote Sent RFQs</p>
+    <p class="text-xl font-semibold mt-1 text-indigo-400">{metrics.totalRfqs}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Quote Sent Value</p>
+    <p class="text-xl font-semibold mt-1">{c(metrics.quoteSentValue)}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Avg Days Since Quote</p>
+    <p class="text-xl font-semibold mt-1">{metrics.avgDaysSinceQuote} Days</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Awaiting Response</p>
+    <p class="text-xl font-semibold mt-1">{metrics.awaitingResponse}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Expected Award Value</p>
+    <p class="text-xl font-semibold mt-1">{c(metrics.expectedAwardValue)}</p>
+  </div>
+</>}
+
+{kpiMode === 'status_won' && <>
+  <div class="bg-surface-card border border-success/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Won RFQs</p>
+    <p class="text-xl font-semibold mt-1 text-success">{metrics.wonCount}</p>
+  </div>
+  <div class="bg-surface-card border border-success/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Revenue Won</p>
+    <p class="text-xl font-semibold mt-1 text-success">{c(metrics.revenueWon)}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Average RFQ Value</p>
+    <p class="text-xl font-semibold mt-1">{c(metrics.avgRfqValue)}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Win Rate</p>
+    <p class="text-xl font-semibold mt-1">{metrics.winRate}%</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Average Lead Time</p>
+    <p class="text-xl font-semibold mt-1">{metrics.avgLeadTime} Days</p>
+  </div>
+</>}
+
+{kpiMode === 'status_lost' && <>
+  <div class="bg-surface-card border border-danger/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Lost RFQs</p>
+    <p class="text-xl font-semibold mt-1 text-danger">{metrics.lostCount}</p>
+  </div>
+  <div class="bg-surface-card border border-danger/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Revenue Lost</p>
+    <p class="text-xl font-semibold mt-1 text-danger">{c(metrics.revenueLost)}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Average RFQ Value</p>
+    <p class="text-xl font-semibold mt-1">{c(metrics.avgRfqValue)}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Loss Rate</p>
+    <p class="text-xl font-semibold mt-1">{metrics.lossRate}%</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Average Lead Time</p>
+    <p class="text-xl font-semibold mt-1">{metrics.avgLeadTime} Days</p>
+  </div>
+</>}
+
+{kpiMode === 'customer' && <>
+  <div class="bg-surface-card border border-primary/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Total RFQs</p>
+    <p class="text-xl font-semibold mt-1 text-primary">{metrics.totalRfqs}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Active RFQs</p>
+    <p class="text-xl font-semibold mt-1">{metrics.openCount}</p>
+  </div>
+  <div class="bg-surface-card border border-success/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Won RFQs</p>
+    <p class="text-xl font-semibold mt-1 text-success">{metrics.wonCount}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Win Rate</p>
+    <p class="text-xl font-semibold mt-1">{metrics.winRate}%</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Total Business Value</p>
+    <p class="text-xl font-semibold mt-1">{c(metrics.totalValue)}</p>
+  </div>
+</>}
+
+{kpiMode === 'due_overdue' && <>
+  <div class="bg-surface-card border border-danger/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Overdue RFQs</p>
+    <p class:list={["text-xl font-semibold mt-1", metrics.totalRfqs > 0 ? "text-danger" : ""]}>{metrics.totalRfqs}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Overdue Value</p>
+    <p class="text-xl font-semibold mt-1">{c(metrics.overdueValue)}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Avg Days Overdue</p>
+    <p class="text-xl font-semibold mt-1">{metrics.avgDaysOverdue} Days</p>
+  </div>
+  <div class="bg-surface-card border border-danger/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Critical Overdue</p>
+    <p class:list={["text-xl font-semibold mt-1", metrics.criticalOverdue > 0 ? "text-danger" : ""]}>{metrics.criticalOverdue}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Oldest Overdue</p>
+    <p class="text-xl font-semibold mt-1">{metrics.oldestOverdueDays} Days</p>
+  </div>
+</>}
+
+{kpiMode === 'due_this_week' && <>
+  <div class="bg-surface-card border border-warning/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Due This Week</p>
+    <p class="text-xl font-semibold mt-1">{metrics.totalRfqs}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Overdue RFQs</p>
+    <p class:list={["text-xl font-semibold mt-1", metrics.overdueCount > 0 ? "text-danger" : ""]}>{metrics.overdueCount}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Avg Days Remaining</p>
+    <p class="text-xl font-semibold mt-1">{metrics.avgDaysRemaining} Days</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Critical Due RFQs</p>
+    <p class:list={["text-xl font-semibold mt-1", metrics.criticalDue > 0 ? "text-danger" : ""]}>{metrics.criticalDue}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Due Value</p>
+    <p class="text-xl font-semibold mt-1">{c(metrics.dueValue)}</p>
+  </div>
+</>}
+
+{kpiMode === 'priority' && <>
+  <div class="bg-surface-card border border-orange-500/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">{metrics.totalRfqs === metrics.openCount ? 'Total' : 'Total'} RFQs</p>
+    <p class="text-xl font-semibold mt-1">{metrics.totalRfqs}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Active RFQs</p>
+    <p class="text-xl font-semibold mt-1">{metrics.openCount}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Pipeline Value</p>
+    <p class="text-xl font-semibold mt-1">{c(metrics.pipelineValue)}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Overdue RFQs</p>
+    <p class:list={["text-xl font-semibold mt-1", metrics.overdueCount > 0 ? "text-danger" : ""]}>{metrics.overdueCount}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Win Rate</p>
+    <p class="text-xl font-semibold mt-1">{metrics.winRate}%</p>
+  </div>
+</>}
+
+{kpiMode === 'value' && <>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">RFQ Count</p>
+    <p class="text-xl font-semibold mt-1">{metrics.totalRfqs}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Total Value</p>
+    <p class="text-xl font-semibold mt-1">{c(metrics.totalValue)}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Average Value</p>
+    <p class="text-xl font-semibold mt-1">{c(metrics.avgValue)}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Win Rate</p>
+    <p class="text-xl font-semibold mt-1">{metrics.winRate}%</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Largest RFQ</p>
+    <p class="text-xl font-semibold mt-1">{c(metrics.largestRfq)}</p>
+  </div>
+</>}
+
+{kpiMode === 'year' && <>
+  <div class="bg-surface-card border border-primary/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Total RFQs</p>
+    <p class="text-xl font-semibold mt-1 text-primary">{metrics.totalRfqs}</p>
+  </div>
+  <div class="bg-surface-card border border-success/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Revenue Won</p>
+    <p class="text-xl font-semibold mt-1 text-success">{c(metrics.revenueWon)}</p>
+  </div>
+  <div class="bg-surface-card border border-danger/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Revenue Lost</p>
+    <p class="text-xl font-semibold mt-1 text-danger">{c(metrics.revenueLost)}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Win Rate</p>
+    <p class="text-xl font-semibold mt-1">{metrics.winRate}%</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Average RFQ Value</p>
+    <p class="text-xl font-semibold mt-1">{c(metrics.avgRfqValue)}</p>
+  </div>
+</>}
+
+{kpiMode === 'default' && <>
+  <a href="/workspace/rfqs?status=open" class="bg-surface-card border border-border rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors">
+    <p class="text-text-muted text-xs">Total RFQs</p>
+    <p class="text-xl font-semibold mt-1">{metrics.totalRfqs}</p>
+  </a>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Pipeline Value</p>
+    <p class="text-xl font-semibold mt-1">{c(metrics.pipelineValue)}</p>
+  </div>
+  <a href="/workspace/rfqs?status=open&due_date=due_this_week" class="bg-surface-card border border-border rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors">
+    <p class="text-text-muted text-xs">Due This Week</p>
+    <p class="text-xl font-semibold mt-1">{metrics.dueThisWeekCount}</p>
+  </a>
+  <a href="/workspace/rfqs?status=open&due_date=overdue" class="bg-surface-card border border-border rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors">
+    <p class="text-text-muted text-xs">Open Overdue RFQs</p>
+    <p class:list={["text-xl font-semibold mt-1", metrics.overdueCount > 0 ? "text-danger" : ""]}>{metrics.overdueCount}</p>
+  </a>
+  <a href={`/workspace/rfqs?status=won&year=${yearFilter || new Date(Date.now() + 5.5 * 3600_000).getFullYear()}`} class="bg-surface-card border border-success/30 rounded-lg p-3 sm:p-4 cursor-pointer hover:border-success/50 hover:bg-surface-elevated transition-colors">
+    <p class="text-text-muted text-xs">Won This Year</p>
+    <p class="text-xl font-semibold mt-1 text-success">{c(metrics.wonThisYearValue)}</p>
+  </a>
+</>}
+</div>

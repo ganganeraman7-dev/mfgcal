@@ -2,6 +2,7 @@
 export const prerender = false;
 import '../../../styles/global.css';
 import { authenticateUser, createSession, getSessionCookie, getSessionIdFromCookie, validateSession } from '../../../lib/auth';
+import { logAudit, getClientIp } from '../../../lib/audit';
 
 let error = '';
 const db = Astro.locals.runtime.env.DB;
@@ -25,7 +26,8 @@ if (Astro.request.method === 'POST') {
     if (!user) {
       error = 'Invalid email or password.';
     } else {
-      const session = await createSession(db, user.id);
+      const session = await createSession(db, user.id, Astro.request);
+      await logAudit(db, { userId: user.id, userEmail: user.email, action: 'auth.login', entityType: 'auth', ipAddress: getClientIp(Astro.request) });
       return new Response(null, {
         status: 302,
         headers: { Location: '/workspace', 'Set-Cookie': getSessionCookie(session.id) }

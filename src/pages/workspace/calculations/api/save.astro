@@ -26,8 +26,9 @@ if (!calculator_type || !inputs || !results) {
 }
 
 const id = crypto.randomUUID();
+const validProjectId = project_id ? (await db.prepare("SELECT id FROM projects WHERE id = ? AND user_id = ?").bind(project_id, result.user.id).first<any>())?.id || null : null;
 await db.prepare("INSERT INTO saved_calculations (id, user_id, project_id, calculator_type, inputs, results, name) VALUES (?, ?, ?, ?, ?, ?, ?)")
-  .bind(id, result.user.id, project_id || null, calculator_type, JSON.stringify(inputs), JSON.stringify(results), name || null).run();
+  .bind(id, result.user.id, validProjectId, calculator_type, JSON.stringify(inputs), JSON.stringify(results), name || null).run();
 
 await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'saved', 'calculation', ?, ?)")
   .bind(crypto.randomUUID(), result.user.id, id, `Saved ${calculator_type} calculation`).run();

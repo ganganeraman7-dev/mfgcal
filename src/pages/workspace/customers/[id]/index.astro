@@ -5,6 +5,8 @@ import { formatCurrency } from '../../../../lib/currency';
 import { todayIST, addDays } from '../../../../lib/rfq-filters';
 
 const user = Astro.locals.user!;
+const can = Astro.locals.can!;
+if (!can('customers', 'view')) return Astro.redirect('/workspace/403');
 const db = Astro.locals.runtime.env.DB;
 const customerId = Astro.params.id!;
 

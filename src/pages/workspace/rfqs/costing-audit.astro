@@ -4,6 +4,8 @@ import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 import { MANDATORY_FOR_QUOTE_READY, getCategoryLabel } from '../../../lib/costing-workflow';
 
 const user = Astro.locals.user!;
+const can = Astro.locals.can!;
+if (!can('reports', 'view')) return Astro.redirect('/workspace/403');
 const db = Astro.locals.runtime.env.DB;
 
 // Find RFQs in Quote Ready or Quote Sent that lack initialized costing reviews

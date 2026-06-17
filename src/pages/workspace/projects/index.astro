@@ -3,16 +3,18 @@ export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 
 const user = Astro.locals.user!;
+const can = Astro.locals.can!;
+if (!can('projects', 'view')) return Astro.redirect('/workspace/403');
 const db = Astro.locals.runtime.env.DB;
 const search = Astro.url.searchParams.get('q') || '';
 
 let projects;
 if (search) {
-  projects = await db.prepare("SELECT p.*, c.company_name as customer_name FROM projects p LEFT JOIN customers c ON p.customer_id = c.id WHERE p.user_id = ? AND (p.name LIKE ? OR p.description LIKE ?) ORDER BY p.updated_at DESC")
-    .bind(user.id, `%${search}%`, `%${search}%`).all<any>();
+  projects = await db.prepare("SELECT p.*, c.company_name as customer_name FROM projects p LEFT JOIN customers c ON p.customer_id = c.id WHERE p.company_id = ? AND (p.name LIKE ? OR p.description LIKE ?) ORDER BY p.updated_at DESC")
+    .bind(user.company_id, `%${search}%`, `%${search}%`).all<any>();
 } else {
-  projects = await db.prepare("SELECT p.*, c.company_name as customer_name FROM projects p LEFT JOIN customers c ON p.customer_id = c.id WHERE p.user_id = ? ORDER BY p.updated_at DESC")
-    .bind(user.id).all<any>();
+  projects = await db.prepare("SELECT p.*, c.company_name as customer_name FROM projects p LEFT JOIN customers c ON p.customer_id = c.id WHERE p.company_id = ? ORDER BY p.updated_at DESC")
+    .bind(user.company_id).all<any>();
 }
 
 const statusColors: Record<string, string> = {

@@ -1,11 +1,18 @@
 ---
 export const prerender = false;
-import { deleteSession, getSessionIdFromCookie, clearSessionCookie } from '../../../lib/auth';
+import { deleteSession, getSessionIdFromCookie, clearSessionCookie, validateSession } from '../../../lib/auth';
+import { logAudit, getClientIp } from '../../../lib/audit';
 
 const db = Astro.locals.runtime.env.DB;
 const sessionId = getSessionIdFromCookie(Astro.request.headers.get('cookie'));
 
-if (sessionId) await deleteSession(db, sessionId);
+if (sessionId) {
+  const result = await validateSession(db, sessionId);
+  if (result) {
+    await logAudit(db, { userId: result.user.id, userEmail: result.user.email, action: 'auth.logout', entityType: 'auth', ipAddress: getClientIp(Astro.request) });
+  }
+  await deleteSession(db, sessionId);
+}
 
 return new Response(null, {
   status: 302,

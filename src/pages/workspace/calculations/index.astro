@@ -7,8 +7,8 @@ const db = Astro.locals.runtime.env.DB;
 const search = Astro.url.searchParams.get('q') || '';
 const typeFilter = Astro.url.searchParams.get('type') || '';
 
-let query = "SELECT sc.*, p.name as project_name FROM saved_calculations sc LEFT JOIN projects p ON sc.project_id = p.id WHERE sc.user_id = ?";
-const params: any[] = [user.id];
+let query = "SELECT sc.*, p.name as project_name FROM saved_calculations sc LEFT JOIN projects p ON sc.project_id = p.id WHERE sc.company_id = ?";
+const params: any[] = [user.company_id];
 
 if (typeFilter) { query += " AND sc.calculator_type = ?"; params.push(typeFilter); }
 if (search) { query += " AND (sc.name LIKE ? OR sc.calculator_type LIKE ?)"; params.push(`%${search}%`, `%${search}%`); }
@@ -21,13 +21,13 @@ if (Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
   const id = form.get('id')?.toString();
   if (id) {
-    await db.prepare("DELETE FROM saved_calculations WHERE id = ? AND user_id = ?").bind(id, user.id).run();
+    await db.prepare("DELETE FROM saved_calculations WHERE id = ? AND company_id = ?").bind(id, user.company_id).run();
     return Astro.redirect('/workspace/calculations');
   }
 }
 
 // Get ALL calculator types (unfiltered) so filter tabs always remain visible
-const allTypes = await db.prepare("SELECT DISTINCT calculator_type FROM saved_calculations WHERE user_id = ?").bind(user.id).all<any>();
+const allTypes = await db.prepare("SELECT DISTINCT calculator_type FROM saved_calculations WHERE company_id = ?").bind(user.company_id).all<any>();
 const calcTypes = allTypes.results.map((r: any) => r.calculator_type);
 ---
 
