@@ -8,13 +8,11 @@ const user = Astro.locals.user!;
 const db = Astro.locals.runtime.env.DB;
 
 // KPI queries — use shared SQL constants to guarantee dashboard/filter parity
-const [activeRfqs, dueThisWeek, overdueRfqs, allOverdueRfqs, projectCount, calcCount, wonRfqs, lostRfqs] = await Promise.all([
+const [totalRfqs, activeRfqs, dueThisWeek, overdueRfqs, wonRfqs, lostRfqs] = await Promise.all([
+  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE user_id = ?").bind(user.id).first<{c:number}>(),
   db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND ${SQL.active}`).bind(user.id).first<{c:number}>(),
   db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND ${SQL.dueThisWeek}`).bind(user.id).first<{c:number}>(),
   db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND ${SQL.overdue}`).bind(user.id).first<{c:number}>(),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND ${SQL.allOverdue}`).bind(user.id).first<{c:number}>(),
-  db.prepare("SELECT COUNT(*) as c FROM projects WHERE user_id = ?").bind(user.id).first<{c:number}>(),
-  db.prepare("SELECT COUNT(*) as c FROM saved_calculations WHERE user_id = ?").bind(user.id).first<{c:number}>(),
   db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND ${SQL.won}`).bind(user.id).first<{c:number}>(),
   db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND ${SQL.lost}`).bind(user.id).first<{c:number}>(),
 ]);
@@ -39,12 +37,10 @@ const [overdueList, dueTodayList, dueTomorrowList, upcomingDueList] = await Prom
 ]);
 
 const kpis = [
-  { label: 'Active RFQs', value: activeRfqs?.c || 0, color: 'primary', icon: 'clipboard', href: '/workspace/rfqs?view=active', tooltip: 'RFQs not yet won, lost, or expired' },
-  { label: 'Due This Week', value: dueThisWeek?.c || 0, color: 'warning', icon: 'clock', href: '/workspace/rfqs?view=due_this_week', tooltip: 'Active RFQs with due dates within the next 7 days' },
-  { label: 'Open Overdue RFQs', value: overdueRfqs?.c || 0, color: 'danger', icon: 'alert', href: '/workspace/rfqs?view=overdue', tooltip: 'Active RFQs past their due date that still need action' },
-  { label: 'Overdue RFQs', value: allOverdueRfqs?.c || 0, color: 'danger', icon: 'alert', href: '/workspace/rfqs?due_date=overdue', tooltip: 'All RFQs past their due date, regardless of status' },
-  { label: 'Projects', value: projectCount?.c || 0, color: 'primary', icon: 'folder', href: '/workspace/projects', tooltip: 'Total projects in your workspace' },
-  { label: 'Calculations', value: calcCount?.c || 0, color: 'primary', icon: 'calc', href: '/workspace/calculations', tooltip: 'Saved calculations' },
+  { label: 'Total RFQs', value: totalRfqs?.c || 0, color: 'primary', icon: 'clipboard', href: '/workspace/rfqs', tooltip: 'All RFQs regardless of status' },
+  { label: 'Active RFQs', value: activeRfqs?.c || 0, color: 'primary', icon: 'clipboard', href: '/workspace/rfqs?status=open', tooltip: 'RFQs not yet won or lost' },
+  { label: 'Due This Week', value: dueThisWeek?.c || 0, color: 'warning', icon: 'clock', href: '/workspace/rfqs?due_date=due_this_week', tooltip: 'Active RFQs due within the next 7 days' },
+  { label: 'Overdue RFQs', value: overdueRfqs?.c || 0, color: 'danger', icon: 'alert', href: '/workspace/rfqs?due_date=overdue&status=open', tooltip: 'Active RFQs past their due date' },
   { label: 'Won RFQs', value: wonRfqs?.c || 0, color: 'success', icon: 'check', href: '/workspace/rfqs?status=won', tooltip: 'RFQs marked as won' },
   { label: 'Lost RFQs', value: lostRfqs?.c || 0, color: 'danger', icon: 'x', href: '/workspace/rfqs?status=lost', tooltip: 'RFQs marked as lost' },
 ];
@@ -71,7 +67,7 @@ function timeAgo(date: string) {
     </div>
 
     <!-- KPI Cards -->
-    <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-4 xl:grid-cols-8 gap-3">
+    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
       {kpis.map(kpi => (
         <a href={kpi.href} title={kpi.tooltip} class="bg-surface-card border border-border rounded-xl p-4 hover:border-primary/50 hover:-translate-y-1 hover:shadow-lg cursor-pointer transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 focus:ring-offset-surface block">
           <div class="flex items-center gap-2 mb-2">
@@ -79,8 +75,6 @@ function timeAgo(date: string) {
               {kpi.icon === 'clipboard' && <svg class="w-4 h-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>}
               {kpi.icon === 'clock' && <svg class="w-4 h-4 text-warning" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>}
               {kpi.icon === 'alert' && <svg class="w-4 h-4 text-danger" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0zM12 9v4M12 17h.01"/></svg>}
-              {kpi.icon === 'folder' && <svg class="w-4 h-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/></svg>}
-              {kpi.icon === 'calc' && <svg class="w-4 h-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg>}
               {kpi.icon === 'check' && <svg class="w-4 h-4 text-success" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><path d="M22 4L12 14.01l-3-3"/></svg>}
               {kpi.icon === 'x' && <svg class="w-4 h-4 text-danger" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M15 9l-6 6M9 9l6 6"/></svg>}
             </div>

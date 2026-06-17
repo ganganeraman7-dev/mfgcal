@@ -94,10 +94,27 @@ CREATE TABLE IF NOT EXISTS rfqs (
   target_price REAL,
   expected_award_date TEXT,
   business_priority TEXT NOT NULL DEFAULT 'normal',
+  manufacturing_process TEXT NOT NULL DEFAULT 'press_parts',
   drawing_2d_available INTEGER NOT NULL DEFAULT 0,
   drawing_3d_available INTEGER NOT NULL DEFAULT 0,
   step_file_available INTEGER NOT NULL DEFAULT 0,
   dxf_file_available INTEGER NOT NULL DEFAULT 0,
+  quoted_price REAL,
+  tooling_cost REAL,
+  annual_business_potential REAL,
+  commercial_remarks TEXT,
+  total_quote_value REAL,
+  quotation_reference TEXT,
+  customer_submission_date TEXT,
+  press_tool_cost REAL,
+  prototype_cost REAL,
+  development_cost REAL,
+  mold_cost REAL,
+  hot_runner_cost REAL,
+  prototype_mold_cost REAL,
+  fixture_cost REAL,
+  cnc_programming_cost REAL,
+  jig_fixture_cost REAL,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -118,6 +135,7 @@ CREATE TABLE IF NOT EXISTS rfq_attachments (
   file_size INTEGER NOT NULL,
   file_type TEXT NOT NULL,
   storage_key TEXT NOT NULL,
+  category TEXT DEFAULT 'general',
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_rfq_attachments_rfq ON rfq_attachments(rfq_id);
@@ -242,3 +260,86 @@ CREATE TABLE IF NOT EXISTS rfq_status_log (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_rfq_status_log_rfq ON rfq_status_log(rfq_id);
+
+
+-- Costing Workflow Templates
+CREATE TABLE IF NOT EXISTS costing_templates (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  description TEXT,
+  is_default INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_costing_templates_user ON costing_templates(user_id);
+
+-- Template Review Categories
+CREATE TABLE IF NOT EXISTS costing_template_categories (
+  id TEXT PRIMARY KEY,
+  template_id TEXT NOT NULL REFERENCES costing_templates(id) ON DELETE CASCADE,
+  category_key TEXT NOT NULL,
+  is_required INTEGER NOT NULL DEFAULT 1,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  responsible_department TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_costing_template_categories_template ON costing_template_categories(template_id);
+
+-- Template Sub-Activities
+CREATE TABLE IF NOT EXISTS costing_template_activities (
+  id TEXT PRIMARY KEY,
+  template_category_id TEXT NOT NULL REFERENCES costing_template_categories(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_costing_template_activities_cat ON costing_template_activities(template_category_id);
+
+-- RFQ Review Categories (costing review instances)
+CREATE TABLE IF NOT EXISTS rfq_review_categories (
+  id TEXT PRIMARY KEY,
+  rfq_id TEXT NOT NULL REFERENCES rfqs(id) ON DELETE CASCADE,
+  category_key TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'not_started',
+  is_required INTEGER NOT NULL DEFAULT 1,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  assigned_department TEXT,
+  assigned_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  target_date TEXT,
+  completed_date TEXT,
+  remarks TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_rfq_review_categories_rfq ON rfq_review_categories(rfq_id);
+
+-- RFQ Review Sub-Activities
+CREATE TABLE IF NOT EXISTS rfq_review_activities (
+  id TEXT PRIMARY KEY,
+  review_category_id TEXT NOT NULL REFERENCES rfq_review_categories(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'not_started',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  assigned_department TEXT,
+  assigned_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  target_date TEXT,
+  completed_date TEXT,
+  remarks TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_rfq_review_activities_cat ON rfq_review_activities(review_category_id);
+
+-- RFQ Review Attachments
+CREATE TABLE IF NOT EXISTS rfq_review_attachments (
+  id TEXT PRIMARY KEY,
+  review_category_id TEXT REFERENCES rfq_review_categories(id) ON DELETE CASCADE,
+  review_activity_id TEXT REFERENCES rfq_review_activities(id) ON DELETE CASCADE,
+  file_name TEXT NOT NULL,
+  file_size INTEGER NOT NULL,
+  file_type TEXT NOT NULL,
+  storage_key TEXT NOT NULL,
+  uploaded_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_rfq_review_attachments_cat ON rfq_review_attachments(review_category_id);
+CREATE INDEX IF NOT EXISTS idx_rfq_review_attachments_act ON rfq_review_attachments(review_activity_id);

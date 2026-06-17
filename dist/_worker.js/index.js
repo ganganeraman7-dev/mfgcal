@@ -1,7 +1,7 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
 import { renderers } from './renderers.mjs';
 import { c as createExports } from './chunks/server_CygCOEN_.mjs';
-import { manifest } from './manifest_Hjzyf9MZ.mjs';
+import { manifest } from './manifest_fEcahVnF.mjs';
 
 const serverIslandMap = new Map();;
 
@@ -45,17 +45,19 @@ const _page36 = () => import('./pages/workspace/projects/new.astro.mjs');
 const _page37 = () => import('./pages/workspace/projects/_id_.astro.mjs');
 const _page38 = () => import('./pages/workspace/projects.astro.mjs');
 const _page39 = () => import('./pages/workspace/reset-password.astro.mjs');
-const _page40 = () => import('./pages/workspace/rfqs/new.astro.mjs');
-const _page41 = () => import('./pages/workspace/rfqs/pipeline.astro.mjs');
-const _page42 = () => import('./pages/workspace/rfqs/_id_/attachments/_attachmentid_.astro.mjs');
-const _page43 = () => import('./pages/workspace/rfqs/_id_.astro.mjs');
-const _page44 = () => import('./pages/workspace/rfqs.astro.mjs');
-const _page45 = () => import('./pages/workspace/search.astro.mjs');
-const _page46 = () => import('./pages/workspace/seed-demo.astro.mjs');
-const _page47 = () => import('./pages/workspace/settings.astro.mjs');
-const _page48 = () => import('./pages/workspace/signup.astro.mjs');
-const _page49 = () => import('./pages/workspace.astro.mjs');
-const _page50 = () => import('./pages/index.astro.mjs');
+const _page40 = () => import('./pages/workspace/rfqs/costing-audit.astro.mjs');
+const _page41 = () => import('./pages/workspace/rfqs/new.astro.mjs');
+const _page42 = () => import('./pages/workspace/rfqs/pipeline.astro.mjs');
+const _page43 = () => import('./pages/workspace/rfqs/_id_/attachments/_attachmentid_.astro.mjs');
+const _page44 = () => import('./pages/workspace/rfqs/_id_.astro.mjs');
+const _page45 = () => import('./pages/workspace/rfqs.astro.mjs');
+const _page46 = () => import('./pages/workspace/search.astro.mjs');
+const _page47 = () => import('./pages/workspace/seed-demo.astro.mjs');
+const _page48 = () => import('./pages/workspace/settings/templates.astro.mjs');
+const _page49 = () => import('./pages/workspace/settings.astro.mjs');
+const _page50 = () => import('./pages/workspace/signup.astro.mjs');
+const _page51 = () => import('./pages/workspace.astro.mjs');
+const _page52 = () => import('./pages/index.astro.mjs');
 const pageMap = new Map([
     ["node_modules/@astrojs/cloudflare/dist/entrypoints/image-endpoint.js", _page0],
     ["src/pages/403.astro", _page1],
@@ -97,17 +99,19 @@ const pageMap = new Map([
     ["src/pages/workspace/projects/[id]/index.astro", _page37],
     ["src/pages/workspace/projects/index.astro", _page38],
     ["src/pages/workspace/reset-password/index.astro", _page39],
-    ["src/pages/workspace/rfqs/new.astro", _page40],
-    ["src/pages/workspace/rfqs/pipeline.astro", _page41],
-    ["src/pages/workspace/rfqs/[id]/attachments/[attachmentId].ts", _page42],
-    ["src/pages/workspace/rfqs/[id]/index.astro", _page43],
-    ["src/pages/workspace/rfqs/index.astro", _page44],
-    ["src/pages/workspace/search/index.astro", _page45],
-    ["src/pages/workspace/seed-demo.ts", _page46],
-    ["src/pages/workspace/settings/index.astro", _page47],
-    ["src/pages/workspace/signup/index.astro", _page48],
-    ["src/pages/workspace/index.astro", _page49],
-    ["src/pages/index.astro", _page50]
+    ["src/pages/workspace/rfqs/costing-audit.astro", _page40],
+    ["src/pages/workspace/rfqs/new.astro", _page41],
+    ["src/pages/workspace/rfqs/pipeline.astro", _page42],
+    ["src/pages/workspace/rfqs/[id]/attachments/[attachmentId].ts", _page43],
+    ["src/pages/workspace/rfqs/[id]/index.astro", _page44],
+    ["src/pages/workspace/rfqs/index.astro", _page45],
+    ["src/pages/workspace/search/index.astro", _page46],
+    ["src/pages/workspace/seed-demo.ts", _page47],
+    ["src/pages/workspace/settings/templates.astro", _page48],
+    ["src/pages/workspace/settings/index.astro", _page49],
+    ["src/pages/workspace/signup/index.astro", _page50],
+    ["src/pages/workspace/index.astro", _page51],
+    ["src/pages/index.astro", _page52]
 ]);
 
 const _manifest = Object.assign(manifest, {

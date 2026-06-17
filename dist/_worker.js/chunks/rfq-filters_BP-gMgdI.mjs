@@ -13,10 +13,9 @@ function isOverdue(r, today) {
 }
 const DATE_NOW_IST = "date('now','+5 hours','+30 minutes')";
 const SQL = {
-  active: "status NOT IN ('won','lost','expired')",
-  overdue: `due_date < ${DATE_NOW_IST} AND status NOT IN ('won','lost','expired')`,
-  allOverdue: `due_date < ${DATE_NOW_IST}`,
-  dueThisWeek: `due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days') AND status NOT IN ('won','lost','expired')`,
+  active: "status NOT IN ('won','lost')",
+  overdue: `due_date < ${DATE_NOW_IST} AND status NOT IN ('won','lost')`,
+  dueThisWeek: `due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days') AND status NOT IN ('won','lost')`,
   won: "status = 'won'",
   lost: "status = 'lost'"
 };

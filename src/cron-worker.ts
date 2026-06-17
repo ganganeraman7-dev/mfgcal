@@ -25,7 +25,7 @@ export default {
       JOIN users u ON r.user_id = u.id
       LEFT JOIN customers c ON r.customer_id = c.id
       LEFT JOIN user_settings s ON r.user_id = s.user_id
-      WHERE r.due_date IS NOT NULL AND r.status NOT IN ('won','lost','expired')
+      WHERE r.due_date IS NOT NULL AND r.status NOT IN ('won','lost')
     `).all<any>();
 
     const today = todayIST();

@@ -1,8 +1,8 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
 import { c as createAstro, a as createComponent, f as renderComponent, r as renderTemplate, m as maybeRenderHead, b as addAttribute, h as defineScriptVars } from '../../../chunks/astro/server_mi8S-P_H.mjs';
-import { $ as $$WorkspaceLayout } from '../../../chunks/WorkspaceLayout_D0GvfZBO.mjs';
+import { $ as $$WorkspaceLayout } from '../../../chunks/WorkspaceLayout_CYUSFoxh.mjs';
 import { f as formatCurrency } from '../../../chunks/currency_Bu2grnLS.mjs';
-import { t as todayIST, a as addDays } from '../../../chunks/rfq-filters_BIt1odPm.mjs';
+import { t as todayIST, a as addDays } from '../../../chunks/rfq-filters_BP-gMgdI.mjs';
 export { renderers } from '../../../renderers.mjs';
 
 var __freeze = Object.freeze;
@@ -39,7 +39,7 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
       wonValue += val;
     } else if (r.status === "lost") {
       lostRfqs++;
-    } else if (r.status !== "expired") {
+    } else {
       openRfqs++;
       pipelineValue += val;
       if (r.due_date && r.due_date < today) {
@@ -89,7 +89,7 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
         value += Number(r.estimated_value) || 0;
         if (r.status === "won") wc++;
         if (r.status === "lost") lc++;
-        if (!["won", "lost", "expired"].includes(r.status)) pv += Number(r.estimated_value) || 0;
+        if (!["won", "lost"].includes(r.status)) pv += Number(r.estimated_value) || 0;
       }
     }
     monthlyData.push({ month: shortLabel, rfqCount: count, rfqValue: value, wonCount: wc, lostCount: lc, pipelineVal: pv });
@@ -133,7 +133,7 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
     return (/* @__PURE__ */ new Date(d.slice(0, 10) + "T00:00:00Z")).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
   }
   function statusBadge(status) {
-    const colors = { new: "bg-blue-500/10 text-blue-400", reviewing: "bg-purple-500/10 text-purple-400", costing: "bg-amber-500/10 text-amber-400", quoted: "bg-cyan-500/10 text-cyan-400", negotiation: "bg-orange-500/10 text-orange-400", won: "bg-success/10 text-success", lost: "bg-danger/10 text-danger", expired: "bg-gray-500/10 text-gray-400", follow_up: "bg-indigo-500/10 text-indigo-400" };
+    const colors = { new: "bg-blue-500/10 text-blue-400", reviewing: "bg-purple-500/10 text-purple-400", costing: "bg-amber-500/10 text-amber-400", quoted: "bg-cyan-500/10 text-cyan-400", negotiation: "bg-orange-500/10 text-orange-400", won: "bg-success/10 text-success", lost: "bg-danger/10 text-danger", follow_up: "bg-indigo-500/10 text-indigo-400" };
     return colors[status] || "bg-gray-500/10 text-gray-400";
   }
   const analyticsRfqs = allRfqs.map((r) => ({
@@ -191,7 +191,7 @@ Add Year
           value += r.value;
           if (r.status === 'won') won++;
           else if (r.status === 'lost') lost++;
-          else if (r.status !== 'expired') pipeline += r.value;
+          else if (r.status !== 'lost') pipeline += r.value;
         });
         const winRate = (won + lost) > 0 ? Math.round((won / (won + lost)) * 100) : null;
         return { count, value, won, lost, pipeline, winRate };
@@ -671,7 +671,7 @@ Add Year
           value += r.value;
           if (r.status === 'won') won++;
           else if (r.status === 'lost') lost++;
-          else if (r.status !== 'expired') pipeline += r.value;
+          else if (r.status !== 'lost') pipeline += r.value;
         });
         const winRate = (won + lost) > 0 ? Math.round((won / (won + lost)) * 100) : null;
         return { count, value, won, lost, pipeline, winRate };

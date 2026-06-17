@@ -22,6 +22,11 @@ export function canTransition(from: string, to: string): boolean {
   return VALID_TRANSITIONS[from as PipelineStage]?.includes(to as PipelineStage) ?? false;
 }
 
+/** Check if costing → quote_ready requires review validation */
+export function requiresCostingValidation(from: string, to: string): boolean {
+  return from === 'costing' && to === 'quote_ready';
+}
+
 export function isTerminal(status: string): boolean {
   return TERMINAL.includes(status as PipelineStage);
 }

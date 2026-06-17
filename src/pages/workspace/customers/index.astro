@@ -3,8 +3,11 @@ export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 import { formatCurrency } from '../../../lib/currency';
 import { todayIST } from '../../../lib/rfq-filters';
+import { logAudit, getClientIp } from '../../../lib/audit';
 
 const user = Astro.locals.user!;
+const can = Astro.locals.can!;
+if (!can('customers', 'view')) return Astro.redirect('/workspace/403');
 const db = Astro.locals.runtime.env.DB;
 const settings = await db.prepare("SELECT default_currency FROM user_settings WHERE user_id = ?").bind(user.id).first<any>();
 const defaultCurrency = settings?.default_currency || 'INR';
@@ -27,23 +30,27 @@ if (Astro.request.method === 'POST') {
         .bind(id, user.id, company_name, contact_person, email, phone, notes).run();
       await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'created', 'customer', ?, ?)")
         .bind(crypto.randomUUID(), user.id, id, `Added customer "${company_name}"`).run();
+      await logAudit(db, { userId: user.id, userEmail: user.email, action: 'customer.created', entityType: 'customer', entityId: id, newValue: { company_name }, ipAddress: getClientIp(Astro.request) });
     }
     return Astro.redirect('/workspace/customers');
   }
 
   if (action === 'delete') {
     const id = form.get('id')?.toString();
-    if (id) await db.prepare("DELETE FROM customers WHERE id = ? AND user_id = ?").bind(id, user.id).run();
+    if (id) {
+      await db.prepare("DELETE FROM customers WHERE id = ? AND company_id = ?").bind(id, user.company_id).run();
+      await logAudit(db, { userId: user.id, userEmail: user.email, action: 'customer.deleted', entityType: 'customer', entityId: id, ipAddress: getClientIp(Astro.request) });
+    }
     return Astro.redirect('/workspace/customers');
   }
 }
 
 let customers;
 if (search) {
-  customers = await db.prepare("SELECT * FROM customers WHERE user_id = ? AND (company_name LIKE ? OR contact_person LIKE ?) ORDER BY company_name")
-    .bind(user.id, `%${search}%`, `%${search}%`).all<any>();
+  customers = await db.prepare("SELECT * FROM customers WHERE company_id = ? AND (company_name LIKE ? OR contact_person LIKE ?) ORDER BY company_name")
+    .bind(user.company_id, `%${search}%`, `%${search}%`).all<any>();
 } else {
-  customers = await db.prepare("SELECT * FROM customers WHERE user_id = ? ORDER BY company_name").bind(user.id).all<any>();
+  customers = await db.prepare("SELECT * FROM customers WHERE company_id = ? ORDER BY company_name").bind(user.company_id).all<any>();
 }
 
 // Get RFQ stats per customer including last RFQ date
@@ -52,10 +59,10 @@ const customerStats: Record<string, any> = {};
 let activeCount = 0, coolingCount = 0, dormantCount = 0;
 
 for (const c of customers.results) {
-  const stats = await db.prepare("SELECT status, COUNT(*) as c, SUM(estimated_value) as v FROM rfqs WHERE customer_id = ? AND user_id = ? GROUP BY status")
-    .bind(c.id, user.id).all<any>();
-  const lastRfq = await db.prepare("SELECT created_at FROM rfqs WHERE customer_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 1")
-    .bind(c.id, user.id).first<any>();
+  const stats = await db.prepare("SELECT status, COUNT(*) as c, SUM(estimated_value) as v FROM rfqs WHERE customer_id = ? AND company_id = ? GROUP BY status")
+    .bind(c.id, user.company_id).all<any>();
+  const lastRfq = await db.prepare("SELECT created_at FROM rfqs WHERE customer_id = ? AND company_id = ? ORDER BY created_at DESC LIMIT 1")
+    .bind(c.id, user.company_id).first<any>();
 
   let total = 0, won = 0, lost = 0, totalValue = 0;
   stats.results.forEach((s: any) => {
@@ -84,10 +91,6 @@ for (const c of customers.results) {
         <p class="text-text-muted text-sm mt-1">{customers.results.length} customer{customers.results.length !== 1 ? 's' : ''}</p>
       </div>
       <div class="flex items-center gap-3">
-        <button type="button" id="compareBtn" class="hidden items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium transition-colors">
-          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6m6 0h6m-6 0V9a2 2 0 012-2h2a2 2 0 012 2v10m6 0v-4a2 2 0 00-2-2h-2a2 2 0 00-2 2v4"/></svg>
-          Compare (<span id="compareCount">0</span>)
-        </button>
         <button type="button" id="toggleSelectBtn" class="inline-flex items-center gap-2 px-4 py-2.5 border border-border hover:bg-surface-elevated rounded-lg text-sm font-medium transition-colors">
           <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
           Select
@@ -240,6 +243,17 @@ for (const c of customers.results) {
     )}
   </div>
 
+  <!-- Sticky Compare Action Bar -->
+  <div id="compareBar" class="hidden fixed bottom-0 left-0 right-0 z-50 bg-surface-card border-t border-border shadow-lg px-4 py-3">
+    <div class="max-w-screen-xl mx-auto flex items-center justify-between gap-3">
+      <span id="compareBarText" class="text-sm font-medium text-text truncate">2 customers selected</span>
+      <div class="flex items-center gap-2 shrink-0">
+        <button type="button" id="compareBarCancel" class="px-3 py-2 border border-border rounded-lg text-sm font-medium hover:bg-surface-elevated transition-colors" style="white-space:nowrap">Cancel</button>
+        <button type="button" id="compareBarGo" class="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium transition-colors" style="white-space:nowrap">Compare</button>
+      </div>
+    </div>
+  </div>
+
   <script is:inline>
     document.getElementById('newCustomerBtn')?.addEventListener('click', () => {
       document.getElementById('newCustomerForm')?.classList.remove('hidden');
@@ -253,8 +267,10 @@ for (const c of customers.results) {
     const selectedIds = new Set();
     const toggleBtn = document.getElementById('toggleSelectBtn');
     const toolbar = document.getElementById('selectionToolbar');
-    const compareBtn = document.getElementById('compareBtn');
-    const countEl = document.getElementById('compareCount');
+    const compareBar = document.getElementById('compareBar');
+    const compareBarText = document.getElementById('compareBarText');
+    const compareBarCancel = document.getElementById('compareBarCancel');
+    const compareBarGo = document.getElementById('compareBarGo');
     const infoEl = document.getElementById('selectedInfo');
     const selectAllCb = document.getElementById('selectAllCheckbox');
     const clearBtn = document.getElementById('clearSelectionBtn');
@@ -262,12 +278,12 @@ for (const c of customers.results) {
 
     function updateUI() {
       const n = selectedIds.size;
-      if (countEl) countEl.textContent = n;
       if (infoEl) infoEl.textContent = n;
-      if (compareBtn) {
-        if (n >= 2) { compareBtn.classList.remove('hidden'); compareBtn.classList.add('inline-flex'); }
-        else { compareBtn.classList.add('hidden'); compareBtn.classList.remove('inline-flex'); }
+      if (compareBar) {
+        if (n >= 2) { compareBar.classList.remove('hidden'); compareBar.classList.add('flex'); }
+        else { compareBar.classList.add('hidden'); compareBar.classList.remove('flex'); }
       }
+      if (compareBarText) compareBarText.textContent = n + ' customer' + (n !== 1 ? 's' : '') + ' selected';
       if (selectAllCb) selectAllCb.checked = checkboxes.length > 0 && selectedIds.size === checkboxes.length;
     }
 
@@ -316,7 +332,13 @@ for (const c of customers.results) {
       updateUI();
     });
 
-    compareBtn?.addEventListener('click', () => {
+    compareBarCancel?.addEventListener('click', () => {
+      checkboxes.forEach(cb => { cb.checked = false; });
+      selectedIds.clear();
+      updateUI();
+    });
+
+    compareBarGo?.addEventListener('click', () => {
       if (selectedIds.size >= 2) {
         window.location.href = '/workspace/customers/compare?ids=' + Array.from(selectedIds).join(',');
       }

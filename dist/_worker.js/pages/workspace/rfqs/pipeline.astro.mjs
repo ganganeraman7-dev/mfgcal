@@ -1,28 +1,11 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
 import { c as createAstro, a as createComponent, f as renderComponent, r as renderTemplate, b as addAttribute, m as maybeRenderHead } from '../../../chunks/astro/server_mi8S-P_H.mjs';
-import { $ as $$WorkspaceLayout } from '../../../chunks/WorkspaceLayout_D0GvfZBO.mjs';
-import { t as todayIST } from '../../../chunks/rfq-filters_BIt1odPm.mjs';
+import { $ as $$WorkspaceLayout } from '../../../chunks/WorkspaceLayout_CYUSFoxh.mjs';
+import { t as todayIST } from '../../../chunks/rfq-filters_BP-gMgdI.mjs';
 import { f as formatCurrency } from '../../../chunks/currency_Bu2grnLS.mjs';
+import { isTerminal, canTransition, BACKWARD_MSG } from '../../../chunks/rfq-pipeline_3QP5oX7Z.mjs';
 /* empty css                                          */
 export { renderers } from '../../../renderers.mjs';
-
-const TERMINAL = ["won", "lost"];
-const VALID_TRANSITIONS = {
-  new: ["reviewing"],
-  reviewing: ["costing"],
-  costing: ["quote_ready"],
-  quote_ready: ["quote_sent"],
-  quote_sent: ["won", "lost"],
-  won: [],
-  lost: []
-};
-function canTransition(from, to) {
-  return VALID_TRANSITIONS[from]?.includes(to) ?? false;
-}
-function isTerminal(status) {
-  return TERMINAL.includes(status);
-}
-const BACKWARD_MSG = "RFQs can only move forward in the pipeline. Use Reopen RFQ if a previous stage is required.";
 
 var __freeze = Object.freeze;
 var __defProp = Object.defineProperty;
@@ -68,10 +51,29 @@ const $$Pipeline = createComponent(async ($$result, $$props, $$slots) => {
     if (!canTransition(rfq.status, newStatus)) {
       return new Response(JSON.stringify({ error: BACKWARD_MSG }), { status: 403, headers: { "Content-Type": "application/json" } });
     }
+    if (rfq.status === "costing" && newStatus === "quote_ready") {
+      const existing = await db.prepare("SELECT COUNT(*) as c FROM rfq_review_categories WHERE rfq_id = ?").bind(rfqId).first();
+      if (!existing || existing.c === 0) {
+        const { REVIEW_CATEGORIES: RC, getSubActivities, MANDATORY_FOR_QUOTE_READY: MFQ } = await import('../../../chunks/costing-workflow_D5RpOwL_.mjs');
+        const rfqData = await db.prepare("SELECT manufacturing_process FROM rfqs WHERE id = ?").bind(rfqId).first();
+        const subActs = getSubActivities(rfqData?.manufacturing_process);
+        for (const c of RC) {
+          const catId = crypto.randomUUID();
+          await db.prepare("INSERT INTO rfq_review_categories (id, rfq_id, category_key, status, is_required, sort_order) VALUES (?, ?, ?, 'not_started', ?, ?)").bind(catId, rfqId, c.key, MFQ.includes(c.key) ? 1 : 0, c.sort).run();
+          for (let i = 0; i < (subActs[c.key] || []).length; i++) {
+            await db.prepare("INSERT INTO rfq_review_activities (id, review_category_id, name, status, sort_order) VALUES (?, ?, ?, 'not_started', ?)").bind(crypto.randomUUID(), catId, subActs[c.key][i], i).run();
+          }
+        }
+      }
+      return new Response(JSON.stringify({ redirect: `/workspace/rfqs/${rfqId}?costing_blocked=1#costing-dashboard` }), { status: 422, headers: { "Content-Type": "application/json" } });
+    }
+    if (rfq.status === "quote_ready" && newStatus === "quote_sent") {
+      return new Response(JSON.stringify({ redirect: `/workspace/rfqs/${rfqId}?fill_commercial=1#commercial-quotation` }), { status: 422, headers: { "Content-Type": "application/json" } });
+    }
     await db.prepare("UPDATE rfqs SET status = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?").bind(newStatus, rfqId, user.id).run();
     return new Response(JSON.stringify({ success: true }), { headers: { "Content-Type": "application/json" } });
   }
-  const rfqs = await db.prepare("SELECT r.*, c.company_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.user_id = ? AND r.status NOT IN ('expired') ORDER BY r.updated_at DESC").bind(user.id).all();
+  const rfqs = await db.prepare("SELECT r.*, c.company_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.user_id = ? ORDER BY r.updated_at DESC").bind(user.id).all();
   const columns = [
     { id: "new", label: "New", color: "blue" },
     { id: "reviewing", label: "Reviewing", color: "purple" },
@@ -197,6 +199,7 @@ const $$Pipeline = createComponent(async ($$result, $$props, $$slots) => {
           const res = await fetch(window.location.pathname, { method: 'POST', body: fd });
           if (!res.ok) {
             const data = await res.json();
+            if (data.redirect) { window.location.href = data.redirect; return; }
             showToast(data.error || 'Update failed');
             location.reload();
           }
