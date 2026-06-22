@@ -1,11 +1,55 @@
 ---
 export const prerender = false;
 import WorkspaceLayout from '../../layouts/WorkspaceLayout.astro';
+import RoleDashboard from '../../components/RoleDashboard.astro';
 import { SQL, REMINDER_SQL, DATE_NOW_IST, todayIST } from '../../lib/rfq-filters';
-import { formatCurrency } from '../../lib/currency';
+import { formatCompactCurrency } from '../../lib/currency';
 
 const user = Astro.locals.user!;
 const db = Astro.locals.runtime.env.DB;
+import { getWorkflowRole } from '../../lib/rbac';
+const wfRole = getWorkflowRole(user);
+
+// Role-specific queries
+let roleData: any = {};
+
+if (wfRole === 'business_development') {
+  const [created, awaitingPD, awaitingQuote, won, lost, pipeline] = await Promise.all([
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND created_at >= date('now','start of month')`).bind(user.company_id).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'reviewing'`).bind(user.company_id).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'quote_ready'`).bind(user.company_id).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'won'`).bind(user.company_id).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'lost'`).bind(user.company_id).first<{c:number}>(),
+    db.prepare(`SELECT COALESCE(SUM(estimated_value),0) as v FROM rfqs WHERE company_id = ? AND status NOT IN ('won','lost','archived')`).bind(user.company_id).first<{v:number}>(),
+  ]);
+  const wonN = won?.c||0; const lostN = lost?.c||0;
+  roleData = { created: created?.c||0, awaitingPD: awaitingPD?.c||0, awaitingQuote: awaitingQuote?.c||0, won: wonN, lost: lostN, winRate: (wonN+lostN)>0?Math.round((wonN/(wonN+lostN))*100):0, pipeline: pipeline?.v||0 };
+} else if (wfRole === 'product_development') {
+  const [assigned, preparation, consolidation, clarifications, rejections, overdue] = await Promise.all([
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status IN ('reviewing','parallel_review','consolidation')`).bind(user.company_id).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'reviewing'`).bind(user.company_id).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'consolidation'`).bind(user.company_id).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfq_parallel_reviews WHERE company_id = ? AND status = 'clarification_requested'`).bind(user.company_id).first<{c:number}>().catch(()=>({c:0})),
+    db.prepare(`SELECT COUNT(*) as c FROM rfq_parallel_reviews WHERE company_id = ? AND status = 'rejected'`).bind(user.company_id).first<{c:number}>().catch(()=>({c:0})),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status IN ('reviewing','parallel_review','consolidation') AND due_date < date('now')`).bind(user.company_id).first<{c:number}>(),
+  ]);
+  roleData = { assigned: assigned?.c||0, preparation: preparation?.c||0, consolidation: consolidation?.c||0, clarifications: clarifications?.c||0, rejections: rejections?.c||0, overdue: overdue?.c||0 };
+} else if (['manufacturing_engineering','tool_engineering','material','sourcing'].includes(wfRole)) {
+  const [myAssigned, myProgress, myCompleted, myOverdue] = await Promise.all([
+    db.prepare(`SELECT COUNT(*) as c FROM rfq_parallel_reviews WHERE assigned_to = ? AND status = 'pending'`).bind(user.id).first<{c:number}>().catch(()=>({c:0})),
+    db.prepare(`SELECT COUNT(*) as c FROM rfq_parallel_reviews WHERE assigned_to = ? AND status = 'in_progress'`).bind(user.id).first<{c:number}>().catch(()=>({c:0})),
+    db.prepare(`SELECT COUNT(*) as c FROM rfq_parallel_reviews WHERE assigned_to = ? AND status = 'completed'`).bind(user.id).first<{c:number}>().catch(()=>({c:0})),
+    db.prepare(`SELECT COUNT(*) as c FROM rfq_parallel_reviews WHERE assigned_to = ? AND status = 'pending' AND created_at < date('now','-7 days')`).bind(user.id).first<{c:number}>().catch(()=>({c:0})),
+  ]);
+  roleData = { assigned: myAssigned?.c||0, inProgress: myProgress?.c||0, completed: myCompleted?.c||0, overdue: myOverdue?.c||0 };
+} else if (wfRole === 'customer_pricing') {
+  const [awaitingCost, awaitingQuote, submitted] = await Promise.all([
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'costing'`).bind(user.company_id).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'quote_ready'`).bind(user.company_id).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'quote_sent'`).bind(user.company_id).first<{c:number}>(),
+  ]);
+  roleData = { awaitingCost: awaitingCost?.c||0, awaitingQuote: awaitingQuote?.c||0, submitted: submitted?.c||0 };
+}
 
 // KPI queries — use shared SQL constants to guarantee dashboard/filter parity
 const [totalRfqs, activeRfqs, dueThisWeek, overdueRfqs, wonRfqs, lostRfqs] = await Promise.all([
@@ -17,24 +61,26 @@ const [totalRfqs, activeRfqs, dueThisWeek, overdueRfqs, wonRfqs, lostRfqs] = awa
   db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND ${SQL.lost}`).bind(user.company_id).first<{c:number}>(),
 ]);
 
-// Recent activity
-const recentActivity = await db.prepare("SELECT type, entity_type, description, created_at FROM activity WHERE user_id = ? ORDER BY created_at DESC LIMIT 8").bind(user.id).all<{type:string,entity_type:string,description:string,created_at:string}>();
+// Recent activity (with RFQ context for human-readable display)
+// My Work Queue (for admin/management: show company-wide; for others: show personal)
+const isManagerRole = ['management_wf','admin_wf','viewer_wf'].includes(wfRole);
+const myWorkFilter = isManagerRole ? `company_id = ?` : `company_id = ? AND assigned_to = ?`;
+const myWorkBinds = isManagerRole ? [user.company_id] : [user.company_id, user.id];
 
-// Pipeline value grouped by currency
-const pipelineValue = await db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.active} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>();
-const wonValue = await db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.won} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>();
-const lostValue = await db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.lost} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>();
-
-// Upcoming actions (due tomorrow + overdue + reminders)
-const upcomingRfqs = await db.prepare(`SELECT id, rfq_number, part_name, due_date, status FROM rfqs WHERE company_id = ? AND due_date <= date('now','+5 hours','+30 minutes','+1 day') AND due_date IS NOT NULL AND ${SQL.active} ORDER BY due_date ASC LIMIT 5`).bind(user.company_id).all<{id:string,rfq_number:string,part_name:string,due_date:string,status:string}>();
-
-// Reminder Center data — no LIMIT so badge counts always match displayed cards
-const [overdueList, dueTodayList, dueTomorrowList, upcomingDueList] = await Promise.all([
+// Parallelize all remaining queries
+const [recentActivity, myPending, myOverdue, myAwaitingAction, pipelineValue, wonValue, lostValue, overdueList, dueTodayList] = await Promise.all([
+  db.prepare("SELECT type, entity_type, description, created_at FROM activity WHERE user_id = ? ORDER BY created_at DESC LIMIT 8").bind(user.id).all<{type:string,entity_type:string,description:string,created_at:string}>(),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE ${myWorkFilter} AND ${SQL.active}`).bind(...myWorkBinds).first<{c:number}>().catch(()=>({c:0})),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE ${myWorkFilter} AND ${SQL.overdue}`).bind(...myWorkBinds).first<{c:number}>().catch(()=>({c:0})),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE ${myWorkFilter} AND ${SQL.active} AND due_date <= date('now','+5 hours','+30 minutes')`).bind(...myWorkBinds).first<{c:number}>().catch(()=>({c:0})),
+  db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.active} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>(),
+  db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.won} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>(),
+  db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.lost} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>(),
   db.prepare(`SELECT r.id, r.rfq_number, r.part_name, r.due_date, r.status, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND ${REMINDER_SQL.overdue} ORDER BY r.due_date ASC`).bind(user.company_id).all<any>(),
   db.prepare(`SELECT r.id, r.rfq_number, r.part_name, r.due_date, r.status, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND ${REMINDER_SQL.dueToday} ORDER BY r.rfq_number`).bind(user.company_id).all<any>(),
-  db.prepare(`SELECT r.id, r.rfq_number, r.part_name, r.due_date, r.status, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND ${REMINDER_SQL.dueTomorrow} ORDER BY r.rfq_number`).bind(user.company_id).all<any>(),
-  db.prepare(`SELECT r.id, r.rfq_number, r.part_name, r.due_date, r.status, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND ${REMINDER_SQL.upcoming} ORDER BY r.due_date ASC`).bind(user.company_id).all<any>(),
 ]);
+const myWorkQueue = { pending: myPending?.c||0, overdue: myOverdue?.c||0, awaitingAction: myAwaitingAction?.c||0 };
+const today = todayIST();
 
 const kpis = [
   { label: 'Total RFQs', value: totalRfqs?.c || 0, color: 'primary', icon: 'clipboard', href: '/workspace/rfqs', tooltip: 'All RFQs regardless of status' },
@@ -45,7 +91,24 @@ const kpis = [
   { label: 'Lost RFQs', value: lostRfqs?.c || 0, color: 'danger', icon: 'x', href: '/workspace/rfqs?status=lost', tooltip: 'RFQs marked as lost' },
 ];
 
-const today = todayIST();
+const rdAssigned = roleData.assigned ?? 0;
+const rdPreparation = roleData.preparation ?? 0;
+const rdConsolidation = roleData.consolidation ?? 0;
+const rdClarifications = roleData.clarifications ?? 0;
+const rdRejections = roleData.rejections ?? 0;
+const rdOverdue = roleData.overdue ?? 0;
+const rdCreated = roleData.created ?? 0;
+const rdAwaitingPD = roleData.awaitingPD ?? 0;
+const rdAwaitingQuote = roleData.awaitingQuote ?? 0;
+const rdWon = roleData.won ?? 0;
+const rdLost = roleData.lost ?? 0;
+const rdWinRate = roleData.winRate ?? 0;
+const rdPipeline = roleData.pipeline ?? 0;
+const rdInProgress = roleData.inProgress ?? 0;
+const rdCompleted = roleData.completed ?? 0;
+const rdAwaitingCost = roleData.awaitingCost ?? 0;
+const rdSubmitted = roleData.submitted ?? 0;
+const pipelineDisplay = rdPipeline >= 10000000 ? '₹'+(rdPipeline/10000000).toFixed(1)+'Cr' : rdPipeline >= 100000 ? '₹'+(rdPipeline/100000).toFixed(1)+'L' : '₹'+rdPipeline.toLocaleString('en-IN');
 
 function timeAgo(date: string) {
   const diff = Date.now() - new Date(date).getTime();
@@ -56,6 +119,20 @@ function timeAgo(date: string) {
   const days = Math.floor(hrs / 24);
   return `${days}d ago`;
 }
+
+const stageNames: Record<string,string> = { new:'New', reviewing:'Product Development Review', parallel_review:'Parallel Department Review', consolidation:'Consolidation', costing:'Customer Pricing', quote_preparation:'Quote Preparation', management_review:'Management Review', quote_ready:'Quote Ready', quote_sent:'Quote Sent', won:'Won', lost:'Lost', archived:'Archived' };
+
+function humanizeActivity(desc: string): string {
+  // Convert "Status changed: costing → management_review" to human-readable
+  const match = desc.match(/Status changed:\s*(\w+)\s*→\s*(\w+)/i);
+  if (match) {
+    const from = stageNames[match[1]] || match[1].replace(/_/g, ' ');
+    const to = stageNames[match[2]] || match[2].replace(/_/g, ' ');
+    return `Moved from ${from} to ${to}`;
+  }
+  // Convert snake_case status references in other descriptions
+  return desc.replace(/\b([a-z]+_[a-z_]+)\b/g, (m) => stageNames[m] || m.replace(/_/g, ' '));
+}
 ---
 
 <WorkspaceLayout title="Dashboard" user={user}>
@@ -63,13 +140,35 @@ function timeAgo(date: string) {
     <!-- Greeting -->
     <div>
       <h1 class="heading-1-workspace">Welcome back, {user.name.split(' ')[0]}</h1>
-      <p class="text-text-muted text-sm mt-1">Here's what's happening in your workspace.</p>
+      <p class="text-text-muted text-sm mt-1">
+        {wfRole === 'business_development' && 'Customer & RFQ Acquisition'}
+        {wfRole === 'product_development' && 'Technical RFQ Management'}
+        {wfRole === 'manufacturing_engineering' && 'Manufacturing Feasibility'}
+        {wfRole === 'tool_engineering' && 'Tooling Feasibility'}
+        {wfRole === 'material' && 'Raw Material Feasibility'}
+        {wfRole === 'sourcing' && 'Supplier & Bought-Out Part Reviews'}
+        {wfRole === 'customer_pricing' && 'Costing & Quotation'}
+        {wfRole === 'management_wf' && 'Executive Overview'}
+        {wfRole === 'admin_wf' && 'System Administration'}
+        {wfRole === 'viewer_wf' && 'RFQ Status View'}
+      </p>
     </div>
 
-    <!-- KPI Cards -->
-    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+    <!-- ROLE-BASED KPIs -->
+    {wfRole === 'business_development' && <RoleDashboard role="business_development" data={roleData} pipelineDisplay={pipelineDisplay} />}
+    {wfRole === 'product_development' && <RoleDashboard role="product_development" data={roleData} pipelineDisplay="" />}
+    {['manufacturing_engineering','tool_engineering','material','sourcing'].includes(wfRole) && <RoleDashboard role="dept_reviewer" data={roleData} pipelineDisplay="" />}
+    {wfRole === 'customer_pricing' && <RoleDashboard role="customer_pricing" data={roleData} pipelineDisplay="" />}
+
+    {(wfRole === 'management_wf' || wfRole === 'admin_wf') && (
+      <p class="text-xs text-text-muted">Full executive view</p>
+      <a href="/workspace/queue" class="inline-flex items-center gap-2 mt-2 px-4 py-2 bg-primary text-white text-xs font-medium rounded-lg hover:bg-primary-hover transition-colors">📊 Department Queue & Bottleneck Dashboard →</a>
+    )}
+
+    <!-- Generic KPI Cards (shown to management/admin, hidden for dept roles via conditional) -->
+    {(wfRole === 'management_wf' || wfRole === 'admin_wf' || wfRole === 'viewer_wf') && <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
       {kpis.map(kpi => (
-        <a href={kpi.href} title={kpi.tooltip} class="bg-surface-card border border-border rounded-xl p-4 hover:border-primary/50 hover:-translate-y-1 hover:shadow-lg cursor-pointer transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 focus:ring-offset-surface block">
+        <a href={kpi.href} title={kpi.tooltip} class="bg-surface-card border border-border rounded-xl p-4 hover:border-primary hover:-translate-y-1 hover:shadow-lg cursor-pointer transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 focus:ring-offset-surface block">
           <div class="flex items-center gap-2 mb-2">
             <div class:list={["w-8 h-8 rounded-lg flex items-center justify-center", `bg-${kpi.color}/10`]}>
               {kpi.icon === 'clipboard' && <svg class="w-4 h-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>}
@@ -99,7 +198,7 @@ function timeAgo(date: string) {
               {pipelineValue.results.length > 0 ? pipelineValue.results.map(row => (
                 <div class="flex items-center justify-between">
                   <span class="text-xs text-text-muted">{row.currency_code}</span>
-                  <span class="text-sm font-semibold text-blue-500">{formatCurrency(Number(row.total), row.currency_code)}</span>
+                  <span class="text-sm font-semibold text-blue-500" title={formatCompactCurrency(Number(row.total), row.currency_code).full}>{formatCompactCurrency(Number(row.total), row.currency_code).compact}</span>
                 </div>
               )) : <p class="text-xs text-text-muted">No data</p>}
             </div>
@@ -113,7 +212,7 @@ function timeAgo(date: string) {
               {wonValue.results.length > 0 ? wonValue.results.map(row => (
                 <div class="flex items-center justify-between">
                   <span class="text-xs text-text-muted">{row.currency_code}</span>
-                  <span class="text-sm font-semibold text-success">{formatCurrency(Number(row.total), row.currency_code)}</span>
+                  <span class="text-sm font-semibold text-success" title={formatCompactCurrency(Number(row.total), row.currency_code).full}>{formatCompactCurrency(Number(row.total), row.currency_code).compact}</span>
                 </div>
               )) : <p class="text-xs text-text-muted">No data</p>}
             </div>
@@ -127,7 +226,7 @@ function timeAgo(date: string) {
               {lostValue.results.length > 0 ? lostValue.results.map(row => (
                 <div class="flex items-center justify-between">
                   <span class="text-xs text-text-muted">{row.currency_code}</span>
-                  <span class="text-sm font-semibold text-danger">{formatCurrency(Number(row.total), row.currency_code)}</span>
+                  <span class="text-sm font-semibold text-danger" title={formatCompactCurrency(Number(row.total), row.currency_code).full}>{formatCompactCurrency(Number(row.total), row.currency_code).compact}</span>
                 </div>
               )) : <p class="text-xs text-text-muted">No data</p>}
             </div>
@@ -135,150 +234,109 @@ function timeAgo(date: string) {
         </div>
       )}
 
-      <!-- Recent Activity -->
-      <div class="lg:col-span-2 bg-surface-card border border-border rounded-xl">
-        <div class="flex items-center justify-between p-4 border-b border-border">
-          <h2 class="heading-2-workspace">Recent Activity</h2>
-        </div>
-        <div class="p-4">
-          {recentActivity.results.length === 0 ? (
-            <div class="text-center py-8">
-              <div class="w-12 h-12 bg-surface-elevated rounded-full flex items-center justify-center mx-auto mb-3">
-                <svg class="w-6 h-6 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-              </div>
-              <p class="text-sm text-text-muted">No activity yet. Start by creating a project or RFQ.</p>
-            </div>
-          ) : (
-            <div class="space-y-3">
-              {recentActivity.results.map(item => (
-                <div class="flex items-start gap-3">
-                  <div class="w-2 h-2 rounded-full bg-primary mt-2 shrink-0"></div>
-                  <div class="flex-1 min-w-0">
-                    <p class="text-sm truncate">{item.description}</p>
-                    <p class="text-xs text-text-muted">{timeAgo(item.created_at)}</p>
+      <!-- Recent Activity + Reminder Center — 2-col layout -->
+      <div class="lg:col-span-3 grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <!-- Recent Activity -->
+        <div class="bg-surface-card border border-border rounded-xl flex flex-col min-h-[360px] max-h-[420px]">
+          <div class="p-4 border-b border-border shrink-0">
+            <h2 class="heading-2-workspace">Recent Activity</h2>
+          </div>
+          <div class="p-4 overflow-y-auto flex-1">
+            {recentActivity.results.length === 0 ? (
+              <p class="text-sm text-text-muted text-center py-6">No activity yet.</p>
+            ) : (
+              <div class="space-y-3">
+                {recentActivity.results.map(item => (
+                  <div class="flex items-start gap-3">
+                    <div class="w-2 h-2 rounded-full bg-primary mt-2 shrink-0"></div>
+                    <div class="flex-1">
+                      <p class="text-sm">{humanizeActivity(item.description)}</p>
+                      <p class="text-xs text-text-muted">{timeAgo(item.created_at)}</p>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
-          )}
+                ))}
+              </div>
+            )}
+          </div>
         </div>
-      </div>
 
-      <!-- Upcoming Actions -->
-      <div class="bg-surface-card border border-border rounded-xl">
-        <div class="flex items-center justify-between p-4 border-b border-border">
-          <h2 class="heading-2-workspace">Upcoming</h2>
-        </div>
-        <div class="p-4">
-          {upcomingRfqs.results.length === 0 ? (
-            <div class="text-center py-8">
-              <div class="w-12 h-12 bg-surface-elevated rounded-full flex items-center justify-center mx-auto mb-3">
-                <svg class="w-6 h-6 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M5 13l4 4L19 7"/></svg>
+        <!-- Reminder Center (inline) -->
+        <div class="bg-surface-card border border-border rounded-xl flex flex-col min-h-[360px] max-h-[420px]">
+          <div class="p-4 border-b border-border shrink-0">
+            <h2 class="heading-2-workspace flex items-center gap-2">
+              <svg class="w-4 h-4 text-warning" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 01-3.46 0"/></svg>
+              Reminder Center
+            </h2>
+          </div>
+          <div class="p-4 overflow-y-auto flex-1">
+            {(overdueList.results.length === 0 && dueTodayList.results.length === 0) ? (
+              <p class="text-sm text-text-muted text-center py-6">No urgent items — all caught up!</p>
+            ) : (
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <h4 class="text-xs font-medium text-danger mb-2 uppercase tracking-wide">🚨 Overdue ({overdueList.results.length})</h4>
+                  <div class="space-y-1.5" data-paginated-col><div data-paginated-list>
+                    {overdueList.results.map((r: any) => {
+                      const daysOverdue = Math.floor((Date.now() - new Date(r.due_date).getTime()) / 86400000);
+                      return (
+                        <a href={`/workspace/rfqs/${r.id}`} data-paginated-item class="block p-2 bg-danger/5 border border-danger/20 rounded-lg hover:bg-danger/10 transition-colors">
+                          <p class="text-xs font-medium truncate">{r.rfq_number}</p>
+                          {r.customer_name && <p class="text-[10px] text-text-muted truncate">{r.customer_name}</p>}
+                          <div class="flex items-center justify-between mt-0.5">
+                            <span class="text-[10px] text-danger">{daysOverdue}d overdue</span>
+                            <span class="text-[10px] px-1 rounded bg-surface-elevated text-text-muted capitalize">{r.status?.replace(/_/g, ' ')}</span>
+                          </div>
+                        </a>
+                      );
+                    })}
+                  </div></div>
+                </div>
+                <div>
+                  <h4 class="text-xs font-medium text-warning mb-2 uppercase tracking-wide">⚠ Due Today ({dueTodayList.results.length})</h4>
+                  <div class="space-y-1.5" data-paginated-col><div data-paginated-list>
+                    {dueTodayList.results.map((r: any) => (
+                      <a href={`/workspace/rfqs/${r.id}`} data-paginated-item class="block p-2 bg-warning/5 border border-warning/20 rounded-lg hover:bg-warning/10 transition-colors">
+                        <p class="text-xs font-medium truncate">{r.rfq_number}</p>
+                        {r.customer_name && <p class="text-[10px] text-text-muted truncate">{r.customer_name}</p>}
+                        <span class="text-[10px] px-1 rounded bg-surface-elevated text-text-muted capitalize">{r.status?.replace(/_/g, ' ')}</span>
+                      </a>
+                    ))}
+                  </div></div>
+                </div>
               </div>
-              <p class="text-sm text-text-muted">All caught up! No upcoming deadlines.</p>
-            </div>
-          ) : (
-            <div class="space-y-3">
-              {upcomingRfqs.results.map(rfq => (
-                <a href={`/workspace/rfqs/${rfq.id}`} class="block p-3 rounded-lg bg-surface-elevated hover:bg-surface border border-transparent hover:border-border transition-colors">
-                  <div class="flex items-center justify-between">
-                    <span class="text-sm font-medium truncate">{rfq.rfq_number}</span>
-                    <span class:list={["text-xs px-1.5 py-0.5 rounded", rfq.due_date < today ? "bg-danger/10 text-danger" : "bg-warning/10 text-warning"]}>
-                      {rfq.due_date < today ? 'Overdue' : 'Due tomorrow'}
-                    </span>
-                  </div>
-                  {rfq.part_name && <p class="text-xs text-text-muted mt-1 truncate">{rfq.part_name}</p>}
-                </a>
-              ))}
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
     </div>
 
-    <!-- Reminder Center -->
-    {(overdueList.results.length > 0 || dueTodayList.results.length > 0 || dueTomorrowList.results.length > 0 || upcomingDueList.results.length > 0) && (
-      <div class="bg-surface-card border border-border rounded-xl">
-        <div class="p-4 border-b border-border">
-          <h2 class="heading-2-workspace flex items-center gap-2">
-            <svg class="w-4 h-4 text-warning" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 01-3.46 0"/></svg>
-            Reminder Center
-          </h2>
-        </div>
-        <div class="p-4 grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {/* Overdue */}
-          <div data-paginated-col>
-            <h4 class="text-xs font-medium text-danger mb-2 uppercase tracking-wide">🚨 Overdue ({overdueList.results.length})</h4>
-            {overdueList.results.length === 0 ? <p class="text-xs text-text-muted italic">No overdue RFQs — you're on track!</p> : (
-              <div class="space-y-1.5" role="list" data-paginated-list>
-                {overdueList.results.map((r: any) => (
-                  <a href={`/workspace/rfqs/${r.id}`} role="listitem" tabindex="0" class="block p-2 bg-danger/5 border border-danger/20 rounded-lg hover:bg-danger/10 focus:outline-none focus:ring-2 focus:ring-danger/50 transition-colors" data-paginated-item>
-                    <p class="text-xs font-medium truncate">{r.rfq_number}</p>
-                    {r.customer_name && <p class="text-[10px] text-text-muted truncate">{r.customer_name}</p>}
-                    <div class="flex items-center justify-between mt-0.5">
-                      <span class="text-[10px] text-danger">{r.due_date}</span>
-                      <span class="text-[10px] px-1 rounded bg-surface-elevated text-text-muted capitalize">{r.status?.replace('_', ' ')}</span>
-                    </div>
-                  </a>
-                ))}
-              </div>
-            )}
-          </div>
-          {/* Due Today */}
-          <div data-paginated-col>
-            <h4 class="text-xs font-medium text-warning mb-2 uppercase tracking-wide">⚠ Due Today ({dueTodayList.results.length})</h4>
-            {dueTodayList.results.length === 0 ? <p class="text-xs text-text-muted italic">No RFQs due today</p> : (
-              <div class="space-y-1.5" role="list" data-paginated-list>
-                {dueTodayList.results.map((r: any) => (
-                  <a href={`/workspace/rfqs/${r.id}`} role="listitem" tabindex="0" class="block p-2 bg-warning/5 border border-warning/20 rounded-lg hover:bg-warning/10 focus:outline-none focus:ring-2 focus:ring-warning/50 transition-colors" data-paginated-item>
-                    <p class="text-xs font-medium truncate">{r.rfq_number}</p>
-                    {r.customer_name && <p class="text-[10px] text-text-muted truncate">{r.customer_name}</p>}
-                    <span class="text-[10px] px-1 rounded bg-surface-elevated text-text-muted capitalize">{r.status?.replace('_', ' ')}</span>
-                  </a>
-                ))}
-              </div>
-            )}
-          </div>
-          {/* Due Tomorrow */}
-          <div data-paginated-col>
-            <h4 class="text-xs font-medium text-blue-400 mb-2 uppercase tracking-wide">📅 Due Tomorrow ({dueTomorrowList.results.length})</h4>
-            {dueTomorrowList.results.length === 0 ? <p class="text-xs text-text-muted italic">No RFQs due tomorrow</p> : (
-              <div class="space-y-1.5" role="list" data-paginated-list>
-                {dueTomorrowList.results.map((r: any) => (
-                  <a href={`/workspace/rfqs/${r.id}`} role="listitem" tabindex="0" class="block p-2 bg-blue-500/5 border border-blue-500/20 rounded-lg hover:bg-blue-500/10 focus:outline-none focus:ring-2 focus:ring-blue-500/50 transition-colors" data-paginated-item>
-                    <p class="text-xs font-medium truncate">{r.rfq_number}</p>
-                    {r.customer_name && <p class="text-[10px] text-text-muted truncate">{r.customer_name}</p>}
-                    <span class="text-[10px] px-1 rounded bg-surface-elevated text-text-muted capitalize">{r.status?.replace('_', ' ')}</span>
-                  </a>
-                ))}
-              </div>
-            )}
-          </div>
-          {/* Upcoming */}
-          <div data-paginated-col>
-            <h4 class="text-xs font-medium text-text-muted mb-2 uppercase tracking-wide">📋 Upcoming ({upcomingDueList.results.length})</h4>
-            {upcomingDueList.results.length === 0 ? <p class="text-xs text-text-muted italic">No upcoming deadlines</p> : (
-              <div class="space-y-1.5" role="list" data-paginated-list>
-                {upcomingDueList.results.map((r: any) => (
-                  <a href={`/workspace/rfqs/${r.id}`} role="listitem" tabindex="0" class="block p-2 bg-surface-elevated border border-border rounded-lg hover:bg-surface-card focus:outline-none focus:ring-2 focus:ring-primary/50 transition-colors" data-paginated-item>
-                    <p class="text-xs font-medium truncate">{r.rfq_number}</p>
-                    {r.customer_name && <p class="text-[10px] text-text-muted truncate">{r.customer_name}</p>}
-                    <div class="flex items-center justify-between mt-0.5">
-                      <span class="text-[10px] text-text-muted">{r.due_date}</span>
-                      <span class="text-[10px] px-1 rounded bg-surface-elevated text-text-muted capitalize">{r.status?.replace('_', ' ')}</span>
-                    </div>
-                  </a>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
+    <!-- My Work Queue -->
+    <div class="bg-surface-card border border-border rounded-xl">
+      <div class="p-4 border-b border-border">
+        <h2 class="heading-2-workspace flex items-center gap-2">
+          <svg class="w-4 h-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
+          {isManagerRole ? 'Company Work Queue' : 'My Work Queue'}
+        </h2>
       </div>
-    )}
+      <div class="p-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <a href={isManagerRole ? "/workspace/rfqs?status=open" : "/workspace/rfqs?assigned_to=me&status=open"} class="flex items-center gap-3 p-4 bg-primary/5 border border-primary/20 rounded-lg hover:bg-primary/10 transition-colors">
+          <div class="text-2xl font-bold text-primary">{myWorkQueue.pending}</div>
+          <div><p class="text-sm font-medium">{isManagerRole ? 'Active RFQs' : 'My Pending RFQs'}</p><p class="text-xs text-text-muted">{isManagerRole ? 'Company-wide active' : 'Assigned to me, active'}</p></div>
+        </a>
+        <a href={isManagerRole ? "/workspace/rfqs?due_date=overdue&status=open" : "/workspace/rfqs?assigned_to=me&due_date=overdue"} class="flex items-center gap-3 p-4 bg-danger/5 border border-danger/20 rounded-lg hover:bg-danger/10 transition-colors">
+          <div class="text-2xl font-bold text-danger">{myWorkQueue.overdue}</div>
+          <div><p class="text-sm font-medium">{isManagerRole ? 'Overdue RFQs' : 'My Overdue RFQs'}</p><p class="text-xs text-text-muted">Past due date</p></div>
+        </a>
+        <a href={isManagerRole ? "/workspace/rfqs?due_date=due_this_week&status=open" : "/workspace/rfqs?assigned_to=me&due_date=due_this_week"} class="flex items-center gap-3 p-4 bg-warning/5 border border-warning/20 rounded-lg hover:bg-warning/10 transition-colors">
+          <div class="text-2xl font-bold text-warning">{myWorkQueue.awaitingAction}</div>
+          <div><p class="text-sm font-medium">Awaiting Action</p><p class="text-xs text-text-muted">Due today or overdue</p></div>
+        </a>
+      </div>
+    </div>
 
     <!-- Quick Actions -->
     <div class="grid sm:grid-cols-3 gap-3">
-      <a href="/workspace/rfqs/new" class="flex items-center gap-3 p-4 bg-surface-card border border-border rounded-xl hover:border-primary/50 transition-colors">
+      <a href="/workspace/rfqs/new" class="flex items-center gap-3 p-4 bg-surface-card border border-border rounded-xl hover:border-primary transition-colors">
         <div class="w-10 h-10 bg-primary/10 rounded-lg flex items-center justify-center">
           <svg class="w-5 h-5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
         </div>
@@ -287,7 +345,7 @@ function timeAgo(date: string) {
           <p class="text-xs text-text-muted">Track a new quote request</p>
         </div>
       </a>
-      <a href="/workspace/projects/new" class="flex items-center gap-3 p-4 bg-surface-card border border-border rounded-xl hover:border-primary/50 transition-colors">
+      <a href="/workspace/projects/new" class="flex items-center gap-3 p-4 bg-surface-card border border-border rounded-xl hover:border-primary transition-colors">
         <div class="w-10 h-10 bg-primary/10 rounded-lg flex items-center justify-center">
           <svg class="w-5 h-5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/></svg>
         </div>
@@ -296,7 +354,7 @@ function timeAgo(date: string) {
           <p class="text-xs text-text-muted">Organize your work</p>
         </div>
       </a>
-      <a href="/" class="flex items-center gap-3 p-4 bg-surface-card border border-border rounded-xl hover:border-primary/50 transition-colors">
+      <a href="/" class="flex items-center gap-3 p-4 bg-surface-card border border-border rounded-xl hover:border-primary transition-colors">
         <div class="w-10 h-10 bg-primary/10 rounded-lg flex items-center justify-center">
           <svg class="w-5 h-5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg>
         </div>

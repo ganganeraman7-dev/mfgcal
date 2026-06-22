@@ -6,3 +6,14 @@
 
 https://mfgcal.pages.dev/*
   X-Robots-Tag: noindex
+
+
+/workspace/rfqs/*/attachments/*
+  Cache-Control: no-store, no-cache, must-revalidate, private
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+
+/workspace/rfqs/*/review-files/*
+  Cache-Control: no-store, no-cache, must-revalidate, private
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY

@@ -34,5 +34,10 @@ export const onRequest = defineMiddleware(async (context, next) => {
     }
   }
 
+  // Auto-route vendor users to vendor portal
+  if (result.user.vendor_id && pathname === '/workspace/ftg/' || pathname === '/workspace/ftg') {
+    return context.redirect('/workspace/ftg/vendor/');
+  }
+
   return next();
 });

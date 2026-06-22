@@ -1,6 +1,6 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
-import { c as createAstro, a as createComponent, f as renderComponent, r as renderTemplate, m as maybeRenderHead, b as addAttribute } from '../../chunks/astro/server_mi8S-P_H.mjs';
-import { $ as $$WorkspaceLayout } from '../../chunks/WorkspaceLayout_CYUSFoxh.mjs';
+import { c as createAstro, a as createComponent, d as renderComponent, r as renderTemplate, m as maybeRenderHead, b as addAttribute } from '../../chunks/astro/server_BaikB3hC.mjs';
+import { $ as $$WorkspaceLayout } from '../../chunks/WorkspaceLayout_BOv69cEc.mjs';
 export { renderers } from '../../renderers.mjs';
 
 const $$Astro = createAstro("https://mfgcal.com");

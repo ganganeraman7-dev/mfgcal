@@ -1,0 +1,47 @@
+---
+export const prerender = false;
+
+if (Astro.request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
+
+const user = Astro.locals.user!;
+const db = Astro.locals.runtime.env.DB;
+const bucket = Astro.locals.runtime.env.STORAGE;
+const companyId = user.company_id;
+
+const form = await Astro.request.formData();
+const file = form.get('file') as File;
+const activityId = form.get('activity_id') as string;
+
+if (!file || !activityId) return new Response(JSON.stringify({ error: 'file and activity_id required' }), { status: 400 });
+
+// Verify access
+const act = await db.prepare(
+  `SELECT a.ftg_id, f.company_id, f.vendor_id, f.project_id FROM ftg_activities a JOIN ftgs f ON f.id = a.ftg_id WHERE a.id = ?`
+).bind(activityId).first<any>();
+
+if (!act || (act.company_id !== companyId && act.vendor_id !== user.vendor_id)) {
+  return new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403 });
+}
+
+// Store file
+const docId = crypto.randomUUID();
+const storageKey = `ftg/${companyId}/${act.ftg_id}/${docId}/${file.name}`;
+
+if (bucket) {
+  await bucket.put(storageKey, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
+}
+
+// Save document record + link to activity
+await db.batch([
+  db.prepare(`INSERT INTO ftg_documents (id, company_id, file_name, file_size, file_type, storage_key, uploaded_by, ftg_id, project_id, created_at) VALUES (?,?,?,?,?,?,?,?,?,datetime('now'))`).bind(
+    docId, companyId, file.name, file.size, file.type, storageKey, user.id, act.ftg_id, act.project_id
+  ),
+  db.prepare(`INSERT INTO ftg_activity_documents (id, activity_id, document_id, created_at) VALUES (?,?,?,datetime('now'))`).bind(
+    crypto.randomUUID(), activityId, docId
+  ),
+]);
+
+return new Response(JSON.stringify({ success: true, document_id: docId, file_name: file.name }), {
+  status: 200, headers: { 'Content-Type': 'application/json' }
+});
+---

@@ -1,6 +1,7 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
-import { c as createAstro, a as createComponent } from '../../chunks/astro/server_mi8S-P_H.mjs';
-import { a as getSessionIdFromCookie, e as deleteSession, f as clearSessionCookie } from '../../chunks/auth_DfvmtaFw.mjs';
+import { c as createAstro, a as createComponent } from '../../chunks/astro/server_BaikB3hC.mjs';
+import { getSessionIdFromCookie, validateSession, deleteSession, clearSessionCookie } from '../../chunks/auth_DRj2xFr9.mjs';
+import { l as logAudit, g as getClientIp } from '../../chunks/audit_Da4RSEQ0.mjs';
 export { renderers } from '../../renderers.mjs';
 
 const $$Astro = createAstro("https://mfgcal.com");
@@ -10,7 +11,13 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
   Astro2.self = $$Index;
   const db = Astro2.locals.runtime.env.DB;
   const sessionId = getSessionIdFromCookie(Astro2.request.headers.get("cookie"));
-  if (sessionId) await deleteSession(db, sessionId);
+  if (sessionId) {
+    const result = await validateSession(db, sessionId);
+    if (result) {
+      await logAudit(db, { userId: result.user.id, userEmail: result.user.email, action: "auth.logout", entityType: "auth", ipAddress: getClientIp(Astro2.request) });
+    }
+    await deleteSession(db, sessionId);
+  }
   return new Response(null, {
     status: 302,
     headers: { Location: "/workspace/login", "Set-Cookie": clearSessionCookie() }

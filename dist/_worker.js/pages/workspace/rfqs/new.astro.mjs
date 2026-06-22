@@ -1,7 +1,8 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
-import { c as createAstro, a as createComponent, f as renderComponent, g as renderScript, r as renderTemplate, m as maybeRenderHead, b as addAttribute } from '../../../chunks/astro/server_mi8S-P_H.mjs';
-import { $ as $$WorkspaceLayout } from '../../../chunks/WorkspaceLayout_CYUSFoxh.mjs';
+import { c as createAstro, a as createComponent, d as renderComponent, e as renderScript, r as renderTemplate, m as maybeRenderHead, b as addAttribute } from '../../../chunks/astro/server_BaikB3hC.mjs';
+import { $ as $$WorkspaceLayout } from '../../../chunks/WorkspaceLayout_BOv69cEc.mjs';
 import { s as sendEmail } from '../../../chunks/email_C11lvzjh.mjs';
+import { l as logAudit, g as getClientIp } from '../../../chunks/audit_Da4RSEQ0.mjs';
 export { renderers } from '../../../renderers.mjs';
 
 const $$Astro = createAstro("https://mfgcal.com");
@@ -10,6 +11,8 @@ const $$New = createComponent(async ($$result, $$props, $$slots) => {
   const Astro2 = $$result.createAstro($$Astro, $$props, $$slots);
   Astro2.self = $$New;
   const user = Astro2.locals.user;
+  const can = Astro2.locals.can;
+  if (!can("rfqs", "create")) return Astro2.redirect("/workspace/403");
   const db = Astro2.locals.runtime?.env?.DB;
   const resendKey = (Astro2.locals.runtime?.env?.BREVO_API_KEY || "").trim() || void 0;
   let error = "";
@@ -77,9 +80,9 @@ const $$New = createComponent(async ($$result, $$props, $$slots) => {
       const id = crypto.randomUUID();
       const is_draft = isDraft ? 1 : 0;
       try {
-        await db.prepare(`INSERT INTO rfqs (id, user_id, project_id, customer_id, rfq_number, customer_rfq_number, rfq_type, manufacturing_process, rfq_source, part_name, quantity, quantity_unit, due_date, priority, status, currency_code, follow_up_date, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, user.id, project_id, customer_id, rfq_number, customer_rfq_number, rfq_type, manufacturing_process, rfq_source, part_name, quantity, quantity_unit, due_date, priority, isDraft ? "new" : status, currency_code, follow_up_date, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available).run();
+        await db.prepare(`INSERT INTO rfqs (id, user_id, company_id, project_id, customer_id, rfq_number, customer_rfq_number, rfq_type, manufacturing_process, rfq_source, part_name, quantity, quantity_unit, due_date, priority, status, currency_code, follow_up_date, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, user.id, user.company_id, project_id, customer_id, rfq_number, customer_rfq_number, rfq_type, manufacturing_process, rfq_source, part_name, quantity, quantity_unit, due_date, priority, isDraft ? "new" : status, currency_code, follow_up_date, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available).run();
       } catch (_) {
-        await db.prepare(`INSERT INTO rfqs (id, user_id, project_id, customer_id, rfq_number, customer_rfq_number, rfq_type, rfq_source, part_name, quantity, quantity_unit, due_date, priority, status, currency_code, follow_up_date, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, user.id, project_id, customer_id, rfq_number, customer_rfq_number, rfq_type, rfq_source, part_name, quantity, quantity_unit, due_date, priority, isDraft ? "new" : status, currency_code, follow_up_date, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available).run();
+        await db.prepare(`INSERT INTO rfqs (id, user_id, company_id, project_id, customer_id, rfq_number, customer_rfq_number, rfq_type, rfq_source, part_name, quantity, quantity_unit, due_date, priority, status, currency_code, follow_up_date, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, user.id, user.company_id, project_id, customer_id, rfq_number, customer_rfq_number, rfq_type, rfq_source, part_name, quantity, quantity_unit, due_date, priority, isDraft ? "new" : status, currency_code, follow_up_date, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available).run();
       }
       if (rfq_type === "assembly") {
         const childNames = form.getAll("child_part_name[]");
@@ -104,6 +107,7 @@ const $$New = createComponent(async ($$result, $$props, $$slots) => {
         }
       }
       await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, ?, 'rfq', ?, ?)").bind(crypto.randomUUID(), user.id, isDraft ? "drafted" : "created", id, `${isDraft ? "Drafted" : "Created"} RFQ "${rfq_number}"`).run();
+      await logAudit(db, { userId: user.id, userEmail: user.email, action: "rfq.created", entityType: "rfq", entityId: id, newValue: { rfq_number, part_name, status: isDraft ? "new" : status }, ipAddress: getClientIp(Astro2.request) });
       if (!isDraft && due_date) {
         const nowIST = new Date(Date.now() + 5.5 * 36e5);
         const dueDateObj = new Date(due_date);

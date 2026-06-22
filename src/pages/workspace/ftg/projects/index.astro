@@ -1,0 +1,148 @@
+---
+export const prerender = false;
+import WorkspaceLayout from '../../../../layouts/WorkspaceLayout.astro';
+
+const user = Astro.locals.user!;
+const db = Astro.locals.runtime.env.DB;
+const companyId = user.company_id;
+
+const statusFilter = Astro.url.searchParams.get('status') || '';
+
+let where = 'p.company_id = ?';
+const params: any[] = [companyId];
+if (statusFilter) { where += ' AND p.status = ?'; params.push(statusFilter); }
+
+const projects = await db.prepare(`
+  SELECT p.*, c.company_name as customer_name,
+    (SELECT COUNT(*) FROM ftgs f WHERE f.project_id = p.id) as total_ftgs,
+    (SELECT COUNT(*) FROM ftgs f WHERE f.project_id = p.id AND f.status = 'delayed') as delayed_ftgs,
+    (SELECT COUNT(*) FROM ftgs f WHERE f.project_id = p.id AND f.status = 'completed') as completed_ftgs
+  FROM ftg_projects p
+  LEFT JOIN customers c ON p.customer_id = c.id
+  WHERE ${where}
+  ORDER BY p.created_at DESC
+`).bind(...params).all<any>();
+
+function readiness(row: any) {
+  if (!row.total_ftgs || row.total_ftgs === 0) return 0;
+  return Math.round((row.completed_ftgs / row.total_ftgs) * 100);
+}
+
+function statusBadge(status: string) {
+  const map: Record<string, string> = {
+    active: 'bg-blue-500/10 text-blue-500',
+    completed: 'bg-success/10 text-success',
+    delayed: 'bg-danger/10 text-danger',
+    archived: 'bg-gray-500/10 text-gray-400',
+  };
+  return map[status] || 'bg-gray-500/10 text-gray-400';
+}
+---
+
+<WorkspaceLayout title="FTG Projects" user={user}>
+  <div class="space-y-5">
+    <!-- Header -->
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div>
+        <h1 class="text-2xl font-bold">Projects</h1>
+        <p class="text-text-muted text-sm mt-1">{projects.results.length} project{projects.results.length !== 1 ? 's' : ''}</p>
+      </div>
+      <a href="/workspace/ftg/projects/new/" class="inline-flex items-center gap-2 px-4 py-2 bg-primary text-white rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors">
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+        New Project
+      </a>
+    </div>
+
+    <!-- Status Filter -->
+    <div class="flex gap-2">
+      {['', 'active', 'completed', 'delayed', 'archived'].map(s => (
+        <a href={s ? `/workspace/ftg/projects/?status=${s}` : '/workspace/ftg/projects/'} class:list={["px-3 py-1.5 rounded-lg text-xs font-medium transition-colors", statusFilter === s ? "bg-primary text-white" : "bg-surface-card border border-border text-text-muted hover:text-text"]}>
+          {s ? s.charAt(0).toUpperCase() + s.slice(1) : 'All'}
+        </a>
+      ))}
+    </div>
+
+    <!-- Table -->
+    <div class="bg-surface-card border border-border rounded-xl overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead>
+            <tr class="border-b border-border text-left">
+              <th class="px-4 py-3 text-xs font-semibold text-text-muted uppercase tracking-wider">Project Code</th>
+              <th class="px-4 py-3 text-xs font-semibold text-text-muted uppercase tracking-wider">Project Name</th>
+              <th class="px-4 py-3 text-xs font-semibold text-text-muted uppercase tracking-wider">Customer</th>
+              <th class="px-4 py-3 text-xs font-semibold text-text-muted uppercase tracking-wider">Program</th>
+              <th class="px-4 py-3 text-xs font-semibold text-text-muted uppercase tracking-wider">SOP Date</th>
+              <th class="px-4 py-3 text-xs font-semibold text-text-muted uppercase tracking-wider">Readiness</th>
+              <th class="px-4 py-3 text-xs font-semibold text-text-muted uppercase tracking-wider">Total FTGs</th>
+              <th class="px-4 py-3 text-xs font-semibold text-text-muted uppercase tracking-wider">Delayed</th>
+              <th class="px-4 py-3 text-xs font-semibold text-text-muted uppercase tracking-wider">Status</th>
+              <th class="px-4 py-3 text-xs font-semibold text-text-muted uppercase tracking-wider">Actions</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-border">
+            {projects.results.length === 0 ? (
+              <tr><td colspan="10" class="px-4 py-12 text-center text-text-muted">No projects found. Create your first project to get started.</td></tr>
+            ) : (
+              projects.results.map(p => {
+                const pct = readiness(p);
+                return (
+                  <tr class="hover:bg-surface-card/50 transition-colors">
+                    <td class="px-4 py-3 font-mono text-xs">{p.project_code || '—'}</td>
+                    <td class="px-4 py-3">
+                      <a href={`/workspace/ftg/projects/${p.id}/`} class="font-medium text-primary hover:underline">{p.name}</a>
+                    </td>
+                    <td class="px-4 py-3 text-text-muted">{p.customer_name || '—'}</td>
+                    <td class="px-4 py-3 text-text-muted">{p.program || '—'}</td>
+                    <td class="px-4 py-3 text-text-muted">{p.sop_date || '—'}</td>
+                    <td class="px-4 py-3">
+                      <div class="flex items-center gap-2">
+                        <div class="flex-1 h-2 bg-gray-700 rounded-full overflow-hidden max-w-[60px]">
+                          <div class="h-full rounded-full bg-primary" style={`width:${pct}%`}></div>
+                        </div>
+                        <span class="text-xs text-text-muted">{pct}%</span>
+                      </div>
+                    </td>
+                    <td class="px-4 py-3">{p.total_ftgs}</td>
+                    <td class="px-4 py-3">
+                      {p.delayed_ftgs > 0 ? <span class="text-danger font-medium">{p.delayed_ftgs}</span> : <span class="text-text-muted">0</span>}
+                    </td>
+                    <td class="px-4 py-3">
+                      <span class:list={["px-2 py-0.5 rounded-full text-[11px] font-medium", statusBadge(p.status)]}>
+                        {p.status.charAt(0).toUpperCase() + p.status.slice(1)}
+                      </span>
+                    </td>
+                    <td class="px-4 py-3">
+                      <div class="flex items-center gap-1">
+                        <a href={`/workspace/ftg/projects/${p.id}/`} class="p-1.5 rounded hover:bg-surface-elevated transition-colors" title="View">
+                          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                        </a>
+                        <a href={`/workspace/ftg/projects/${p.id}/edit/`} class="p-1.5 rounded hover:bg-surface-elevated transition-colors" title="Edit">
+                          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                        </a>
+                        <button type="button" data-archive={p.id} class="p-1.5 rounded hover:bg-surface-elevated transition-colors" title="Archive">
+                          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M21 8v13H3V8M1 3h22v5H1zM10 12h4"/></svg>
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script is:inline>
+    document.querySelectorAll('[data-archive]').forEach(btn => {
+      btn.addEventListener('click', async (e) => {
+        const id = e.currentTarget.dataset.archive;
+        if (!confirm('Archive this project?')) return;
+        const res = await fetch(`/workspace/ftg/projects/${id}/archive/`, { method: 'POST' });
+        if (res.ok) location.reload();
+      });
+    });
+  </script>
+</WorkspaceLayout>

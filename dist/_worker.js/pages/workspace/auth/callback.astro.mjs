@@ -1,7 +1,7 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
-import { c as createAstro, a as createComponent, r as renderTemplate, e as renderHead } from '../../../chunks/astro/server_mi8S-P_H.mjs';
-import { c as createSession, g as getSessionCookie } from '../../../chunks/auth_DfvmtaFw.mjs';
-import { g as getSupabaseClient } from '../../../chunks/supabase_DrQRH-Y9.mjs';
+import { c as createAstro, a as createComponent, r as renderTemplate, g as renderHead } from '../../../chunks/astro/server_BaikB3hC.mjs';
+import { createSession, getSessionCookie } from '../../../chunks/auth_DRj2xFr9.mjs';
+import { g as getSupabaseClient } from '../../../chunks/supabase_C1P8I351.mjs';
 export { renderers } from '../../../renderers.mjs';
 
 var __freeze = Object.freeze;
@@ -30,7 +30,7 @@ const $$Callback = createComponent(async ($$result, $$props, $$slots) => {
       await db.prepare("INSERT INTO user_settings (user_id) VALUES (?)").bind(id).run();
       localUser = { id };
     }
-    const session = await createSession(db, localUser.id);
+    const session = await createSession(db, localUser.id, Astro2.request);
     return new Response(JSON.stringify({ ok: true }), {
       headers: { "Set-Cookie": getSessionCookie(session.id), "Content-Type": "application/json" }
     });

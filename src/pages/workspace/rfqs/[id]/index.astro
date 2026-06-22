@@ -3,7 +3,7 @@ export const prerender = false;
 import WorkspaceLayout from '../../../../layouts/WorkspaceLayout.astro';
 import { sendEmail, buildQuoteEmailHtml, buildFollowUpEmailHtml } from '../../../../lib/email';
 import { isOverdue as checkOverdue, todayIST, addDays } from '../../../../lib/rfq-filters';
-import { formatCurrency } from '../../../../lib/currency';
+import { formatCurrency, formatCompactCurrency } from '../../../../lib/currency';
 import { REVIEW_CATEGORIES, STATUS_LABELS, STATUS_COLORS, computeCompletion, canTransitionToQuoteReady, canTransitionToQuoteSent, isCategoryFullyComplete, getCategoryLabel, type ReviewCategoryRow, type ReviewActivityRow } from '../../../../lib/costing-workflow';
 import { logAudit, getClientIp } from '../../../../lib/audit';
 
@@ -14,8 +14,8 @@ const db = Astro.locals.runtime.env.DB;
 const resendKey = (Astro.locals.runtime.env.BREVO_API_KEY || '').trim() || undefined;
 const rfqId = Astro.params.id!;
 
-const rfq = await db.prepare("SELECT r.*, c.company_name, c.contact_person, c.email as customer_email, c.phone, p.name as project_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id LEFT JOIN projects p ON r.project_id = p.id WHERE r.id = ? AND r.user_id = ?")
-  .bind(rfqId, user.id).first<any>();
+const rfq = await db.prepare("SELECT r.*, c.company_name, c.contact_person, c.email as customer_email, c.phone, p.name as project_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id LEFT JOIN projects p ON r.project_id = p.id WHERE r.id = ? AND r.company_id = ?")
+  .bind(rfqId, user.company_id).first<any>();
 
 if (!rfq) return Astro.redirect('/workspace/rfqs');
 
@@ -31,12 +31,23 @@ if (Astro.request.method === 'POST') {
     const fields: Record<string, any> = {
       customer_id: form.get('customer_id')?.toString() || null,
       customer_rfq_number: form.get('customer_rfq_number')?.toString().trim() || null,
+      internal_rfq_reference: form.get('internal_rfq_reference')?.toString().trim() || null,
+      customer_drawing_number: form.get('customer_drawing_number')?.toString().trim() || null,
+      customer_part_number: form.get('customer_part_number')?.toString().trim() || null,
+      customer_location: form.get('customer_location')?.toString().trim() || null,
+      industry: form.get('industry')?.toString().trim() || null,
       rfq_type: form.get('rfq_type')?.toString() || 'single_part',
+      manufacturing_process: form.get('manufacturing_process')?.toString() || null,
+      product_category: form.get('product_category')?.toString().trim() || null,
+      product_number: form.get('product_number')?.toString().trim() || null,
       rfq_source: form.get('rfq_source')?.toString() || null,
       part_name: form.get('part_name')?.toString().trim() || null,
       quantity: parseInt(form.get('quantity')?.toString() || '0') || null,
       quantity_unit: form.get('quantity_unit')?.toString() || 'pieces',
       due_date: form.get('due_date')?.toString() || null,
+      rfq_received_date: form.get('rfq_received_date')?.toString() || null,
+      quote_submission_due_date: form.get('quote_submission_due_date')?.toString() || null,
+      sop_date: form.get('sop_date')?.toString() || null,
       priority: form.get('priority')?.toString() || 'medium',
       status: form.get('status')?.toString() || rfq.status,
       estimated_value: parseFloat(form.get('estimated_value')?.toString() || '0') || null,
@@ -48,11 +59,17 @@ if (Astro.request.method === 'POST') {
       notes: form.get('notes')?.toString().trim() || null,
     };
 
-    // Build audit trail - compare each field
     const fieldLabels: Record<string, string> = {
-      customer_id: 'Customer', customer_rfq_number: 'Customer RFQ Number', rfq_type: 'RFQ Type',
+      customer_id: 'Customer', customer_rfq_number: 'Customer RFQ Number',
+      internal_rfq_reference: 'Internal RFQ Reference',
+      customer_drawing_number: 'Customer Drawing Number', customer_part_number: 'Customer Part Number',
+      customer_location: 'Customer Location', industry: 'Industry',
+      rfq_type: 'RFQ Type', manufacturing_process: 'Manufacturing Process',
+      product_category: 'Product Category', product_number: 'Product Number',
       rfq_source: 'RFQ Source', part_name: 'Part / Assembly Name', quantity: 'Quantity',
-      quantity_unit: 'Quantity Unit', due_date: 'Due Date', priority: 'Priority', status: 'Status',
+      quantity_unit: 'Quantity Unit', due_date: 'Due Date',
+      rfq_received_date: 'RFQ Received Date', quote_submission_due_date: 'Quote Submission Due Date',
+      sop_date: 'SOP Date', priority: 'Priority', status: 'Status',
       estimated_value: 'Estimated Value', currency_code: 'Currency', material: 'Material',
       thickness: 'Thickness', win_probability: 'Win Probability', follow_up_date: 'Follow-Up Date',
       notes: 'Notes',
@@ -116,6 +133,38 @@ if (Astro.request.method === 'POST') {
     // Perform update
     await db.prepare(`UPDATE rfqs SET customer_id=?, customer_rfq_number=?, rfq_type=?, rfq_source=?, part_name=?, quantity=?, quantity_unit=?, due_date=?, priority=?, status=?, estimated_value=?, currency_code=?, material=?, thickness=?, win_probability=?, follow_up_date=?, notes=?, updated_at=datetime('now') WHERE id=? AND user_id=?`)
       .bind(fields.customer_id, fields.customer_rfq_number, fields.rfq_type, fields.rfq_source, fields.part_name, fields.quantity, fields.quantity_unit, fields.due_date, fields.priority, fields.status, fields.estimated_value, fields.currency_code, fields.material, fields.thickness, fields.win_probability, fields.follow_up_date, fields.notes, rfqId, user.id).run();
+
+    // Save workflow stage target dates
+    const stageTargetDefs = [
+      { stage: 'reviewing', owner: 'Product Development', field: 'target_product_development' },
+      { stage: 'consolidation', owner: 'Product Development', field: 'target_consolidation' },
+      { stage: 'costing', owner: 'Customer Pricing', field: 'target_customer_pricing' },
+      { stage: 'management_review', owner: 'Management', field: 'target_management_review' },
+      { stage: 'quote_ready', owner: 'Customer Pricing', field: 'target_quote_ready' },
+      { stage: 'quote_sent', owner: 'Customer Pricing', field: 'target_quote_submitted' },
+    ];
+    for (const s of stageTargetDefs) {
+      const d = form.get(s.field)?.toString() || '';
+      if (d) {
+        try {
+          await db.prepare(`INSERT INTO rfq_stage_targets (id, company_id, rfq_id, stage, owner_department, target_date, status) VALUES (?, ?, ?, ?, ?, ?, 'not_started') ON CONFLICT(rfq_id, stage) DO UPDATE SET target_date = ?, owner_department = ?`)
+            .bind(crypto.randomUUID(), user.company_id, rfqId, s.stage, s.owner, d, d, s.owner).run();
+        } catch {}
+      }
+    }
+
+    // Save parallel department review targets
+    const selectedDeptIds = form.getAll('dept_ids[]').map(v => v.toString());
+    for (const deptId of selectedDeptIds) {
+      const targetDate = form.get(`dept_target_${deptId}`)?.toString() || '';
+      const dept = companyDepts.find((d: any) => d.id === deptId);
+      if (dept && targetDate) {
+        try {
+          await db.prepare(`INSERT INTO rfq_department_targets (id, company_id, rfq_id, department_id, department_name, target_date, status) VALUES (?, ?, ?, ?, ?, ?, 'not_started') ON CONFLICT(rfq_id, department_id) DO UPDATE SET target_date = ?`)
+            .bind(crypto.randomUUID(), user.company_id, rfqId, deptId, dept.department_name, targetDate, targetDate).run();
+        } catch {}
+      }
+    }
 
     // Log each change as activity
     for (const desc of changes) {
@@ -574,6 +623,8 @@ ${fields.part_name ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="pad
 
 // Fetch related data
 const customers = await db.prepare("SELECT id, company_name FROM customers WHERE user_id = ? ORDER BY company_name").bind(user.id).all<any>();
+let companyDepts: any[] = [];
+try { const res = await db.prepare("SELECT id, department_name FROM departments WHERE company_id = ? AND is_active = 1 ORDER BY sort_order, department_name").bind(user.company_id).all<any>(); companyDepts = res.results || []; } catch {}
 const rfqNotes = await db.prepare("SELECT * FROM notes WHERE rfq_id = ? AND user_id = ? ORDER BY created_at DESC").bind(rfqId, user.id).all<any>();
 const rfqActivity = await db.prepare("SELECT * FROM activity WHERE entity_type = 'rfq' AND entity_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 30").bind(rfqId, user.id).all<any>();
 const attachments = await db.prepare("SELECT * FROM rfq_attachments WHERE rfq_id = ? AND user_id = ? ORDER BY created_at DESC").bind(rfqId, user.id).all<any>();
@@ -600,10 +651,101 @@ if (rfq.status === 'costing' || rfq.status === 'quote_ready') {
   } catch (_) { /* tables may not exist yet */ }
 }
 
+// Parallel reviews data
+let parallelReviews: any[] = [];
+try {
+  const prResult = await db.prepare("SELECT pr.*, u.name as reviewer_name FROM rfq_parallel_reviews pr LEFT JOIN users u ON pr.assigned_to = u.id WHERE pr.rfq_id = ? ORDER BY pr.review_type").bind(rfqId).all<any>();
+  parallelReviews = prResult.results || [];
+} catch (_) { /* table may not exist yet */ }
+
+// Department tasks data (new workflow engine)
+let deptTasks: any[] = [];
+try {
+  const dtResult = await db.prepare(
+    `SELECT dt.*, d.department_name, u.name as assigned_user_name
+     FROM rfq_department_tasks dt
+     JOIN departments d ON dt.department_id = d.id
+     LEFT JOIN users u ON dt.assigned_to = u.id
+     WHERE dt.rfq_id = ? AND dt.company_id = ?
+     ORDER BY d.sort_order, d.department_name`
+  ).bind(rfqId, user.company_id).all<any>();
+  deptTasks = dtResult.results || [];
+} catch (_) {}
+
+// Activity timeline
+let activityLog: any[] = [];
+try {
+  const actResult = await db.prepare(
+    `SELECT a.*, u.name as user_name FROM activity a LEFT JOIN users u ON a.user_id = u.id WHERE a.entity_type = 'rfq' AND a.entity_id = ? ORDER BY a.created_at DESC LIMIT 50`
+  ).bind(rfqId).all<any>();
+  activityLog = actResult.results || [];
+} catch (_) {}
+if (activityLog.length === 0) {
+  try {
+    const logResult = await db.prepare(
+      `SELECT al.*, u.name as user_name FROM rfq_activity_logs al LEFT JOIN users u ON al.performed_by = u.id WHERE al.rfq_id = ? ORDER BY al.performed_at DESC LIMIT 50`
+    ).bind(rfqId).all<any>();
+    activityLog = (logResult.results || []).map((l: any) => ({ ...l, created_at: l.performed_at, description: l.action_type }));
+  } catch (_) {}
+}
+
+// Compute department workflow metrics
+const todayDate = todayIST();
+const deptCompleted = deptTasks.filter((t: any) => t.status === 'completed').length;
+const deptTotal = deptTasks.length || parallelReviews.length || 0;
+const deptProgress = deptTotal > 0 ? Math.round((deptCompleted / deptTotal) * 100) : 0;
+
+// Find bottleneck (most overdue incomplete task)
+let bottleneck: any = null;
+let maxOverdue = 0;
+for (const t of deptTasks) {
+  if (t.status !== 'completed' && t.target_date && t.target_date < todayDate) {
+    const overdueDays = Math.floor((new Date(todayDate).getTime() - new Date(t.target_date).getTime()) / 86400000);
+    if (overdueDays > maxOverdue) { maxOverdue = overdueDays; bottleneck = { ...t, overdue_days: overdueDays }; }
+  }
+}
+// Fallback to parallel reviews for bottleneck
+if (!bottleneck && parallelReviews.length > 0) {
+  const pending = parallelReviews.find((r: any) => r.status !== 'completed');
+  if (pending) bottleneck = { department_name: { manufacturing_engineering: 'Manufacturing Engineering', tool_engineering: 'Tool Engineering', material: 'Material', sourcing: 'Sourcing' }[pending.review_type] || pending.review_type, assigned_user_name: pending.reviewer_name, overdue_days: 0, status: pending.status };
+}
+
+// Current owner logic
+const OWNER_MAP: Record<string, string> = {
+  new: 'Business Development', rfq_received: 'Business Development', reviewing: 'Product Development',
+  rfq_preparation: 'Product Development', parallel_review: 'Product Development', department_reviews: 'Product Development',
+  consolidation: 'Product Development', development_consolidation: 'Product Development',
+  costing: 'Customer Pricing', pricing_review: 'Customer Pricing',
+  management_review: 'Management', quote_ready: 'Customer Pricing',
+  quote_sent: 'Business Development', quote_submitted: 'Business Development',
+  won: 'Business Development', lost: 'Business Development', hold: 'Management', cancelled: 'Management',
+};
+const currentOwner = OWNER_MAP[rfq.status] || 'Unknown';
+
+// If in department review, find specific waiting department
+let waitingOn = currentOwner;
+if (['parallel_review', 'department_reviews'].includes(rfq.status)) {
+  const pendingTask = deptTasks.find((t: any) => t.status !== 'completed');
+  if (pendingTask) waitingOn = pendingTask.department_name;
+  else {
+    const pendingReview = parallelReviews.find((r: any) => r.status !== 'completed');
+    if (pendingReview) waitingOn = { manufacturing_engineering: 'Manufacturing Engineering', tool_engineering: 'Tool Engineering', material: 'Material', sourcing: 'Sourcing' }[pendingReview.review_type] || pendingReview.review_type;
+  }
+}
+
+// Revision history
+let revisions: any[] = [];
+try {
+  const revResult = await db.prepare("SELECT rv.*, u.name as changed_by_name FROM rfq_revisions rv LEFT JOIN users u ON rv.changed_by = u.id WHERE rv.rfq_id = ? ORDER BY rv.revision_number DESC LIMIT 10").bind(rfqId).all<any>();
+  revisions = revResult.results || [];
+} catch (_) { /* table may not exist yet */ }
+
 const statusColors: Record<string, string> = {
-  new: 'bg-blue-500/10 text-blue-400', reviewing: 'bg-purple-500/10 text-purple-400',
-  costing: 'bg-amber-500/10 text-amber-400', quote_ready: 'bg-cyan-500/10 text-cyan-400',
-  quote_sent: 'bg-indigo-500/10 text-indigo-400', won: 'bg-success/10 text-success',
+  new: 'bg-blue-500/10 text-blue-400', reviewing: 'bg-indigo-500/10 text-indigo-400',
+  parallel_review: 'bg-purple-500/10 text-purple-400', consolidation: 'bg-violet-500/10 text-violet-400',
+  costing: 'bg-amber-500/10 text-amber-400', management_review: 'bg-orange-500/10 text-orange-400',
+  quote_ready: 'bg-cyan-500/10 text-cyan-400',
+  quote_sent: 'bg-teal-500/10 text-teal-400', won: 'bg-success/10 text-success',
   lost: 'bg-danger/10 text-danger',
 };
 const priorityColors: Record<string, string> = {
@@ -678,59 +820,83 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
       <div>
         <a href="/workspace/rfqs" class="text-sm text-text-muted hover:text-primary transition-colors">← RFQs</a>
         <h1 class="heading-1-workspace mt-1">{rfq.rfq_number}</h1>
+        {rfq.part_name && <p class="text-sm text-text-muted mt-0.5">{rfq.part_name}</p>}
         <div class="flex items-center gap-3 mt-2 flex-wrap">
-          <span class:list={["text-xs px-2 py-0.5 rounded-full capitalize", statusColors[rfq.status] || '']}>{rfq.status.replace('_', ' ')}</span>
+          <span class:list={["text-xs px-2.5 py-1 rounded-full capitalize font-medium border", statusColors[rfq.status] || '']}>
+            {({ new: 'RFQ Received', reviewing: 'Product Development Review', parallel_review: 'Department Review', consolidation: 'PD Consolidation', costing: 'Customer Pricing', management_review: 'Management Review', quote_ready: 'Quote Ready', quote_sent: 'Quote Submitted', won: 'Won', lost: 'Lost' })[rfq.status] || rfq.status.replace('_', ' ')}
+          </span>
           <span class:list={["text-xs px-2 py-0.5 rounded-full capitalize", priorityColors[rfq.priority] || '']}>{rfq.priority}</span>
+          {rfq.estimated_value && <span class="text-xs font-medium" title={formatCompactCurrency(Number(rfq.estimated_value), rfq.currency_code || 'INR').full}>{formatCompactCurrency(Number(rfq.estimated_value), rfq.currency_code || 'INR').compact}</span>}
         </div>
-        <!-- Metadata Bar -->
+        <!-- Workflow Summary Bar -->
         <div class="flex items-center gap-4 mt-3 text-xs text-text-muted flex-wrap">
-          <span>Created: {createdDate.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}</span>
-          <span>Updated: {updatedDate.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })} {updatedDate.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}</span>
-          <span>Age: {rfqAgeDays} {rfqAgeDays === 1 ? 'Day' : 'Days'}</span>
+          {rfq.company_name && <span>Customer: <span class="text-text font-medium">{rfq.company_name}</span></span>}
+          <span>Owner: <span class="text-text font-medium">{currentOwner}</span></span>
+          {waitingOn !== currentOwner && <span>Waiting: <span class="text-warning font-medium">{waitingOn}</span></span>}
+          <span>Age: <span class="font-medium">{rfqAgeDays} Days</span></span>
+          {rfq.due_date && <span>Due: <span class:list={[isOverdue ? 'text-danger font-medium' : '']}>{new Date(rfq.due_date + 'T00:00:00Z').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span></span>}
           {daysRemaining !== null && (
-            <span class:list={[isOverdue ? 'text-danger font-medium' : daysRemaining <= 3 ? 'text-warning' : '']}>
-              {isOverdue ? `Overdue by ${Math.abs(daysRemaining)} Days` : `${daysRemaining} Days Left`}
+            <span class:list={[isOverdue ? 'text-danger font-medium' : daysRemaining <= 3 ? 'text-warning font-medium' : 'text-green-400 font-medium']}>
+              {isOverdue ? `${Math.abs(daysRemaining)} Days Overdue` : `${daysRemaining} Days Left`}
             </span>
           )}
         </div>
       </div>
       <div class="flex gap-2 flex-wrap" id="header-actions">
-        <!-- Workflow-driven action buttons -->
-        <div id="view-actions" class="flex gap-2 items-center">
+        <div id="view-actions" class="flex gap-2 items-center flex-wrap">
+          {/* Business Development actions */}
           {rfq.status === 'new' && (
-            <form method="POST">
-              <input type="hidden" name="action" value="advance_status" />
-              <input type="hidden" name="new_status" value="reviewing" />
-              <button type="submit" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-semibold transition-colors">▶ Start Review</button>
+            <form method="POST"><input type="hidden" name="action" value="advance_status" /><input type="hidden" name="new_status" value="reviewing" />
+              <button type="submit" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold transition-colors">Assign to Product Development</button>
             </form>
           )}
+          {/* Product Development actions */}
           {rfq.status === 'reviewing' && (
-            <form method="POST">
-              <input type="hidden" name="action" value="advance_status" />
-              <input type="hidden" name="new_status" value="costing" />
-              <button type="submit" class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold transition-colors">✓ Complete Review</button>
+            <form method="POST"><input type="hidden" name="action" value="advance_status" /><input type="hidden" name="new_status" value="parallel_review" />
+              <button type="submit" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-semibold transition-colors">Send to Department Review</button>
             </form>
           )}
+          {/* PD Consolidation actions */}
+          {rfq.status === 'consolidation' && (
+            <form method="POST"><input type="hidden" name="action" value="advance_status" /><input type="hidden" name="new_status" value="costing" />
+              <button type="submit" class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold transition-colors">Send to Customer Pricing</button>
+            </form>
+          )}
+          {/* Customer Pricing actions */}
           {rfq.status === 'costing' && (
-            <a href="#costing-dashboard" class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold transition-colors inline-flex items-center">⚙ Continue Costing</a>
+            <form method="POST"><input type="hidden" name="action" value="advance_status" /><input type="hidden" name="new_status" value="management_review" />
+              <button type="submit" class="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-lg text-xs font-semibold transition-colors">Send for Management Review</button>
+            </form>
           )}
+          {/* Management Review actions */}
+          {rfq.status === 'management_review' && (
+            <div class="flex gap-2">
+              <form method="POST"><input type="hidden" name="action" value="advance_status" /><input type="hidden" name="new_status" value="quote_ready" />
+                <button type="submit" class="px-4 py-2 bg-success hover:bg-success/90 text-white rounded-lg text-xs font-semibold transition-colors">✓ Approve</button>
+              </form>
+              <form method="POST"><input type="hidden" name="action" value="advance_status" /><input type="hidden" name="new_status" value="costing" />
+                <button type="submit" class="px-4 py-2 bg-warning hover:bg-warning/90 text-black rounded-lg text-xs font-semibold transition-colors">↩ Request Revision</button>
+              </form>
+            </div>
+          )}
+          {/* Quote Ready actions */}
           {rfq.status === 'quote_ready' && (
-            <a href="#commercial-quotation" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold transition-colors inline-flex items-center">📋 Prepare & Send Quote</a>
+            <form method="POST"><input type="hidden" name="action" value="advance_status" /><input type="hidden" name="new_status" value="quote_sent" />
+              <button type="submit" class="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-semibold transition-colors">📤 Submit Quote</button>
+            </form>
           )}
+          {/* Quote Submitted actions */}
           {rfq.status === 'quote_sent' && (
             <div class="flex gap-2">
-              <form method="POST">
-                <input type="hidden" name="action" value="advance_status" />
-                <input type="hidden" name="new_status" value="won" />
+              <form method="POST"><input type="hidden" name="action" value="advance_status" /><input type="hidden" name="new_status" value="won" />
                 <button type="submit" class="px-4 py-2 bg-success hover:bg-success/90 text-white rounded-lg text-xs font-semibold transition-colors">🏆 Mark Won</button>
               </form>
-              <form method="POST">
-                <input type="hidden" name="action" value="advance_status" />
-                <input type="hidden" name="new_status" value="lost" />
+              <form method="POST"><input type="hidden" name="action" value="advance_status" /><input type="hidden" name="new_status" value="lost" />
                 <button type="submit" class="px-4 py-2 bg-danger hover:bg-danger/90 text-white rounded-lg text-xs font-semibold transition-colors">✕ Mark Lost</button>
               </form>
             </div>
           )}
+          {/* Edit / Reopen */}
           {isWonLost ? (
             <button type="button" id="btn-reopen" class="px-3 py-2 border border-border text-text-muted rounded-lg text-xs hover:bg-surface-elevated transition-colors">Reopen RFQ</button>
           ) : (
@@ -777,22 +943,32 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
         <div id="view-details" class="bg-surface-card border border-border rounded-xl p-5 overflow-hidden">
           <h2 class="heading-2-workspace mb-4">RFQ Details</h2>
           <dl class="grid sm:grid-cols-2 gap-4 text-sm min-w-0">
+            <div class="min-w-0"><dt class="text-text-muted text-xs">Internal RFQ Number</dt><dd class="mt-0.5 font-mono">{rfq.rfq_number}</dd></div>
+            <div class="min-w-0"><dt class="text-text-muted text-xs">Internal RFQ Reference</dt><dd class="mt-0.5 break-words">{rfq.internal_rfq_reference || '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Customer</dt><dd class="mt-0.5 break-words">{rfq.company_name || '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Customer RFQ Number</dt><dd class="mt-0.5 break-words">{rfq.customer_rfq_number || '—'}</dd></div>
+            <div class="min-w-0"><dt class="text-text-muted text-xs">Customer Drawing Number</dt><dd class="mt-0.5 break-words">{rfq.customer_drawing_number || '—'}</dd></div>
+            <div class="min-w-0"><dt class="text-text-muted text-xs">Customer Part Number</dt><dd class="mt-0.5 break-words">{rfq.customer_part_number || '—'}</dd></div>
+            <div class="min-w-0"><dt class="text-text-muted text-xs">Customer Location</dt><dd class="mt-0.5 break-words">{rfq.customer_location || '—'}</dd></div>
+            <div class="min-w-0"><dt class="text-text-muted text-xs">Industry</dt><dd class="mt-0.5 break-words capitalize">{rfq.industry?.replace(/_/g, ' ') || '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">RFQ Type</dt><dd class="mt-0.5 break-words capitalize">{rfq.rfq_type?.replace('_', ' ') || '—'}</dd></div>
-            <div class="min-w-0"><dt class="text-text-muted text-xs">RFQ Source</dt><dd class="mt-0.5 break-words capitalize">{rfq.rfq_source || '—'}</dd></div>
+            <div class="min-w-0"><dt class="text-text-muted text-xs">Manufacturing Process</dt><dd class="mt-0.5 break-words capitalize">{rfq.manufacturing_process?.replace(/_/g, ' ') || '—'}</dd></div>
+            <div class="min-w-0"><dt class="text-text-muted text-xs">Product Category</dt><dd class="mt-0.5 break-words">{rfq.product_category || '—'}</dd></div>
+            <div class="min-w-0"><dt class="text-text-muted text-xs">Product Number</dt><dd class="mt-0.5 break-words">{rfq.product_number || '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Part / Assembly Name</dt><dd class="mt-0.5 break-words">{rfq.part_name || '—'}</dd></div>
-            <div class="min-w-0"><dt class="text-text-muted text-xs">Quantity</dt><dd class="mt-0.5 break-words">{rfq.quantity ? `${rfq.quantity.toLocaleString()} ${rfq.quantity_unit || 'pieces'}` : '—'}</dd></div>
-            <div class="min-w-0"><dt class="text-text-muted text-xs">Due Date</dt><dd class="mt-0.5 break-words">{rfq.due_date ? new Date(rfq.due_date).toLocaleDateString('en-IN') : '—'}</dd></div>
-            <div class="min-w-0"><dt class="text-text-muted text-xs">Priority</dt><dd class="mt-0.5 break-words capitalize">{rfq.priority}</dd></div>
-            <div class="min-w-0"><dt class="text-text-muted text-xs">Status</dt><dd class="mt-0.5 break-words capitalize">{rfq.status.replace('_', ' ')}</dd></div>
-            <div class="min-w-0"><dt class="text-text-muted text-xs">Estimated Value</dt><dd class="mt-0.5 break-words">{rfq.estimated_value ? formatCurrency(Number(rfq.estimated_value), rfq.currency_code || 'INR') : '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Material</dt><dd class="mt-0.5 break-words">{rfq.material || '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Thickness</dt><dd class="mt-0.5 break-words">{rfq.thickness ? `${rfq.thickness} mm` : '—'}</dd></div>
+            <div class="min-w-0"><dt class="text-text-muted text-xs">Quantity</dt><dd class="mt-0.5 break-words">{rfq.quantity ? `${rfq.quantity.toLocaleString()} ${rfq.quantity_unit || 'pieces'}` : '—'}</dd></div>
+            <div class="min-w-0"><dt class="text-text-muted text-xs">RFQ Source</dt><dd class="mt-0.5 break-words capitalize">{rfq.rfq_source?.replace(/_/g, ' ') || '—'}</dd></div>
+            <div class="min-w-0"><dt class="text-text-muted text-xs">Priority</dt><dd class="mt-0.5 break-words capitalize">{rfq.priority}</dd></div>
+            <div class="min-w-0"><dt class="text-text-muted text-xs">Estimated Value</dt><dd class="mt-0.5 break-words">{rfq.estimated_value ? formatCurrency(Number(rfq.estimated_value), rfq.currency_code || 'INR') : '—'}</dd></div>
+            <div class="min-w-0"><dt class="text-text-muted text-xs">RFQ Received Date</dt><dd class="mt-0.5 break-words">{rfq.rfq_received_date ? new Date(rfq.rfq_received_date).toLocaleDateString('en-IN') : '—'}</dd></div>
+            <div class="min-w-0"><dt class="text-text-muted text-xs">Due Date</dt><dd class="mt-0.5 break-words">{rfq.due_date ? new Date(rfq.due_date).toLocaleDateString('en-IN') : '—'}</dd></div>
+            <div class="min-w-0"><dt class="text-text-muted text-xs">Quote Submission Due</dt><dd class="mt-0.5 break-words">{rfq.quote_submission_due_date ? new Date(rfq.quote_submission_due_date).toLocaleDateString('en-IN') : '—'}</dd></div>
+            <div class="min-w-0"><dt class="text-text-muted text-xs">SOP Date</dt><dd class="mt-0.5 break-words">{rfq.sop_date ? new Date(rfq.sop_date).toLocaleDateString('en-IN') : '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Win Probability</dt><dd class="mt-0.5 break-words">{rfq.win_probability != null ? `${rfq.win_probability}%` : '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Follow-Up Date</dt><dd class="mt-0.5 break-words">{rfq.follow_up_date ? new Date(rfq.follow_up_date).toLocaleDateString('en-IN') : '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Project</dt><dd class="mt-0.5 break-words">{rfq.project_name ? <a href={`/workspace/projects/${rfq.project_id}`} class="text-primary hover:underline">{rfq.project_name}</a> : '—'}</dd></div>
-            <div class="min-w-0"><dt class="text-text-muted text-xs">Internal RFQ Number</dt><dd class="mt-0.5 break-words font-mono text-text-muted">{rfq.rfq_number}</dd></div>
           </dl>
           {rfq.notes && (
             <div class="mt-4 pt-4 border-t border-border">
@@ -815,6 +991,7 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
           </div>
 
           <div class="grid sm:grid-cols-2 gap-4 text-sm">
+            <!-- Customer Information -->
             <div>
               <label class="block text-xs font-medium mb-1.5">Customer</label>
               <select name="customer_id" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors">
@@ -826,8 +1003,35 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
             </div>
             <div>
               <label class="block text-xs font-medium mb-1.5">Customer RFQ Number</label>
-              <input type="text" name="customer_rfq_number" value={rfq.customer_rfq_number || ''} class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+              <input type="text" name="customer_rfq_number" value={rfq.customer_rfq_number || ''} class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" placeholder="TVS/24" />
             </div>
+            <div>
+              <label class="block text-xs font-medium mb-1.5">Internal RFQ Reference</label>
+              <input type="text" name="internal_rfq_reference" value={rfq.internal_rfq_reference || ''} class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" placeholder="SMAE/RFQ/2027/052" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium mb-1.5">Customer Drawing Number</label>
+              <input type="text" name="customer_drawing_number" value={rfq.customer_drawing_number || ''} class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium mb-1.5">Customer Part Number</label>
+              <input type="text" name="customer_part_number" value={rfq.customer_part_number || ''} class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium mb-1.5">Customer Location</label>
+              <input type="text" name="customer_location" value={rfq.customer_location || ''} class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" placeholder="Hosur" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium mb-1.5">Industry</label>
+              <select name="industry" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors">
+                <option value="">— Select —</option>
+                {['automotive','consumer_electronics','industrial','aerospace','medical','appliances','other'].map(i => (
+                  <option value={i} selected={rfq.industry === i}>{i.replace(/_/g, ' ')}</option>
+                ))}
+              </select>
+            </div>
+
+            <!-- Product Information -->
             <div>
               <label class="block text-xs font-medium mb-1.5">RFQ Type</label>
               <select name="rfq_type" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors">
@@ -837,13 +1041,20 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
               </select>
             </div>
             <div>
-              <label class="block text-xs font-medium mb-1.5">RFQ Source</label>
-              <select name="rfq_source" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors">
-                <option value="">— Select —</option>
-                {['email','phone','walk_in','website','referral','tender','repeat'].map(s => (
-                  <option value={s} selected={rfq.rfq_source === s}>{s.replace(/_/g, ' ')}</option>
+              <label class="block text-xs font-medium mb-1.5">Manufacturing Process</label>
+              <select name="manufacturing_process" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors">
+                {['press_parts','injection_molding','cnc_machining','sheet_metal','die_casting','forging','fabrication','other'].map(m => (
+                  <option value={m} selected={rfq.manufacturing_process === m}>{m.replace(/_/g, ' ')}</option>
                 ))}
               </select>
+            </div>
+            <div>
+              <label class="block text-xs font-medium mb-1.5">Product Category</label>
+              <input type="text" name="product_category" value={rfq.product_category || ''} class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium mb-1.5">Product Number</label>
+              <input type="text" name="product_number" value={rfq.product_number || ''} class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
             </div>
             <div>
               <label class="block text-xs font-medium mb-1.5">Part / Assembly Name</label>
@@ -867,6 +1078,27 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
               <label class="block text-xs font-medium mb-1.5">Due Date</label>
               <input type="date" name="due_date" id="edit_due_date" value={rfq.due_date || ''} class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
               <p id="err_edit_due_date" class="text-xs text-danger mt-1 hidden"></p>
+            </div>
+            <div>
+              <label class="block text-xs font-medium mb-1.5">RFQ Received Date</label>
+              <input type="date" name="rfq_received_date" value={rfq.rfq_received_date || ''} class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium mb-1.5">Quote Submission Due Date</label>
+              <input type="date" name="quote_submission_due_date" value={rfq.quote_submission_due_date || ''} class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium mb-1.5">SOP Date</label>
+              <input type="date" name="sop_date" value={rfq.sop_date || ''} class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium mb-1.5">RFQ Source</label>
+              <select name="rfq_source" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors">
+                <option value="">— Select —</option>
+                {['email','customer_portal','phone','customer_visit','referral','tender','other'].map(s => (
+                  <option value={s} selected={rfq.rfq_source === s}>{s.replace(/_/g, ' ')}</option>
+                ))}
+              </select>
             </div>
             <div>
               <label class="block text-xs font-medium mb-1.5">Priority</label>
@@ -924,261 +1156,343 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
               <textarea name="notes" rows="3" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors resize-none">{rfq.notes || ''}</textarea>
             </div>
           </div>
+
+          <!-- Workflow Target Dates -->
+          <div class="mt-6 pt-4 border-t border-border">
+            <h3 class="text-xs font-semibold uppercase text-text-muted mb-3">Workflow Target Dates</h3>
+            <div class="grid sm:grid-cols-3 gap-4">
+              <div>
+                <label class="block text-xs font-medium mb-1.5">Product Development</label>
+                <input type="date" name="target_product_development" value="" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium mb-1.5">PD Consolidation</label>
+                <input type="date" name="target_consolidation" value="" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium mb-1.5">Customer Pricing</label>
+                <input type="date" name="target_customer_pricing" value="" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium mb-1.5">Management Review</label>
+                <input type="date" name="target_management_review" value="" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium mb-1.5">Quote Ready</label>
+                <input type="date" name="target_quote_ready" value="" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium mb-1.5">Quote Submission</label>
+                <input type="date" name="target_quote_submitted" value="" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Parallel Department Review Planning -->
+          <div class="mt-6 pt-4 border-t border-border">
+            <h3 class="text-xs font-semibold uppercase text-text-muted mb-3">Parallel Department Review Planning</h3>
+            <p class="text-[11px] text-text-muted mb-3">Select departments and set target dates for parallel review.</p>
+            {companyDepts.length > 0 ? (
+              <div class="space-y-2">
+                {companyDepts.map((d: any) => (
+                  <div class="flex items-center gap-3 py-1.5">
+                    <input type="checkbox" name="dept_ids[]" value={d.id} class="w-3.5 h-3.5 rounded border-border text-primary" />
+                    <span class="text-xs font-medium flex-1">{d.department_name}</span>
+                    <input type="date" name={`dept_target_${d.id}`} class="px-2 py-1 bg-surface-elevated border border-border rounded text-[11px] w-[130px]" />
+                  </div>
+                ))}
+              </div>
+            ) : <p class="text-xs text-text-muted italic">No departments configured.</p>}
+          </div>
         </form>
 
-        <!-- Costing Review Dashboard -->
-        {(rfq.status === 'costing' || rfq.status === 'quote_ready') && (
-          <div id="costing-dashboard" class:list={["bg-surface-card border rounded-xl", costingBlocked ? "border-amber-500/50 ring-2 ring-amber-500/20" : "border-border"]}>
-            {costingBlocked && (
-              <div class="p-4 bg-amber-500/10 border-b border-amber-500/30 rounded-t-xl">
-                <div class="flex items-center gap-2 mb-1">
-                  <svg class="w-5 h-5 text-amber-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
-                  <p class="text-sm font-semibold text-amber-400">Before moving this RFQ to Quote Ready, complete the pending costing reviews and approvals.</p>
-                </div>
-              </div>
-            )}
-            <div class="p-4 border-b border-border flex items-center justify-between">
-              <div class="flex items-center gap-3">
-                <h2 class="heading-2-workspace">Costing Review Dashboard</h2>
-                <span class="text-xs px-2 py-0.5 bg-amber-500/10 text-amber-400 rounded-full">{costingCompletion}% Complete</span>
-              </div>
-              {quoteReadyCheck.allowed && rfq.status === 'costing' && (
-                <span class="text-xs text-success font-medium">✓ Ready for Quote</span>
-              )}
-            </div>
+        <!-- Current Stage Banner -->
+        <div class:list={["border rounded-xl p-4 mb-4", bottleneck && bottleneck.overdue_days > 0 ? 'bg-red-500/5 border-red-500/30' : 'bg-surface-card border-border']}>
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 text-xs">
+            <div><span class="text-text-muted block">Current Stage</span><span class="text-sm font-bold mt-0.5 block">{OWNER_MAP[rfq.status] ? (OWNER_MAP[rfq.status] === waitingOn ? waitingOn : waitingOn) : rfq.status.replace('_',' ')}</span></div>
+            <div><span class="text-text-muted block">Current Owner</span><span class="text-sm font-bold mt-0.5 block">{waitingOn}</span></div>
+            <div><span class="text-text-muted block">RFQ Age</span><span class="text-sm font-bold mt-0.5 block">{rfqAgeDays} Days</span></div>
+            <div><span class="text-text-muted block">Quote Target</span><span class:list={["text-sm font-bold mt-0.5 block", isOverdue ? 'text-danger' : daysRemaining !== null && daysRemaining <= 2 ? 'text-warning' : '']}>{rfq.due_date ? new Date(rfq.due_date + 'T00:00:00Z').toLocaleDateString('en-IN', {day:'2-digit',month:'short',year:'numeric'}) : '—'}</span></div>
+            <div><span class="text-text-muted block">Days Remaining</span><span class:list={["text-sm font-bold mt-0.5 block", isOverdue ? 'text-danger' : daysRemaining !== null && daysRemaining <= 2 ? 'text-warning' : 'text-green-400']}>{daysRemaining !== null ? (isOverdue ? `${Math.abs(daysRemaining)} Overdue` : `${daysRemaining} Days`) : '—'}</span></div>
+            <div><span class="text-text-muted block">Revision</span><span class="text-sm font-bold mt-0.5 block">R{revisions.length > 0 ? revisions[0].revision_number : 0}</span></div>
+          </div>
+        </div>
 
-            {reviewCategories.length === 0 ? (
-              <div class="p-6 text-center">
-                <p class="text-text-muted text-sm mb-4">No review categories initialized. Set up the costing workflow to track review progress.</p>
-                <form method="POST">
-                  <input type="hidden" name="action" value="init_costing_reviews" />
-                  <button type="submit" class="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Initialize Reviews (Default Template)</button>
-                </form>
-              </div>
-            ) : (
-              <div class="p-4 space-y-3">
-                <!-- Progress Bar -->
-                <div class="w-full bg-surface-elevated rounded-full h-2">
-                  <div class="bg-primary h-2 rounded-full transition-all" style={`width: ${costingCompletion}%`}></div>
-                </div>
-
-                <!-- Category Grid -->
-                <div class="grid gap-3">
-                  {reviewCategories.map((cat) => {
-                    const activities = reviewActivities[cat.id] || [];
-                    const completedCount = activities.filter(a => a.status === 'completed').length;
-                    const totalCount = activities.length;
-                    const statusIcon = cat.status === 'completed' ? '✓' : cat.status === 'in_progress' ? '◐' : cat.status === 'rejected' ? '✕' : cat.status === 'rework_required' ? '↺' : '○';
-                    const badgeClass = cat.status === 'not_started' ? 'bg-gray-100 text-gray-600 border-gray-300' : cat.status === 'in_progress' ? 'bg-blue-50 text-blue-600 border-blue-300' : cat.status === 'completed' ? 'bg-green-50 text-green-600 border-green-300' : cat.status === 'rework_required' ? 'bg-orange-50 text-orange-600 border-orange-300' : 'bg-red-50 text-red-600 border-red-300';
-                    const isManagement = cat.category_key === 'management';
-                    const hasActivities = totalCount > 0;
-                    return (
-                      <div class:list={["border rounded-lg p-3", costingBlocked && cat.is_required && cat.status !== 'completed' ? "border-amber-500/50 bg-amber-500/5" : "border-border"]}>
-                        <div class="flex items-center justify-between gap-3">
-                          <div>
-                            <span class="text-sm font-medium">{getCategoryLabel(cat.category_key)}{!cat.is_required ? ' (optional)' : ''}</span>
-                            {hasActivities && <span class="text-xs text-text-muted ml-2">{completedCount}/{totalCount} Activities Completed</span>}
-                          </div>
-                          {/* Case 1: Has sub-activities → read-only badge */}
-                          {hasActivities && !isManagement && (
-                            <span class:list={["h-8 text-xs font-semibold rounded-full px-3 inline-flex items-center border", badgeClass]}>
-                              {statusIcon} {STATUS_LABELS[cat.status as keyof typeof STATUS_LABELS]}
-                            </span>
-                          )}
-                          {/* Case 2: No sub-activities, not management → editable dropdown */}
-                          {!hasActivities && !isManagement && (
-                            <form method="POST">
-                              <input type="hidden" name="action" value="update_review_status" />
-                              <input type="hidden" name="category_id" value={cat.id} />
-                              <select name="new_status" onchange="this.form.submit()" class:list={["h-8 text-xs font-semibold rounded-full px-3 pr-7 cursor-pointer appearance-none transition-all border-2 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-offset-1 focus:ring-primary", cat.status === 'not_started' ? 'bg-white border-gray-300 text-gray-600' : cat.status === 'in_progress' ? 'bg-white border-blue-400 text-blue-600' : cat.status === 'completed' ? 'bg-white border-green-400 text-green-600' : cat.status === 'rework_required' ? 'bg-white border-orange-400 text-orange-600' : 'bg-white border-red-400 text-red-600']} style="background-image:url('data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%236b7280%22 stroke-width=%222.5%22><path d=%22M6 9l6 6 6-6%22/></svg>');background-repeat:no-repeat;background-position:right 8px center;">
-                                <option value="not_started" selected={cat.status === 'not_started'}>○ Not Started</option>
-                                <option value="in_progress" selected={cat.status === 'in_progress'}>◐ In Progress</option>
-                                <option value="completed" selected={cat.status === 'completed'}>✓ Completed</option>
-                                <option value="rework_required" selected={cat.status === 'rework_required'}>↺ Rework Required</option>
-                                <option value="rejected" selected={cat.status === 'rejected'}>✕ Rejected</option>
-                              </select>
-                            </form>
-                          )}
-                          {/* Case 3: Management Approval → status badge (actions below) */}
-                          {isManagement && (
-                            <span class:list={["h-8 text-xs font-semibold rounded-full px-3 inline-flex items-center border", badgeClass]}>
-                              {statusIcon} {STATUS_LABELS[cat.status as keyof typeof STATUS_LABELS]}
-                            </span>
-                          )}
-                        </div>
-                        {/* Sub-activities (for categories that have them) */}
-                        {hasActivities && (
-                          <div class="mt-3 space-y-2 pl-2">
-                            {activities.map((act) => (
-                              <div class="flex items-center justify-between gap-3">
-                                <span class="text-sm text-text-muted">{act.name}</span>
-                                <form method="POST">
-                                  <input type="hidden" name="action" value="update_activity_status" />
-                                  <input type="hidden" name="activity_id" value={act.id} />
-                                  <select name="new_status" onchange="this.form.submit()" class:list={["h-8 text-xs font-semibold rounded-full px-3 pr-7 cursor-pointer appearance-none transition-all border-2 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-offset-1 focus:ring-primary", act.status === 'not_started' ? 'bg-white border-gray-300 text-gray-600' : act.status === 'in_progress' ? 'bg-white border-blue-400 text-blue-600' : act.status === 'completed' ? 'bg-white border-green-400 text-green-600' : act.status === 'rework_required' ? 'bg-white border-orange-400 text-orange-600' : 'bg-white border-red-400 text-red-600']} style="background-image:url('data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%236b7280%22 stroke-width=%222.5%22><path d=%22M6 9l6 6 6-6%22/></svg>');background-repeat:no-repeat;background-position:right 8px center;">
-                                    <option value="not_started" selected={act.status === 'not_started'}>○ Not Started</option>
-                                    <option value="in_progress" selected={act.status === 'in_progress'}>◐ In Progress</option>
-                                    <option value="completed" selected={act.status === 'completed'}>✓ Completed</option>
-                                    <option value="rework_required" selected={act.status === 'rework_required'}>↺ Rework</option>
-                                    <option value="rejected" selected={act.status === 'rejected'}>✕ Rejected</option>
-                                  </select>
-                                </form>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        {/* Management Approval actions */}
-                        {isManagement && (
-                          <form method="POST" class="mt-3 space-y-2 border-t border-border pt-3">
-                            <input type="hidden" name="action" value="management_approval" />
-                            <input type="hidden" name="category_id" value={cat.id} />
-                            <textarea name="remarks" rows="2" placeholder="Comments (optional)" class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-xs focus:outline-none focus:border-primary resize-none"></textarea>
-                            <div class="flex gap-2">
-                              <button type="submit" name="decision" value="approve" class="px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-lg text-xs font-medium transition-colors">✓ Approve</button>
-                              <button type="submit" name="decision" value="rework" class="px-3 py-1.5 bg-orange-500 hover:bg-orange-600 text-white rounded-lg text-xs font-medium transition-colors">↺ Request Rework</button>
-                              <button type="submit" name="decision" value="reject" class="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-medium transition-colors">✕ Reject</button>
-                            </div>
-                            {cat.remarks && <p class="text-xs text-text-muted italic">Last remarks: {cat.remarks}</p>}
-                            {cat.completed_date && cat.status === 'completed' && <p class="text-xs text-success">Approved on {cat.completed_date}</p>}
-                          </form>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Quote Ready / Quote Sent validation */}
-                {!quoteReadyCheck.allowed && quoteReadyCheck.blockers.length > 0 && (
-                  <div class="mt-3 p-4 bg-amber-500/5 border border-amber-500/20 rounded-lg">
-                    <div class="flex items-center gap-2 mb-2">
-                      <svg class="w-4 h-4 text-amber-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
-                      <p class="text-sm font-medium text-amber-400">
-                        {rfq.status === 'costing' ? 'RFQ cannot be moved to Quote Ready.' : 'RFQ cannot be moved to Quote Sent.'}
-                      </p>
+        <!-- Workflow Progress (Dynamic with actual departments) -->
+        <div class="bg-surface-card border border-border rounded-xl p-4 mb-4">
+          <h2 class="text-sm font-semibold mb-3">Workflow Progress</h2>
+          <!-- Sequential stages with parallel department block -->
+          <div class="space-y-2">
+            {(() => {
+              const stageOrder = ['new','reviewing','parallel_review','consolidation','costing','management_review','quote_ready','quote_sent','won'];
+              const currentIdx = stageOrder.indexOf(rfq.status);
+              const seqStages = [
+                { key: 'new', label: 'Business Development', owner: 'Business Development' },
+                { key: 'reviewing', label: 'Product Development', owner: 'Product Development' },
+              ];
+              const postParallel = [
+                { key: 'consolidation', label: 'PD Consolidation', owner: 'Product Development' },
+                { key: 'costing', label: 'Customer Pricing', owner: 'Customer Pricing' },
+                { key: 'management_review', label: 'Management Review', owner: 'Management' },
+                { key: 'quote_ready', label: 'Quote Ready', owner: 'Customer Pricing' },
+                { key: 'quote_sent', label: 'Quote Submitted', owner: 'Customer Pricing' },
+                { key: 'won', label: rfq.status === 'lost' ? 'Lost' : 'Won', owner: 'Business Development' },
+              ];
+              const getStatus = (key: string) => {
+                const idx = stageOrder.indexOf(key);
+                if (rfq.status === 'won' || idx < currentIdx) return 'done';
+                if (rfq.status === 'lost' && key === 'won') return 'lost';
+                if (idx === currentIdx) return 'current';
+                return 'pending';
+              };
+              const renderStage = (s: {key:string,label:string,owner:string}) => {
+                const st = getStatus(s.key);
+                return (
+                  <div class="flex items-center gap-3 py-1.5">
+                    <div class:list={["w-5 h-5 rounded-full flex items-center justify-center text-[9px] font-bold shrink-0",
+                      st === 'done' ? 'bg-green-500 text-white' : st === 'current' ? 'bg-primary text-white ring-2 ring-primary/30' : st === 'lost' ? 'bg-red-500 text-white' : 'bg-surface border border-border text-text-muted']}>
+                      {st === 'done' ? '✓' : st === 'current' ? '●' : st === 'lost' ? '✗' : ''}
                     </div>
-                    <p class="text-xs text-text-muted mb-2">Complete all mandatory costing reviews and approvals first.</p>
-                    <p class="text-xs font-medium text-text-muted mb-1">Pending Reviews:</p>
-                    <ul class="text-xs text-text-muted space-y-0.5 max-h-32 overflow-y-auto">
-                      {quoteReadyCheck.blockers.slice(0, 10).map(b => <li>• {b}</li>)}
-                      {quoteReadyCheck.blockers.length > 10 && <li class="text-amber-400">...and {quoteReadyCheck.blockers.length - 10} more</li>}
-                    </ul>
+                    <div class="flex-1 min-w-0">
+                      <span class:list={["text-xs font-medium", st === 'current' ? 'text-primary' : st === 'done' ? 'text-green-400' : 'text-text-muted']}>{s.label}</span>
+                      {st === 'current' && <span class="text-[10px] text-text-muted ml-2">← Current</span>}
+                    </div>
+                    <span class="text-[10px] text-text-muted">{s.owner}</span>
                   </div>
-                )}
-                {quoteReadyCheck.allowed && reviewCategories.length > 0 && (
-                  <div class="mt-3 p-3 bg-success/5 border border-success/20 rounded-lg flex items-center gap-2">
-                    <svg class="w-4 h-4 text-success shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><path d="M22 4L12 14.01l-3-3"/></svg>
-                    <p class="text-xs text-success font-medium">All mandatory reviews completed. RFQ is ready to advance.</p>
+                );
+              };
+              return (
+                <div>
+                  {seqStages.map(s => renderStage(s))}
+                  {/* Parallel Department Block */}
+                  <div class:list={["ml-2 border-l-2 pl-4 py-2 my-1 rounded-r-lg", getStatus('parallel_review') === 'current' ? 'border-primary bg-primary/5' : getStatus('parallel_review') === 'done' ? 'border-green-500' : 'border-border']}>
+                    <div class="flex items-center justify-between mb-2">
+                      <span class:list={["text-xs font-semibold", getStatus('parallel_review') === 'current' ? 'text-primary' : getStatus('parallel_review') === 'done' ? 'text-green-400' : 'text-text-muted']}>
+                        Parallel Department Reviews {getStatus('parallel_review') === 'current' && '← Current'}
+                      </span>
+                      {deptTotal > 0 && <span class="text-[10px] text-text-muted">{deptCompleted} / {deptTotal} Complete</span>}
+                    </div>
+                    {deptTasks.length > 0 ? deptTasks.map((t: any) => (
+                      <div class="flex items-center gap-2 py-0.5 text-xs">
+                        <span class:list={[t.status === 'completed' ? 'text-green-400' : t.status === 'in_progress' ? 'text-primary' : 'text-text-muted']}>{t.status === 'completed' ? '✓' : t.status === 'in_progress' ? '●' : '○'}</span>
+                        <span class:list={["flex-1", t.status === 'completed' ? 'text-green-400' : t.status === 'in_progress' ? 'text-text' : 'text-text-muted']}>{t.department_name}</span>
+                        {t.target_date && <span class:list={["text-[10px]", t.status !== 'completed' && t.target_date.slice(0,10) < todayDate ? 'text-danger' : 'text-text-muted']}>Target: {new Date(t.target_date.slice(0,10) + 'T00:00:00Z').toLocaleDateString('en-IN',{day:'2-digit',month:'short'})}</span>}
+                      </div>
+                    )) : parallelReviews.length > 0 ? parallelReviews.map((r: any) => {
+                      const lbl = {manufacturing_engineering:'Manufacturing Engineering',tool_engineering:'Tool Engineering',material:'Material',sourcing:'Sourcing'};
+                      return (
+                        <div class="flex items-center gap-2 py-0.5 text-xs">
+                          <span class:list={[r.status === 'completed' ? 'text-green-400' : 'text-text-muted']}>{r.status === 'completed' ? '✓' : '○'}</span>
+                          <span class:list={["flex-1", r.status === 'completed' ? 'text-green-400' : 'text-text-muted']}>{lbl[r.review_type as keyof typeof lbl] || r.review_type}</span>
+                        </div>
+                      );
+                    }) : <p class="text-[10px] text-text-muted italic">No departments assigned yet</p>}
                   </div>
-                )}
-              </div>
-            )}
+                  {postParallel.map(s => renderStage(s))}
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+
+        <!-- Department Status Matrix -->
+        {(deptTasks.length > 0 || parallelReviews.length > 0) && (
+          <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-x-auto">
+            <div class="p-4 border-b border-border flex items-center justify-between">
+              <h2 class="text-sm font-semibold">Department Status Matrix</h2>
+              {deptTotal > 0 && <span class="text-xs text-text-muted">{deptCompleted} / {deptTotal} Complete ({deptProgress}%)</span>}
+            </div>
+            <table class="w-full text-xs">
+              <thead>
+                <tr class="border-b border-border text-left text-text-muted">
+                  <th class="px-4 py-2 font-medium">Department</th>
+                  <th class="px-4 py-2 font-medium">Assigned</th>
+                  <th class="px-4 py-2 font-medium">Target</th>
+                  <th class="px-4 py-2 font-medium">Completed</th>
+                  <th class="px-4 py-2 font-medium">Remaining</th>
+                  <th class="px-4 py-2 font-medium">Delay</th>
+                  <th class="px-4 py-2 font-medium">Status</th>
+                  <th class="px-4 py-2 font-medium">Owner</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-border">
+                {deptTasks.length > 0 ? deptTasks.map((t: any) => {
+                  const aDate = t.assigned_date ? t.assigned_date.slice(0, 10) : '';
+                  const tDate = t.target_date ? t.target_date.slice(0, 10) : '';
+                  const cDate = t.actual_completion_date ? t.actual_completion_date.slice(0, 10) : '';
+                  const remaining = (t.status !== 'completed' && tDate) ? Math.floor((new Date(tDate + 'T00:00:00Z').getTime() - new Date(todayDate + 'T00:00:00Z').getTime()) / 86400000) : null;
+                  const delay = (t.status !== 'completed' && tDate && tDate < todayDate) ? Math.floor((new Date(todayDate + 'T00:00:00Z').getTime() - new Date(tDate + 'T00:00:00Z').getTime()) / 86400000) : 0;
+                  const trafficLight = t.status === 'completed' ? 'bg-green-500' : delay > 0 ? 'bg-red-500' : remaining === null || remaining > 2 ? 'bg-green-500' : 'bg-yellow-500';
+                  return (
+                    <tr class="hover:bg-surface/50">
+                      <td class="px-4 py-2 font-medium flex items-center gap-2"><span class:list={["w-2 h-2 rounded-full shrink-0", trafficLight]}></span>{t.department_name}</td>
+                      <td class="px-4 py-2 text-text-muted">{aDate ? new Date(aDate + 'T00:00:00Z').toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—'}</td>
+                      <td class="px-4 py-2 text-text-muted">{tDate ? new Date(tDate + 'T00:00:00Z').toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—'}</td>
+                      <td class="px-4 py-2 text-text-muted">{cDate ? new Date(cDate + 'T00:00:00Z').toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—'}</td>
+                      <td class:list={["px-4 py-2 font-medium", t.status === 'completed' ? 'text-green-400' : remaining !== null && remaining < 1 ? 'text-danger' : remaining !== null && remaining < 3 ? 'text-warning' : 'text-text-muted']}>
+                        {t.status === 'completed' ? 'Done' : remaining !== null ? (remaining > 0 ? `${remaining} Days` : 'Due') : '—'}
+                      </td>
+                      <td class:list={["px-4 py-2 font-medium", delay > 0 ? 'text-danger' : 'text-text-muted']}>
+                        {delay > 0 ? `${delay} Days` : '0'}
+                      </td>
+                      <td class="px-4 py-2">
+                        <span class:list={["capitalize font-medium",
+                          t.status === 'completed' ? 'text-green-400' : t.status === 'in_progress' ? 'text-blue-400' : t.status === 'assigned' ? 'text-indigo-400' : 'text-yellow-400']}>
+                          {t.status.replace('_', ' ')}
+                        </span>
+                      </td>
+                      <td class="px-4 py-2 text-text-muted">{t.assigned_user_name || '—'}</td>
+                    </tr>
+                  );
+                }) : parallelReviews.map((r: any) => {
+                  const lbl = {manufacturing_engineering:'Manufacturing Engineering',tool_engineering:'Tool Engineering',material:'Material',sourcing:'Sourcing'};
+                  return (
+                    <tr class="hover:bg-surface/50">
+                      <td class="px-4 py-2 font-medium flex items-center gap-2"><span class:list={["w-2 h-2 rounded-full shrink-0", r.status === 'completed' ? 'bg-green-500' : 'bg-yellow-500']}></span>{lbl[r.review_type as keyof typeof lbl] || r.review_type}</td>
+                      <td class="px-4 py-2 text-text-muted">{r.created_at ? new Date(r.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—'}</td>
+                      <td class="px-4 py-2 text-text-muted">—</td>
+                      <td class="px-4 py-2 text-text-muted">{r.completed_at ? new Date(r.completed_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—'}</td>
+                      <td class="px-4 py-2 text-text-muted">—</td>
+                      <td class="px-4 py-2 text-text-muted">0</td>
+                      <td class="px-4 py-2"><span class:list={["capitalize font-medium", r.status === 'completed' ? 'text-green-400' : 'text-blue-400']}>{r.status.replace('_',' ')}</span></td>
+                      <td class="px-4 py-2 text-text-muted">{r.reviewer_name || '—'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
 
-        <!-- Commercial & Quotation Information (visible at Quote Ready / Quote Sent) -->
-        {(rfq.status === 'quote_ready' || rfq.status === 'quote_sent') && (
-          <div id="commercial-quotation" class:list={["bg-surface-card border rounded-xl", fillCommercial ? "border-primary ring-2 ring-primary/20" : "border-border"]}>
-            {fillCommercial && (
-              <div class="p-3 bg-primary/10 border-b border-primary/30 rounded-t-xl">
-                <p class="text-sm font-medium text-primary">📋 Complete the quotation details below to proceed with sending the quote.</p>
-              </div>
-            )}
-            <div class="p-4 border-b border-border">
-              <h2 class="heading-2-workspace">Commercial & Quotation Information</h2>
-              <p class="text-xs text-text-muted mt-1">Complete before sending quotation</p>
+        <!-- Current Bottleneck -->
+        {bottleneck && bottleneck.overdue_days > 0 && (
+          <div class="bg-red-500/5 border border-red-500/30 rounded-xl p-4 mb-4">
+            <div class="flex items-center gap-2 mb-3">
+              <span class="w-3 h-3 rounded-full bg-red-500 animate-pulse"></span>
+              <h3 class="text-sm font-bold text-danger uppercase">Current Bottleneck</h3>
             </div>
-            <form method="POST" enctype="multipart/form-data" class="p-4">
-              <input type="hidden" name="action" value="update_commercial" />
-              <div class="grid sm:grid-cols-2 gap-4 text-sm">
-                <div>
-                  <label class="block text-xs font-medium mb-1.5">Quoted Price Per Piece <span class="text-danger">*</span></label>
-                  <input type="number" name="quoted_price" value={rfq.quoted_price || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" placeholder="45" />
-                </div>
-                <div>
-                  <label class="block text-xs font-medium mb-1.5">Total Quote Value <span class="text-danger">*</span></label>
-                  <input type="number" name="total_quote_value" value={rfq.total_quote_value || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" placeholder="500000" />
-                </div>
-                <div>
-                  <label class="block text-xs font-medium mb-1.5">Quotation Reference Number <span class="text-danger">*</span></label>
-                  <input type="text" name="quotation_reference" value={rfq.quotation_reference || ''} class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" placeholder="QTN-2026-001" />
-                </div>
-                <div>
-                  <label class="block text-xs font-medium mb-1.5">Customer Submission Date</label>
-                  <input type="date" name="customer_submission_date" value={rfq.customer_submission_date || ''} class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
-                </div>
-                <div>
-                  <label class="block text-xs font-medium mb-1.5">Win Probability (%)</label>
-                  <input type="number" name="win_probability" value={rfq.win_probability ?? ''} min="0" max="100" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" placeholder="50" />
-                </div>
-                <div>
-                  <label class="block text-xs font-medium mb-1.5">Expected Award Date</label>
-                  <input type="date" name="expected_award_date" value={rfq.expected_award_date || ''} class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
-                </div>
-                <div class="sm:col-span-2">
-                  <label class="block text-xs font-medium mb-1.5">Commercial Remarks</label>
-                  <textarea name="commercial_remarks" rows="2" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors resize-none" placeholder="Any additional notes on pricing, terms, or conditions...">{rfq.commercial_remarks || ''}</textarea>
-                </div>
+            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 text-xs">
+              <div><span class="text-text-muted block">Department</span><span class="font-bold text-sm">{bottleneck.department_name}</span></div>
+              <div><span class="text-text-muted block">Owner</span><span class="font-medium">{bottleneck.assigned_user_name || '—'}</span></div>
+              <div><span class="text-text-muted block">Target Date</span><span class="font-medium">{bottleneck.target_date ? new Date(bottleneck.target_date.slice(0,10) + 'T00:00:00Z').toLocaleDateString('en-IN', {day:'2-digit',month:'short',year:'numeric'}) : '—'}</span></div>
+              <div><span class="text-text-muted block">Days Overdue</span><span class="font-bold text-danger text-sm">{bottleneck.overdue_days}</span></div>
+              <div><span class="text-text-muted block">Impact</span><span class="font-medium text-warning">Product Development Consolidation blocked</span></div>
+            </div>
+          </div>
+        )}
 
-                {/* Process-specific cost fields */}
-                {(rfq.manufacturing_process === 'press_parts' || !rfq.manufacturing_process) && (<>
-                  <div><label class="block text-xs font-medium mb-1.5">Press Tool Cost</label><input type="number" name="press_tool_cost" value={rfq.press_tool_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
-                  <div><label class="block text-xs font-medium mb-1.5">Prototype Cost</label><input type="number" name="prototype_cost" value={rfq.prototype_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
-                  <div><label class="block text-xs font-medium mb-1.5">Development Cost</label><input type="number" name="development_cost" value={rfq.development_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
-                </>)}
-                {rfq.manufacturing_process === 'injection_molding' && (<>
-                  <div><label class="block text-xs font-medium mb-1.5">Mold Cost</label><input type="number" name="mold_cost" value={rfq.mold_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
-                  <div><label class="block text-xs font-medium mb-1.5">Hot Runner Cost</label><input type="number" name="hot_runner_cost" value={rfq.hot_runner_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
-                  <div><label class="block text-xs font-medium mb-1.5">Prototype Mold Cost</label><input type="number" name="prototype_mold_cost" value={rfq.prototype_mold_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
-                  <div><label class="block text-xs font-medium mb-1.5">Development Cost</label><input type="number" name="development_cost" value={rfq.development_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
-                </>)}
-                {rfq.manufacturing_process === 'machining' && (<>
-                  <div><label class="block text-xs font-medium mb-1.5">Fixture Cost</label><input type="number" name="fixture_cost" value={rfq.fixture_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
-                  <div><label class="block text-xs font-medium mb-1.5">CNC Programming Cost</label><input type="number" name="cnc_programming_cost" value={rfq.cnc_programming_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
-                  <div><label class="block text-xs font-medium mb-1.5">Development Cost</label><input type="number" name="development_cost" value={rfq.development_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
-                </>)}
-                {rfq.manufacturing_process === 'fabrication' && (<>
-                  <div><label class="block text-xs font-medium mb-1.5">Jig / Fixture Cost</label><input type="number" name="jig_fixture_cost" value={rfq.jig_fixture_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
-                  <div><label class="block text-xs font-medium mb-1.5">Development Cost</label><input type="number" name="development_cost" value={rfq.development_cost || ''} min="0" step="0.01" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" /></div>
-                </>)}
-
-                <div class="sm:col-span-2">
-                  <label class="block text-xs font-medium mb-1.5">Upload Quotation PDF</label>
-                  {quotationAttachment ? (
-                    <div class="flex items-center gap-2 p-2 bg-success/5 border border-success/20 rounded-lg">
-                      <svg class="w-4 h-4 text-success shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                      <span class="text-xs text-success">{quotationAttachment.file_name}</span>
+        <!-- Activity Timeline -->
+        {activityLog.length > 0 && (
+          <div class="bg-surface-card border border-border rounded-xl mb-4">
+            <div class="p-4 border-b border-border">
+              <h2 class="text-sm font-semibold">RFQ Timeline</h2>
+            </div>
+            <div class="p-4 space-y-3 max-h-[400px] overflow-y-auto">
+              {activityLog.slice(0, 20).map((a: any) => {
+                const ts = a.created_at || a.performed_at;
+                const date = ts ? new Date(ts) : null;
+                return (
+                  <div class="flex gap-3">
+                    <div class="flex flex-col items-center">
+                      <div class="w-2 h-2 rounded-full bg-primary mt-1.5"></div>
+                      <div class="w-0.5 flex-1 bg-border"></div>
                     </div>
-                  ) : (
-                    <input type="file" name="quotation_pdf" accept=".pdf,application/pdf" class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm file:mr-3 file:py-1 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-primary/10 file:text-primary hover:file:bg-primary/20" />
-                  )}
-                </div>
-              </div>
-              <div class="mt-4 flex items-center gap-3">
-                <button type="submit" class="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-medium transition-colors">Save Commercial Info</button>
-              </div>
-            </form>
-
-            {/* Send Quotation button - only at quote_ready with all fields complete */}
-            {rfq.status === 'quote_ready' && (
-              <div class="px-4 pb-4 border-t border-border pt-4">
-                {(rfq.quoted_price && rfq.total_quote_value && rfq.quotation_reference) ? (
-                  <form method="POST">
-                    <input type="hidden" name="action" value="send_quotation" />
-                    <button type="submit" class="w-full px-4 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-semibold transition-colors flex items-center justify-center gap-2">
-                      <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/></svg>
-                      Send Quotation
-                    </button>
-                  </form>
-                ) : (
-                  <div class="p-3 bg-amber-500/5 border border-amber-500/20 rounded-lg">
-                    <p class="text-xs font-medium text-amber-400 mb-2">⚠️ Complete the following before sending:</p>
-                    <ul class="text-xs text-text-muted space-y-0.5">
-                      {!rfq.quoted_price && <li>• Quoted Price Per Piece</li>}
-                      {!rfq.total_quote_value && <li>• Total Quote Value</li>}
-                      {!rfq.quotation_reference && <li>• Quotation Reference Number</li>}
-                    </ul>
+                    <div class="pb-3">
+                      <p class="text-xs">{a.description || a.action_type || 'Activity'}</p>
+                      <p class="text-[11px] text-text-muted mt-0.5">
+                        {a.user_name || 'System'}
+                        {date && ` · ${date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })} ${date.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })}`}
+                      </p>
+                    </div>
                   </div>
-                )}
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        <!-- Parallel Reviews Panel -->
+        {parallelReviews.length > 0 && (
+          <div class="bg-surface-card border border-border rounded-xl mb-4">
+            <div class="p-4 border-b border-border flex items-center justify-between">
+              <h2 class="heading-2-workspace">Parallel Reviews</h2>
+              <span class="text-xs px-2 py-0.5 bg-purple-500/10 text-purple-400 rounded-full">
+                {parallelReviews.filter((r: any) => r.status === 'completed').length}/{parallelReviews.length} Complete
+              </span>
+            </div>
+            <div class="grid sm:grid-cols-2 gap-3 p-4">
+              {parallelReviews.map((review: any) => {
+                const reviewLabels = { manufacturing_engineering: 'Manufacturing Engineering', tool_engineering: 'Tool Engineering', material: 'Material', sourcing: 'Sourcing' };
+                const reviewColors = { pending: 'bg-gray-500/10 text-gray-400', in_progress: 'bg-blue-500/10 text-blue-400', completed: 'bg-success/10 text-success', rejected: 'bg-danger/10 text-danger' };
+                return (
+                  <div class="border border-border rounded-lg p-3">
+                    <div class="flex items-center justify-between mb-2">
+                      <span class="text-sm font-medium">{reviewLabels[review.review_type] || review.review_type}</span>
+                      <span class:list={["text-[11px] px-2 py-0.5 rounded-full font-medium capitalize", reviewColors[review.status] || 'bg-gray-500/10 text-gray-400']}>{review.status.replace('_', ' ')}</span>
+                    </div>
+                    <p class="text-xs text-text-muted">{review.reviewer_name ? `Assigned: ${review.reviewer_name}` : 'Unassigned'}</p>
+                    {review.remarks && <p class="text-xs text-text-muted mt-1 italic">{review.remarks}</p>}
+                    {review.completed_at && <p class="text-xs text-success mt-1">Completed {new Date(review.completed_at).toLocaleDateString('en-IN')}</p>}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        <!-- Revision History -->
+        {revisions.length > 0 && (
+          <div class="bg-surface-card border border-border rounded-xl mb-4">
+            <div class="p-4 border-b border-border">
+              <h2 class="heading-2-workspace">Revision History</h2>
+            </div>
+            <div class="divide-y divide-border">
+              {revisions.map((rev: any) => (
+                <div class="p-3 px-4 flex items-center justify-between">
+                  <div>
+                    <span class="text-sm font-medium">Rev. {rev.revision_number}</span>
+                    <span class="text-xs text-text-muted ml-2">by {rev.changed_by_name || 'Unknown'}</span>
+                    <p class="text-xs text-text-muted mt-0.5">{rev.change_reason}</p>
+                  </div>
+                  <span class="text-xs text-text-muted">{new Date(rev.created_at).toLocaleDateString('en-IN')}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <!-- Department Progress Summary -->
+        {(deptTasks.length > 0 || parallelReviews.length > 0) && (
+          <div class="bg-surface-card border border-border rounded-xl p-5">
+            <div class="flex items-center justify-between mb-4">
+              <h2 class="heading-2-workspace">Department Progress</h2>
+              <span class="text-xs text-text-muted">{deptCompleted} / {deptTotal} Complete</span>
+            </div>
+            <div class="space-y-2">
+              {deptTasks.length > 0 ? deptTasks.map((t: any) => (
+                <div class="flex items-center justify-between py-1.5 border-b border-border/50 last:border-0">
+                  <div class="flex items-center gap-2">
+                    <span class:list={[t.status === 'completed' ? 'text-green-400' : t.status === 'in_progress' ? 'text-primary' : 'text-text-muted']}>{t.status === 'completed' ? '✓' : t.status === 'in_progress' ? '●' : '○'}</span>
+                    <span class="text-sm">{t.department_name}</span>
+                  </div>
+                  <span class:list={["text-xs capitalize font-medium", t.status === 'completed' ? 'text-green-400' : t.status === 'in_progress' ? 'text-blue-400' : 'text-text-muted']}>{t.status.replace('_', ' ')}</span>
+                </div>
+              )) : parallelReviews.map((r: any) => {
+                const lbl = {manufacturing_engineering:'Manufacturing Engineering',tool_engineering:'Tool Engineering',material:'Material',sourcing:'Sourcing'};
+                return (
+                  <div class="flex items-center justify-between py-1.5 border-b border-border/50 last:border-0">
+                    <div class="flex items-center gap-2">
+                      <span class:list={[r.status === 'completed' ? 'text-green-400' : 'text-text-muted']}>{r.status === 'completed' ? '✓' : '○'}</span>
+                      <span class="text-sm">{lbl[r.review_type as keyof typeof lbl] || r.review_type}</span>
+                    </div>
+                    <span class:list={["text-xs capitalize font-medium", r.status === 'completed' ? 'text-green-400' : 'text-text-muted']}>{r.status.replace('_', ' ')}</span>
+                  </div>
+                );
+              })}
+            </div>
+            {bottleneck && (
+              <div class="mt-3 pt-3 border-t border-border text-xs">
+                <span class="text-text-muted">Current Bottleneck:</span> <span class:list={["font-medium", bottleneck.overdue_days > 0 ? 'text-danger' : 'text-warning']}>{bottleneck.department_name}</span>
               </div>
             )}
           </div>
@@ -1368,7 +1682,7 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
     </div>
   </div>
 
-  <script define:vars={{ isWonLost, isQuoteSent, rfqReceivedDate, costingBlocked }}>
+  <script define:vars={{ isWonLost, isQuoteSent, rfqReceivedDate, costingBlocked, rfqId: rfq.id }}>
     // Auto-scroll to costing dashboard when redirected from list
     if (costingBlocked) {
       setTimeout(() => {

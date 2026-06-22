@@ -1,7 +1,7 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
-import { c as createAstro, a as createComponent, f as renderComponent, r as renderTemplate, b as addAttribute, m as maybeRenderHead } from '../../../chunks/astro/server_mi8S-P_H.mjs';
-import { $ as $$WorkspaceLayout } from '../../../chunks/WorkspaceLayout_CYUSFoxh.mjs';
-import { t as todayIST } from '../../../chunks/rfq-filters_BP-gMgdI.mjs';
+import { c as createAstro, a as createComponent, d as renderComponent, r as renderTemplate, b as addAttribute, m as maybeRenderHead } from '../../../chunks/astro/server_BaikB3hC.mjs';
+import { $ as $$WorkspaceLayout } from '../../../chunks/WorkspaceLayout_BOv69cEc.mjs';
+import { t as todayIST } from '../../../chunks/rfq-filters_f7-Ug8KD.mjs';
 import { f as formatCurrency } from '../../../chunks/currency_Bu2grnLS.mjs';
 import { isTerminal, canTransition, BACKWARD_MSG } from '../../../chunks/rfq-pipeline_3QP5oX7Z.mjs';
 /* empty css                                          */
@@ -17,6 +17,8 @@ const $$Pipeline = createComponent(async ($$result, $$props, $$slots) => {
   const Astro2 = $$result.createAstro($$Astro, $$props, $$slots);
   Astro2.self = $$Pipeline;
   const user = Astro2.locals.user;
+  const can = Astro2.locals.can;
+  if (!can("rfqs", "view")) return Astro2.redirect("/workspace/403");
   const db = Astro2.locals.runtime.env.DB;
   if (Astro2.request.method === "POST") {
     const form = await Astro2.request.formData();

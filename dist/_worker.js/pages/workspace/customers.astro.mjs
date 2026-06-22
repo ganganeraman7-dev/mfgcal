@@ -1,8 +1,9 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
-import { c as createAstro, a as createComponent, f as renderComponent, r as renderTemplate, b as addAttribute, m as maybeRenderHead } from '../../chunks/astro/server_mi8S-P_H.mjs';
-import { $ as $$WorkspaceLayout } from '../../chunks/WorkspaceLayout_CYUSFoxh.mjs';
+import { c as createAstro, a as createComponent, d as renderComponent, r as renderTemplate, b as addAttribute, m as maybeRenderHead } from '../../chunks/astro/server_BaikB3hC.mjs';
+import { $ as $$WorkspaceLayout } from '../../chunks/WorkspaceLayout_BOv69cEc.mjs';
 import { f as formatCurrency } from '../../chunks/currency_Bu2grnLS.mjs';
-import { t as todayIST } from '../../chunks/rfq-filters_BP-gMgdI.mjs';
+import { t as todayIST } from '../../chunks/rfq-filters_f7-Ug8KD.mjs';
+import { l as logAudit, g as getClientIp } from '../../chunks/audit_Da4RSEQ0.mjs';
 export { renderers } from '../../renderers.mjs';
 
 var __freeze = Object.freeze;
@@ -15,6 +16,8 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
   const Astro2 = $$result.createAstro($$Astro, $$props, $$slots);
   Astro2.self = $$Index;
   const user = Astro2.locals.user;
+  const can = Astro2.locals.can;
+  if (!can("customers", "view")) return Astro2.redirect("/workspace/403");
   const db = Astro2.locals.runtime.env.DB;
   const settings = await db.prepare("SELECT default_currency FROM user_settings WHERE user_id = ?").bind(user.id).first();
   const defaultCurrency = settings?.default_currency || "INR";
@@ -32,27 +35,31 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
         const id = crypto.randomUUID();
         await db.prepare("INSERT INTO customers (id, user_id, company_name, contact_person, email, phone, notes) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(id, user.id, company_name, contact_person, email, phone, notes).run();
         await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'created', 'customer', ?, ?)").bind(crypto.randomUUID(), user.id, id, `Added customer "${company_name}"`).run();
+        await logAudit(db, { userId: user.id, userEmail: user.email, action: "customer.created", entityType: "customer", entityId: id, newValue: { company_name }, ipAddress: getClientIp(Astro2.request) });
       }
       return Astro2.redirect("/workspace/customers");
     }
     if (action === "delete") {
       const id = form.get("id")?.toString();
-      if (id) await db.prepare("DELETE FROM customers WHERE id = ? AND user_id = ?").bind(id, user.id).run();
+      if (id) {
+        await db.prepare("DELETE FROM customers WHERE id = ? AND company_id = ?").bind(id, user.company_id).run();
+        await logAudit(db, { userId: user.id, userEmail: user.email, action: "customer.deleted", entityType: "customer", entityId: id, ipAddress: getClientIp(Astro2.request) });
+      }
       return Astro2.redirect("/workspace/customers");
     }
   }
   let customers;
   if (search) {
-    customers = await db.prepare("SELECT * FROM customers WHERE user_id = ? AND (company_name LIKE ? OR contact_person LIKE ?) ORDER BY company_name").bind(user.id, `%${search}%`, `%${search}%`).all();
+    customers = await db.prepare("SELECT * FROM customers WHERE company_id = ? AND (company_name LIKE ? OR contact_person LIKE ?) ORDER BY company_name").bind(user.company_id, `%${search}%`, `%${search}%`).all();
   } else {
-    customers = await db.prepare("SELECT * FROM customers WHERE user_id = ? ORDER BY company_name").bind(user.id).all();
+    customers = await db.prepare("SELECT * FROM customers WHERE company_id = ? ORDER BY company_name").bind(user.company_id).all();
   }
   const today = todayIST();
   const customerStats = {};
   let activeCount = 0, coolingCount = 0, dormantCount = 0;
   for (const c of customers.results) {
-    const stats = await db.prepare("SELECT status, COUNT(*) as c, SUM(estimated_value) as v FROM rfqs WHERE customer_id = ? AND user_id = ? GROUP BY status").bind(c.id, user.id).all();
-    const lastRfq = await db.prepare("SELECT created_at FROM rfqs WHERE customer_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 1").bind(c.id, user.id).first();
+    const stats = await db.prepare("SELECT status, COUNT(*) as c, SUM(estimated_value) as v FROM rfqs WHERE customer_id = ? AND company_id = ? GROUP BY status").bind(c.id, user.company_id).all();
+    const lastRfq = await db.prepare("SELECT created_at FROM rfqs WHERE customer_id = ? AND company_id = ? ORDER BY created_at DESC LIMIT 1").bind(c.id, user.company_id).first();
     let total = 0, won = 0, lost = 0, totalValue = 0;
     stats.results.forEach((s) => {
       total += s.c;
@@ -74,7 +81,7 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
     }
     customerStats[c.id] = { total, won, lost, winRate: won + lost > 0 ? Math.round(won / (won + lost) * 100) : 0, totalValue, lastRfqDate, daysSince, healthStatus };
   }
-  return renderTemplate`${renderComponent($$result, "WorkspaceLayout", $$WorkspaceLayout, { "title": "Customers", "user": user }, { "default": async ($$result2) => renderTemplate(_a || (_a = __template([" ", '<div class="space-y-6"> <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"> <div> <h1 class="heading-1-workspace">Customers</h1> <p class="text-text-muted text-sm mt-1">', " customer", '</p> </div> <div class="flex items-center gap-3"> <button type="button" id="compareBtn" class="hidden items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium transition-colors"> <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6m6 0h6m-6 0V9a2 2 0 012-2h2a2 2 0 012 2v10m6 0v-4a2 2 0 00-2-2h-2a2 2 0 00-2 2v4"></path></svg>\nCompare (<span id="compareCount">0</span>)\n</button> <button type="button" id="toggleSelectBtn" class="inline-flex items-center gap-2 px-4 py-2.5 border border-border hover:bg-surface-elevated rounded-lg text-sm font-medium transition-colors"> <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"></path></svg>\nSelect\n</button> <button type="button" id="newCustomerBtn" class="inline-flex items-center gap-2 px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors"> <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"></path></svg>\nNew Customer\n</button> </div> </div> <!-- Selection toolbar (hidden until select mode) --> <div id="selectionToolbar" class="hidden flex items-center gap-3 p-3 bg-indigo-600/10 border border-indigo-500/30 rounded-lg"> <label class="inline-flex items-center gap-2 cursor-pointer text-sm"> <input type="checkbox" id="selectAllCheckbox" class="w-4 h-4 rounded border-border text-indigo-600 focus:ring-indigo-500">\nSelect All Visible\n</label> <button type="button" id="clearSelectionBtn" class="text-sm text-text-muted hover:text-text transition-colors">Clear</button> <span class="ml-auto text-xs text-text-muted"><span id="selectedInfo">0</span> of ', " selected (min 2, max 10)</span> </div> <!-- Health Summary Bar --> ", ' <!-- New Customer Form (hidden by default) --> <div id="newCustomerForm" class="hidden bg-surface-card border border-border rounded-xl p-6"> <h2 class="heading-2-workspace mb-4">Add Customer</h2> <form method="POST" class="space-y-4"> <input type="hidden" name="action" value="create"> <div class="grid sm:grid-cols-2 gap-4"> <div> <label for="company_name" class="block text-sm font-medium mb-1.5">Company Name *</label> <input type="text" id="company_name" name="company_name" required class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors"> </div> <div> <label for="contact_person" class="block text-sm font-medium mb-1.5">Contact Person</label> <input type="text" id="contact_person" name="contact_person" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors"> </div> <div> <label for="email" class="block text-sm font-medium mb-1.5">Email</label> <input type="email" id="email" name="email" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors"> </div> <div> <label for="phone" class="block text-sm font-medium mb-1.5">Phone</label> <input type="tel" id="phone" name="phone" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors"> </div> </div> <div> <label for="notes" class="block text-sm font-medium mb-1.5">Notes</label> <textarea id="notes" name="notes" rows="2" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none"></textarea> </div> <div class="flex gap-3"> <button type="submit" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Add Customer</button> <button type="button" id="cancelCustomer" class="px-5 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-elevated transition-colors">Cancel</button> </div> </form> </div> <!-- Search --> <form method="GET" class="relative"> <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><path d="M21 21l-4.35-4.35"></path></svg> <input type="text" name="q"', ' placeholder="Search customers..." class="w-full pl-10 pr-4 py-2.5 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors"> </form> <!-- Customer List --> ', ` </div> <script>
+  return renderTemplate`${renderComponent($$result, "WorkspaceLayout", $$WorkspaceLayout, { "title": "Customers", "user": user }, { "default": async ($$result2) => renderTemplate(_a || (_a = __template([" ", '<div class="space-y-6"> <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"> <div> <h1 class="heading-1-workspace">Customers</h1> <p class="text-text-muted text-sm mt-1">', " customer", '</p> </div> <div class="flex items-center gap-3"> <button type="button" id="toggleSelectBtn" class="inline-flex items-center gap-2 px-4 py-2.5 border border-border hover:bg-surface-elevated rounded-lg text-sm font-medium transition-colors"> <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"></path></svg>\nSelect\n</button> <button type="button" id="newCustomerBtn" class="inline-flex items-center gap-2 px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors"> <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"></path></svg>\nNew Customer\n</button> </div> </div> <!-- Selection toolbar (hidden until select mode) --> <div id="selectionToolbar" class="hidden flex items-center gap-3 p-3 bg-indigo-600/10 border border-indigo-500/30 rounded-lg"> <label class="inline-flex items-center gap-2 cursor-pointer text-sm"> <input type="checkbox" id="selectAllCheckbox" class="w-4 h-4 rounded border-border text-indigo-600 focus:ring-indigo-500">\nSelect All Visible\n</label> <button type="button" id="clearSelectionBtn" class="text-sm text-text-muted hover:text-text transition-colors">Clear</button> <span class="ml-auto text-xs text-text-muted"><span id="selectedInfo">0</span> of ', " selected (min 2, max 10)</span> </div> <!-- Health Summary Bar --> ", ' <!-- New Customer Form (hidden by default) --> <div id="newCustomerForm" class="hidden bg-surface-card border border-border rounded-xl p-6"> <h2 class="heading-2-workspace mb-4">Add Customer</h2> <form method="POST" class="space-y-4"> <input type="hidden" name="action" value="create"> <div class="grid sm:grid-cols-2 gap-4"> <div> <label for="company_name" class="block text-sm font-medium mb-1.5">Company Name *</label> <input type="text" id="company_name" name="company_name" required class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors"> </div> <div> <label for="contact_person" class="block text-sm font-medium mb-1.5">Contact Person</label> <input type="text" id="contact_person" name="contact_person" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors"> </div> <div> <label for="email" class="block text-sm font-medium mb-1.5">Email</label> <input type="email" id="email" name="email" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors"> </div> <div> <label for="phone" class="block text-sm font-medium mb-1.5">Phone</label> <input type="tel" id="phone" name="phone" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors"> </div> </div> <div> <label for="notes" class="block text-sm font-medium mb-1.5">Notes</label> <textarea id="notes" name="notes" rows="2" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none"></textarea> </div> <div class="flex gap-3"> <button type="submit" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Add Customer</button> <button type="button" id="cancelCustomer" class="px-5 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-elevated transition-colors">Cancel</button> </div> </form> </div> <!-- Search --> <form method="GET" class="relative"> <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><path d="M21 21l-4.35-4.35"></path></svg> <input type="text" name="q"', ' placeholder="Search customers..." class="w-full pl-10 pr-4 py-2.5 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors"> </form> <!-- Customer List --> ', ` </div>  <div id="compareBar" class="hidden fixed bottom-0 left-0 right-0 z-50 bg-surface-card border-t border-border shadow-lg px-4 py-3"> <div class="max-w-screen-xl mx-auto flex items-center justify-between gap-3"> <span id="compareBarText" class="text-sm font-medium text-text truncate">2 customers selected</span> <div class="flex items-center gap-2 shrink-0"> <button type="button" id="compareBarCancel" class="px-3 py-2 border border-border rounded-lg text-sm font-medium hover:bg-surface-elevated transition-colors" style="white-space:nowrap">Cancel</button> <button type="button" id="compareBarGo" class="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium transition-colors" style="white-space:nowrap">Compare</button> </div> </div> </div> <script>
     document.getElementById('newCustomerBtn')?.addEventListener('click', () => {
       document.getElementById('newCustomerForm')?.classList.remove('hidden');
     });
@@ -87,8 +94,10 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
     const selectedIds = new Set();
     const toggleBtn = document.getElementById('toggleSelectBtn');
     const toolbar = document.getElementById('selectionToolbar');
-    const compareBtn = document.getElementById('compareBtn');
-    const countEl = document.getElementById('compareCount');
+    const compareBar = document.getElementById('compareBar');
+    const compareBarText = document.getElementById('compareBarText');
+    const compareBarCancel = document.getElementById('compareBarCancel');
+    const compareBarGo = document.getElementById('compareBarGo');
     const infoEl = document.getElementById('selectedInfo');
     const selectAllCb = document.getElementById('selectAllCheckbox');
     const clearBtn = document.getElementById('clearSelectionBtn');
@@ -96,12 +105,12 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
 
     function updateUI() {
       const n = selectedIds.size;
-      if (countEl) countEl.textContent = n;
       if (infoEl) infoEl.textContent = n;
-      if (compareBtn) {
-        if (n >= 2) { compareBtn.classList.remove('hidden'); compareBtn.classList.add('inline-flex'); }
-        else { compareBtn.classList.add('hidden'); compareBtn.classList.remove('inline-flex'); }
+      if (compareBar) {
+        if (n >= 2) { compareBar.classList.remove('hidden'); compareBar.classList.add('flex'); }
+        else { compareBar.classList.add('hidden'); compareBar.classList.remove('flex'); }
       }
+      if (compareBarText) compareBarText.textContent = n + ' customer' + (n !== 1 ? 's' : '') + ' selected';
       if (selectAllCb) selectAllCb.checked = checkboxes.length > 0 && selectedIds.size === checkboxes.length;
     }
 
@@ -150,7 +159,13 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
       updateUI();
     });
 
-    compareBtn?.addEventListener('click', () => {
+    compareBarCancel?.addEventListener('click', () => {
+      checkboxes.forEach(cb => { cb.checked = false; });
+      selectedIds.clear();
+      updateUI();
+    });
+
+    compareBarGo?.addEventListener('click', () => {
       if (selectedIds.size >= 2) {
         window.location.href = '/workspace/customers/compare?ids=' + Array.from(selectedIds).join(',');
       }

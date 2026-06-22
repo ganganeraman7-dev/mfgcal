@@ -1,0 +1,37 @@
+---
+export const prerender = false;
+
+if (Astro.request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
+
+const user = Astro.locals.user!;
+const db = Astro.locals.runtime.env.DB;
+
+const body = await Astro.request.json();
+const { activity_id, status, remarks, actual_start_date, actual_end_date } = body;
+
+if (!activity_id) return new Response(JSON.stringify({ error: 'activity_id required' }), { status: 400 });
+
+// Verify user has access to this activity's FTG
+const activity = await db.prepare(
+  `SELECT a.id, f.company_id, f.vendor_id FROM ftg_activities a JOIN ftgs f ON f.id = a.ftg_id WHERE a.id = ?`
+).bind(activity_id).first<any>();
+
+if (!activity) return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
+if (activity.company_id !== user.company_id && activity.vendor_id !== user.vendor_id) {
+  return new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403 });
+}
+
+// Update fields that were provided
+const updates: string[] = ['updated_at = datetime(\'now\')'];
+const params: any[] = [];
+
+if (status) { updates.push('status = ?'); params.push(status); }
+if (remarks !== undefined) { updates.push('remarks = ?'); params.push(remarks); }
+if (actual_start_date !== undefined) { updates.push('actual_start_date = ?'); params.push(actual_start_date || null); }
+if (actual_end_date !== undefined) { updates.push('actual_end_date = ?'); params.push(actual_end_date || null); }
+
+params.push(activity_id);
+await db.prepare(`UPDATE ftg_activities SET ${updates.join(', ')} WHERE id = ?`).bind(...params).run();
+
+return new Response(JSON.stringify({ success: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+---

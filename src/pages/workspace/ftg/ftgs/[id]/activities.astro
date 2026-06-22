@@ -1,0 +1,212 @@
+---
+export const prerender = false;
+import WorkspaceLayout from '../../../../../layouts/WorkspaceLayout.astro';
+import { calculateProgress } from '../../../../../ftg/workflows';
+
+const user = Astro.locals.user!;
+const db = Astro.locals.runtime.env.DB;
+const companyId = user.company_id;
+const ftgId = Astro.params.id;
+
+const ftg = await db.prepare(
+  `SELECT f.*, v.name as vendor_name, p.name as project_name FROM ftgs f LEFT JOIN vendors v ON f.vendor_id = v.id LEFT JOIN ftg_projects p ON f.project_id = p.id WHERE f.id = ? AND f.company_id = ? AND f.deleted_at IS NULL`
+).bind(ftgId, companyId).first<any>();
+
+if (!ftg) return Astro.redirect('/workspace/ftg/ftgs/');
+
+// Fetch all activities for this FTG
+const activities = await db.prepare(
+  `SELECT * FROM ftg_activities WHERE ftg_id = ? AND deleted_at IS NULL ORDER BY phase_number, sequence`
+).bind(ftgId).all<any>();
+
+const progress = calculateProgress(activities.results);
+
+// Group by phase
+const phases: Map<number, { name: string; activities: any[] }> = new Map();
+for (const a of activities.results) {
+  if (!phases.has(a.phase_number)) {
+    phases.set(a.phase_number, { name: a.phase_name, activities: [] });
+  }
+  phases.get(a.phase_number)!.activities.push(a);
+}
+
+const phaseEntries = [...phases.entries()].sort((a, b) => a[0] - b[0]);
+
+function statusColor(s: string) {
+  const m: Record<string,string> = { not_started:'bg-gray-500/20 text-gray-400', in_progress:'bg-blue-500/20 text-blue-400', completed:'bg-emerald-500/20 text-emerald-400', delayed:'bg-red-500/20 text-red-400', on_hold:'bg-amber-500/20 text-amber-400' };
+  return m[s] || m.not_started;
+}
+
+function statusLabel(s: string) {
+  return s.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+}
+---
+
+<WorkspaceLayout title={`${ftg.ftg_number} — Activity Tracking`} user={user}>
+  <div class="space-y-5">
+    <!-- Header -->
+    <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+      <div>
+        <div class="flex items-center gap-2 text-sm text-text-muted mb-1">
+          <a href="/workspace/ftg/ftgs/" class="hover:text-text">FTG Register</a>
+          <span>/</span>
+          <a href={`/workspace/ftg/ftgs/${ftgId}/`} class="hover:text-text">{ftg.ftg_number}</a>
+          <span>/</span>
+          <span>Activities</span>
+        </div>
+        <h1 class="text-xl font-bold">{ftg.title}</h1>
+        <div class="flex flex-wrap items-center gap-3 mt-1.5 text-xs text-text-muted">
+          <span>Vendor: <strong class="text-text">{ftg.vendor_name || '—'}</strong></span>
+          <span>Project: <strong class="text-text">{ftg.project_name || '—'}</strong></span>
+          {ftg.due_date && <span>Target: <strong class="text-text">{ftg.due_date}</strong></span>}
+        </div>
+      </div>
+    </div>
+
+    <!-- Progress KPI Strip -->
+    <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
+      <div class="bg-surface-card border border-border rounded-xl p-3 text-center">
+        <div class="relative mx-auto w-11 h-11 mb-1">
+          <svg class="w-11 h-11 -rotate-90" viewBox="0 0 44 44">
+            <circle cx="22" cy="22" r="18" fill="none" stroke="currentColor" stroke-width="3.5" class="text-gray-700"/>
+            <circle cx="22" cy="22" r="18" fill="none" stroke="currentColor" stroke-width="3.5" class="text-primary" stroke-dasharray={`${progress.overall * 1.131} 113.1`} stroke-linecap="round"/>
+          </svg>
+          <span class="absolute inset-0 flex items-center justify-center text-[11px] font-bold">{progress.overall}%</span>
+        </div>
+        <p class="text-[10px] text-text-muted">Overall</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-3">
+        <p class="text-xs font-medium text-primary truncate">{progress.currentPhase || '—'}</p>
+        <p class="text-[10px] text-text-muted mt-0.5">Current Phase</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-3">
+        <p class="text-xs font-medium truncate">{progress.currentActivity || '—'}</p>
+        <p class="text-[10px] text-text-muted mt-0.5">Current Activity</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-3 text-center">
+        <p class:list={["text-lg font-bold", progress.delayDays > 0 ? 'text-danger' : 'text-success']}>{progress.delayDays || 0}</p>
+        <p class="text-[10px] text-text-muted">Delay Days</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-3 text-center">
+        <p class="text-xs font-medium">{ftg.due_date || '—'}</p>
+        <p class="text-[10px] text-text-muted mt-0.5">Target Completion</p>
+      </div>
+    </div>
+
+    <!-- Phase Progress Overview -->
+    <div class="bg-surface-card border border-border rounded-xl p-4">
+      <div class="flex items-center gap-4 overflow-x-auto">
+        {phaseEntries.map(([pn, phase]) => {
+          const pct = progress.phaseProgress[pn] || 0;
+          return (
+            <div class="flex items-center gap-2 min-w-0 flex-1">
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center justify-between mb-1">
+                  <span class="text-[11px] font-medium truncate">Phase {pn}</span>
+                  <span class="text-[10px] text-text-muted">{pct}%</span>
+                </div>
+                <div class="h-2 bg-gray-700 rounded-full overflow-hidden">
+                  <div class:list={["h-full rounded-full transition-all", pct === 100 ? 'bg-emerald-500' : pct > 0 ? 'bg-primary' : 'bg-gray-600']} style={`width:${pct}%`}></div>
+                </div>
+              </div>
+              {pn < phaseEntries.length && <svg class="w-4 h-4 text-text-muted shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 5l7 7-7 7"/></svg>}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+
+    <!-- Collapsible Phases -->
+    <div class="space-y-3" id="phases-container">
+      {phaseEntries.map(([pn, phase]) => {
+        const pct = progress.phaseProgress[pn] || 0;
+        const completedCount = phase.activities.filter((a: any) => a.status === 'completed').length;
+        return (
+          <div class="bg-surface-card border border-border rounded-xl overflow-hidden" data-phase={pn}>
+            <!-- Phase Header (clickable) -->
+            <button type="button" class="phase-toggle w-full flex items-center gap-3 px-4 py-3 hover:bg-surface-elevated/50 transition-colors text-left" aria-expanded="true">
+              <svg class="phase-chevron w-4 h-4 text-text-muted transition-transform shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+              <div class="flex-1 min-w-0">
+                <span class="text-sm font-semibold">Phase {pn} — {phase.name}</span>
+              </div>
+              <div class="flex items-center gap-3 shrink-0">
+                <span class="text-xs text-text-muted">{completedCount}/{phase.activities.length}</span>
+                <div class="w-20 h-2 bg-gray-700 rounded-full overflow-hidden">
+                  <div class:list={["h-full rounded-full", pct === 100 ? 'bg-emerald-500' : pct > 0 ? 'bg-primary' : '']} style={`width:${pct}%`}></div>
+                </div>
+                <span class="text-xs font-medium w-8 text-right">{pct}%</span>
+              </div>
+            </button>
+
+            <!-- Phase Activities Table -->
+            <div class="phase-content border-t border-border">
+              <div class="overflow-x-auto">
+                <table class="w-full text-xs">
+                  <thead>
+                    <tr class="border-b border-border/50 text-left bg-surface-elevated/30">
+                      <th class="px-3 py-2 font-semibold text-text-muted uppercase w-8">#</th>
+                      <th class="px-3 py-2 font-semibold text-text-muted uppercase min-w-[180px]">Activity</th>
+                      <th class="px-3 py-2 font-semibold text-text-muted uppercase">Plan Start</th>
+                      <th class="px-3 py-2 font-semibold text-text-muted uppercase">Plan End</th>
+                      <th class="px-3 py-2 font-semibold text-text-muted uppercase">Actual Start</th>
+                      <th class="px-3 py-2 font-semibold text-text-muted uppercase">Actual End</th>
+                      <th class="px-3 py-2 font-semibold text-text-muted uppercase">Status</th>
+                      <th class="px-3 py-2 font-semibold text-text-muted uppercase min-w-[120px]">Remarks</th>
+                      <th class="px-3 py-2 font-semibold text-text-muted uppercase w-10">Files</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-border/50">
+                    {phase.activities.map((a: any) => {
+                      const isOverdue = a.plan_end_date && a.status !== 'completed' && new Date(a.plan_end_date) < new Date();
+                      return (
+                        <tr class:list={["hover:bg-surface-elevated/20 transition-colors", isOverdue && 'bg-red-500/5']}>
+                          <td class="px-3 py-2 text-text-muted">{a.sequence}</td>
+                          <td class="px-3 py-2">
+                            <span class:list={["font-medium", a.status === 'completed' ? 'line-through text-text-muted' : '']}>{a.title}</span>
+                          </td>
+                          <td class="px-3 py-2 text-text-muted">{a.plan_start_date || '—'}</td>
+                          <td class="px-3 py-2 text-text-muted">{a.plan_end_date || '—'}</td>
+                          <td class="px-3 py-2 text-text-muted">{a.actual_start_date || '—'}</td>
+                          <td class="px-3 py-2 text-text-muted">{a.actual_end_date || '—'}</td>
+                          <td class="px-3 py-2">
+                            <span class:list={["px-1.5 py-0.5 rounded text-[10px] font-medium", statusColor(a.status)]}>{statusLabel(a.status)}</span>
+                          </td>
+                          <td class="px-3 py-2 text-text-muted truncate max-w-[150px]">{a.remarks || '—'}</td>
+                          <td class="px-3 py-2 text-center">
+                            <button type="button" class="p-1 rounded hover:bg-surface-elevated transition-colors" data-upload={a.id} title="Upload file">
+                              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+
+      {phaseEntries.length === 0 && (
+        <div class="bg-surface-card border border-border rounded-xl p-12 text-center">
+          <p class="text-text-muted">No activities configured. Seed from a workflow template to get started.</p>
+        </div>
+      )}
+    </div>
+  </div>
+
+  <script is:inline>
+    // Collapsible phases
+    document.querySelectorAll('.phase-toggle').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const content = btn.nextElementSibling;
+        const chevron = btn.querySelector('.phase-chevron');
+        const isOpen = content.style.display !== 'none';
+        content.style.display = isOpen ? 'none' : '';
+        chevron.style.transform = isOpen ? 'rotate(-90deg)' : '';
+        btn.setAttribute('aria-expanded', String(!isOpen));
+      });
+    });
+  </script>
+</WorkspaceLayout>

@@ -3,9 +3,7 @@ export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 import RfqKpiCards from '../../../components/RfqKpiCards.astro';
 import { SQL, todayIST, DATE_NOW_IST } from '../../../lib/rfq-filters';
-import { formatCurrency } from '../../../lib/currency';
-import { canTransition } from '../../../lib/rfq-pipeline';
-import { logAudit, getClientIp } from '../../../lib/audit';
+import { formatCompactCurrency } from '../../../lib/currency';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
@@ -13,44 +11,74 @@ if (!can('rfqs', 'view')) return Astro.redirect('/workspace/403');
 const db = Astro.locals.runtime.env.DB;
 const defaultCurrency = (await db.prepare("SELECT default_currency FROM user_settings WHERE user_id = ?").bind(user.id).first<any>())?.default_currency || 'INR';
 
-// Handle inline status update POST
-let inlineError = '';
-if (Astro.request.method === 'POST') {
-  const form = await Astro.request.formData();
-  const rfqId = form.get('rfq_id')?.toString();
-  const newStatus = form.get('new_status')?.toString();
-  if (rfqId && newStatus) {
-    const rfq = await db.prepare("SELECT status FROM rfqs WHERE id = ? AND company_id = ?").bind(rfqId, user.company_id).first<any>();
-    if (rfq) {
-      if (!canTransition(rfq.status, newStatus)) {
-        const nextMap: Record<string, string> = { new: 'Reviewing', reviewing: 'Costing', costing: 'Quote Ready', quote_ready: 'Quote Sent', quote_sent: 'Won or Lost' };
-        inlineError = `Cannot move from "${rfq.status.replace('_',' ')}" to "${newStatus.replace('_',' ')}". Next allowed step: ${nextMap[rfq.status] || 'none (terminal status)'}.`;
-      } else if (rfq.status === 'costing' && newStatus === 'quote_ready') {
-        // Validate costing reviews
-        const cats = await db.prepare("SELECT * FROM rfq_review_categories WHERE rfq_id = ?").bind(rfqId).all<any>();
-        const { validateCostingToQuoteReady } = await import('../../../lib/costing-workflow');
-        const actsByCategory: Record<string, any[]> = {};
-        for (const c of cats.results as any[]) {
-          const acts = await db.prepare("SELECT * FROM rfq_review_activities WHERE review_category_id = ?").bind(c.id).all<any>();
-          actsByCategory[c.id] = acts.results;
-        }
-        const check = validateCostingToQuoteReady(cats.results as any[], actsByCategory);
-        if (!check.allowed) {
-          return Astro.redirect(`/workspace/rfqs/${rfqId}?costing_blocked=1#costing-dashboard`);
-        }
-      } else if (rfq.status === 'quote_ready' && newStatus === 'quote_sent') {
-        // Redirect to commercial section on detail page
-        return Astro.redirect(`/workspace/rfqs/${rfqId}?fill_commercial=1#commercial-quotation`);
-      }
-      if (!inlineError) {
-        await db.prepare("UPDATE rfqs SET status = ?, updated_at = datetime('now') WHERE id = ? AND company_id = ?").bind(newStatus, rfqId, user.company_id).run();
-        await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'status_changed', 'rfq', ?, ?)")
-          .bind(crypto.randomUUID(), user.id, rfqId, `Status changed: ${rfq.status} → ${newStatus}`).run();
-        await logAudit(db, { userId: user.id, userEmail: user.email, action: 'rfq.status_changed', entityType: 'rfq', entityId: rfqId, oldValue: { status: rfq.status }, newValue: { status: newStatus }, ipAddress: getClientIp(Astro.request) });
-      }
-    }
-  }
-}
+// NO POST handler — workflow stages are controlled by workflow engine only
+
+// Stage display mapping (old DB values → new display labels)
+const STAGE_LABELS: Record<string, string> = {
+  new: 'Business Development',
+  rfq_received: 'Business Development',
+  reviewing: 'Product Development',
+  rfq_preparation: 'Product Development',
+  parallel_review: 'Parallel Department Review',
+  department_reviews: 'Parallel Department Review',
+  consolidation: 'PD Consolidation',
+  development_consolidation: 'PD Consolidation',
+  costing: 'Customer Pricing',
+  pricing_review: 'Customer Pricing',
+  management_review: 'Management Review',
+  quote_ready: 'Quote Ready',
+  quote_sent: 'Quote Submitted',
+  quote_submitted: 'Quote Submitted',
+  won: 'Won',
+  lost: 'Lost',
+  hold: 'Hold',
+  cancelled: 'Cancelled',
+  archived: 'Archived',
+};
+
+const STAGE_COLORS: Record<string, string> = {
+  new: 'bg-blue-500/15 text-blue-400 border-blue-500/30',
+  rfq_received: 'bg-blue-500/15 text-blue-400 border-blue-500/30',
+  reviewing: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30',
+  rfq_preparation: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30',
+  parallel_review: 'bg-purple-500/15 text-purple-400 border-purple-500/30',
+  department_reviews: 'bg-purple-500/15 text-purple-400 border-purple-500/30',
+  consolidation: 'bg-violet-500/15 text-violet-400 border-violet-500/30',
+  development_consolidation: 'bg-violet-500/15 text-violet-400 border-violet-500/30',
+  costing: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
+  pricing_review: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
+  management_review: 'bg-orange-500/15 text-orange-400 border-orange-500/30',
+  quote_ready: 'bg-cyan-500/15 text-cyan-400 border-cyan-500/30',
+  quote_sent: 'bg-teal-500/15 text-teal-400 border-teal-500/30',
+  quote_submitted: 'bg-teal-500/15 text-teal-400 border-teal-500/30',
+  won: 'bg-green-500/15 text-green-400 border-green-500/30',
+  lost: 'bg-red-500/15 text-red-400 border-red-500/30',
+  hold: 'bg-yellow-500/15 text-yellow-400 border-yellow-500/30',
+  cancelled: 'bg-gray-500/15 text-gray-400 border-gray-500/30',
+  archived: 'bg-gray-500/15 text-gray-400 border-gray-500/30',
+};
+
+// Owner display mapping (old status → department owner label)
+const OWNER_LABELS: Record<string, string> = {
+  new: 'Business Development',
+  rfq_received: 'Business Development',
+  reviewing: 'Product Development',
+  rfq_preparation: 'Product Development',
+  parallel_review: 'Product Development',
+  department_reviews: 'Product Development',
+  consolidation: 'Product Development',
+  development_consolidation: 'Product Development',
+  costing: 'Customer Pricing',
+  pricing_review: 'Customer Pricing',
+  management_review: 'Management Review',
+  quote_ready: 'Customer Pricing',
+  quote_sent: 'Customer Pricing',
+  quote_submitted: 'Customer Pricing',
+  won: 'Business Development',
+  lost: 'Business Development',
+  hold: 'Management Review',
+  cancelled: 'Management Review',
+};
 
 // Read filter params
 const statusFilter = Astro.url.searchParams.get('status') || '';
@@ -72,7 +100,6 @@ const today = todayIST();
 let query = "SELECT r.*, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ?";
 const params: any[] = [user.company_id];
 
-// Dropdown filters
 if (statusFilter) {
   if (statusFilter === 'open') { query += ` AND ${SQL.active}`; }
   else { query += " AND r.status = ?"; params.push(statusFilter); }
@@ -96,12 +123,8 @@ else if (rfqDateFilter === 'last_quarter') {
 }
 else if (rfqDateFilter === 'this_year') { query += ` AND strftime('%Y', r.created_at) = strftime('%Y', ${DATE_NOW_IST})`; }
 else if (rfqDateFilter === 'last_year') { query += ` AND strftime('%Y', r.created_at) = cast(strftime('%Y', ${DATE_NOW_IST}) as integer) - 1`; }
-// all_time = no date filter needed
 
-// Year filter
 if (yearFilter) { query += ` AND strftime('%Y', r.created_at) = ?`; params.push(yearFilter); }
-
-// Custom date range
 if (fromDate) { query += ` AND r.created_at >= ?`; params.push(fromDate); }
 if (toDate) { query += ` AND r.created_at <= ? || ' 23:59:59'`; params.push(toDate); }
 
@@ -116,15 +139,13 @@ else if (valueFilter === '10k_50k') { query += " AND r.estimated_value BETWEEN 1
 else if (valueFilter === '50k_1L') { query += " AND r.estimated_value BETWEEN 50000 AND 100000"; }
 else if (valueFilter === '1L_plus') { query += " AND r.estimated_value > 100000"; }
 
-if (search) { query += " AND (r.rfq_number LIKE ? OR r.part_name LIKE ? OR c.company_name LIKE ?)"; params.push(`%${search}%`, `%${search}%`, `%${search}%`); }
+if (search) { query += " AND (r.rfq_number LIKE ? OR r.internal_rfq_reference LIKE ? OR r.customer_rfq_number LIKE ? OR r.part_name LIKE ? OR c.company_name LIKE ?)"; params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`); }
 
-// Capture filtered base (before ORDER/LIMIT) for KPI reuse
 const filteredBase = query;
 
 const sortParam = Astro.url.searchParams.get('sort') || '';
 query += sortParam === 'value' ? " ORDER BY r.estimated_value DESC" : " ORDER BY r.created_at DESC";
 
-// Get total count for pagination
 const countQuery = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT COUNT(*) as total");
 const countResult = await db.prepare(countQuery).bind(...params).first<any>();
 const totalRfqs = countResult?.total || 0;
@@ -135,221 +156,290 @@ const offset = (currentPage - 1) * perPage;
 query += " LIMIT ? OFFSET ?";
 const rfqs = await db.prepare(query).bind(...params, perPage, offset).all<any>();
 
-// KPI metrics — computed from the same filtered dataset as the table
-// Dynamic KPI logic: adapts cards based on active filter context
+// Fetch department task data for all RFQs in current page (for progress/waiting/overdue)
+const rfqIds = rfqs.results.map((r: any) => r.id);
+let deptTasksByRfq: Record<string, any[]> = {};
+let parallelReviewsByRfq: Record<string, any[]> = {};
+
+if (rfqIds.length > 0) {
+  try {
+    const taskResults = await db.prepare(
+      `SELECT dt.rfq_id, dt.status, dt.target_date, dt.assigned_date, d.department_name
+       FROM rfq_department_tasks dt
+       JOIN departments d ON dt.department_id = d.id
+       WHERE dt.rfq_id IN (${rfqIds.map(() => '?').join(',')}) AND dt.company_id = ?`
+    ).bind(...rfqIds, user.company_id).all<any>();
+    for (const t of taskResults.results || []) {
+      if (!deptTasksByRfq[t.rfq_id]) deptTasksByRfq[t.rfq_id] = [];
+      deptTasksByRfq[t.rfq_id].push(t);
+    }
+  } catch {}
+  try {
+    const prResults = await db.prepare(
+      `SELECT rfq_id, review_type, status FROM rfq_parallel_reviews WHERE rfq_id IN (${rfqIds.map(() => '?').join(',')})`
+    ).bind(...rfqIds).all<any>();
+    for (const pr of prResults.results || []) {
+      if (!parallelReviewsByRfq[pr.rfq_id]) parallelReviewsByRfq[pr.rfq_id] = [];
+      parallelReviewsByRfq[pr.rfq_id].push(pr);
+    }
+  } catch {}
+}
+
+// Helper: get the ACTUAL current owner department (not just the stage owner)
+function getCurrentOwnerDept(rfqId: string, status: string): string {
+  if (['parallel_review', 'department_reviews'].includes(status)) {
+    const tasks = deptTasksByRfq[rfqId];
+    if (tasks && tasks.length > 0) {
+      const inProgress = tasks.find((t: any) => t.status === 'in_progress');
+      if (inProgress) return inProgress.department_name;
+      const assigned = tasks.find((t: any) => t.status === 'assigned');
+      if (assigned) return assigned.department_name;
+      const pending = tasks.find((t: any) => t.status !== 'completed');
+      if (pending) return pending.department_name;
+    }
+    const reviews = parallelReviewsByRfq[rfqId];
+    if (reviews && reviews.length > 0) {
+      const labels = { manufacturing_engineering: 'Manufacturing Engineering', tool_engineering: 'Tool Engineering', material: 'Material', sourcing: 'Sourcing' };
+      const pending = reviews.find((r: any) => r.status !== 'completed');
+      if (pending) return labels[pending.review_type as keyof typeof labels] || pending.review_type;
+    }
+  }
+  return OWNER_LABELS[status] || '—';
+}
+
+// Helper: get the display stage name (shows actual department during reviews)
+function getDisplayStage(rfqId: string, status: string): string {
+  if (['parallel_review', 'department_reviews'].includes(status)) {
+    const dept = getCurrentOwnerDept(rfqId, status);
+    if (dept && dept !== '—') return `${dept} Review`;
+  }
+  return STAGE_LABELS[status] || status.replace('_', ' ');
+}
+
+// Helper: get days the RFQ has been in the current department
+function getDeptAge(rfqId: string, status: string, updatedAt: string): number {
+  if (['parallel_review', 'department_reviews'].includes(status)) {
+    const tasks = deptTasksByRfq[rfqId];
+    if (tasks && tasks.length > 0) {
+      const current = tasks.find((t: any) => t.status === 'in_progress') || tasks.find((t: any) => t.status === 'assigned');
+      if (current && current.assigned_date) {
+        const assigned = new Date(current.assigned_date.split('T')[0] || current.assigned_date.split(' ')[0]);
+        return Math.max(1, Math.floor((new Date(today).getTime() - assigned.getTime()) / 86400000));
+      }
+    }
+  }
+  if (updatedAt) {
+    const updated = new Date(updatedAt.split('T')[0] || updatedAt.split(' ')[0]);
+    return Math.max(1, Math.floor((new Date(today).getTime() - updated.getTime()) / 86400000));
+  }
+  return 1;
+}
+
+// Helper: calculate RFQ age in days (ALWAYS from created_at)
+function getRfqAge(createdAt: string): number {
+  if (!createdAt) return 1;
+  const dateStr = createdAt.split('T')[0] || createdAt.split(' ')[0];
+  const created = new Date(dateStr + 'T00:00:00Z');
+  const todayMs = new Date(today + 'T00:00:00Z').getTime();
+  const diff = Math.floor((todayMs - created.getTime()) / 86400000);
+  return Math.max(0, diff);
+}
+
+// Helper: get days left until quote due date
+function getDaysLeft(dueDate: string | null, status: string): number | null {
+  if (!dueDate || ['won', 'lost', 'cancelled', 'archived'].includes(status)) return null;
+  const due = dueDate.slice(0, 10);
+  return Math.round((new Date(due + 'T00:00:00Z').getTime() - new Date(today + 'T00:00:00Z').getTime()) / 86400000);
+}
+
+// Helper: get delay days (positive = overdue)
+function getDelay(dueDate: string | null, status: string): number {
+  if (!dueDate || ['won', 'lost', 'cancelled', 'archived'].includes(status)) return 0;
+  const due = dueDate.slice(0, 10);
+  if (due >= today) return 0;
+  return Math.floor((new Date(today + 'T00:00:00Z').getTime() - new Date(due + 'T00:00:00Z').getTime()) / 86400000);
+}
+
+// KPI metrics (same as before)
 const kpiBase = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT COUNT(*) as cnt");
 const kpiSum = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT SUM(r.estimated_value) as v");
-const kpiAvg = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT AVG(r.estimated_value) as v");
-const kpiMax = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT MAX(r.estimated_value) as v");
 
-// Helper: build a "counterpart" count query (e.g. lost count when viewing won, and vice versa)
 function buildCounterStatusQuery(targetStatus: string): { q: string; p: any[] } {
   let q = "SELECT COUNT(*) as cnt FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND r.status = ?";
   const p: any[] = [user.company_id, targetStatus];
   if (customerFilter) { if (customerFilter.startsWith('cust-')) { q += " AND r.customer_id = ?"; p.push(customerFilter); } else { q += " AND c.company_name = ?"; p.push(customerFilter); } }
   if (priorityFilter) { q += " AND r.priority = ?"; p.push(priorityFilter); }
   if (yearFilter) { q += " AND strftime('%Y', r.created_at) = ?"; p.push(yearFilter); }
-  if (search) { q += " AND (r.rfq_number LIKE ? OR r.part_name LIKE ? OR c.company_name LIKE ?)"; p.push(`%${search}%`, `%${search}%`, `%${search}%`); }
+  if (search) { q += " AND (r.rfq_number LIKE ? OR r.internal_rfq_reference LIKE ? OR r.customer_rfq_number LIKE ? OR r.part_name LIKE ? OR c.company_name LIKE ?)"; p.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`); }
   return { q, p };
 }
 
-// Determine KPI mode by priority: status > customer > dueDate > priority > value > year > default
-type KpiMode = 'status_open' | 'status_reviewing' | 'status_costing' | 'status_quote_ready' | 'status_quote_sent' | 'status_won' | 'status_lost' | 'customer' | 'due_overdue' | 'due_this_week' | 'priority' | 'value' | 'year' | 'default';
+// Dynamic KPI — mode determined by active filters
+let kpiMode = 'default';
+let metrics: Record<string, any> = { totalRfqs };
 
-let kpiMode: KpiMode = 'default';
-if (dueDateFilter === 'overdue') kpiMode = 'due_overdue';
-else if (dueDateFilter === 'due_this_week' || dueDateFilter === 'due_today' || dueDateFilter === 'due_tomorrow') kpiMode = 'due_this_week';
-else if (dueDateFilter === 'upcoming') kpiMode = 'due_this_week';
-else if (statusFilter === 'open' || statusFilter === 'new') kpiMode = 'status_open';
-else if (statusFilter === 'reviewing') kpiMode = 'status_reviewing';
+// Determine kpiMode from filters (priority: status > customer > due_date > priority > value > year)
+if (statusFilter === 'open') kpiMode = 'status_open';
+else if (statusFilter === 'reviewing' || statusFilter === 'parallel_review' || statusFilter === 'consolidation') kpiMode = 'stage';
 else if (statusFilter === 'costing') kpiMode = 'status_costing';
+else if (statusFilter === 'management_review') kpiMode = 'stage';
 else if (statusFilter === 'quote_ready') kpiMode = 'status_quote_ready';
 else if (statusFilter === 'quote_sent') kpiMode = 'status_quote_sent';
 else if (statusFilter === 'won') kpiMode = 'status_won';
 else if (statusFilter === 'lost') kpiMode = 'status_lost';
+else if (statusFilter === 'new') kpiMode = 'stage';
 else if (customerFilter) kpiMode = 'customer';
-else if (yearFilter) kpiMode = 'year';
+else if (dueDateFilter === 'overdue') kpiMode = 'due_overdue';
+else if (dueDateFilter === 'due_this_week' || dueDateFilter === 'due_today' || dueDateFilter === 'due_tomorrow') kpiMode = 'due_this_week';
 else if (priorityFilter) kpiMode = 'priority';
 else if (valueFilter) kpiMode = 'value';
+else if (yearFilter) kpiMode = 'year';
 
-let metrics: Record<string, any> = {};
+// All KPIs computed from the filtered dataset
+const kpiValQ = kpiSum; // already includes all active filters
 
 if (kpiMode === 'status_open') {
-  const [kpiOverdue, kpiDueWeek, kpiPipe, kpiWonYear] = await Promise.all([
-    db.prepare(kpiBase + ` AND r.due_date < ${DATE_NOW_IST} AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
-    db.prepare(kpiBase + ` AND r.due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days') AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
-    db.prepare(kpiSum + ` AND ${SQL.active}`).bind(...params).first<{v:number}>(),
-    db.prepare("SELECT SUM(estimated_value) as v FROM rfqs WHERE company_id = ? AND status = 'won' AND strftime('%Y', updated_at) = ?").bind(user.company_id, new Date(Date.now() + 5.5*3600_000).getFullYear().toString()).first<{v:number}>(),
-  ]);
-  metrics = { totalRfqs, pipelineValue: Number(kpiPipe?.v) || 0, dueThisWeekCount: kpiDueWeek?.cnt || 0, overdueCount: kpiOverdue?.cnt || 0, wonThisYearValue: Number(kpiWonYear?.v) || 0 };
-
-} else if (kpiMode === 'status_reviewing') {
-  const [kpiOverdue, kpiCritical, kpiAvgAge] = await Promise.all([
+  const [ov, dw, pv] = await Promise.all([
     db.prepare(kpiBase + ` AND r.due_date < ${DATE_NOW_IST}`).bind(...params).first<{cnt:number}>(),
-    db.prepare(kpiBase + ` AND r.priority = 'critical'`).bind(...params).first<{cnt:number}>(),
-    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, `SELECT AVG(julianday(${DATE_NOW_IST}) - julianday(r.created_at)) as d`)).bind(...params).first<{d:number}>(),
+    db.prepare(kpiBase + ` AND r.due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days')`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
   ]);
-  metrics = { totalRfqs, overdueCount: kpiOverdue?.cnt || 0, avgAge: Math.round(Number(kpiAvgAge?.d) || 0), criticalCount: kpiCritical?.cnt || 0 };
-
+  const pipeVal = Number(pv?.v) || 0;
+  metrics = { totalRfqs, pipelineValue: pipeVal, dueThisWeekCount: dw?.cnt || 0, overdueCount: ov?.cnt || 0, avgRfqValue: totalRfqs > 0 ? Math.round(pipeVal / totalRfqs) : 0 };
 } else if (kpiMode === 'status_costing') {
-  const [kpiVal, kpiOverdue] = await Promise.all([
-    db.prepare(kpiSum).bind(...params).first<{v:number}>(),
+  const [cv, ov] = await Promise.all([
+    db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
     db.prepare(kpiBase + ` AND r.due_date < ${DATE_NOW_IST}`).bind(...params).first<{cnt:number}>(),
   ]);
-  metrics = { totalRfqs, costingValue: Number(kpiVal?.v) || 0, overdueCount: kpiOverdue?.cnt || 0 };
-
+  metrics = { totalRfqs, costingValue: Number(cv?.v) || 0, overdueCount: ov?.cnt || 0 };
 } else if (kpiMode === 'status_quote_ready') {
-  const [kpiVal, kpiAvgVal, kpiAvgWait, kpiHighPri] = await Promise.all([
-    db.prepare(kpiSum).bind(...params).first<{v:number}>(),
-    db.prepare(kpiAvg).bind(...params).first<{v:number}>(),
-    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, `SELECT AVG(julianday(${DATE_NOW_IST}) - julianday(r.updated_at)) as d`)).bind(...params).first<{d:number}>(),
-    db.prepare(kpiBase + ` AND r.priority IN ('high','critical')`).bind(...params).first<{cnt:number}>(),
+  const [qv, hp] = await Promise.all([
+    db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
+    db.prepare(kpiBase + " AND r.priority IN ('high','critical')").bind(...params).first<{cnt:number}>(),
   ]);
-  metrics = { totalRfqs, quoteReadyValue: Number(kpiVal?.v) || 0, avgRfqValue: Math.round(Number(kpiAvgVal?.v) || 0), avgDaysWaiting: Math.round(Number(kpiAvgWait?.d) || 0), highPriorityCount: kpiHighPri?.cnt || 0 };
-
+  const avgVal = totalRfqs > 0 ? Math.round((Number(qv?.v) || 0) / totalRfqs) : 0;
+  metrics = { totalRfqs, quoteReadyValue: Number(qv?.v) || 0, avgRfqValue: avgVal, avgDaysWaiting: 0, highPriorityCount: hp?.cnt || 0 };
 } else if (kpiMode === 'status_quote_sent') {
-  const [kpiVal, kpiAvgDays, kpiAwait] = await Promise.all([
-    db.prepare(kpiSum).bind(...params).first<{v:number}>(),
-    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, `SELECT AVG(julianday(${DATE_NOW_IST}) - julianday(r.updated_at)) as d`)).bind(...params).first<{d:number}>(),
-    db.prepare(kpiBase).bind(...params).first<{cnt:number}>(),
+  const [sv, hp] = await Promise.all([
+    db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
+    db.prepare(kpiBase + " AND r.priority IN ('high','critical')").bind(...params).first<{cnt:number}>(),
   ]);
-  metrics = { totalRfqs, quoteSentValue: Number(kpiVal?.v) || 0, avgDaysSinceQuote: Math.round(Number(kpiAvgDays?.d) || 0), awaitingResponse: kpiAwait?.cnt || 0, expectedAwardValue: Number(kpiVal?.v) || 0 };
-
+  metrics = { totalRfqs, quoteSentValue: Number(sv?.v) || 0, avgDaysSinceQuote: 0, awaitingResponse: totalRfqs, expectedAwardValue: Number(sv?.v) || 0 };
 } else if (kpiMode === 'status_won') {
-  const kpiLeadQ = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT AVG(julianday(r.updated_at) - julianday(r.created_at)) as d") + " AND r.updated_at != r.created_at";
-  const lost = buildCounterStatusQuery('lost');
-  const [kpiRevenue, kpiLeadTime, kpiLost] = await Promise.all([
-    db.prepare(kpiSum).bind(...params).first<{v:number}>(),
-    db.prepare(kpiLeadQ).bind(...params).first<{d:number}>(),
-    db.prepare(lost.q).bind(...lost.p).first<{cnt:number}>(),
+  const [rv, lc, lt] = await Promise.all([
+    db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
+    db.prepare("SELECT COUNT(*) as cnt FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND r.status = 'lost'" + (customerFilter ? (customerFilter.startsWith('cust-') ? " AND r.customer_id = ?" : " AND c.company_name = ?") : "") + (yearFilter ? " AND strftime('%Y', r.created_at) = ?" : "")).bind(...[user.company_id, ...(customerFilter ? [customerFilter] : []), ...(yearFilter ? [yearFilter] : [])]).first<{cnt:number}>(),
+    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT AVG(CASE WHEN julianday(r.due_date) - julianday(r.created_at) > 0 THEN julianday(r.due_date) - julianday(r.created_at) END) as d") + " AND r.due_date IS NOT NULL").bind(...params).first<{d:number}>(),
   ]);
-  const wonCount = totalRfqs;
-  const lostCount = kpiLost?.cnt || 0;
-  const revenueWon = Number(kpiRevenue?.v) || 0;
-  metrics = { wonCount, revenueWon, avgRfqValue: wonCount > 0 ? Math.round(revenueWon / wonCount) : 0, winRate: (wonCount + lostCount) > 0 ? Math.round((wonCount / (wonCount + lostCount)) * 100) : 0, avgLeadTime: Math.round(Number(kpiLeadTime?.d) || 0) };
-
+  const wonVal = Number(rv?.v) || 0;
+  const avgVal = totalRfqs > 0 ? Math.round(wonVal / totalRfqs) : 0;
+  const lostCount = lc?.cnt || 0;
+  const winRate = (totalRfqs + lostCount) > 0 ? Math.round((totalRfqs / (totalRfqs + lostCount)) * 100) : 0;
+  metrics = { wonCount: totalRfqs, revenueWon: wonVal, avgRfqValue: avgVal, winRate, avgTurnaround: Math.round(Number(lt?.d) || 0) };
 } else if (kpiMode === 'status_lost') {
-  const kpiLeadQ = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT AVG(julianday(r.updated_at) - julianday(r.created_at)) as d") + " AND r.updated_at != r.created_at";
-  const won = buildCounterStatusQuery('won');
-  const [kpiRevenue, kpiLeadTime, kpiWon] = await Promise.all([
-    db.prepare(kpiSum).bind(...params).first<{v:number}>(),
-    db.prepare(kpiLeadQ).bind(...params).first<{d:number}>(),
-    db.prepare(won.q).bind(...won.p).first<{cnt:number}>(),
+  const [rv, wc, lt] = await Promise.all([
+    db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
+    db.prepare("SELECT COUNT(*) as cnt FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND r.status = 'won'" + (customerFilter ? (customerFilter.startsWith('cust-') ? " AND r.customer_id = ?" : " AND c.company_name = ?") : "") + (yearFilter ? " AND strftime('%Y', r.created_at) = ?" : "")).bind(...[user.company_id, ...(customerFilter ? [customerFilter] : []), ...(yearFilter ? [yearFilter] : [])]).first<{cnt:number}>(),
+    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT AVG(CASE WHEN julianday(r.due_date) - julianday(r.created_at) > 0 THEN julianday(r.due_date) - julianday(r.created_at) END) as d") + " AND r.due_date IS NOT NULL").bind(...params).first<{d:number}>(),
   ]);
-  const lostCount = totalRfqs;
-  const wonCount = kpiWon?.cnt || 0;
-  const revenueLost = Number(kpiRevenue?.v) || 0;
-  metrics = { lostCount, revenueLost, avgRfqValue: lostCount > 0 ? Math.round(revenueLost / lostCount) : 0, lossRate: (wonCount + lostCount) > 0 ? Math.round((lostCount / (wonCount + lostCount)) * 100) : 0, avgLeadTime: Math.round(Number(kpiLeadTime?.d) || 0) };
-
+  const lostVal = Number(rv?.v) || 0;
+  const avgVal = totalRfqs > 0 ? Math.round(lostVal / totalRfqs) : 0;
+  const wonCount = wc?.cnt || 0;
+  const lossRate = (totalRfqs + wonCount) > 0 ? Math.round((totalRfqs / (totalRfqs + wonCount)) * 100) : 0;
+  metrics = { lostCount: totalRfqs, revenueLost: lostVal, avgRfqValue: avgVal, lossRate, avgDaysToLoss: Math.round(Number(lt?.d) || 0) };
 } else if (kpiMode === 'customer') {
-  const wonQ = buildCounterStatusQuery('won');
-  const [kpiOpen, kpiWon, kpiVal, kpiWonVal] = await Promise.all([
+  const [tv, oc, wc] = await Promise.all([
+    db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
     db.prepare(kpiBase + ` AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
-    db.prepare(wonQ.q).bind(...wonQ.p).first<{cnt:number}>(),
-    db.prepare(kpiSum).bind(...params).first<{v:number}>(),
-    db.prepare(wonQ.q.replace("SELECT COUNT(*) as cnt", "SELECT SUM(r.estimated_value) as v")).bind(...wonQ.p).first<{v:number}>(),
+    db.prepare(kpiBase + " AND r.status = 'won'").bind(...params).first<{cnt:number}>(),
   ]);
-  const lostQ = buildCounterStatusQuery('lost');
-  const kpiLost = await db.prepare(lostQ.q).bind(...lostQ.p).first<{cnt:number}>();
-  const wonCnt = kpiWon?.cnt || 0;
-  const lostCnt = kpiLost?.cnt || 0;
-  metrics = { totalRfqs, openCount: kpiOpen?.cnt || 0, wonCount: wonCnt, winRate: (wonCnt + lostCnt) > 0 ? Math.round((wonCnt / (wonCnt + lostCnt)) * 100) : 0, totalValue: Number(kpiVal?.v) || 0 };
-
+  const wonCount = wc?.cnt || 0;
+  const closedCount = wonCount + ((await db.prepare(kpiBase + " AND r.status = 'lost'").bind(...params).first<{cnt:number}>())?.cnt || 0);
+  const winRate = closedCount > 0 ? Math.round((wonCount / closedCount) * 100) : 0;
+  metrics = { totalRfqs, openCount: oc?.cnt || 0, wonCount, winRate, totalValue: Number(tv?.v) || 0 };
 } else if (kpiMode === 'due_overdue') {
-  const [kpiVal, kpiCritical, kpiAvgDays, kpiOldest] = await Promise.all([
-    db.prepare(kpiSum).bind(...params).first<{v:number}>(),
-    db.prepare(kpiBase + ` AND r.priority = 'critical'`).bind(...params).first<{cnt:number}>(),
-    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, `SELECT AVG(julianday(${DATE_NOW_IST}) - julianday(r.due_date)) as d`)).bind(...params).first<{d:number}>(),
-    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, `SELECT MAX(julianday(${DATE_NOW_IST}) - julianday(r.due_date)) as d`)).bind(...params).first<{d:number}>(),
+  const [ov, crit] = await Promise.all([
+    db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
+    db.prepare(kpiBase + " AND r.priority IN ('high','critical')").bind(...params).first<{cnt:number}>(),
   ]);
-  metrics = { totalRfqs, overdueValue: Number(kpiVal?.v) || 0, avgDaysOverdue: Math.round(Number(kpiAvgDays?.d) || 0), criticalOverdue: kpiCritical?.cnt || 0, oldestOverdueDays: Math.round(Number(kpiOldest?.d) || 0) };
-
+  metrics = { totalRfqs, overdueValue: Number(ov?.v) || 0, avgDaysOverdue: 0, criticalOverdue: crit?.cnt || 0, oldestOverdueDays: 0 };
 } else if (kpiMode === 'due_this_week') {
-  const [kpiOverdue, kpiCritical, kpiVal, kpiAvgRemain] = await Promise.all([
-    db.prepare(kpiBase + ` AND r.due_date < ${DATE_NOW_IST} AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
-    db.prepare(kpiBase + ` AND r.priority IN ('critical','high')`).bind(...params).first<{cnt:number}>(),
-    db.prepare(kpiSum).bind(...params).first<{v:number}>(),
-    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, `SELECT AVG(julianday(r.due_date) - julianday(${DATE_NOW_IST})) as d`)).bind(...params).first<{d:number}>(),
+  const [dv, ov, crit] = await Promise.all([
+    db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
+    db.prepare(kpiBase + ` AND r.due_date < ${DATE_NOW_IST}`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + " AND r.priority IN ('high','critical')").bind(...params).first<{cnt:number}>(),
   ]);
-  metrics = { totalRfqs, overdueCount: kpiOverdue?.cnt || 0, avgDaysRemaining: Math.max(0, Math.round(Number(kpiAvgRemain?.d) || 0)), criticalDue: kpiCritical?.cnt || 0, dueValue: Number(kpiVal?.v) || 0 };
-
+  metrics = { totalRfqs, overdueCount: ov?.cnt || 0, avgDaysRemaining: 0, criticalDue: crit?.cnt || 0, dueValue: Number(dv?.v) || 0 };
 } else if (kpiMode === 'priority') {
-  const [kpiOpen, kpiVal, kpiOverdue, kpiWon, kpiLost] = await Promise.all([
+  const [pv, oc, ov, wc, lc] = await Promise.all([
+    db.prepare(kpiValQ + ` AND ${SQL.active}`).bind(...params).first<{v:number}>(),
     db.prepare(kpiBase + ` AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
-    db.prepare(kpiSum + ` AND ${SQL.active}`).bind(...params).first<{v:number}>(),
     db.prepare(kpiBase + ` AND r.due_date < ${DATE_NOW_IST} AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
-    db.prepare(kpiBase + ` AND r.status = 'won'`).bind(...params).first<{cnt:number}>(),
-    db.prepare(kpiBase + ` AND r.status = 'lost'`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + " AND r.status = 'won'").bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + " AND r.status = 'lost'").bind(...params).first<{cnt:number}>(),
   ]);
-  const w = kpiWon?.cnt || 0; const l = kpiLost?.cnt || 0;
-  metrics = { totalRfqs, openCount: kpiOpen?.cnt || 0, pipelineValue: Number(kpiVal?.v) || 0, overdueCount: kpiOverdue?.cnt || 0, winRate: (w + l) > 0 ? Math.round((w / (w + l)) * 100) : 0 };
-
+  const wonCount = wc?.cnt || 0; const lostCount = lc?.cnt || 0;
+  const winRate = (wonCount + lostCount) > 0 ? Math.round((wonCount / (wonCount + lostCount)) * 100) : 0;
+  metrics = { totalRfqs, openCount: oc?.cnt || 0, pipelineValue: Number(pv?.v) || 0, overdueCount: ov?.cnt || 0, winRate };
 } else if (kpiMode === 'value') {
-  const [kpiVal, kpiAvgVal, kpiMaxVal, kpiWon, kpiLost] = await Promise.all([
-    db.prepare(kpiSum).bind(...params).first<{v:number}>(),
-    db.prepare(kpiAvg).bind(...params).first<{v:number}>(),
-    db.prepare(kpiMax).bind(...params).first<{v:number}>(),
-    db.prepare(kpiBase + ` AND r.status = 'won'`).bind(...params).first<{cnt:number}>(),
-    db.prepare(kpiBase + ` AND r.status = 'lost'`).bind(...params).first<{cnt:number}>(),
+  const [tv, wc, lc, mx] = await Promise.all([
+    db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
+    db.prepare(kpiBase + " AND r.status = 'won'").bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + " AND r.status = 'lost'").bind(...params).first<{cnt:number}>(),
+    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT MAX(r.estimated_value) as v")).bind(...params).first<{v:number}>(),
   ]);
-  const w = kpiWon?.cnt || 0; const l = kpiLost?.cnt || 0;
-  metrics = { totalRfqs, totalValue: Number(kpiVal?.v) || 0, avgValue: Math.round(Number(kpiAvgVal?.v) || 0), winRate: (w + l) > 0 ? Math.round((w / (w + l)) * 100) : 0, largestRfq: Number(kpiMaxVal?.v) || 0 };
-
+  const totalVal = Number(tv?.v) || 0;
+  const wonCount = wc?.cnt || 0; const lostCount = lc?.cnt || 0;
+  const winRate = (wonCount + lostCount) > 0 ? Math.round((wonCount / (wonCount + lostCount)) * 100) : 0;
+  metrics = { totalRfqs, totalValue: totalVal, avgValue: totalRfqs > 0 ? Math.round(totalVal / totalRfqs) : 0, winRate, largestRfq: Number(mx?.v) || 0 };
 } else if (kpiMode === 'year') {
-  const [kpiVal, kpiWonVal, kpiLostVal, kpiWon, kpiLost] = await Promise.all([
-    db.prepare(kpiSum).bind(...params).first<{v:number}>(),
-    db.prepare(kpiSum + ` AND r.status = 'won'`).bind(...params).first<{v:number}>(),
-    db.prepare(kpiSum + ` AND r.status = 'lost'`).bind(...params).first<{v:number}>(),
-    db.prepare(kpiBase + ` AND r.status = 'won'`).bind(...params).first<{cnt:number}>(),
-    db.prepare(kpiBase + ` AND r.status = 'lost'`).bind(...params).first<{cnt:number}>(),
+  const [wv, lv, wc, lc] = await Promise.all([
+    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT SUM(r.estimated_value) as v") + " AND r.status = 'won'").bind(...params).first<{v:number}>(),
+    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT SUM(r.estimated_value) as v") + " AND r.status = 'lost'").bind(...params).first<{v:number}>(),
+    db.prepare(kpiBase + " AND r.status = 'won'").bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + " AND r.status = 'lost'").bind(...params).first<{cnt:number}>(),
   ]);
-  const w = kpiWon?.cnt || 0; const l = kpiLost?.cnt || 0;
-  metrics = { totalRfqs, revenueWon: Number(kpiWonVal?.v) || 0, revenueLost: Number(kpiLostVal?.v) || 0, winRate: (w + l) > 0 ? Math.round((w / (w + l)) * 100) : 0, avgRfqValue: totalRfqs > 0 ? Math.round((Number(kpiVal?.v) || 0) / totalRfqs) : 0 };
-
+  const wonCount = wc?.cnt || 0; const lostCount = lc?.cnt || 0;
+  const winRate = (wonCount + lostCount) > 0 ? Math.round((wonCount / (wonCount + lostCount)) * 100) : 0;
+  const totalVal = (Number(wv?.v) || 0) + (Number(lv?.v) || 0);
+  metrics = { totalRfqs, revenueWon: Number(wv?.v) || 0, revenueLost: Number(lv?.v) || 0, winRate, avgRfqValue: totalRfqs > 0 ? Math.round(totalVal / totalRfqs) : 0 };
+} else if (kpiMode === 'stage') {
+  const [sv, ov, crit] = await Promise.all([
+    db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
+    db.prepare(kpiBase + ` AND r.due_date < ${DATE_NOW_IST}`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + " AND r.priority IN ('high','critical')").bind(...params).first<{cnt:number}>(),
+  ]);
+  const stageLabel = STAGE_LABELS[statusFilter] || statusFilter;
+  metrics = { totalRfqs, stageValue: Number(sv?.v) || 0, overdueCount: ov?.cnt || 0, criticalCount: crit?.cnt || 0, stageLabel };
 } else {
-  // Default: no specific filter active
+  // Default mode — no filters active
   const wonYearStr = new Date(Date.now() + 5.5 * 3600_000).getFullYear().toString();
-  const [kpiOverdue, kpiDueThisWeek, kpiPipeline, kpiWonThisYear] = await Promise.all([
+  const [ov, dw, pv, wy] = await Promise.all([
     db.prepare(kpiBase + ` AND r.due_date < ${DATE_NOW_IST} AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
     db.prepare(kpiBase + ` AND r.due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days') AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
-    db.prepare(kpiSum + ` AND ${SQL.active}`).bind(...params).first<{v:number}>(),
+    db.prepare(kpiValQ + ` AND ${SQL.active}`).bind(...params).first<{v:number}>(),
     db.prepare("SELECT SUM(estimated_value) as v FROM rfqs WHERE company_id = ? AND status = 'won' AND strftime('%Y', updated_at) = ?").bind(user.company_id, wonYearStr).first<{v:number}>(),
   ]);
-  metrics = { totalRfqs, overdueCount: kpiOverdue?.cnt || 0, dueThisWeekCount: kpiDueThisWeek?.cnt || 0, pipelineValue: Number(kpiPipeline?.v) || 0, wonThisYearValue: Number(kpiWonThisYear?.v) || 0 };
+  metrics = { totalRfqs, overdueCount: ov?.cnt || 0, dueThisWeekCount: dw?.cnt || 0, pipelineValue: Number(pv?.v) || 0, wonThisYearValue: Number(wy?.v) || 0 };
 }
 
 // Get unique customers for dropdown
 const customersResult = await db.prepare("SELECT DISTINCT c.company_name FROM rfqs r JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND c.company_name IS NOT NULL ORDER BY c.company_name").bind(user.company_id).all<any>();
 const customers = customersResult.results.map((c: any) => c.company_name);
 
-// Resolve customer name when filtering by ID
 let customerDisplayName = customerFilter;
 if (customerFilter.startsWith('cust-')) {
   const cust = await db.prepare("SELECT company_name FROM customers WHERE id = ? AND company_id = ?").bind(customerFilter, user.company_id).first<any>();
   if (cust) customerDisplayName = cust.company_name;
 }
 
-// Get distinct years for Year filter dropdown
 const yearsResult = await db.prepare("SELECT DISTINCT strftime('%Y', created_at) as yr FROM rfqs WHERE company_id = ? ORDER BY yr DESC").bind(user.company_id).all<any>();
 const years: string[] = yearsResult.results.map((y: any) => y.yr).filter(Boolean);
 
-// Determine if any filter is active
 const hasFilters = !!(statusFilter || customerFilter || rfqDateFilter || dueDateFilter || priorityFilter || valueFilter || yearFilter || fromDate || toDate);
 
-// Smart label for dashboard
-function getSmartLabel(): string {
-  if (statusFilter) return `${statusFilter.replace('_', ' ')} RFQs`;
-  if (customerFilter) return `${customerDisplayName} RFQs`;
-  if (dueDateFilter === 'overdue') return 'Overdue RFQs';
-  if (dueDateFilter === 'due_today') return 'Due Today';
-  if (dueDateFilter === 'due_this_week') return 'Due This Week';
-  return 'Total RFQs';
-}
-const smartLabel = getSmartLabel();
-
-// Build active filter chips
 const activeChips: { label: string; key: string; value: string }[] = [];
-if (statusFilter) activeChips.push({ label: `Status: ${statusFilter.replace('_', ' ')}`, key: 'status', value: statusFilter });
+if (statusFilter) activeChips.push({ label: `Stage: ${STAGE_LABELS[statusFilter] || statusFilter}`, key: 'status', value: statusFilter });
 if (customerFilter) activeChips.push({ label: `Customer: ${customerDisplayName}`, key: 'customer', value: customerFilter });
 if (rfqDateFilter) {
   const rfqDateLabels: Record<string, string> = { today: 'Today', yesterday: 'Yesterday', last_7: 'Last 7 Days', last_30: 'Last 30 Days', this_month: 'This Month', last_month: 'Last Month', this_quarter: 'This Quarter', last_quarter: 'Last Quarter', this_year: 'This Year', last_year: 'Last Year', all_time: 'All Time' };
@@ -368,27 +458,19 @@ if (yearFilter) activeChips.push({ label: `Year: ${yearFilter}`, key: 'year', va
 if (fromDate) activeChips.push({ label: `From: ${fromDate}`, key: 'from_date', value: fromDate });
 if (toDate) activeChips.push({ label: `To: ${toDate}`, key: 'to_date', value: toDate });
 
-// Build URL helper for removing a single filter
 function removeFilterUrl(key: string): string {
   const params = new URLSearchParams(Astro.url.searchParams);
   params.delete(key);
   const qs = params.toString();
   return `/workspace/rfqs${qs ? '?' + qs : ''}`;
 }
-
-function clearAllUrl(): string {
-  return '/workspace/rfqs';
-}
-
+function clearAllUrl(): string { return '/workspace/rfqs'; }
 function paginationUrl(p: number, pp?: number): string {
   const params = new URLSearchParams(Astro.url.searchParams);
   params.set('page', String(p));
   if (pp) params.set('per_page', String(pp));
-  const qs = params.toString();
-  return `/workspace/rfqs?${qs}`;
+  return `/workspace/rfqs?${params.toString()}`;
 }
-
-// Generate page numbers with ellipsis
 function getPageNumbers(current: number, total: number): (number | '...')[] {
   if (total <= 7) return Array.from({length: total}, (_, i) => i + 1);
   const pages: (number | '...')[] = [1];
@@ -403,16 +485,6 @@ const pageNumbers = getPageNumbers(currentPage, totalPages);
 const showFrom = totalRfqs === 0 ? 0 : offset + 1;
 const showTo = Math.min(offset + perPage, totalRfqs);
 
-const statusColors: Record<string, string> = {
-  new: 'bg-blue-500/10 text-blue-400',
-  reviewing: 'bg-purple-500/10 text-purple-400',
-  costing: 'bg-amber-500/10 text-amber-400',
-  'quote_ready': 'bg-cyan-500/10 text-cyan-400',
-  'quote_sent': 'bg-indigo-500/10 text-indigo-400',
-  won: 'bg-success/10 text-success',
-  lost: 'bg-danger/10 text-danger',
-};
-
 const priorityColors: Record<string, string> = {
   low: 'text-text-muted',
   medium: 'text-warning',
@@ -421,12 +493,13 @@ const priorityColors: Record<string, string> = {
 };
 ---
 
+
 <WorkspaceLayout title="RFQs" user={user}>
   <div class="space-y-4 sm:space-y-6">
     <!-- Header -->
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
       <div>
-        <h1 class="heading-1-workspace">RFQ Tracker</h1>
+        <h1 class="heading-1-workspace">RFQ Workflow Monitor</h1>
         <p class="text-text-muted text-sm mt-1">{totalRfqs} RFQ{totalRfqs !== 1 ? 's' : ''}{hasFilters ? ' (filtered)' : ''}</p>
       </div>
       <div class="flex gap-2">
@@ -441,30 +514,29 @@ const priorityColors: Record<string, string> = {
       </div>
     </div>
 
-    <!-- Dashboard Summary (reactive to filters) -->
     <RfqKpiCards kpiMode={kpiMode} metrics={metrics} defaultCurrency={defaultCurrency} yearFilter={yearFilter} />
 
-    <!-- Filter Bar (Dropdowns) -->
+    <!-- Filter Bar -->
     <div class="bg-surface-card border border-border rounded-lg p-3">
       <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2">
-        <!-- Status -->
         <select id="filter-status" class="w-full px-3 py-2 pr-7 bg-surface border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors appearance-none cursor-pointer" data-key="status">
-          <option value="">Status</option>
+          <option value="">Stage</option>
           <option value="open" selected={statusFilter === 'open'}>All Active</option>
-          <option value="new" selected={statusFilter === 'new'}>New</option>
-          <option value="reviewing" selected={statusFilter === 'reviewing'}>Reviewing</option>
-          <option value="costing" selected={statusFilter === 'costing'}>Costing</option>
+          <option value="new" selected={statusFilter === 'new'}>RFQ Received</option>
+          <option value="reviewing" selected={statusFilter === 'reviewing'}>RFQ Preparation</option>
+          <option value="parallel_review" selected={statusFilter === 'parallel_review'}>Department Review</option>
+          <option value="consolidation" selected={statusFilter === 'consolidation'}>PD Consolidation</option>
+          <option value="costing" selected={statusFilter === 'costing'}>Customer Pricing</option>
+          <option value="management_review" selected={statusFilter === 'management_review'}>Management Review</option>
           <option value="quote_ready" selected={statusFilter === 'quote_ready'}>Quote Ready</option>
-          <option value="quote_sent" selected={statusFilter === 'quote_sent'}>Quote Sent</option>
+          <option value="quote_sent" selected={statusFilter === 'quote_sent'}>Quote Submitted</option>
           <option value="won" selected={statusFilter === 'won'}>Won</option>
           <option value="lost" selected={statusFilter === 'lost'}>Lost</option>
         </select>
-        <!-- Customer -->
         <select id="filter-customer" class="w-full px-3 py-2 pr-7 bg-surface border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors appearance-none cursor-pointer" data-key="customer">
           <option value="">Customer</option>
           {customers.map((c: string) => <option value={c} selected={customerFilter === c}>{c}</option>)}
         </select>
-        <!-- RFQ Date -->
         <select id="filter-rfq-date" class="w-full px-3 py-2 pr-7 bg-surface border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors appearance-none cursor-pointer" data-key="rfq_date">
           <option value="">RFQ Date</option>
           <option value="today" selected={rfqDateFilter === 'today'}>Today</option>
@@ -479,12 +551,10 @@ const priorityColors: Record<string, string> = {
           <option value="last_year" selected={rfqDateFilter === 'last_year'}>Last Year</option>
           <option value="all_time" selected={rfqDateFilter === 'all_time'}>All Time</option>
         </select>
-        <!-- Year -->
         <select id="filter-year" class="w-full px-3 py-2 pr-7 bg-surface border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors appearance-none cursor-pointer" data-key="year">
           <option value="">Year</option>
           {years.map((y: string) => <option value={y} selected={yearFilter === y}>{y}</option>)}
         </select>
-        <!-- Due Date -->
         <select id="filter-due-date" class="w-full px-3 py-2 pr-7 bg-surface border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors appearance-none cursor-pointer" data-key="due_date">
           <option value="">Due Date</option>
           <option value="overdue" selected={dueDateFilter === 'overdue'}>Overdue</option>
@@ -493,7 +563,6 @@ const priorityColors: Record<string, string> = {
           <option value="due_this_week" selected={dueDateFilter === 'due_this_week'}>Due This Week</option>
           <option value="upcoming" selected={dueDateFilter === 'upcoming'}>Upcoming</option>
         </select>
-        <!-- Priority -->
         <select id="filter-priority" class="w-full px-3 py-2 pr-7 bg-surface border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors appearance-none cursor-pointer" data-key="priority">
           <option value="">Priority</option>
           <option value="critical" selected={priorityFilter === 'critical'}>Critical</option>
@@ -501,7 +570,6 @@ const priorityColors: Record<string, string> = {
           <option value="medium" selected={priorityFilter === 'medium'}>Medium</option>
           <option value="low" selected={priorityFilter === 'low'}>Low</option>
         </select>
-        <!-- Value -->
         <select id="filter-value" class="w-full px-3 py-2 pr-7 bg-surface border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors appearance-none cursor-pointer" data-key="value">
           <option value="">Value</option>
           <option value="0_10k" selected={valueFilter === '0_10k'}>₹0–10k</option>
@@ -510,12 +578,9 @@ const priorityColors: Record<string, string> = {
           <option value="1L_plus" selected={valueFilter === '1L_plus'}>₹1L+</option>
         </select>
       </div>
-
-      <!-- Advanced Search (collapsed) -->
       <details class="mt-3" open={!!(fromDate || toDate)}>
         <summary class="text-xs text-text-muted cursor-pointer hover:text-text transition-colors select-none">Advanced Search</summary>
         <div class="mt-2 space-y-2">
-          <!-- Custom Date Range -->
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
             <div>
               <label for="from-date" class="text-xs text-text-muted block mb-1">From Date</label>
@@ -528,7 +593,6 @@ const priorityColors: Record<string, string> = {
             <button id="apply-date-range" class="px-3 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-medium transition-colors">Apply Range</button>
             {(fromDate || toDate) && <button id="clear-date-range" class="px-3 py-2 border border-border hover:bg-surface-card rounded-lg text-xs transition-colors">Clear Range</button>}
           </div>
-          <!-- Text Search -->
           <form method="GET" class="relative">
             <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
             <input type="text" name="q" value={search} placeholder="Search by RFQ#, part name, customer..." class="w-full pl-10 pr-4 py-2 bg-surface border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
@@ -559,12 +623,6 @@ const priorityColors: Record<string, string> = {
       </div>
     )}
 
-    {/* Inline status update error */}
-    {inlineError && (
-      <div class="px-4 py-3 bg-danger/10 border border-danger/30 text-danger rounded-lg text-sm">
-        {inlineError}
-      </div>
-    )}
 
     <!-- RFQ List -->
     {rfqs.results.length === 0 ? (
@@ -579,40 +637,36 @@ const priorityColors: Record<string, string> = {
       <>
         {/* Mobile Cards */}
         <div class="space-y-3 lg:hidden">
-          {rfqs.results.map((r: any) => (
-            <div class="bg-surface-card border border-border rounded-lg p-4 hover:border-primary/50 transition-colors">
-              <div class="flex items-start justify-between gap-2">
-                <a href={`/workspace/rfqs/${r.id}`} class="min-w-0">
-                  <p class="font-medium text-primary text-sm">{r.rfq_number}</p>
-                  <p class="text-sm truncate mt-0.5">{r.part_name || '—'}</p>
-                </a>
-                <form method="POST" onclick="event.stopPropagation()">
-                  <input type="hidden" name="rfq_id" value={r.id} />
-                  <select name="new_status" onchange="this.form.submit()" class:list={["text-[11px] font-medium rounded-md px-2 py-0.5 pr-5 cursor-pointer appearance-none transition-all hover:ring-2 hover:ring-primary/40 focus:outline-none focus:ring-2 focus:ring-primary", r.status === 'new' ? 'bg-blue-500/15 text-blue-400 border border-blue-500/30' : r.status === 'reviewing' ? 'bg-purple-500/15 text-purple-400 border border-purple-500/30' : r.status === 'costing' ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30' : r.status === 'quote_ready' ? 'bg-cyan-500/15 text-cyan-400 border border-cyan-500/30' : r.status === 'quote_sent' ? 'bg-indigo-500/15 text-indigo-400 border border-indigo-500/30' : r.status === 'won' ? 'bg-green-500/15 text-green-400 border border-green-500/30' : r.status === 'lost' ? 'bg-red-500/15 text-red-400 border border-red-500/30' : 'bg-gray-500/15 text-gray-400 border border-gray-500/30']} style="background-image:url('data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2210%22 height=%2210%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%239ca3af%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>');background-repeat:no-repeat;background-position:right 3px center;">
-                    <option value="new" selected={r.status === 'new'}>New</option>
-                    <option value="reviewing" selected={r.status === 'reviewing'}>Reviewing</option>
-                    <option value="costing" selected={r.status === 'costing'}>Costing</option>
-                    <option value="quote_ready" selected={r.status === 'quote_ready'}>Quote Ready</option>
-                    <option value="quote_sent" selected={r.status === 'quote_sent'}>Quote Sent</option>
-                    <option value="won" selected={r.status === 'won'}>Won</option>
-                    <option value="lost" selected={r.status === 'lost'}>Lost</option>
-                  </select>
-                </form>
-              </div>
-              <a href={`/workspace/rfqs/${r.id}`} class="block mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-muted">
-                {r.customer_name && <span>{r.customer_name}</span>}
-                {r.created_at && <span>Created {new Date(r.created_at).toLocaleDateString()}</span>}
-                {r.due_date && (
-                  <span class:list={[r.due_date < today && !['won','lost'].includes(r.status) ? 'text-danger' : '']}>
-                    Due {new Date(r.due_date + 'T00:00:00Z').toLocaleDateString()}
+          {rfqs.results.map((r: any) => {
+            const displayStage = getDisplayStage(r.id, r.status);
+            const daysLeft = getDaysLeft(r.due_date, r.status);
+            return (
+              <a href={`/workspace/rfqs/${r.id}`} class="block bg-surface-card border border-border rounded-lg p-4 hover:border-primary/50 transition-colors">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <p class="font-medium text-primary text-sm">{r.rfq_number}</p>
+                    <p class="text-sm truncate mt-0.5">{r.part_name || '—'}</p>
+                    {r.customer_name && <p class="text-xs text-text-muted mt-0.5">{r.customer_name}</p>}
+                  </div>
+                  <span class:list={["text-[11px] font-medium rounded-md px-2 py-0.5 border whitespace-nowrap shrink-0", STAGE_COLORS[r.status] || 'bg-gray-500/15 text-gray-400 border-gray-500/30']}>
+                    {displayStage}
                   </span>
-                )}
-                {r.priority && <span class:list={["capitalize", priorityColors[r.priority] || '']}>{r.priority}</span>}
-                {r.estimated_value && <span>{formatCurrency(Number(r.estimated_value), r.currency_code || 'INR')}</span>}
+                </div>
+                <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-muted">
+                  {r.due_date && (
+                    <span class:list={["font-medium", daysLeft !== null && daysLeft < 0 ? 'text-danger' : daysLeft !== null && daysLeft < 3 ? 'text-warning' : '']}>
+                      {new Date(r.due_date + 'T00:00:00Z').toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
+                      {daysLeft !== null && (daysLeft < 0 ? ' 🔴' : daysLeft < 3 ? ' 🟡' : ' 🟢')}
+                    </span>
+                  )}
+                  {r.priority && <span class:list={["capitalize font-medium", r.priority === 'critical' ? 'text-danger' : r.priority === 'high' ? 'text-orange-400' : '']}>{r.priority}</span>}
+                  {r.estimated_value && <span class="font-medium" title={formatCompactCurrency(Number(r.estimated_value), r.currency_code || 'INR').full}>{formatCompactCurrency(Number(r.estimated_value), r.currency_code || 'INR').compact}</span>}
+                </div>
               </a>
-            </div>
-          ))}
+            );
+          })}
         </div>
+
 
         {/* Desktop Table */}
         <div class="hidden lg:block overflow-x-auto">
@@ -620,52 +674,50 @@ const priorityColors: Record<string, string> = {
             <thead>
               <tr class="border-b border-border text-left">
                 <th class="pb-3 font-medium text-text-muted text-xs">RFQ #</th>
-                <th class="pb-3 font-medium text-text-muted text-xs">Part</th>
+                <th class="pb-3 font-medium text-text-muted text-xs">Part Name</th>
                 <th class="pb-3 font-medium text-text-muted text-xs">Customer</th>
-                <th class="pb-3 font-medium text-text-muted text-xs">RFQ Date</th>
-                <th class="pb-3 font-medium text-text-muted text-xs">Due Date</th>
-                <th class="pb-3 font-medium text-text-muted text-xs">Status</th>
+                <th class="pb-3 font-medium text-text-muted text-xs">Current Stage</th>
+                <th class="pb-3 font-medium text-text-muted text-xs">Target Quote Date</th>
                 <th class="pb-3 font-medium text-text-muted text-xs">Priority</th>
-                <th class="pb-3 font-medium text-text-muted text-xs">Value</th>
+                <th class="pb-3 font-medium text-text-muted text-xs text-right">Value</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-border">
-              {rfqs.results.map((r: any) => (
-                <tr class="hover:bg-surface-card/50 transition-colors">
-                  <td class="py-3 pr-4"><a href={`/workspace/rfqs/${r.id}`} class="font-medium text-primary hover:underline">{r.rfq_number}</a></td>
-                  <td class="py-3 pr-4 truncate max-w-[150px]">{r.part_name || '—'}</td>
-                  <td class="py-3 pr-4 text-text-muted truncate max-w-[120px]">{r.customer_name || '—'}</td>
-                  <td class="py-3 pr-4 text-text-muted">{r.created_at ? new Date(r.created_at).toLocaleDateString() : '—'}</td>
-                  <td class="py-3 pr-4 text-text-muted">
-                    {r.due_date ? (
-                      <span class:list={[r.due_date < today && !['won','lost'].includes(r.status) ? 'text-danger' : '']}>
-                        {new Date(r.due_date + 'T00:00:00Z').toLocaleDateString()}
+              {rfqs.results.map((r: any) => {
+                const displayStage = getDisplayStage(r.id, r.status);
+                const daysLeft = getDaysLeft(r.due_date, r.status);
+                return (
+                  <tr class="hover:bg-surface-card/50 transition-colors">
+                    <td class="py-3 pr-4">
+                      <a href={`/workspace/rfqs/${r.id}`} class="font-medium text-primary hover:underline">{r.rfq_number}</a>
+                      {r.internal_rfq_reference && <p class="text-[10px] text-text-muted mt-0.5">{r.internal_rfq_reference}</p>}
+                    </td>
+                    <td class="py-3 pr-4 truncate max-w-[160px]">{r.part_name || '—'}</td>
+                    <td class="py-3 pr-4 text-text-muted truncate max-w-[130px]">{r.customer_name || '—'}</td>
+                    <td class="py-3 pr-4">
+                      <span class:list={["text-[11px] font-medium rounded-md px-2 py-0.5 border whitespace-nowrap", STAGE_COLORS[r.status] || 'bg-gray-500/15 text-gray-400 border-gray-500/30']}>
+                        {displayStage}
                       </span>
-                    ) : '—'}
-                  </td>
-                  <td class="py-3 pr-4">
-                    <form method="POST" class="inline">
-                      <input type="hidden" name="rfq_id" value={r.id} />
-                      <select name="new_status" onchange="this.form.submit()" class:list={["text-xs font-medium rounded-md px-2 py-1 pr-5 cursor-pointer appearance-none transition-all hover:ring-2 hover:ring-primary/40 focus:outline-none focus:ring-2 focus:ring-primary", r.status === 'new' ? 'bg-blue-500/15 text-blue-400 border border-blue-500/30' : r.status === 'reviewing' ? 'bg-purple-500/15 text-purple-400 border border-purple-500/30' : r.status === 'costing' ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30' : r.status === 'quote_ready' ? 'bg-cyan-500/15 text-cyan-400 border border-cyan-500/30' : r.status === 'quote_sent' ? 'bg-indigo-500/15 text-indigo-400 border border-indigo-500/30' : r.status === 'won' ? 'bg-green-500/15 text-green-400 border border-green-500/30' : r.status === 'lost' ? 'bg-red-500/15 text-red-400 border border-red-500/30' : 'bg-gray-500/15 text-gray-400 border border-gray-500/30']} style="background-image:url('data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2210%22 height=%2210%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%239ca3af%22 stroke-width=%222%22><path d=%22M6 9l6 6 6-6%22/></svg>');background-repeat:no-repeat;background-position:right 4px center;">
-                        <option value="new" selected={r.status === 'new'}>New</option>
-                        <option value="reviewing" selected={r.status === 'reviewing'}>Reviewing</option>
-                        <option value="costing" selected={r.status === 'costing'}>Costing</option>
-                        <option value="quote_ready" selected={r.status === 'quote_ready'}>Quote Ready</option>
-                        <option value="quote_sent" selected={r.status === 'quote_sent'}>Quote Sent</option>
-                        <option value="won" selected={r.status === 'won'}>Won</option>
-                        <option value="lost" selected={r.status === 'lost'}>Lost</option>
-                      </select>
-                    </form>
-                  </td>
-                  <td class="py-3 pr-4"><span class:list={["text-xs capitalize", priorityColors[r.priority] || '']}>{r.priority || '—'}</span></td>
-                  <td class="py-3 text-text-muted">{r.estimated_value ? formatCurrency(Number(r.estimated_value), r.currency_code || 'INR') : '—'}</td>
-                </tr>
-              ))}
+                    </td>
+                    <td class="py-3 pr-4 text-xs whitespace-nowrap">
+                      {r.due_date ? (
+                        <span class:list={["font-medium", daysLeft === null ? '' : daysLeft < 0 ? 'text-danger' : daysLeft === 0 ? 'text-danger' : daysLeft < 3 ? 'text-warning' : 'text-text-muted']}>
+                          {new Date(r.due_date + 'T00:00:00Z').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                          {daysLeft !== null && (daysLeft < 0 ? ' 🔴' : daysLeft === 0 ? ' 🔴' : daysLeft < 3 ? ' 🟡' : ' 🟢')}
+                        </span>
+                      ) : <span class="text-text-muted">—</span>}
+                    </td>
+                    <td class="py-3 pr-4"><span class:list={["text-xs font-medium capitalize px-2 py-0.5 rounded-full", r.priority === 'critical' ? 'bg-red-500/15 text-red-400' : r.priority === 'high' ? 'bg-orange-500/15 text-orange-400' : r.priority === 'medium' ? 'bg-yellow-500/15 text-yellow-400' : 'bg-gray-500/10 text-text-muted']}>{r.priority || 'normal'}</span></td>
+                    <td class="py-3 text-xs text-right font-medium">{r.estimated_value ? (() => { const f = formatCompactCurrency(Number(r.estimated_value), r.currency_code || 'INR'); return <span title={f.full}>{f.compact}</span>; })() : '—'}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
       </>
     )}
+
 
     {/* Pagination */}
     {totalPages > 0 && (
@@ -698,19 +750,13 @@ const priorityColors: Record<string, string> = {
   </div>
 </WorkspaceLayout>
 
-
-
 <script>
   document.querySelectorAll('select[data-key]').forEach(select => {
     select.addEventListener('change', (e) => {
       const el = e.target as HTMLSelectElement;
       const key = el.dataset.key!;
       const url = new URL(window.location.href);
-      if (el.value) {
-        url.searchParams.set(key, el.value);
-      } else {
-        url.searchParams.delete(key);
-      }
+      if (el.value) { url.searchParams.set(key, el.value); } else { url.searchParams.delete(key); }
       url.searchParams.delete('page');
       window.location.href = url.toString();
     });

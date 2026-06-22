@@ -1,5 +1,5 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
-import { c as createAstro, a as createComponent, r as renderTemplate, b as addAttribute, f as renderComponent, F as Fragment, e as renderHead } from '../../chunks/astro/server_mi8S-P_H.mjs';
+import { c as createAstro, a as createComponent, r as renderTemplate, b as addAttribute, d as renderComponent, F as Fragment, g as renderHead } from '../../chunks/astro/server_BaikB3hC.mjs';
 /* empty css                                  */
 import { c as currencySymbol } from '../../chunks/currency_Bu2grnLS.mjs';
 /* empty css                                        */

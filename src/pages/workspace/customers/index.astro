@@ -1,7 +1,7 @@
 ---
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
-import { formatCurrency } from '../../../lib/currency';
+import { formatCompactCurrency } from '../../../lib/currency';
 import { todayIST } from '../../../lib/rfq-filters';
 import { logAudit, getClientIp } from '../../../lib/audit';
 
@@ -222,7 +222,7 @@ for (const c of customers.results) {
                 <div><p class="text-sm font-bold">{stats.winRate}%</p><p class="text-xs text-text-muted">Win</p></div>
               </div>
               {stats.totalValue > 0 && (
-                <p class="text-xs text-text-muted mt-3 pt-3 border-t border-border">Total Value: <span class="text-text font-medium">{formatCurrency(stats.totalValue, defaultCurrency)}</span></p>
+                <p class="text-xs text-text-muted mt-3 pt-3 border-t border-border">Total Value: <span class="text-text font-medium" title={formatCompactCurrency(stats.totalValue, defaultCurrency).full}>{formatCompactCurrency(stats.totalValue, defaultCurrency).compact}</span></p>
               )}
               <div class="mt-3 pt-3 border-t border-border space-y-1.5">
                 {(c.email || c.phone) && (

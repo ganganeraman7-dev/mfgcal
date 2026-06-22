@@ -1,7 +1,8 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
-import { c as createAstro, a as createComponent, r as renderTemplate, e as renderHead } from '../../chunks/astro/server_mi8S-P_H.mjs';
+import { c as createAstro, a as createComponent, r as renderTemplate, g as renderHead } from '../../chunks/astro/server_BaikB3hC.mjs';
 /* empty css                                  */
-import { a as getSessionIdFromCookie, v as validateSession, d as authenticateUser, c as createSession, g as getSessionCookie } from '../../chunks/auth_DfvmtaFw.mjs';
+import { getSessionIdFromCookie, validateSession, authenticateUser, createSession, getSessionCookie } from '../../chunks/auth_DRj2xFr9.mjs';
+import { l as logAudit, g as getClientIp } from '../../chunks/audit_Da4RSEQ0.mjs';
 export { renderers } from '../../renderers.mjs';
 
 var __freeze = Object.freeze;
@@ -31,7 +32,8 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
       if (!user) {
         error = "Invalid email or password.";
       } else {
-        const session = await createSession(db, user.id);
+        const session = await createSession(db, user.id, Astro2.request);
+        await logAudit(db, { userId: user.id, userEmail: user.email, action: "auth.login", entityType: "auth", ipAddress: getClientIp(Astro2.request) });
         return new Response(null, {
           status: 302,
           headers: { Location: "/workspace", "Set-Cookie": getSessionCookie(session.id) }

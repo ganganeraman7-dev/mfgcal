@@ -1,6 +1,6 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
-import { c as createAstro, a as createComponent, f as renderComponent, r as renderTemplate, m as maybeRenderHead, b as addAttribute } from '../../chunks/astro/server_mi8S-P_H.mjs';
-import { $ as $$WorkspaceLayout } from '../../chunks/WorkspaceLayout_CYUSFoxh.mjs';
+import { c as createAstro, a as createComponent, d as renderComponent, r as renderTemplate, m as maybeRenderHead, b as addAttribute } from '../../chunks/astro/server_BaikB3hC.mjs';
+import { $ as $$WorkspaceLayout } from '../../chunks/WorkspaceLayout_BOv69cEc.mjs';
 export { renderers } from '../../renderers.mjs';
 
 const $$Astro = createAstro("https://mfgcal.com");
@@ -12,8 +12,8 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
   const db = Astro2.locals.runtime.env.DB;
   const search = Astro2.url.searchParams.get("q") || "";
   const typeFilter = Astro2.url.searchParams.get("type") || "";
-  let query = "SELECT sc.*, p.name as project_name FROM saved_calculations sc LEFT JOIN projects p ON sc.project_id = p.id WHERE sc.user_id = ?";
-  const params = [user.id];
+  let query = "SELECT sc.*, p.name as project_name FROM saved_calculations sc LEFT JOIN projects p ON sc.project_id = p.id WHERE sc.company_id = ?";
+  const params = [user.company_id];
   if (typeFilter) {
     query += " AND sc.calculator_type = ?";
     params.push(typeFilter);
@@ -28,11 +28,11 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
     const form = await Astro2.request.formData();
     const id = form.get("id")?.toString();
     if (id) {
-      await db.prepare("DELETE FROM saved_calculations WHERE id = ? AND user_id = ?").bind(id, user.id).run();
+      await db.prepare("DELETE FROM saved_calculations WHERE id = ? AND company_id = ?").bind(id, user.company_id).run();
       return Astro2.redirect("/workspace/calculations");
     }
   }
-  const allTypes = await db.prepare("SELECT DISTINCT calculator_type FROM saved_calculations WHERE user_id = ?").bind(user.id).all();
+  const allTypes = await db.prepare("SELECT DISTINCT calculator_type FROM saved_calculations WHERE company_id = ?").bind(user.company_id).all();
   const calcTypes = allTypes.results.map((r) => r.calculator_type);
   return renderTemplate`${renderComponent($$result, "WorkspaceLayout", $$WorkspaceLayout, { "title": "Saved Calculations", "user": user }, { "default": async ($$result2) => renderTemplate` ${maybeRenderHead()}<div class="space-y-6"> <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"> <div> <h1 class="heading-1-workspace">Saved Calculations</h1> <p class="text-text-muted text-sm mt-1">${calculations.results.length} saved calculation${calculations.results.length !== 1 ? "s" : ""}</p> </div> <a href="/" class="inline-flex items-center gap-2 px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors"> <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 7V4h16v3M9 20h6M12 4v16"></path></svg>
 Open Calculators

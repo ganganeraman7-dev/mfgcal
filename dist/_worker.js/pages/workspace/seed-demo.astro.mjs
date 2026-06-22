@@ -1,5 +1,6 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
-import { i as hashPassword } from '../../chunks/auth_DfvmtaFw.mjs';
+import { hashPassword } from '../../chunks/auth_DRj2xFr9.mjs';
+import { i as isSuperAdmin } from '../../chunks/rbac_Ze9Hs4ec.mjs';
 export { renderers } from '../../renderers.mjs';
 
 function seededRandom(seed) {
@@ -152,6 +153,8 @@ function generateAllRfqs(rand) {
         const has2d = rand() > 0.2 ? 1 : 0;
         const has3d = rand() > 0.5 ? 1 : 0;
         const lostReason = status === "lost" ? pick(LOST_REASONS, rand) : null;
+        const wonAt = status === "won" ? formatDatetime(addDaysToDate(createdDate, Math.floor(rand() * 30) + 15)) : null;
+        const updatedAt = status === "won" ? wonAt : status === "lost" ? formatDatetime(addDaysToDate(createdDate, Math.floor(rand() * 30) + 10)) : formatDatetime(createdDate);
         rfqs.push({
           rfq_number: `RFQ-${year}-${rfqCounter++}`,
           customer_idx: custIdx,
@@ -186,7 +189,9 @@ function generateAllRfqs(rand) {
           step_file_available: has3d && rand() > 0.3 ? 1 : 0,
           dxf_file_available: rand() > 0.4 ? 1 : 0,
           created_at: formatDatetime(createdDate),
-          lost_reason: lostReason
+          lost_reason: lostReason,
+          won_at: wonAt,
+          updated_at: updatedAt
         });
       }
     }
@@ -233,7 +238,9 @@ function generateAllRfqs(rand) {
       step_file_available: 0,
       dxf_file_available: 1,
       created_at: formatDatetime(d),
-      lost_reason: null
+      lost_reason: null,
+      won_at: null,
+      updated_at: formatDatetime(d)
     });
   }
   rfqs.sort((a, b) => a.created_at.localeCompare(b.created_at));
@@ -311,7 +318,7 @@ async function seedDemoData(db) {
       const r = rfqs[i];
       const id = `rfq-${String(i + 1).padStart(4, "0")}`;
       rfqIds.push(id);
-      stmts.push(db.prepare(`INSERT INTO rfqs (id, user_id, project_id, customer_id, rfq_number, customer_rfq_number, rfq_type, rfq_source, part_name, product_category, product_number, material, thickness, quantity, quantity_unit, due_date, priority, status, estimated_value, currency_code, target_price, win_probability, business_priority, follow_up_date, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, expected_award_date, customer_location, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, is_draft, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`).bind(
+      stmts.push(db.prepare(`INSERT INTO rfqs (id, user_id, project_id, customer_id, rfq_number, customer_rfq_number, rfq_type, rfq_source, part_name, product_category, product_number, material, thickness, quantity, quantity_unit, due_date, priority, status, estimated_value, currency_code, target_price, win_probability, business_priority, follow_up_date, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, expected_award_date, customer_location, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, is_draft, notes, created_at, updated_at, won_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`).bind(
         id,
         DEMO_USER.id,
         r.project_idx !== null ? projectIds[r.project_idx] : null,
@@ -348,7 +355,8 @@ async function seedDemoData(db) {
         r.dxf_file_available,
         r.lost_reason,
         r.created_at,
-        r.created_at
+        r.updated_at,
+        r.won_at
       ));
     }
     await db.batch(stmts);
@@ -438,13 +446,20 @@ async function seedDemoData(db) {
 
 const prerender = false;
 const POST = async ({ locals }) => {
+  const user = locals.user;
+  if (!user) return new Response(JSON.stringify({ success: false, message: "Unauthorized" }), { status: 401, headers: { "Content-Type": "application/json" } });
+  if (!isSuperAdmin(user.role)) {
+    return new Response(JSON.stringify({ success: false, message: "Forbidden — super admin only" }), { status: 403, headers: { "Content-Type": "application/json" } });
+  }
   const db = locals.runtime.env.DB;
   if (!db) return new Response(JSON.stringify({ success: false, message: "DB not available" }), { status: 500, headers: { "Content-Type": "application/json" } });
   try {
     const result = await seedDemoData(db);
     return new Response(JSON.stringify(result), { headers: { "Content-Type": "application/json" } });
   } catch (e) {
-    return new Response(JSON.stringify({ success: false, message: e.message, stack: e.stack?.slice(0, 500) }), { status: 500, headers: { "Content-Type": "application/json" } });
+    console.error("[seed-demo] Error:", e.message, e.stack?.slice(0, 500));
+    const userMessage = e.message?.includes("D1_") ? "Database operation failed. Please try again or contact support." : e.message || "An unexpected error occurred";
+    return new Response(JSON.stringify({ success: false, message: userMessage }), { status: 500, headers: { "Content-Type": "application/json" } });
   }
 };
 

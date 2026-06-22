@@ -1,5 +1,5 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
-import { g as getSupabaseClient } from '../../../chunks/supabase_DrQRH-Y9.mjs';
+import { g as getSupabaseClient } from '../../../chunks/supabase_C1P8I351.mjs';
 export { renderers } from '../../../renderers.mjs';
 
 const prerender = false;

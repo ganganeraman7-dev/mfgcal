@@ -1,6 +1,6 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
-import { c as createAstro, a as createComponent } from '../../../../chunks/astro/server_mi8S-P_H.mjs';
-import { a as getSessionIdFromCookie, v as validateSession } from '../../../../chunks/auth_DfvmtaFw.mjs';
+import { c as createAstro, a as createComponent } from '../../../../chunks/astro/server_BaikB3hC.mjs';
+import { getSessionIdFromCookie, validateSession } from '../../../../chunks/auth_DRj2xFr9.mjs';
 export { renderers } from '../../../../renderers.mjs';
 
 const $$Astro = createAstro("https://mfgcal.com");
@@ -26,7 +26,8 @@ const $$Save = createComponent(async ($$result, $$props, $$slots) => {
     return new Response(JSON.stringify({ error: "Missing required fields" }), { status: 400, headers: { "Content-Type": "application/json" } });
   }
   const id = crypto.randomUUID();
-  await db.prepare("INSERT INTO saved_calculations (id, user_id, project_id, calculator_type, inputs, results, name) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(id, result.user.id, project_id || null, calculator_type, JSON.stringify(inputs), JSON.stringify(results), name || null).run();
+  const validProjectId = project_id ? (await db.prepare("SELECT id FROM projects WHERE id = ? AND user_id = ?").bind(project_id, result.user.id).first())?.id || null : null;
+  await db.prepare("INSERT INTO saved_calculations (id, user_id, project_id, calculator_type, inputs, results, name) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(id, result.user.id, validProjectId, calculator_type, JSON.stringify(inputs), JSON.stringify(results), name || null).run();
   await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'saved', 'calculation', ?, ?)").bind(crypto.randomUUID(), result.user.id, id, `Saved ${calculator_type} calculation`).run();
   return new Response(JSON.stringify({ success: true, id }), { status: 200, headers: { "Content-Type": "application/json" } });
 }, "C:/Sheet Metal Calculator/src/pages/workspace/calculations/api/save.astro", void 0);

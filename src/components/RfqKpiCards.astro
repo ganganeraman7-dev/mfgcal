@@ -1,5 +1,5 @@
 ---
-import { formatCurrency } from '../lib/currency';
+import { formatCompactCurrency } from '../lib/currency';
 interface Props {
   kpiMode: string;
   metrics: Record<string, any>;
@@ -7,30 +7,30 @@ interface Props {
   yearFilter?: string;
 }
 const { kpiMode, metrics, defaultCurrency, yearFilter } = Astro.props;
-const c = (v: number) => formatCurrency(v, defaultCurrency);
+const cc = (v: number) => formatCompactCurrency(v, defaultCurrency);
 ---
 
 <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
 {kpiMode === 'status_open' && <>
-  <a href="/workspace/rfqs?status=open" class="bg-surface-card border border-border rounded-lg p-3 sm:p-4 hover:border-primary/50 transition-colors">
-    <p class="text-text-muted text-xs">Active RFQs</p>
-    <p class="text-xl font-semibold mt-1">{metrics.totalRfqs}</p>
-  </a>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Pipeline Value</p>
-    <p class="text-xl font-semibold mt-1">{c(metrics.pipelineValue)}</p>
+    <p class="text-text-muted text-xs">Open RFQs</p>
+    <p class="text-xl font-semibold mt-1">{metrics.totalRfqs}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Open RFQ Value</p>
+    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.pipelineValue).full}>{cc(metrics.pipelineValue).compact}</span></p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Due This Week</p>
     <p class="text-xl font-semibold mt-1">{metrics.dueThisWeekCount}</p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Open Overdue RFQs</p>
+    <p class="text-text-muted text-xs">Overdue Open RFQs</p>
     <p class:list={["text-xl font-semibold mt-1", metrics.overdueCount > 0 ? "text-danger" : ""]}>{metrics.overdueCount}</p>
   </div>
-  <div class="bg-surface-card border border-success/30 rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Won This Year</p>
-    <p class="text-xl font-semibold mt-1 text-success">{c(metrics.wonThisYearValue)}</p>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Avg RFQ Value</p>
+    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.avgRfqValue).full}>{cc(metrics.avgRfqValue).compact}</span></p>
   </div>
 </>}
 
@@ -64,7 +64,7 @@ const c = (v: number) => formatCurrency(v, defaultCurrency);
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Costing Value</p>
-    <p class="text-xl font-semibold mt-1">{c(metrics.costingValue)}</p>
+    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.costingValue).full}>{cc(metrics.costingValue).compact}</span></p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Pending Reviews</p>
@@ -76,7 +76,7 @@ const c = (v: number) => formatCurrency(v, defaultCurrency);
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Avg Costing Value</p>
-    <p class="text-xl font-semibold mt-1">{c(metrics.totalRfqs > 0 ? Math.round(metrics.costingValue / metrics.totalRfqs) : 0)}</p>
+    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.totalRfqs > 0 ? Math.round(metrics.costingValue / metrics.totalRfqs) : 0).full}>{cc(metrics.totalRfqs > 0 ? Math.round(metrics.costingValue / metrics.totalRfqs) : 0).compact}</span></p>
   </div>
 </>}
 
@@ -87,11 +87,11 @@ const c = (v: number) => formatCurrency(v, defaultCurrency);
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Quote Ready Value</p>
-    <p class="text-xl font-semibold mt-1">{c(metrics.quoteReadyValue)}</p>
+    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.quoteReadyValue).full}>{cc(metrics.quoteReadyValue).compact}</span></p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Average RFQ Value</p>
-    <p class="text-xl font-semibold mt-1">{c(metrics.avgRfqValue)}</p>
+    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.avgRfqValue).full}>{cc(metrics.avgRfqValue).compact}</span></p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Avg Days Waiting</p>
@@ -110,7 +110,7 @@ const c = (v: number) => formatCurrency(v, defaultCurrency);
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Quote Sent Value</p>
-    <p class="text-xl font-semibold mt-1">{c(metrics.quoteSentValue)}</p>
+    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.quoteSentValue).full}>{cc(metrics.quoteSentValue).compact}</span></p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Avg Days Since Quote</p>
@@ -122,7 +122,7 @@ const c = (v: number) => formatCurrency(v, defaultCurrency);
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Expected Award Value</p>
-    <p class="text-xl font-semibold mt-1">{c(metrics.expectedAwardValue)}</p>
+    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.expectedAwardValue).full}>{cc(metrics.expectedAwardValue).compact}</span></p>
   </div>
 </>}
 
@@ -133,19 +133,19 @@ const c = (v: number) => formatCurrency(v, defaultCurrency);
   </div>
   <div class="bg-surface-card border border-success/30 rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Revenue Won</p>
-    <p class="text-xl font-semibold mt-1 text-success">{c(metrics.revenueWon)}</p>
+    <p class="text-xl font-semibold mt-1 text-success"><span title={cc(metrics.revenueWon).full}>{cc(metrics.revenueWon).compact}</span></p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Average RFQ Value</p>
-    <p class="text-xl font-semibold mt-1">{c(metrics.avgRfqValue)}</p>
+    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.avgRfqValue).full}>{cc(metrics.avgRfqValue).compact}</span></p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Win Rate</p>
     <p class="text-xl font-semibold mt-1">{metrics.winRate}%</p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Average Lead Time</p>
-    <p class="text-xl font-semibold mt-1">{metrics.avgLeadTime} Days</p>
+    <p class="text-text-muted text-xs">Avg Turnaround</p>
+    <p class="text-xl font-semibold mt-1">{metrics.avgTurnaround} Days</p>
   </div>
 </>}
 
@@ -156,19 +156,19 @@ const c = (v: number) => formatCurrency(v, defaultCurrency);
   </div>
   <div class="bg-surface-card border border-danger/30 rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Revenue Lost</p>
-    <p class="text-xl font-semibold mt-1 text-danger">{c(metrics.revenueLost)}</p>
+    <p class="text-xl font-semibold mt-1 text-danger"><span title={cc(metrics.revenueLost).full}>{cc(metrics.revenueLost).compact}</span></p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Average RFQ Value</p>
-    <p class="text-xl font-semibold mt-1">{c(metrics.avgRfqValue)}</p>
+    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.avgRfqValue).full}>{cc(metrics.avgRfqValue).compact}</span></p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Loss Rate</p>
     <p class="text-xl font-semibold mt-1">{metrics.lossRate}%</p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Average Lead Time</p>
-    <p class="text-xl font-semibold mt-1">{metrics.avgLeadTime} Days</p>
+    <p class="text-text-muted text-xs">Avg Days to Loss</p>
+    <p class="text-xl font-semibold mt-1">{metrics.avgDaysToLoss} Days</p>
   </div>
 </>}
 
@@ -191,7 +191,7 @@ const c = (v: number) => formatCurrency(v, defaultCurrency);
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Total Business Value</p>
-    <p class="text-xl font-semibold mt-1">{c(metrics.totalValue)}</p>
+    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.totalValue).full}>{cc(metrics.totalValue).compact}</span></p>
   </div>
 </>}
 
@@ -202,7 +202,7 @@ const c = (v: number) => formatCurrency(v, defaultCurrency);
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Overdue Value</p>
-    <p class="text-xl font-semibold mt-1">{c(metrics.overdueValue)}</p>
+    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.overdueValue).full}>{cc(metrics.overdueValue).compact}</span></p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Avg Days Overdue</p>
@@ -237,7 +237,7 @@ const c = (v: number) => formatCurrency(v, defaultCurrency);
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Due Value</p>
-    <p class="text-xl font-semibold mt-1">{c(metrics.dueValue)}</p>
+    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.dueValue).full}>{cc(metrics.dueValue).compact}</span></p>
   </div>
 </>}
 
@@ -252,7 +252,7 @@ const c = (v: number) => formatCurrency(v, defaultCurrency);
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Pipeline Value</p>
-    <p class="text-xl font-semibold mt-1">{c(metrics.pipelineValue)}</p>
+    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.pipelineValue).full}>{cc(metrics.pipelineValue).compact}</span></p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Overdue RFQs</p>
@@ -271,11 +271,11 @@ const c = (v: number) => formatCurrency(v, defaultCurrency);
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Total Value</p>
-    <p class="text-xl font-semibold mt-1">{c(metrics.totalValue)}</p>
+    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.totalValue).full}>{cc(metrics.totalValue).compact}</span></p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Average Value</p>
-    <p class="text-xl font-semibold mt-1">{c(metrics.avgValue)}</p>
+    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.avgValue).full}>{cc(metrics.avgValue).compact}</span></p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Win Rate</p>
@@ -283,7 +283,7 @@ const c = (v: number) => formatCurrency(v, defaultCurrency);
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Largest RFQ</p>
-    <p class="text-xl font-semibold mt-1">{c(metrics.largestRfq)}</p>
+    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.largestRfq).full}>{cc(metrics.largestRfq).compact}</span></p>
   </div>
 </>}
 
@@ -294,11 +294,11 @@ const c = (v: number) => formatCurrency(v, defaultCurrency);
   </div>
   <div class="bg-surface-card border border-success/30 rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Revenue Won</p>
-    <p class="text-xl font-semibold mt-1 text-success">{c(metrics.revenueWon)}</p>
+    <p class="text-xl font-semibold mt-1 text-success"><span title={cc(metrics.revenueWon).full}>{cc(metrics.revenueWon).compact}</span></p>
   </div>
   <div class="bg-surface-card border border-danger/30 rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Revenue Lost</p>
-    <p class="text-xl font-semibold mt-1 text-danger">{c(metrics.revenueLost)}</p>
+    <p class="text-xl font-semibold mt-1 text-danger"><span title={cc(metrics.revenueLost).full}>{cc(metrics.revenueLost).compact}</span></p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Win Rate</p>
@@ -306,7 +306,30 @@ const c = (v: number) => formatCurrency(v, defaultCurrency);
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Average RFQ Value</p>
-    <p class="text-xl font-semibold mt-1">{c(metrics.avgRfqValue)}</p>
+    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.avgRfqValue).full}>{cc(metrics.avgRfqValue).compact}</span></p>
+  </div>
+</>}
+
+{kpiMode === 'stage' && <>
+  <div class="bg-surface-card border border-primary/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">RFQs In Stage</p>
+    <p class="text-xl font-semibold mt-1 text-primary">{metrics.totalRfqs}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Stage Value</p>
+    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.stageValue).full}>{cc(metrics.stageValue).compact}</span></p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Overdue In Stage</p>
+    <p class:list={["text-xl font-semibold mt-1", metrics.overdueCount > 0 ? "text-danger" : ""]}>{metrics.overdueCount}</p>
+  </div>
+  <div class="bg-surface-card border border-danger/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Critical RFQs</p>
+    <p class:list={["text-xl font-semibold mt-1", metrics.criticalCount > 0 ? "text-danger" : ""]}>{metrics.criticalCount}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Avg Value</p>
+    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.totalRfqs > 0 ? Math.round(metrics.stageValue / metrics.totalRfqs) : 0).full}>{cc(metrics.totalRfqs > 0 ? Math.round(metrics.stageValue / metrics.totalRfqs) : 0).compact}</span></p>
   </div>
 </>}
 
@@ -317,7 +340,7 @@ const c = (v: number) => formatCurrency(v, defaultCurrency);
   </a>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Pipeline Value</p>
-    <p class="text-xl font-semibold mt-1">{c(metrics.pipelineValue)}</p>
+    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.pipelineValue).full}>{cc(metrics.pipelineValue).compact}</span></p>
   </div>
   <a href="/workspace/rfqs?status=open&due_date=due_this_week" class="bg-surface-card border border-border rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors">
     <p class="text-text-muted text-xs">Due This Week</p>
@@ -329,7 +352,7 @@ const c = (v: number) => formatCurrency(v, defaultCurrency);
   </a>
   <a href={`/workspace/rfqs?status=won&year=${yearFilter || new Date(Date.now() + 5.5 * 3600_000).getFullYear()}`} class="bg-surface-card border border-success/30 rounded-lg p-3 sm:p-4 cursor-pointer hover:border-success/50 hover:bg-surface-elevated transition-colors">
     <p class="text-text-muted text-xs">Won This Year</p>
-    <p class="text-xl font-semibold mt-1 text-success">{c(metrics.wonThisYearValue)}</p>
+    <p class="text-xl font-semibold mt-1 text-success"><span title={cc(metrics.wonThisYearValue).full}>{cc(metrics.wonThisYearValue).compact}</span></p>
   </a>
 </>}
 </div>

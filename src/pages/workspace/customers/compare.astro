@@ -1,7 +1,7 @@
 ---
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
-import { formatCurrency } from '../../../lib/currency';
+import { formatCurrency, formatCompactCurrency } from '../../../lib/currency';
 import { todayIST } from '../../../lib/rfq-filters';
 
 const user = Astro.locals.user!;
@@ -425,9 +425,9 @@ const baseUrl = '/workspace/customers/compare';
                 <div><span class="text-text-muted">Won</span><p class="font-bold text-sm text-success">{d.wonRfqs}</p></div>
                 <div><span class="text-text-muted">Lost</span><p class="font-bold text-sm text-danger">{d.lostRfqs}</p></div>
                 <div><span class="text-text-muted">Win Rate</span><p class="font-bold text-sm">{d.winRate}%</p></div>
-                <div class="col-span-2 pt-2 border-t border-border"><span class="text-text-muted">Won Revenue</span><p class="font-bold text-sm whitespace-nowrap">{formatCurrency(d.wonRevenue, defaultCurrency)}</p></div>
-                <div><span class="text-text-muted">Avg Value</span><p class="font-bold text-sm whitespace-nowrap">{formatCurrency(d.avgRfqValue, defaultCurrency)}</p></div>
-                <div><span class="text-text-muted">Pipeline</span><p class="font-bold text-sm whitespace-nowrap">{formatCurrency(d.pipelineRevenue, defaultCurrency)}</p></div>
+                <div class="col-span-2 pt-2 border-t border-border"><span class="text-text-muted">Won Revenue</span><p class="font-bold text-sm whitespace-nowrap" title={formatCompactCurrency(d.wonRevenue, defaultCurrency).full}>{formatCompactCurrency(d.wonRevenue, defaultCurrency).compact}</p></div>
+                <div><span class="text-text-muted">Avg Value</span><p class="font-bold text-sm whitespace-nowrap" title={formatCompactCurrency(d.avgRfqValue, defaultCurrency).full}>{formatCompactCurrency(d.avgRfqValue, defaultCurrency).compact}</p></div>
+                <div><span class="text-text-muted">Pipeline</span><p class="font-bold text-sm whitespace-nowrap" title={formatCompactCurrency(d.pipelineRevenue, defaultCurrency).full}>{formatCompactCurrency(d.pipelineRevenue, defaultCurrency).compact}</p></div>
               </div>
             </div>
           );

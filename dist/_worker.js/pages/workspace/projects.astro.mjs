@@ -1,6 +1,6 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
-import { c as createAstro, a as createComponent, f as renderComponent, r as renderTemplate, m as maybeRenderHead, b as addAttribute } from '../../chunks/astro/server_mi8S-P_H.mjs';
-import { $ as $$WorkspaceLayout } from '../../chunks/WorkspaceLayout_CYUSFoxh.mjs';
+import { c as createAstro, a as createComponent, d as renderComponent, r as renderTemplate, m as maybeRenderHead, b as addAttribute } from '../../chunks/astro/server_BaikB3hC.mjs';
+import { $ as $$WorkspaceLayout } from '../../chunks/WorkspaceLayout_BOv69cEc.mjs';
 export { renderers } from '../../renderers.mjs';
 
 const $$Astro = createAstro("https://mfgcal.com");
@@ -9,13 +9,15 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
   const Astro2 = $$result.createAstro($$Astro, $$props, $$slots);
   Astro2.self = $$Index;
   const user = Astro2.locals.user;
+  const can = Astro2.locals.can;
+  if (!can("projects", "view")) return Astro2.redirect("/workspace/403");
   const db = Astro2.locals.runtime.env.DB;
   const search = Astro2.url.searchParams.get("q") || "";
   let projects;
   if (search) {
-    projects = await db.prepare("SELECT p.*, c.company_name as customer_name FROM projects p LEFT JOIN customers c ON p.customer_id = c.id WHERE p.user_id = ? AND (p.name LIKE ? OR p.description LIKE ?) ORDER BY p.updated_at DESC").bind(user.id, `%${search}%`, `%${search}%`).all();
+    projects = await db.prepare("SELECT p.*, c.company_name as customer_name FROM projects p LEFT JOIN customers c ON p.customer_id = c.id WHERE p.company_id = ? AND (p.name LIKE ? OR p.description LIKE ?) ORDER BY p.updated_at DESC").bind(user.company_id, `%${search}%`, `%${search}%`).all();
   } else {
-    projects = await db.prepare("SELECT p.*, c.company_name as customer_name FROM projects p LEFT JOIN customers c ON p.customer_id = c.id WHERE p.user_id = ? ORDER BY p.updated_at DESC").bind(user.id).all();
+    projects = await db.prepare("SELECT p.*, c.company_name as customer_name FROM projects p LEFT JOIN customers c ON p.customer_id = c.id WHERE p.company_id = ? ORDER BY p.updated_at DESC").bind(user.company_id).all();
   }
   const statusColors = {
     active: "bg-success/10 text-success",

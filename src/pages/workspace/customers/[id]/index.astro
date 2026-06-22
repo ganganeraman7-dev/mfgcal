@@ -1,7 +1,7 @@
 ---
 export const prerender = false;
 import WorkspaceLayout from '../../../../layouts/WorkspaceLayout.astro';
-import { formatCurrency } from '../../../../lib/currency';
+import { formatCurrency, formatCompactCurrency } from '../../../../lib/currency';
 import { todayIST, addDays } from '../../../../lib/rfq-filters';
 
 const user = Astro.locals.user!;
@@ -201,10 +201,10 @@ const analyticsRfqs = allRfqs.map((r: any) => ({
         <p class="text-lg font-bold">{winRate}%</p><p class="text-xs text-text-muted">Win Rate</p>
       </button>
       <a href={`/workspace/rfqs?customer=${customerId}&sort=value`} class="bg-surface-card border border-border rounded-lg p-3 text-center cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors focus:outline-none focus:ring-2 focus:ring-primary/30 min-h-[44px]">
-        <p class="text-sm font-bold">{formatCurrency(totalValue, defaultCurrency)}</p><p class="text-xs text-text-muted">Total Value</p>
+        <p class="text-sm font-bold" title={formatCompactCurrency(totalValue, defaultCurrency).full}>{formatCompactCurrency(totalValue, defaultCurrency).compact}</p><p class="text-xs text-text-muted">Total Value</p>
       </a>
       <a href={`/workspace/rfqs?customer=${customerId}&status=won&sort=value`} class="bg-surface-card border border-border rounded-lg p-3 text-center cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors focus:outline-none focus:ring-2 focus:ring-primary/30 min-h-[44px]">
-        <p class="text-sm font-bold text-success">{formatCurrency(wonValue, defaultCurrency)}</p><p class="text-xs text-text-muted">Won Value</p>
+        <p class="text-sm font-bold text-success" title={formatCompactCurrency(wonValue, defaultCurrency).full}>{formatCompactCurrency(wonValue, defaultCurrency).compact}</p><p class="text-xs text-text-muted">Won Value</p>
       </a>
       <button type="button" onclick="document.getElementById('opportunityTracker')?.scrollIntoView({behavior:'smooth'})" class="bg-surface-card border border-border rounded-lg p-3 text-center cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors focus:outline-none focus:ring-2 focus:ring-primary/30 min-h-[44px]">
         <p class="text-sm font-bold">{formatCurrency(pipelineValue, defaultCurrency)}</p><p class="text-xs text-text-muted">Pipeline</p>

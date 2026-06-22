@@ -1,6 +1,6 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
-import { c as createAstro, a as createComponent, f as renderComponent, r as renderTemplate, m as maybeRenderHead, b as addAttribute, F as Fragment } from '../../../chunks/astro/server_mi8S-P_H.mjs';
-import { $ as $$WorkspaceLayout } from '../../../chunks/WorkspaceLayout_CYUSFoxh.mjs';
+import { c as createAstro, a as createComponent, d as renderComponent, r as renderTemplate, m as maybeRenderHead, b as addAttribute, F as Fragment } from '../../../chunks/astro/server_BaikB3hC.mjs';
+import { $ as $$WorkspaceLayout } from '../../../chunks/WorkspaceLayout_BOv69cEc.mjs';
 /* empty css                                       */
 export { renderers } from '../../../renderers.mjs';
 
@@ -10,6 +10,8 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
   const Astro2 = $$result.createAstro($$Astro, $$props, $$slots);
   Astro2.self = $$Index;
   const user = Astro2.locals.user;
+  const can = Astro2.locals.can;
+  if (!can("projects", "view")) return Astro2.redirect("/workspace/403");
   const db = Astro2.locals.runtime.env.DB;
   const projectId = Astro2.params.id;
   const tab = Astro2.url.searchParams.get("tab") || "overview";
@@ -29,7 +31,7 @@ const $$Index = createComponent(async ($$result, $$props, $$slots) => {
     }
     if (action === "update_status") {
       const status = form.get("status")?.toString() || "active";
-      await db.prepare("UPDATE projects SET status = ?, updated_at = datetime('now') WHERE id = ?").bind(status, projectId).run();
+      await db.prepare("UPDATE projects SET status = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?").bind(status, projectId, user.id).run();
       return Astro2.redirect(`/workspace/projects/${projectId}`);
     }
     if (action === "delete") {

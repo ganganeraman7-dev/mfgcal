@@ -1,6 +1,6 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
-import { c as createAstro, a as createComponent, f as renderComponent, r as renderTemplate, m as maybeRenderHead, b as addAttribute } from '../../../chunks/astro/server_mi8S-P_H.mjs';
-import { $ as $$WorkspaceLayout } from '../../../chunks/WorkspaceLayout_CYUSFoxh.mjs';
+import { c as createAstro, a as createComponent, d as renderComponent, r as renderTemplate, m as maybeRenderHead, b as addAttribute } from '../../../chunks/astro/server_BaikB3hC.mjs';
+import { $ as $$WorkspaceLayout } from '../../../chunks/WorkspaceLayout_BOv69cEc.mjs';
 export { renderers } from '../../../renderers.mjs';
 
 const $$Astro = createAstro("https://mfgcal.com");
@@ -9,6 +9,8 @@ const $$New = createComponent(async ($$result, $$props, $$slots) => {
   const Astro2 = $$result.createAstro($$Astro, $$props, $$slots);
   Astro2.self = $$New;
   const user = Astro2.locals.user;
+  const can = Astro2.locals.can;
+  if (!can("projects", "create")) return Astro2.redirect("/workspace/403");
   const db = Astro2.locals.runtime?.env?.DB;
   let error = "";
   if (!db) {
