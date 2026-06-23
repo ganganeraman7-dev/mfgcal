@@ -1,0 +1,69 @@
+---
+export const prerender = false;
+import WorkspaceLayout from '../../../../../layouts/WorkspaceLayout.astro';
+
+const { id } = Astro.params;
+const user = Astro.locals.user;
+const db = Astro.locals.runtime.env.DB;
+
+const rfq = await db.prepare('SELECT internal_rfq_number, part_name FROM rfqs WHERE id = ? AND company_id = ?').bind(id, user.company_id).first();
+if (!rfq) return Astro.redirect('/workspace/rfqs');
+
+const { results: sheets } = await db.prepare('SELECT * FROM cost_sheets WHERE rfq_id = ? AND company_id = ? ORDER BY version DESC').bind(id, user.company_id).all();
+
+const statusColors: Record<string, string> = { draft: 'bg-gray-100 text-gray-800', approved: 'bg-green-100 text-green-800', rejected: 'bg-red-100 text-red-800', submitted: 'bg-blue-100 text-blue-800', rework: 'bg-yellow-100 text-yellow-800' };
+---
+<WorkspaceLayout title="Costing">
+  <div class="space-y-6">
+    <div class="flex items-center justify-between">
+      <div>
+        <h1 class="text-2xl font-bold text-gray-900">Costing — {rfq.internal_rfq_number}</h1>
+        <p class="text-sm text-gray-500">{rfq.part_name}</p>
+      </div>
+      <a href={`/workspace/rfqs/${id}/costing/new`} class="px-4 py-2 rounded-md text-sm font-medium bg-indigo-600 text-white hover:bg-indigo-700">New Cost Sheet</a>
+    </div>
+
+    {sheets.length > 0 && (
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="bg-white rounded-lg shadow p-6">
+          <p class="text-sm text-gray-500">Total Cost</p>
+          <p class="text-2xl font-bold">{sheets[0].total_cost ?? '—'}</p>
+        </div>
+        <div class="bg-white rounded-lg shadow p-6">
+          <p class="text-sm text-gray-500">Margin</p>
+          <p class="text-2xl font-bold">{sheets[0].margin_percent ?? '—'}%</p>
+        </div>
+        <div class="bg-white rounded-lg shadow p-6">
+          <p class="text-sm text-gray-500">Final Price</p>
+          <p class="text-2xl font-bold">{sheets[0].final_price ?? '—'}</p>
+        </div>
+      </div>
+    )}
+
+    <div class="bg-white rounded-lg shadow overflow-hidden">
+      <table class="min-w-full divide-y divide-gray-200">
+        <thead class="bg-gray-50">
+          <tr>
+            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Version</th>
+            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
+            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Total Cost</th>
+            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Final Price</th>
+            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="bg-white divide-y divide-gray-200">
+          {sheets.map((s: any) => (
+            <tr>
+              <td class="px-6 py-4 text-sm">v{s.version}</td>
+              <td class="px-6 py-4"><span class={`px-2 py-1 rounded-full text-xs font-medium ${statusColors[s.status] || 'bg-gray-100 text-gray-800'}`}>{s.status}</span></td>
+              <td class="px-6 py-4 text-sm">{s.total_cost ?? '—'}</td>
+              <td class="px-6 py-4 text-sm">{s.final_price ?? '—'}</td>
+              <td class="px-6 py-4"><a href={`/workspace/rfqs/${id}/costing/${s.id}`} class="text-indigo-600 hover:underline text-sm">View</a></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {sheets.length === 0 && <p class="p-6 text-sm text-gray-500">No cost sheets yet.</p>}
+    </div>
+  </div>
+</WorkspaceLayout>

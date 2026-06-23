@@ -158,6 +158,9 @@ const companyProfile = user.company_id ? await db.prepare("SELECT industry, comp
 const companyProcesses: string[] = companyProfile?.manufacturing_processes ? JSON.parse(companyProfile.manufacturing_processes) : [];
 const teamMembers = canManageTeam(user.role) && user.company_id ? (await db.prepare("SELECT id, name, email, role, department, created_at FROM users WHERE company_id = ? ORDER BY created_at").bind(user.company_id).all<any>()).results : [];
 const pendingInvites = canManageTeam(user.role) && user.company_id ? (await db.prepare("SELECT id, email, role, department, expires_at, created_at FROM invitations WHERE company_id = ? AND status = 'pending' ORDER BY created_at DESC").bind(user.company_id).all<any>()).results : [];
+let customDepts: string[] = [];
+try { if (user.company_id) { const res = await db.prepare("SELECT department_name FROM departments WHERE company_id = ? AND is_active = 1 ORDER BY sort_order, department_name").bind(user.company_id).all<any>(); customDepts = (res.results || []).map((d: any) => d.department_name); } } catch {}
+const allDepartments = [...new Set([...DEPARTMENTS, ...customDepts])];
 ---
 
 <WorkspaceLayout title="Settings" user={user}>
@@ -611,7 +614,7 @@ const pendingInvites = canManageTeam(user.role) && user.company_id ? (await db.p
             </select>
             <select name="department" class="px-3 py-2 bg-surface border border-border rounded-lg text-sm focus:outline-none focus:border-primary">
               <option value="">No Department</option>
-              {DEPARTMENTS.map(d => <option value={d}>{d}</option>)}
+              {allDepartments.map(d => <option value={d}>{d}</option>)}
             </select>
             <button type="submit" class="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Send Invite</button>
           </form>
@@ -703,6 +706,30 @@ const pendingInvites = canManageTeam(user.role) && user.company_id ? (await db.p
       });
     })();
     </script>
+
+    <!-- Workflow Templates -->
+    {(user.role === 'owner' || user.role === 'admin' || user.role === 'super_admin') && (
+      <section class="bg-surface-card border border-border rounded-xl p-6">
+        <h2 class="heading-2-workspace mb-2">Workflow Templates</h2>
+        <p class="text-sm text-text-muted mb-4">Define department sequence and parallel review groups. No dates — those are set per-RFQ.</p>
+        <a href="/workspace/settings/workflow-templates" class="inline-flex items-center gap-2 px-4 py-2.5 bg-primary text-white rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h7"/></svg>
+          Manage Workflow Templates
+        </a>
+      </section>
+    )}
+
+    <!-- Customer Team Mapping -->
+    {(user.role === 'owner' || user.role === 'admin' || user.role === 'super_admin') && (
+      <section class="bg-surface-card border border-border rounded-xl p-6">
+        <h2 class="heading-2-workspace mb-2">Customer Team Mapping</h2>
+        <p class="text-sm text-text-muted mb-4">Assign default team members per department for each customer. Auto-loaded during RFQ creation.</p>
+        <a href="/workspace/settings/customer-team-mapping" class="inline-flex items-center gap-2 px-4 py-2.5 bg-primary text-white rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+          Manage Customer Teams
+        </a>
+      </section>
+    )}
 
     <!-- Audit Logs (admin/management only) -->
     {can('audit_logs', 'view') && (

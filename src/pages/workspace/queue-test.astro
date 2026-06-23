@@ -1,0 +1,29 @@
+---
+export const prerender = false;
+const user = Astro.locals.user;
+const db = Astro.locals.runtime?.env?.DB;
+let error = '';
+let data: any[] = [];
+
+try {
+  if (user && db) {
+    const result = await db.prepare(`SELECT status, COUNT(*) as cnt FROM rfqs WHERE company_id = ? AND status NOT IN ('won','lost') GROUP BY status ORDER BY cnt DESC`).bind(user.company_id).all<any>();
+    data = result.results || [];
+  } else {
+    error = 'No user or DB';
+  }
+} catch (e: any) {
+  error = e.message;
+}
+---
+<html><head><title>Queue Test</title></head>
+<body style="background:#111;color:#eee;font-family:sans-serif;padding:40px">
+<h1>Queue Debug</h1>
+<p>User: {user?.email || 'none'}</p>
+<p>Company: {user?.company_id || 'none'}</p>
+<p>Error: {error || 'none'}</p>
+<h2>Data ({data.length} rows)</h2>
+<ul>
+{data.map(d => <li>{d.status}: {d.cnt}</li>)}
+</ul>
+</body></html>

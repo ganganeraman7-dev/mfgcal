@@ -1,8 +1,8 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
-import { c as createAstro, a as createComponent, r as renderTemplate, b as addAttribute, g as renderHead } from '../../chunks/astro/server_BaikB3hC.mjs';
+import { c as createAstro, a as createComponent, r as renderTemplate, b as addAttribute, e as renderHead } from '../../chunks/astro/server_mi8S-P_H.mjs';
 /* empty css                                  */
 import { M as MANUFACTURING_PROCESSES, C as COMPANY_TYPES, I as INDUSTRIES } from '../../chunks/company-profile_Dd7lgU8n.mjs';
-import { A as ASSIGNABLE_ROLES, R as ROLE_LABELS } from '../../chunks/rbac_Ze9Hs4ec.mjs';
+import { b as ASSIGNABLE_ROLES, R as ROLE_LABELS } from '../../chunks/rbac_kD9lRziG.mjs';
 /* empty css                                    */
 export { renderers } from '../../renderers.mjs';
 

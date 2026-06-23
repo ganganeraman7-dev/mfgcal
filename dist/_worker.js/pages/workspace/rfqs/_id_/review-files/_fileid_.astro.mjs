@@ -1,5 +1,5 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
-import { a as can } from '../../../../../chunks/rbac_Ze9Hs4ec.mjs';
+import { d as can } from '../../../../../chunks/rbac_kD9lRziG.mjs';
 import { l as logAudit, g as getClientIp } from '../../../../../chunks/audit_Da4RSEQ0.mjs';
 import { S as SECURITY_HEADERS, v as verifySignedToken, b as verifyReviewAttachmentAccess, g as generateSignedToken } from '../../../../../chunks/storage_8ZTUV_zj.mjs';
 export { renderers } from '../../../../../renderers.mjs';

@@ -1,6 +1,6 @@
 export const prerender = false;
 import type { APIRoute } from 'astro';
-import { canManageTeam, ASSIGNABLE_ROLES, ROLE_LABELS, type Role } from '../../lib/rbac';
+import { canManageTeam, ASSIGNABLE_ACCESS_TYPES, ACCESS_TYPE_LABELS, type AccessType } from '../../lib/rbac';
 import { logAudit, getClientIp } from '../../lib/audit';
 import { sendEmail } from '../../lib/email';
 
@@ -19,11 +19,10 @@ export const POST: APIRoute = async ({ locals, request }) => {
 
   const body = await request.json() as any;
   const email = body.email?.trim()?.toLowerCase();
-  const role = body.role as Role;
-  const department = body.department?.trim() || null;
+  const access_type = (body.access_type || 'read_only') as AccessType;
 
   if (!email || !email.includes('@')) return new Response(JSON.stringify({ error: 'Valid email required' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
-  if (!ASSIGNABLE_ROLES.includes(role)) return new Response(JSON.stringify({ error: 'Invalid role' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+  if (!ASSIGNABLE_ACCESS_TYPES.includes(access_type)) return new Response(JSON.stringify({ error: 'Invalid access type' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
 
   // Check if already a member
   const existing = await db.prepare('SELECT id FROM users WHERE email = ? AND company_id = ?').bind(email, user.company_id).first();
@@ -36,10 +35,10 @@ export const POST: APIRoute = async ({ locals, request }) => {
   const id = generateId();
   const expires_at = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(); // 7 days
 
-  await db.prepare('INSERT INTO invitations (id, company_id, email, role, department, invited_by, status, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(id, user.company_id, email, role, department, user.id, 'pending', expires_at).run();
+  await db.prepare('INSERT INTO invitations (id, company_id, email, role, access_type, invited_by, status, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(id, user.company_id, email, access_type, access_type, user.id, 'pending', expires_at).run();
 
-  await logAudit(db, { userId: user.id, userEmail: user.email, action: 'team.invited' as any, entityType: 'invitation', entityId: id, newValue: { email, role, department }, ipAddress: getClientIp(request) });
+  await logAudit(db, { userId: user.id, userEmail: user.email, action: 'team.invited' as any, entityType: 'invitation', entityId: id, newValue: { email, access_type }, ipAddress: getClientIp(request) });
 
   // Invitation link (user will access /workspace/invite/accept?token=...)
   const inviteUrl = new URL('/workspace/invite/accept', request.url);
@@ -54,7 +53,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
       subject: `You're invited to join ${companyName} on MfgCal`,
       html: `<div style="font-family:system-ui,sans-serif;max-width:480px;margin:0 auto;padding:24px">
         <h2 style="margin:0 0 8px">You've been invited!</h2>
-        <p style="color:#666;margin:0 0 20px">${user.name} has invited you to join <strong>${companyName}</strong> as <strong>${ROLE_LABELS[role] || role}</strong>.</p>
+        <p style="color:#666;margin:0 0 20px">${user.name} has invited you to join <strong>${companyName}</strong> as <strong>${ACCESS_TYPE_LABELS[access_type] || access_type}</strong>.</p>
         <a href="${inviteUrl.toString()}" style="display:inline-block;padding:12px 24px;background:#6366f1;color:white;text-decoration:none;border-radius:8px;font-weight:600">Accept Invitation</a>
         <p style="color:#999;font-size:13px;margin-top:20px">This invitation expires in 7 days.</p>
       </div>`,

@@ -1,0 +1,67 @@
+---
+/**
+ * DeptActivityCard — Department review status card for RFQ detail page.
+ */
+interface Props {
+  department: string;
+  status: string;
+  assignedTo: string | null;
+  targetDate: string | null;
+  completedDate: string | null;
+  age: number;
+  overdueDays: number;
+  remarks: string | null;
+  taskHref?: string;
+  rfqId: string;
+}
+
+const { department, status, assignedTo, targetDate, completedDate, age, overdueDays, remarks, taskHref, rfqId } = Astro.props;
+
+const statusConfig: Record<string, { icon: string; color: string; bg: string }> = {
+  assigned: { icon: '○', color: 'text-blue-400', bg: 'bg-blue-500/10' },
+  in_progress: { icon: '●', color: 'text-blue-400', bg: 'bg-blue-500/10' },
+  completed: { icon: '✓', color: 'text-green-400', bg: 'bg-green-500/10' },
+  overdue: { icon: '⚠', color: 'text-red-400', bg: 'bg-red-500/10' },
+  clarification_requested: { icon: '?', color: 'text-orange-400', bg: 'bg-orange-500/10' },
+  rejected: { icon: '✗', color: 'text-red-400', bg: 'bg-red-500/10' },
+  revision_pending: { icon: '↻', color: 'text-purple-400', bg: 'bg-purple-500/10' },
+  not_started: { icon: '○', color: 'text-gray-400', bg: 'bg-gray-500/10' },
+};
+
+const cfg = statusConfig[status] || statusConfig.not_started;
+const borderClass = status === 'completed' ? 'border-green-500/30' : status === 'overdue' ? 'border-red-500/30' : status === 'rejected' ? 'border-red-500/30' : 'border-border';
+---
+
+<div class:list={["bg-surface-card border rounded-lg overflow-hidden", borderClass]}>
+  <div class="p-3 flex items-center justify-between border-b border-border">
+    <span class="text-sm font-medium">{department}</span>
+    <span class:list={["text-xs px-2 py-0.5 rounded-full font-medium capitalize", cfg.bg, cfg.color]}>
+      {cfg.icon} {status.replace(/_/g, ' ')}
+    </span>
+  </div>
+  <div class="p-3 space-y-1.5">
+    <p class="text-xs text-text-muted">
+      {assignedTo ? `Assigned: ${assignedTo}` : 'Unassigned'}
+    </p>
+    {targetDate && (
+      <p class="text-xs text-text-muted">
+        Target: {new Date(targetDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+      </p>
+    )}
+    {completedDate && (
+      <p class="text-xs text-green-400">
+        Completed: {new Date(completedDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+      </p>
+    )}
+    <div class="flex items-center gap-3 text-xs">
+      <span class="text-text-muted">Age: {age}d</span>
+      {overdueDays > 0 && <span class="text-danger">Overdue: {overdueDays}d</span>}
+      {status === 'completed' && overdueDays === 0 && <span class="text-green-400">On time</span>}
+    </div>
+    {remarks && <p class="text-xs text-text-muted italic truncate" title={remarks}>{remarks}</p>}
+  </div>
+  <div class="px-3 pb-3 flex gap-2">
+    {taskHref && <a href={taskHref} class="text-xs text-primary hover:underline">Open Task</a>}
+    <button class="text-xs text-text-muted hover:text-text" data-comment-rfq={rfqId} data-dept={department}>Comment</button>
+  </div>
+</div>

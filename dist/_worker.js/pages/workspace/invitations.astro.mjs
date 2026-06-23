@@ -1,5 +1,5 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
-import { c as canManageTeam, A as ASSIGNABLE_ROLES, R as ROLE_LABELS } from '../../chunks/rbac_Ze9Hs4ec.mjs';
+import { c as canManageTeam, A as ASSIGNABLE_ACCESS_TYPES, a as ACCESS_TYPE_LABELS } from '../../chunks/rbac_kD9lRziG.mjs';
 import { l as logAudit, g as getClientIp } from '../../chunks/audit_Da4RSEQ0.mjs';
 import { s as sendEmail } from '../../chunks/email_C11lvzjh.mjs';
 export { renderers } from '../../renderers.mjs';
@@ -17,18 +17,17 @@ const POST = async ({ locals, request }) => {
   if (!user.company_id) return new Response(JSON.stringify({ error: "No company workspace" }), { status: 400, headers: { "Content-Type": "application/json" } });
   const body = await request.json();
   const email = body.email?.trim()?.toLowerCase();
-  const role = body.role;
-  const department = body.department?.trim() || null;
+  const access_type = body.access_type || "read_only";
   if (!email || !email.includes("@")) return new Response(JSON.stringify({ error: "Valid email required" }), { status: 400, headers: { "Content-Type": "application/json" } });
-  if (!ASSIGNABLE_ROLES.includes(role)) return new Response(JSON.stringify({ error: "Invalid role" }), { status: 400, headers: { "Content-Type": "application/json" } });
+  if (!ASSIGNABLE_ACCESS_TYPES.includes(access_type)) return new Response(JSON.stringify({ error: "Invalid access type" }), { status: 400, headers: { "Content-Type": "application/json" } });
   const existing = await db.prepare("SELECT id FROM users WHERE email = ? AND company_id = ?").bind(email, user.company_id).first();
   if (existing) return new Response(JSON.stringify({ error: "User is already a member" }), { status: 409, headers: { "Content-Type": "application/json" } });
   const pendingInvite = await db.prepare("SELECT id FROM invitations WHERE email = ? AND company_id = ? AND status = 'pending' AND expires_at > datetime('now')").bind(email, user.company_id).first();
   if (pendingInvite) return new Response(JSON.stringify({ error: "Invitation already pending" }), { status: 409, headers: { "Content-Type": "application/json" } });
   const id = generateId();
   const expires_at = new Date(Date.now() + 7 * 24 * 60 * 60 * 1e3).toISOString();
-  await db.prepare("INSERT INTO invitations (id, company_id, email, role, department, invited_by, status, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, user.company_id, email, role, department, user.id, "pending", expires_at).run();
-  await logAudit(db, { userId: user.id, userEmail: user.email, action: "team.invited", entityType: "invitation", entityId: id, newValue: { email, role, department }, ipAddress: getClientIp(request) });
+  await db.prepare("INSERT INTO invitations (id, company_id, email, role, access_type, invited_by, status, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, user.company_id, email, access_type, access_type, user.id, "pending", expires_at).run();
+  await logAudit(db, { userId: user.id, userEmail: user.email, action: "team.invited", entityType: "invitation", entityId: id, newValue: { email, access_type }, ipAddress: getClientIp(request) });
   const inviteUrl = new URL("/workspace/invite/accept", request.url);
   inviteUrl.searchParams.set("token", id);
   const brevoKey = locals.runtime.env.BREVO_API_KEY;
@@ -39,7 +38,7 @@ const POST = async ({ locals, request }) => {
       subject: `You're invited to join ${companyName} on MfgCal`,
       html: `<div style="font-family:system-ui,sans-serif;max-width:480px;margin:0 auto;padding:24px">
         <h2 style="margin:0 0 8px">You've been invited!</h2>
-        <p style="color:#666;margin:0 0 20px">${user.name} has invited you to join <strong>${companyName}</strong> as <strong>${ROLE_LABELS[role] || role}</strong>.</p>
+        <p style="color:#666;margin:0 0 20px">${user.name} has invited you to join <strong>${companyName}</strong> as <strong>${ACCESS_TYPE_LABELS[access_type] || access_type}</strong>.</p>
         <a href="${inviteUrl.toString()}" style="display:inline-block;padding:12px 24px;background:#6366f1;color:white;text-decoration:none;border-radius:8px;font-weight:600">Accept Invitation</a>
         <p style="color:#999;font-size:13px;margin-top:20px">This invitation expires in 7 days.</p>
       </div>`

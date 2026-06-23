@@ -1,20 +1,21 @@
 ---
 import '../styles/global.css';
-import { workspaces, getActiveWorkspace } from '../lib/workspaces';
+import { getActiveWorkspace, workspaces } from '../lib/workspaces';
+import type { Role } from '../lib/rbac';
 
 interface Props {
   title: string;
-  user: { name: string; email: string };
+  user?: { name: string; email: string; role?: Role };
 }
 
-const { title, user } = Astro.props;
+const { title, user: userProp } = Astro.props;
+const user = userProp || { name: '', email: '', role: undefined as Role | undefined };
 const currentPath = Astro.url.pathname;
-const activeWorkspace = getActiveWorkspace(currentPath);
+const activeWorkspace = getActiveWorkspace(currentPath, user.role);
 const navItems = activeWorkspace.navItems;
 
 function isActive(href: string) {
   if (href === '/workspace') return currentPath === '/workspace' || currentPath === '/workspace/';
-  if (href === '/workspace/ftg') return currentPath === '/workspace/ftg' || currentPath === '/workspace/ftg/';
   return currentPath.startsWith(href);
 }
 ---
@@ -74,6 +75,8 @@ function isActive(href: string) {
                   {item.icon === 'rfqs' && <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>}
                   {item.icon === 'calculations' && <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg>}
                   {item.icon === 'customers' && <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>}
+                  {item.icon === 'reports' && <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>}
+                  {item.icon === 'analytics' && <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>}
                   {item.icon === 'search' && <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" class="w-4 h-4"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>}
                   {item.icon === 'settings' && <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" class="w-4 h-4"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z"/></svg>}
                 </span>
@@ -149,6 +152,8 @@ function isActive(href: string) {
                 {item.icon === 'rfqs' && <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" class="w-[18px] h-[18px]"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>}
                 {item.icon === 'calculations' && <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" class="w-[18px] h-[18px]"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg>}
                 {item.icon === 'customers' && <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" class="w-[18px] h-[18px]"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>}
+                {item.icon === 'reports' && <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" class="w-[18px] h-[18px]"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>}
+                {item.icon === 'analytics' && <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" class="w-[18px] h-[18px]"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>}
                 {item.icon === 'search' && <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" class="w-[18px] h-[18px]"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>}
                 {item.icon === 'settings' && <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" class="w-[18px] h-[18px]"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z"/></svg>}
               </span>

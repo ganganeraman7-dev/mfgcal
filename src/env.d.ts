@@ -9,6 +9,7 @@ interface User {
   department: string | null;
   created_at: string;
   role: import('./lib/rbac').Role;
+  access_type: import('./lib/rbac').AccessType | null;
 }
 
 interface Session {

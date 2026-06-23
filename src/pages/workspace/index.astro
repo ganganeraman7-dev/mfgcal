@@ -8,7 +8,10 @@ import { formatCompactCurrency } from '../../lib/currency';
 const user = Astro.locals.user!;
 const db = Astro.locals.runtime.env.DB;
 import { getWorkflowRole } from '../../lib/rbac';
+import { getUserTier } from '../../lib/workspaces';
 const wfRole = getWorkflowRole(user);
+const userTier = getUserTier(user.role);
+const isDeptUser = userTier === 'department';
 
 // Role-specific queries
 let roleData: any = {};
@@ -51,45 +54,59 @@ if (wfRole === 'business_development') {
   roleData = { awaitingCost: awaitingCost?.c||0, awaitingQuote: awaitingQuote?.c||0, submitted: submitted?.c||0 };
 }
 
-// KPI queries — use shared SQL constants to guarantee dashboard/filter parity
-const [totalRfqs, activeRfqs, dueThisWeek, overdueRfqs, wonRfqs, lostRfqs] = await Promise.all([
-  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id = ?").bind(user.company_id).first<{c:number}>(),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND ${SQL.active}`).bind(user.company_id).first<{c:number}>(),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND ${SQL.dueThisWeek}`).bind(user.company_id).first<{c:number}>(),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND ${SQL.overdue}`).bind(user.company_id).first<{c:number}>(),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND ${SQL.won}`).bind(user.company_id).first<{c:number}>(),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND ${SQL.lost}`).bind(user.company_id).first<{c:number}>(),
-]);
-
-// Recent activity (with RFQ context for human-readable display)
-// My Work Queue (for admin/management: show company-wide; for others: show personal)
-const isManagerRole = ['management_wf','admin_wf','viewer_wf'].includes(wfRole);
-const myWorkFilter = isManagerRole ? `company_id = ?` : `company_id = ? AND assigned_to = ?`;
-const myWorkBinds = isManagerRole ? [user.company_id] : [user.company_id, user.id];
+// KPI queries — only for admin/management (department users see only their own work)
+let totalRfqs: {c:number}|null = null, activeRfqs: {c:number}|null = null, dueThisWeek: {c:number}|null = null, overdueRfqs: {c:number}|null = null, wonRfqs: {c:number}|null = null, lostRfqs: {c:number}|null = null;
+if (!isDeptUser) {
+  [totalRfqs, activeRfqs, dueThisWeek, overdueRfqs, wonRfqs, lostRfqs] = await Promise.all([
+    db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id = ?").bind(user.company_id).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND ${SQL.active}`).bind(user.company_id).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND ${SQL.dueThisWeek}`).bind(user.company_id).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND ${SQL.overdue}`).bind(user.company_id).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND ${SQL.won}`).bind(user.company_id).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND ${SQL.lost}`).bind(user.company_id).first<{c:number}>(),
+  ]);
+}
 
 // Parallelize all remaining queries
-const [recentActivity, myPending, myOverdue, myAwaitingAction, pipelineValue, wonValue, lostValue, overdueList, dueTodayList] = await Promise.all([
-  db.prepare("SELECT type, entity_type, description, created_at FROM activity WHERE user_id = ? ORDER BY created_at DESC LIMIT 8").bind(user.id).all<{type:string,entity_type:string,description:string,created_at:string}>(),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE ${myWorkFilter} AND ${SQL.active}`).bind(...myWorkBinds).first<{c:number}>().catch(()=>({c:0})),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE ${myWorkFilter} AND ${SQL.overdue}`).bind(...myWorkBinds).first<{c:number}>().catch(()=>({c:0})),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE ${myWorkFilter} AND ${SQL.active} AND due_date <= date('now','+5 hours','+30 minutes')`).bind(...myWorkBinds).first<{c:number}>().catch(()=>({c:0})),
-  db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.active} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>(),
-  db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.won} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>(),
-  db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.lost} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>(),
-  db.prepare(`SELECT r.id, r.rfq_number, r.part_name, r.due_date, r.status, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND ${REMINDER_SQL.overdue} ORDER BY r.due_date ASC`).bind(user.company_id).all<any>(),
-  db.prepare(`SELECT r.id, r.rfq_number, r.part_name, r.due_date, r.status, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND ${REMINDER_SQL.dueToday} ORDER BY r.rfq_number`).bind(user.company_id).all<any>(),
-]);
+const isManagerRole = !isDeptUser && ['management','admin','read_only'].includes(wfRole);
+let recentActivity: {results: any[]}, myPending: {c:number}|null, myOverdue: {c:number}|null, myAwaitingAction: {c:number}|null;
+let pipelineValue: {results: any[]} = {results:[]}, wonValue: {results: any[]} = {results:[]}, lostValue: {results: any[]} = {results:[]};
+let overdueList: {results: any[]} = {results:[]}, dueTodayList: {results: any[]} = {results:[]};
+
+if (isDeptUser) {
+  // Department users: only personal activity + personal work queue
+  [recentActivity, myPending, myOverdue, myAwaitingAction] = await Promise.all([
+    db.prepare("SELECT type, entity_type, description, created_at FROM activity WHERE user_id = ? ORDER BY created_at DESC LIMIT 8").bind(user.id).all<any>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND assigned_to = ? AND ${SQL.active}`).bind(user.company_id, user.id).first<{c:number}>().catch(()=>({c:0})),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND assigned_to = ? AND ${SQL.overdue}`).bind(user.company_id, user.id).first<{c:number}>().catch(()=>({c:0})),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND assigned_to = ? AND ${SQL.active} AND due_date <= date('now','+5 hours','+30 minutes')`).bind(user.company_id, user.id).first<{c:number}>().catch(()=>({c:0})),
+  ]);
+} else {
+  const myWorkFilter = isManagerRole ? `company_id = ?` : `company_id = ? AND assigned_to = ?`;
+  const myWorkBinds = isManagerRole ? [user.company_id] : [user.company_id, user.id];
+  [recentActivity, myPending, myOverdue, myAwaitingAction, pipelineValue, wonValue, lostValue, overdueList, dueTodayList] = await Promise.all([
+    db.prepare("SELECT type, entity_type, description, created_at FROM activity WHERE user_id = ? ORDER BY created_at DESC LIMIT 8").bind(user.id).all<{type:string,entity_type:string,description:string,created_at:string}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE ${myWorkFilter} AND ${SQL.active}`).bind(...myWorkBinds).first<{c:number}>().catch(()=>({c:0})),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE ${myWorkFilter} AND ${SQL.overdue}`).bind(...myWorkBinds).first<{c:number}>().catch(()=>({c:0})),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE ${myWorkFilter} AND ${SQL.active} AND due_date <= date('now','+5 hours','+30 minutes')`).bind(...myWorkBinds).first<{c:number}>().catch(()=>({c:0})),
+    db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.active} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>(),
+    db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.won} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>(),
+    db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.lost} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>(),
+    db.prepare(`SELECT r.id, r.rfq_number, r.part_name, r.due_date, r.status, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND ${REMINDER_SQL.overdue} ORDER BY r.due_date ASC`).bind(user.company_id).all<any>(),
+    db.prepare(`SELECT r.id, r.rfq_number, r.part_name, r.due_date, r.status, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND ${REMINDER_SQL.dueToday} ORDER BY r.rfq_number`).bind(user.company_id).all<any>(),
+  ]);
+}
 const myWorkQueue = { pending: myPending?.c||0, overdue: myOverdue?.c||0, awaitingAction: myAwaitingAction?.c||0 };
 const today = todayIST();
 
-const kpis = [
+const kpis = !isDeptUser ? [
   { label: 'Total RFQs', value: totalRfqs?.c || 0, color: 'primary', icon: 'clipboard', href: '/workspace/rfqs', tooltip: 'All RFQs regardless of status' },
   { label: 'Active RFQs', value: activeRfqs?.c || 0, color: 'primary', icon: 'clipboard', href: '/workspace/rfqs?status=open', tooltip: 'RFQs not yet won or lost' },
   { label: 'Due This Week', value: dueThisWeek?.c || 0, color: 'warning', icon: 'clock', href: '/workspace/rfqs?due_date=due_this_week', tooltip: 'Active RFQs due within the next 7 days' },
   { label: 'Overdue RFQs', value: overdueRfqs?.c || 0, color: 'danger', icon: 'alert', href: '/workspace/rfqs?due_date=overdue&status=open', tooltip: 'Active RFQs past their due date' },
   { label: 'Won RFQs', value: wonRfqs?.c || 0, color: 'success', icon: 'check', href: '/workspace/rfqs?status=won', tooltip: 'RFQs marked as won' },
   { label: 'Lost RFQs', value: lostRfqs?.c || 0, color: 'danger', icon: 'x', href: '/workspace/rfqs?status=lost', tooltip: 'RFQs marked as lost' },
-];
+] : [];
 
 const rdAssigned = roleData.assigned ?? 0;
 const rdPreparation = roleData.preparation ?? 0;
@@ -148,9 +165,9 @@ function humanizeActivity(desc: string): string {
         {wfRole === 'material' && 'Raw Material Feasibility'}
         {wfRole === 'sourcing' && 'Supplier & Bought-Out Part Reviews'}
         {wfRole === 'customer_pricing' && 'Costing & Quotation'}
-        {wfRole === 'management_wf' && 'Executive Overview'}
-        {wfRole === 'admin_wf' && 'System Administration'}
-        {wfRole === 'viewer_wf' && 'RFQ Status View'}
+        {wfRole === 'management' && 'Executive Overview'}
+        {wfRole === 'admin' && 'System Administration'}
+        {wfRole === 'read_only' && 'RFQ Status View'}
       </p>
     </div>
 
@@ -160,13 +177,13 @@ function humanizeActivity(desc: string): string {
     {['manufacturing_engineering','tool_engineering','material','sourcing'].includes(wfRole) && <RoleDashboard role="dept_reviewer" data={roleData} pipelineDisplay="" />}
     {wfRole === 'customer_pricing' && <RoleDashboard role="customer_pricing" data={roleData} pipelineDisplay="" />}
 
-    {(wfRole === 'management_wf' || wfRole === 'admin_wf') && (
+    {(wfRole === 'management' || wfRole === 'admin') && (
       <p class="text-xs text-text-muted">Full executive view</p>
       <a href="/workspace/queue" class="inline-flex items-center gap-2 mt-2 px-4 py-2 bg-primary text-white text-xs font-medium rounded-lg hover:bg-primary-hover transition-colors">📊 Department Queue & Bottleneck Dashboard →</a>
     )}
 
-    <!-- Generic KPI Cards (shown to management/admin, hidden for dept roles via conditional) -->
-    {(wfRole === 'management_wf' || wfRole === 'admin_wf' || wfRole === 'viewer_wf') && <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+    <!-- Generic KPI Cards (hidden for department users) -->
+    {!isDeptUser && <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
       {kpis.map(kpi => (
         <a href={kpi.href} title={kpi.tooltip} class="bg-surface-card border border-border rounded-xl p-4 hover:border-primary hover:-translate-y-1 hover:shadow-lg cursor-pointer transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 focus:ring-offset-surface block">
           <div class="flex items-center gap-2 mb-2">
@@ -235,7 +252,7 @@ function humanizeActivity(desc: string): string {
       )}
 
       <!-- Recent Activity + Reminder Center — 2-col layout -->
-      <div class="lg:col-span-3 grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class:list={["lg:col-span-3 grid grid-cols-1 gap-4", !isDeptUser && "lg:grid-cols-2"]}>
         <!-- Recent Activity -->
         <div class="bg-surface-card border border-border rounded-xl flex flex-col min-h-[360px] max-h-[420px]">
           <div class="p-4 border-b border-border shrink-0">
@@ -260,8 +277,8 @@ function humanizeActivity(desc: string): string {
           </div>
         </div>
 
-        <!-- Reminder Center (inline) -->
-        <div class="bg-surface-card border border-border rounded-xl flex flex-col min-h-[360px] max-h-[420px]">
+        <!-- Reminder Center (hidden for department users) -->
+        {!isDeptUser && <div class="bg-surface-card border border-border rounded-xl flex flex-col min-h-[360px] max-h-[420px]">
           <div class="p-4 border-b border-border shrink-0">
             <h2 class="heading-2-workspace flex items-center gap-2">
               <svg class="w-4 h-4 text-warning" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 01-3.46 0"/></svg>
@@ -306,7 +323,7 @@ function humanizeActivity(desc: string): string {
               </div>
             )}
           </div>
-        </div>
+        </div>}
       </div>
     </div>
 
@@ -319,15 +336,15 @@ function humanizeActivity(desc: string): string {
         </h2>
       </div>
       <div class="p-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <a href={isManagerRole ? "/workspace/rfqs?status=open" : "/workspace/rfqs?assigned_to=me&status=open"} class="flex items-center gap-3 p-4 bg-primary/5 border border-primary/20 rounded-lg hover:bg-primary/10 transition-colors">
+        <a href={isManagerRole ? "/workspace/rfqs?status=open" : isDeptUser ? "/workspace/queue" : "/workspace/rfqs?assigned_to=me&status=open"} class="flex items-center gap-3 p-4 bg-primary/5 border border-primary/20 rounded-lg hover:bg-primary/10 transition-colors">
           <div class="text-2xl font-bold text-primary">{myWorkQueue.pending}</div>
           <div><p class="text-sm font-medium">{isManagerRole ? 'Active RFQs' : 'My Pending RFQs'}</p><p class="text-xs text-text-muted">{isManagerRole ? 'Company-wide active' : 'Assigned to me, active'}</p></div>
         </a>
-        <a href={isManagerRole ? "/workspace/rfqs?due_date=overdue&status=open" : "/workspace/rfqs?assigned_to=me&due_date=overdue"} class="flex items-center gap-3 p-4 bg-danger/5 border border-danger/20 rounded-lg hover:bg-danger/10 transition-colors">
+        <a href={isManagerRole ? "/workspace/rfqs?due_date=overdue&status=open" : isDeptUser ? "/workspace/queue" : "/workspace/rfqs?assigned_to=me&due_date=overdue"} class="flex items-center gap-3 p-4 bg-danger/5 border border-danger/20 rounded-lg hover:bg-danger/10 transition-colors">
           <div class="text-2xl font-bold text-danger">{myWorkQueue.overdue}</div>
           <div><p class="text-sm font-medium">{isManagerRole ? 'Overdue RFQs' : 'My Overdue RFQs'}</p><p class="text-xs text-text-muted">Past due date</p></div>
         </a>
-        <a href={isManagerRole ? "/workspace/rfqs?due_date=due_this_week&status=open" : "/workspace/rfqs?assigned_to=me&due_date=due_this_week"} class="flex items-center gap-3 p-4 bg-warning/5 border border-warning/20 rounded-lg hover:bg-warning/10 transition-colors">
+        <a href={isManagerRole ? "/workspace/rfqs?due_date=due_this_week&status=open" : isDeptUser ? "/workspace/queue" : "/workspace/rfqs?assigned_to=me&due_date=due_this_week"} class="flex items-center gap-3 p-4 bg-warning/5 border border-warning/20 rounded-lg hover:bg-warning/10 transition-colors">
           <div class="text-2xl font-bold text-warning">{myWorkQueue.awaitingAction}</div>
           <div><p class="text-sm font-medium">Awaiting Action</p><p class="text-xs text-text-muted">Due today or overdue</p></div>
         </a>
@@ -335,7 +352,7 @@ function humanizeActivity(desc: string): string {
     </div>
 
     <!-- Quick Actions -->
-    <div class="grid sm:grid-cols-3 gap-3">
+    {!isDeptUser && <div class="grid sm:grid-cols-3 gap-3">
       <a href="/workspace/rfqs/new" class="flex items-center gap-3 p-4 bg-surface-card border border-border rounded-xl hover:border-primary transition-colors">
         <div class="w-10 h-10 bg-primary/10 rounded-lg flex items-center justify-center">
           <svg class="w-5 h-5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
@@ -363,7 +380,27 @@ function humanizeActivity(desc: string): string {
           <p class="text-xs text-text-muted">Run a calculation</p>
         </div>
       </a>
-    </div>
+    </div>}
+    {isDeptUser && <div class="grid sm:grid-cols-2 gap-3">
+      <a href="/workspace/queue" class="flex items-center gap-3 p-4 bg-surface-card border border-border rounded-xl hover:border-primary transition-colors">
+        <div class="w-10 h-10 bg-primary/10 rounded-lg flex items-center justify-center">
+          <svg class="w-5 h-5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
+        </div>
+        <div>
+          <p class="text-sm font-medium">My Queue</p>
+          <p class="text-xs text-text-muted">View assigned work</p>
+        </div>
+      </a>
+      <a href="/workspace/search" class="flex items-center gap-3 p-4 bg-surface-card border border-border rounded-xl hover:border-primary transition-colors">
+        <div class="w-10 h-10 bg-primary/10 rounded-lg flex items-center justify-center">
+          <svg class="w-5 h-5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+        </div>
+        <div>
+          <p class="text-sm font-medium">Search</p>
+          <p class="text-xs text-text-muted">Find assigned RFQs</p>
+        </div>
+      </a>
+    </div>}
   </div>
 
   <script>

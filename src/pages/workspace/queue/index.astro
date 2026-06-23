@@ -1,0 +1,7 @@
+---
+export const prerender = false;
+// Redirect to merged analytics page
+const params = new URLSearchParams(Astro.url.search);
+params.set('tab', 'queue');
+return Astro.redirect(`/workspace/analytics?${params.toString()}`);
+---

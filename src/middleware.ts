@@ -1,6 +1,16 @@
 import { defineMiddleware } from 'astro:middleware';
 import { validateSession, getSessionIdFromCookie } from './lib/auth';
 import { can, type Resource, type Permission } from './lib/rbac';
+import { getUserTier } from './lib/workspaces';
+
+// Routes blocked for department-tier users
+const DEPT_BLOCKED_ROUTES = [
+  '/workspace/customers',
+  '/workspace/analytics',
+  '/workspace/reports',
+  '/workspace/settings',
+  '/workspace/projects',
+];
 
 export const onRequest = defineMiddleware(async (context, next) => {
   const { pathname } = context.url;
@@ -24,7 +34,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
 
   context.locals.user = result.user;
   context.locals.session = result.session;
-  context.locals.can = (resource: Resource, permission: Permission) => can(result.user.role, resource, permission);
+  context.locals.can = (resource: Resource, permission: Permission) => can(result.user.access_type || result.user.role, resource, permission);
 
   // Redirect to onboarding if not completed (allow onboarding pages themselves)
   if (!pathname.startsWith('/workspace/onboarding') && !pathname.startsWith('/workspace/logout')) {
@@ -34,9 +44,11 @@ export const onRequest = defineMiddleware(async (context, next) => {
     }
   }
 
-  // Auto-route vendor users to vendor portal
-  if (result.user.vendor_id && pathname === '/workspace/ftg/' || pathname === '/workspace/ftg') {
-    return context.redirect('/workspace/ftg/vendor/');
+  // Data visibility enforcement: block department users from restricted routes
+  const tier = getUserTier(result.user.role);
+  if (tier === 'department') {
+    const blocked = DEPT_BLOCKED_ROUTES.some(route => pathname.startsWith(route));
+    if (blocked) return context.redirect('/workspace/403');
   }
 
   return next();

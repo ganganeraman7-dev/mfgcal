@@ -1,3 +1,5 @@
+import type { Role } from './rbac';
+
 export interface NavItem {
   label: string;
   href: string;
@@ -12,29 +14,58 @@ export interface Workspace {
   navItems: NavItem[];
 }
 
-// RFQ Tracker (core workspace — always present)
-const rfqWorkspace: Workspace = {
-  id: 'rfq-tracker',
-  name: 'RFQ Tracker',
-  shortName: 'RFQ',
-  basePath: '/workspace',
-  navItems: [
-    { label: 'Dashboard', href: '/workspace', icon: 'dashboard' },
-    { label: 'Projects', href: '/workspace/projects', icon: 'projects' },
-    { label: 'RFQs', href: '/workspace/rfqs', icon: 'rfqs' },
-    { label: 'Calculations', href: '/workspace/calculations', icon: 'calculations' },
-    { label: 'Customers', href: '/workspace/customers', icon: 'customers' },
-    { label: 'Search', href: '/workspace/search', icon: 'search' },
-    { label: 'Settings', href: '/workspace/settings', icon: 'settings' },
-  ],
+export type UserTier = 'admin' | 'management' | 'department';
+
+export function getUserTier(role: Role): UserTier {
+  if (['super_admin', 'owner', 'admin'].includes(role)) return 'admin';
+  if (role === 'management') return 'management';
+  return 'department';
+}
+
+const NAV_ADMIN: NavItem[] = [
+  { label: 'Dashboard', href: '/workspace', icon: 'dashboard' },
+  { label: 'Projects', href: '/workspace/projects', icon: 'projects' },
+  { label: 'RFQs', href: '/workspace/rfqs', icon: 'rfqs' },
+  { label: 'Customers', href: '/workspace/customers', icon: 'customers' },
+  { label: 'Reports', href: '/workspace/reports', icon: 'reports' },
+  { label: 'Analytics', href: '/workspace/analytics', icon: 'analytics' },
+  { label: 'Calculations', href: '/workspace/calculations', icon: 'calculations' },
+  { label: 'Search', href: '/workspace/search', icon: 'search' },
+  { label: 'Settings', href: '/workspace/settings', icon: 'settings' },
+];
+
+const NAV_MANAGEMENT: NavItem[] = [
+  { label: 'Dashboard', href: '/workspace', icon: 'dashboard' },
+  { label: 'RFQs', href: '/workspace/rfqs', icon: 'rfqs' },
+  { label: 'Customers', href: '/workspace/customers', icon: 'customers' },
+  { label: 'Reports', href: '/workspace/reports', icon: 'reports' },
+  { label: 'Analytics', href: '/workspace/analytics', icon: 'analytics' },
+  { label: 'Search', href: '/workspace/search', icon: 'search' },
+];
+
+const NAV_DEPARTMENT: NavItem[] = [
+  { label: 'Dashboard', href: '/workspace', icon: 'dashboard' },
+  { label: 'My Queue', href: '/workspace/queue', icon: 'rfqs' },
+  { label: 'Completed Work', href: '/workspace/tasks?status=completed', icon: 'calculations' },
+  { label: 'Search', href: '/workspace/search', icon: 'search' },
+];
+
+const NAV_BY_TIER: Record<UserTier, NavItem[]> = {
+  admin: NAV_ADMIN,
+  management: NAV_MANAGEMENT,
+  department: NAV_DEPARTMENT,
 };
 
-// FTG workspace (delete this import + array entry to remove FTG)
-import { ftgWorkspace } from '../ftg/workspace';
-
-export const workspaces: Workspace[] = [rfqWorkspace, ftgWorkspace];
-
-export function getActiveWorkspace(pathname: string): Workspace {
-  if (pathname.startsWith('/workspace/ftg')) return workspaces[1];
-  return workspaces[0];
+export function getNavForRole(role: Role): NavItem[] {
+  return NAV_BY_TIER[getUserTier(role)];
 }
+
+export function getActiveWorkspace(pathname: string, role?: Role): Workspace {
+  const navItems = role ? getNavForRole(role) : NAV_ADMIN;
+  return { id: 'rfq-tracker', name: 'RFQ Tracker', shortName: 'RFQ', basePath: '/workspace', navItems };
+}
+
+// Kept for backward compat
+export const workspaces: Workspace[] = [{
+  id: 'rfq-tracker', name: 'RFQ Tracker', shortName: 'RFQ', basePath: '/workspace', navItems: NAV_ADMIN,
+}];

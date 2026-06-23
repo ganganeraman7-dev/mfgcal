@@ -1,7 +1,7 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
-import { c as createAstro, a as createComponent, r as renderTemplate, g as renderHead } from '../../../chunks/astro/server_BaikB3hC.mjs';
-import { createSession, getSessionCookie } from '../../../chunks/auth_DRj2xFr9.mjs';
-import { g as getSupabaseClient } from '../../../chunks/supabase_C1P8I351.mjs';
+import { c as createAstro, a as createComponent, r as renderTemplate, e as renderHead } from '../../../chunks/astro/server_mi8S-P_H.mjs';
+import { createSession, getSessionCookie } from '../../../chunks/auth_BRL72NZS.mjs';
+import { g as getSupabaseClient } from '../../../chunks/supabase_DrQRH-Y9.mjs';
 export { renderers } from '../../../renderers.mjs';
 
 var __freeze = Object.freeze;
