@@ -128,11 +128,11 @@ if (yearFilter) { query += ` AND strftime('%Y', r.created_at) = ?`; params.push(
 if (fromDate) { query += ` AND r.created_at >= ?`; params.push(fromDate); }
 if (toDate) { query += ` AND r.created_at <= ? || ' 23:59:59'`; params.push(toDate); }
 
-if (dueDateFilter === 'overdue') { query += ` AND r.due_date < ${DATE_NOW_IST} AND ${SQL.active}`; }
-else if (dueDateFilter === 'due_today') { query += ` AND r.due_date = ${DATE_NOW_IST} AND ${SQL.active}`; }
-else if (dueDateFilter === 'due_tomorrow') { query += ` AND r.due_date = date('now','+5 hours','+30 minutes','+1 day') AND ${SQL.active}`; }
-else if (dueDateFilter === 'due_this_week') { query += ` AND r.due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days') AND ${SQL.active}`; }
-else if (dueDateFilter === 'upcoming') { query += ` AND r.due_date > ${DATE_NOW_IST} AND ${SQL.active}`; }
+if (dueDateFilter === 'overdue') { query += ` AND r.quote_submission_due_date < ${DATE_NOW_IST} AND ${SQL.active}`; }
+else if (dueDateFilter === 'due_today') { query += ` AND r.quote_submission_due_date = ${DATE_NOW_IST} AND ${SQL.active}`; }
+else if (dueDateFilter === 'due_tomorrow') { query += ` AND r.quote_submission_due_date = date('now','+5 hours','+30 minutes','+1 day') AND ${SQL.active}`; }
+else if (dueDateFilter === 'due_this_week') { query += ` AND r.quote_submission_due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days') AND ${SQL.active}`; }
+else if (dueDateFilter === 'upcoming') { query += ` AND r.quote_submission_due_date > ${DATE_NOW_IST} AND ${SQL.active}`; }
 
 if (valueFilter === '0_10k') { query += " AND r.estimated_value BETWEEN 0 AND 10000"; }
 else if (valueFilter === '10k_50k') { query += " AND r.estimated_value BETWEEN 10000 AND 50000"; }
@@ -300,8 +300,8 @@ const kpiValQ = kpiSum; // already includes all active filters
 
 if (kpiMode === 'status_open') {
   const [ov, dw, pv] = await Promise.all([
-    db.prepare(kpiBase + ` AND r.due_date < ${DATE_NOW_IST}`).bind(...params).first<{cnt:number}>(),
-    db.prepare(kpiBase + ` AND r.due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days')`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + ` AND r.quote_submission_due_date < ${DATE_NOW_IST}`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + ` AND r.quote_submission_due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days')`).bind(...params).first<{cnt:number}>(),
     db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
   ]);
   const pipeVal = Number(pv?.v) || 0;
@@ -309,7 +309,7 @@ if (kpiMode === 'status_open') {
 } else if (kpiMode === 'status_costing') {
   const [cv, ov] = await Promise.all([
     db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
-    db.prepare(kpiBase + ` AND r.due_date < ${DATE_NOW_IST}`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + ` AND r.quote_submission_due_date < ${DATE_NOW_IST}`).bind(...params).first<{cnt:number}>(),
   ]);
   metrics = { totalRfqs, costingValue: Number(cv?.v) || 0, overdueCount: ov?.cnt || 0 };
 } else if (kpiMode === 'status_quote_ready') {
@@ -329,7 +329,7 @@ if (kpiMode === 'status_open') {
   const [rv, lc, lt] = await Promise.all([
     db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
     db.prepare("SELECT COUNT(*) as cnt FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND r.status = 'lost'" + (customerFilter ? (customerFilter.startsWith('cust-') ? " AND r.customer_id = ?" : " AND c.company_name = ?") : "") + (yearFilter ? " AND strftime('%Y', r.created_at) = ?" : "")).bind(...[user.company_id, ...(customerFilter ? [customerFilter] : []), ...(yearFilter ? [yearFilter] : [])]).first<{cnt:number}>(),
-    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT AVG(CASE WHEN julianday(r.due_date) - julianday(r.created_at) > 0 THEN julianday(r.due_date) - julianday(r.created_at) END) as d") + " AND r.due_date IS NOT NULL").bind(...params).first<{d:number}>(),
+    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT AVG(CASE WHEN julianday(r.quote_submission_due_date) - julianday(r.created_at) > 0 THEN julianday(r.quote_submission_due_date) - julianday(r.created_at) END) as d") + " AND r.quote_submission_due_date IS NOT NULL").bind(...params).first<{d:number}>(),
   ]);
   const wonVal = Number(rv?.v) || 0;
   const avgVal = totalRfqs > 0 ? Math.round(wonVal / totalRfqs) : 0;
@@ -340,7 +340,7 @@ if (kpiMode === 'status_open') {
   const [rv, wc, lt] = await Promise.all([
     db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
     db.prepare("SELECT COUNT(*) as cnt FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND r.status = 'won'" + (customerFilter ? (customerFilter.startsWith('cust-') ? " AND r.customer_id = ?" : " AND c.company_name = ?") : "") + (yearFilter ? " AND strftime('%Y', r.created_at) = ?" : "")).bind(...[user.company_id, ...(customerFilter ? [customerFilter] : []), ...(yearFilter ? [yearFilter] : [])]).first<{cnt:number}>(),
-    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT AVG(CASE WHEN julianday(r.due_date) - julianday(r.created_at) > 0 THEN julianday(r.due_date) - julianday(r.created_at) END) as d") + " AND r.due_date IS NOT NULL").bind(...params).first<{d:number}>(),
+    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT AVG(CASE WHEN julianday(r.quote_submission_due_date) - julianday(r.created_at) > 0 THEN julianday(r.quote_submission_due_date) - julianday(r.created_at) END) as d") + " AND r.quote_submission_due_date IS NOT NULL").bind(...params).first<{d:number}>(),
   ]);
   const lostVal = Number(rv?.v) || 0;
   const avgVal = totalRfqs > 0 ? Math.round(lostVal / totalRfqs) : 0;
@@ -366,7 +366,7 @@ if (kpiMode === 'status_open') {
 } else if (kpiMode === 'due_this_week') {
   const [dv, ov, crit] = await Promise.all([
     db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
-    db.prepare(kpiBase + ` AND r.due_date < ${DATE_NOW_IST}`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + ` AND r.quote_submission_due_date < ${DATE_NOW_IST}`).bind(...params).first<{cnt:number}>(),
     db.prepare(kpiBase + " AND r.priority IN ('high','critical')").bind(...params).first<{cnt:number}>(),
   ]);
   metrics = { totalRfqs, overdueCount: ov?.cnt || 0, avgDaysRemaining: 0, criticalDue: crit?.cnt || 0, dueValue: Number(dv?.v) || 0 };
@@ -374,7 +374,7 @@ if (kpiMode === 'status_open') {
   const [pv, oc, ov, wc, lc] = await Promise.all([
     db.prepare(kpiValQ + ` AND ${SQL.active}`).bind(...params).first<{v:number}>(),
     db.prepare(kpiBase + ` AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
-    db.prepare(kpiBase + ` AND r.due_date < ${DATE_NOW_IST} AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + ` AND r.quote_submission_due_date < ${DATE_NOW_IST} AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
     db.prepare(kpiBase + " AND r.status = 'won'").bind(...params).first<{cnt:number}>(),
     db.prepare(kpiBase + " AND r.status = 'lost'").bind(...params).first<{cnt:number}>(),
   ]);
@@ -406,7 +406,7 @@ if (kpiMode === 'status_open') {
 } else if (kpiMode === 'stage') {
   const [sv, ov, crit] = await Promise.all([
     db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
-    db.prepare(kpiBase + ` AND r.due_date < ${DATE_NOW_IST}`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + ` AND r.quote_submission_due_date < ${DATE_NOW_IST}`).bind(...params).first<{cnt:number}>(),
     db.prepare(kpiBase + " AND r.priority IN ('high','critical')").bind(...params).first<{cnt:number}>(),
   ]);
   const stageLabel = STAGE_LABELS[statusFilter] || statusFilter;

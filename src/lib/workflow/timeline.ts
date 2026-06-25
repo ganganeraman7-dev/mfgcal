@@ -35,20 +35,21 @@ export function calculateTimeline(steps: TemplateStep[], submissionDate: string)
 
     if (step.is_parallel && step.parallel_group !== null) {
       const group = sorted.filter(s => s.parallel_group === step.parallel_group);
-      const maxDuration = Math.max(...group.map(s => s.duration_days));
-      const targetDate = addDays(cursor, -(maxDuration - 1));
+      const maxDuration = Math.max(...group.map(s => Math.max(s.duration_days, 1)));
+      const targetDate = addDays(cursor, -maxDuration);
 
       for (const member of group) {
         processed.add(sorted.indexOf(member));
         result.push({ ...member, target_date: targetDate });
       }
 
-      cursor = addDays(targetDate, -1);
+      cursor = targetDate;
     } else {
-      const targetDate = addDays(cursor, -(step.duration_days - 1));
+      const duration = Math.max(step.duration_days, 1);
+      const targetDate = addDays(cursor, -duration);
       processed.add(sorted.indexOf(step));
       result.push({ ...step, target_date: targetDate });
-      cursor = addDays(targetDate, -1);
+      cursor = targetDate;
     }
   }
 
@@ -61,7 +62,6 @@ export function recalculateFromOverride(steps: TimelineStep[], changedIndex: num
 
   const changedSequence = updated[changedIndex].sequence;
 
-  // Find steps downstream (higher sequence) and recalculate forward
   const downstream = updated
     .map((s, i) => ({ step: s, index: i }))
     .filter(({ step }) => step.sequence > changedSequence)
@@ -69,8 +69,7 @@ export function recalculateFromOverride(steps: TimelineStep[], changedIndex: num
 
   if (downstream.length === 0) return updated;
 
-  // The end of the changed step's window is its start + duration - 1
-  let cursor = addDays(updated[changedIndex].target_date, updated[changedIndex].duration_days);
+  let cursor = addDays(updated[changedIndex].target_date, Math.max(updated[changedIndex].duration_days, 1));
 
   const processed = new Set<number>();
 
@@ -83,12 +82,12 @@ export function recalculateFromOverride(steps: TimelineStep[], changedIndex: num
         processed.add(member.index);
         updated[member.index].target_date = cursor;
       }
-      const maxDuration = Math.max(...group.map(d => d.step.duration_days));
+      const maxDuration = Math.max(...group.map(d => Math.max(d.step.duration_days, 1)));
       cursor = addDays(cursor, maxDuration);
     } else {
       processed.add(index);
       updated[index].target_date = cursor;
-      cursor = addDays(cursor, step.duration_days);
+      cursor = addDays(cursor, Math.max(step.duration_days, 1));
     }
   }
 

@@ -59,7 +59,7 @@ const perPage = [5, 10, 20, 50].includes(Number(Astro.url.searchParams.get('per_
 
 if (tab === 'queue') {
   const activeRfqs = await db.prepare(
-    `SELECT id, status, due_date, created_at, updated_at FROM rfqs WHERE company_id = ? AND status NOT IN ('won','lost','cancelled','archived')`
+    `SELECT id, status, quote_submission_due_date as due_date, created_at, updated_at FROM rfqs WHERE company_id = ? AND status NOT IN ('won','lost','cancelled','archived')`
   ).bind(user.company_id).all<any>();
 
   // Fetch all company departments to always show them

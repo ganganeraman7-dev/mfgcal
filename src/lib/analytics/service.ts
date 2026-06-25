@@ -17,7 +17,7 @@ export async function getManagementKpis(db: D1Database, f: AnalyticsFilters): Pr
     db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id = ? AND status NOT IN ('won','lost','cancelled','hold')`).bind(f.company_id).first<{v:number}>(),
     db.prepare(`SELECT COUNT(*) as v FROM rfq_outcomes WHERE company_id = ? AND outcome = 'won' AND strftime('%Y', outcome_date) = ?`).bind(f.company_id, String(yr)).first<{v:number}>().catch(()=>({v:0})),
     db.prepare(`SELECT COUNT(*) as v FROM rfq_outcomes WHERE company_id = ? AND outcome = 'lost' AND strftime('%Y', outcome_date) = ?`).bind(f.company_id, String(yr)).first<{v:number}>().catch(()=>({v:0})),
-    db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id = ? AND due_date < date('now') AND status NOT IN ('won','lost','cancelled','hold','quote_sent')`).bind(f.company_id).first<{v:number}>(),
+    db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id = ? AND quote_submission_due_date < date('now') AND status NOT IN ('won','lost','cancelled','hold','quote_sent')`).bind(f.company_id).first<{v:number}>(),
     db.prepare(`SELECT 0 as v`).first<{v:number}>(),
     db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id = ? AND priority = 'critical' AND status NOT IN ('won','lost','cancelled')`).bind(f.company_id).first<{v:number}>(),
     db.prepare(`SELECT COALESCE(SUM(annual_business_potential),0) as v FROM rfqs WHERE company_id = ? AND status NOT IN ('won','lost','cancelled')`).bind(f.company_id).first<{v:number}>(),
@@ -292,13 +292,13 @@ export async function getCriticalRfqs(db: D1Database, f: AnalyticsFilters): Prom
     const rows = await db.prepare(`
       SELECT r.id as rfq_id, r.rfq_number, c.company_name as customer,
         r.priority, r.status as status, CAST(julianday('now') - julianday(r.created_at) AS INTEGER) as rfq_age_days,
-        CAST(julianday('now') - julianday(r.due_date) AS INTEGER) as overdue_days,
+        CAST(julianday('now') - julianday(r.quote_submission_due_date) AS INTEGER) as overdue_days,
         u.name as owner
       FROM rfqs r
       LEFT JOIN customers c ON r.customer_id = c.id
       LEFT JOIN users u ON r.user_id = u.id
       WHERE r.company_id = ? AND r.status NOT IN ('won','lost','cancelled','hold')
-      AND (r.priority IN ('high','critical') OR r.due_date < date('now') OR ROUND(julianday('now') - julianday(r.created_at)) > 15)
+      AND (r.priority IN ('high','critical') OR r.quote_submission_due_date < date('now') OR ROUND(julianday('now') - julianday(r.created_at)) > 15)
       ORDER BY overdue_days DESC, r.priority DESC LIMIT 20
     `).bind(f.company_id).all<any>();
     return (rows.results || []).map((r: any) => ({ ...r, overdue_days: Math.max(0, r.overdue_days || 0) }));

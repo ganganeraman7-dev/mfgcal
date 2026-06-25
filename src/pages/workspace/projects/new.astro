@@ -10,7 +10,7 @@ let error = '';
 
 if (!db) { error = 'Database connection unavailable'; }
 
-const customers = db ? await db.prepare("SELECT id, company_name FROM customers WHERE user_id = ? ORDER BY company_name").bind(user.id).all<any>() : { results: [] };
+const customers = db ? await db.prepare("SELECT id, company_name FROM customers WHERE company_id = ? ORDER BY company_name").bind(user.company_id).all<any>() : { results: [] };
 
 if (Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
@@ -23,8 +23,8 @@ if (Astro.request.method === 'POST') {
     error = 'Project name is required.';
   } else {
     const id = crypto.randomUUID();
-    await db.prepare("INSERT INTO projects (id, user_id, customer_id, name, description, status) VALUES (?, ?, ?, ?, ?, ?)")
-      .bind(id, user.id, customer_id, name, description || null, status).run();
+    await db.prepare("INSERT INTO projects (id, user_id, company_id, customer_id, name, description, status) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(id, user.id, user.company_id, customer_id, name, description || null, status).run();
     await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'created', 'project', ?, ?)")
       .bind(crypto.randomUUID(), user.id, id, `Created project "${name}"`).run();
     return Astro.redirect(`/workspace/projects/${id}`);

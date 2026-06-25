@@ -80,7 +80,7 @@ const priorityDots: Record<string, string> = { low: 'bg-text-muted', medium: 'bg
             <div class="space-y-2 min-h-[200px] p-2 rounded-xl border border-border/50 bg-surface-elevated/50">
               {rfqsByStatus[col.id].map(rfq => {
                 const progress = deptProgressByRfq[rfq.id];
-                const daysLeft = rfq.due_date ? Math.round((new Date(rfq.due_date + 'T00:00:00Z').getTime() - new Date(today + 'T00:00:00Z').getTime()) / 86400000) : null;
+                const daysLeft = rfq.quote_submission_due_date ? Math.round((new Date(rfq.quote_submission_due_date + 'T00:00:00Z').getTime() - new Date(today + 'T00:00:00Z').getTime()) / 86400000) : null;
                 return (
                   <a href={`/workspace/rfqs/${rfq.id}`} class="block bg-surface-card border border-border rounded-lg p-2.5 hover:border-primary/50 transition-colors">
                     <div class="flex items-center gap-1.5 mb-1">
@@ -90,9 +90,9 @@ const priorityDots: Record<string, string> = { low: 'bg-text-muted', medium: 'bg
                     {rfq.part_name && <p class="text-[11px] text-text truncate">{rfq.part_name}</p>}
                     <p class="text-[11px] text-text-muted truncate">{rfq.company_name || '—'}</p>
                     <div class="flex items-center justify-between mt-1.5 text-[10px]">
-                      {rfq.due_date ? (
+                      {rfq.quote_submission_due_date ? (
                         <span class:list={["font-medium", daysLeft !== null && daysLeft < 0 ? 'text-danger' : daysLeft !== null && daysLeft < 3 ? 'text-warning' : 'text-text-muted']}>
-                          {new Date(rfq.due_date + 'T00:00:00Z').toLocaleDateString('en-IN', {day:'2-digit', month:'short'})}
+                          {new Date(rfq.quote_submission_due_date + 'T00:00:00Z').toLocaleDateString('en-IN', {day:'2-digit', month:'short'})}
                           {daysLeft !== null && (daysLeft < 0 ? ' 🔴' : daysLeft < 3 ? ' 🟡' : '')}
                         </span>
                       ) : <span></span>}

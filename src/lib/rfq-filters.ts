@@ -4,11 +4,13 @@
  *
  * STATUS filters (new, reviewing, costing, etc.) and DATE filters (overdue, due this week)
  * are independent axes. An RFQ can match both a status filter AND a date filter simultaneously.
+ *
+ * NOTE: Uses quote_submission_due_date as the primary deadline field.
  */
 
 export interface RfqRow {
   status: string;
-  due_date: string | null;
+  quote_submission_due_date: string | null;
   estimated_value: number | null;
   currency_code: string | null;
 }
@@ -35,24 +37,22 @@ export function isActive(r: RfqRow): boolean {
   return !CLOSED_STATUSES.includes(r.status as any);
 }
 
-/** Purely date-based: due_date is in the past (IST) */
+/** Purely date-based: quote_submission_due_date is in the past (IST) */
 export function isOverdue(r: RfqRow, today: string): boolean {
-  return !!r.due_date && r.due_date < today;
+  return !!r.quote_submission_due_date && r.quote_submission_due_date < today;
 }
 
-/** Purely date-based: due_date is between today and +7 days (IST) */
+/** Purely date-based: quote_submission_due_date is between today and +7 days (IST) */
 export function isDueThisWeek(r: RfqRow, today: string): boolean {
   const endOfWeek = addDays(today, 7);
-  return !!r.due_date && r.due_date >= today && r.due_date <= endOfWeek;
+  return !!r.quote_submission_due_date && r.quote_submission_due_date >= today && r.quote_submission_due_date <= endOfWeek;
 }
 
 export function hasStatus(r: RfqRow, status: string): boolean {
   return r.status === status;
 }
 
-/** Compute all dashboard metrics from a list of RFQs.
- * Invariant: allOverdueCount === overdueCount + closedOverdueCount
- * (every overdue RFQ is either open/active OR closed, never both) */
+/** Compute all dashboard metrics from a list of RFQs. */
 export function computeMetrics(rfqs: RfqRow[], today = todayIST()) {
   let totalRfqs = rfqs.length;
   let activeCount = 0;
@@ -70,11 +70,11 @@ export function computeMetrics(rfqs: RfqRow[], today = todayIST()) {
     if (active) activeCount++;
     if (r.status === 'won') wonCount++;
     if (r.status === 'lost') lostCount++;
-    if (r.due_date && r.due_date < today) {
+    if (r.quote_submission_due_date && r.quote_submission_due_date < today) {
       if (active) overdueCount++;
       else closedOverdueCount++;
     }
-    if (active && r.due_date && r.due_date >= today && r.due_date <= endOfWeek) dueThisWeekCount++;
+    if (active && r.quote_submission_due_date && r.quote_submission_due_date >= today && r.quote_submission_due_date <= endOfWeek) dueThisWeekCount++;
     if (active) pipelineValue += Number(r.estimated_value) || 0;
   }
 
@@ -85,32 +85,31 @@ export function computeMetrics(rfqs: RfqRow[], today = todayIST()) {
 /** SQLite expression for current IST date */
 export const DATE_NOW_IST = "date('now','+5 hours','+30 minutes')";
 
-/** SQL WHERE clauses — status and date filters are independent axes.
- * Invariant: allOverdue = overdue + closedOverdue (mutually exclusive, exhaustive) */
+/** SQL WHERE clauses — uses quote_submission_due_date as deadline */
 export const SQL = {
   active: "status NOT IN ('won','lost','archived')",
-  overdue: `due_date < ${DATE_NOW_IST} AND status NOT IN ('won','lost','archived')`,
-  closedOverdue: `due_date < ${DATE_NOW_IST} AND status IN ('won','lost','archived')`,
-  allOverdue: `due_date < ${DATE_NOW_IST}`,
-  dueThisWeek: `due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days') AND status NOT IN ('won','lost','archived')`,
+  overdue: `quote_submission_due_date < ${DATE_NOW_IST} AND status NOT IN ('won','lost','archived')`,
+  closedOverdue: `quote_submission_due_date < ${DATE_NOW_IST} AND status IN ('won','lost','archived')`,
+  allOverdue: `quote_submission_due_date < ${DATE_NOW_IST}`,
+  dueThisWeek: `quote_submission_due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days') AND status NOT IN ('won','lost','archived')`,
   won: "status = 'won'",
   lost: "status = 'lost'",
 } as const;
 
-/** Reminder Center classification — mutually exclusive categories for active RFQs with due dates */
+/** Reminder Center classification — mutually exclusive categories for active RFQs */
 export function classifyForReminder(r: RfqRow, today: string): 'overdue' | 'due_today' | 'due_tomorrow' | 'upcoming' | null {
-  if (!r.due_date || !isActive(r)) return null;
+  if (!r.quote_submission_due_date || !isActive(r)) return null;
   const tomorrow = addDays(today, 1);
-  if (r.due_date < today) return 'overdue';
-  if (r.due_date === today) return 'due_today';
-  if (r.due_date === tomorrow) return 'due_tomorrow';
+  if (r.quote_submission_due_date < today) return 'overdue';
+  if (r.quote_submission_due_date === today) return 'due_today';
+  if (r.quote_submission_due_date === tomorrow) return 'due_tomorrow';
   return 'upcoming';
 }
 
-/** Reminder Center SQL — mutually exclusive date categories, all exclude closed statuses */
+/** Reminder Center SQL — mutually exclusive date categories */
 export const REMINDER_SQL = {
-  overdue: `due_date < ${DATE_NOW_IST} AND status NOT IN ('won','lost','archived')`,
-  dueToday: `due_date = ${DATE_NOW_IST} AND status NOT IN ('won','lost','archived')`,
-  dueTomorrow: `due_date = date('now','+5 hours','+30 minutes','+1 day') AND status NOT IN ('won','lost','archived')`,
-  upcoming: `due_date > date('now','+5 hours','+30 minutes','+1 day') AND status NOT IN ('won','lost','archived')`,
+  overdue: `quote_submission_due_date < ${DATE_NOW_IST} AND status NOT IN ('won','lost','archived')`,
+  dueToday: `quote_submission_due_date = ${DATE_NOW_IST} AND status NOT IN ('won','lost','archived')`,
+  dueTomorrow: `quote_submission_due_date = date('now','+5 hours','+30 minutes','+1 day') AND status NOT IN ('won','lost','archived')`,
+  upcoming: `quote_submission_due_date > date('now','+5 hours','+30 minutes','+1 day') AND status NOT IN ('won','lost','archived')`,
 } as const;

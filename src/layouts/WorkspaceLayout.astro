@@ -106,6 +106,7 @@ function isActive(href: string) {
               <span class="text-[15px] font-semibold tracking-tight leading-none">MfgCal</span>
             </a>
             <!-- Workspace Switcher -->
+            {workspaces.length > 1 ? (
             <div class="relative" id="workspace-switcher">
               <button type="button" id="workspace-switcher-btn" class="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-text-muted hover:text-text hover:bg-surface-card transition-colors border border-border/50">
                 <span class="truncate max-w-[90px]">{activeWorkspace.shortName}</span>
@@ -121,6 +122,9 @@ function isActive(href: string) {
                 ))}
               </div>
             </div>
+            ) : (
+            <span class="text-[11px] font-medium text-text-muted px-2 py-1">{activeWorkspace.shortName} Tracker</span>
+            )}
           </div>
           <!-- Collapsed brand (logo mark) -->
           <a href="/" class="sb-collapsed hidden w-full justify-center" aria-label="Go to MfgCal homepage">

@@ -13,22 +13,57 @@ export const POST: APIRoute = async ({ locals, request }) => {
   const { action } = body;
 
   if (action === 'calculate') {
-    const { template_id, submission_date } = body;
+    const { template_id, submission_date, project_id } = body;
     if (!template_id || !submission_date) return json({ error: 'template_id and submission_date required' }, 400);
+
+    // Get template steps (process only — no user assignments)
     const rows = await db.prepare(
-      `SELECT department_id, department_name, sequence, duration_days, is_parallel, parallel_group FROM workflow_template_steps WHERE template_id = ? ORDER BY sequence`
+      `SELECT department_id, department_name, sequence, duration_days, is_parallel, parallel_group
+       FROM workflow_template_steps WHERE template_id = ? ORDER BY sequence`
     ).bind(template_id).all<any>();
     if (!rows.results.length) return json({ error: 'Template has no steps' }, 404);
+
+    // Load owners from project_team_mappings
+    let teamMap: Record<string, { user_id: string; user_name: string; backup_id: string | null; backup_name: string | null }> = {};
+    if (project_id) {
+      try {
+        const team = await db.prepare(
+          `SELECT ptm.department_id, ptm.primary_owner_id, u1.first_name || ' ' || u1.last_name as primary_name,
+                  ptm.backup_owner_id, u2.first_name || ' ' || u2.last_name as backup_name
+           FROM project_team_mappings ptm
+           JOIN users u1 ON ptm.primary_owner_id = u1.id
+           LEFT JOIN users u2 ON ptm.backup_owner_id = u2.id
+           WHERE ptm.project_id = ? AND ptm.company_id = ?`
+        ).bind(project_id, user.company_id).all<any>();
+        for (const m of team.results || []) {
+          teamMap[m.department_id] = {
+            user_id: m.primary_owner_id, user_name: m.primary_name,
+            backup_id: m.backup_owner_id || null, backup_name: m.backup_name || null,
+          };
+        }
+      } catch {}
+    }
+
     const steps: TemplateStep[] = rows.results.map((r: any) => ({
-      department_id: r.department_id,
-      department_name: r.department_name,
-      sequence: r.sequence,
-      duration_days: r.duration_days || 0,
-      is_parallel: r.is_parallel === 1,
-      parallel_group: r.parallel_group,
+      department_id: r.department_id, department_name: r.department_name,
+      sequence: r.sequence, duration_days: r.duration_days || 1,
+      is_parallel: r.is_parallel === 1, parallel_group: r.parallel_group,
     }));
     const timeline = calculateTimeline(steps, submission_date);
-    return json({ timeline });
+
+    // Resolve owners from project_team_mappings
+    const enriched = timeline.map((step) => {
+      const ptm = teamMap[step.department_id];
+      return {
+        ...step,
+        owner_id: ptm?.user_id || null,
+        owner_name: ptm?.user_name || null,
+        backup_owner_id: ptm?.backup_id || null,
+        backup_owner_name: ptm?.backup_name || null,
+      };
+    });
+
+    return json({ timeline: enriched });
   }
 
   if (action === 'recalculate') {
@@ -39,12 +74,18 @@ export const POST: APIRoute = async ({ locals, request }) => {
   }
 
   if (action === 'get_team') {
-    const { customer_id } = body;
-    if (!customer_id) return json({ error: 'customer_id required' }, 400);
+    const { project_id } = body;
+    if (!project_id) return json({ error: 'project_id required' }, 400);
     try {
       const res = await db.prepare(
-        `SELECT ctm.department_name, ctm.user_id, u.first_name || ' ' || u.last_name as user_name FROM customer_team_mappings ctm JOIN users u ON ctm.user_id = u.id WHERE ctm.company_id = ? AND ctm.customer_id = ?`
-      ).bind(user.company_id, customer_id).all<any>();
+        `SELECT ptm.department_id, d.department_name, ptm.primary_owner_id, u1.first_name || ' ' || u1.last_name as primary_name,
+                ptm.backup_owner_id, u2.first_name || ' ' || u2.last_name as backup_name
+         FROM project_team_mappings ptm
+         JOIN departments d ON ptm.department_id = d.id
+         JOIN users u1 ON ptm.primary_owner_id = u1.id
+         LEFT JOIN users u2 ON ptm.backup_owner_id = u2.id
+         WHERE ptm.project_id = ? AND ptm.company_id = ?`
+      ).bind(project_id, user.company_id).all<any>();
       return json({ team: res.results || [] });
     } catch { return json({ team: [] }); }
   }
@@ -56,6 +97,44 @@ export const POST: APIRoute = async ({ locals, request }) => {
       ).bind(user.company_id).all<any>();
       return json({ users: res.results || [] });
     } catch { return json({ users: [] }); }
+  }
+
+  if (action === 'get_department_users') {
+    const { department_id } = body;
+    if (!department_id) return json({ error: 'department_id required' }, 400);
+    try {
+      const res = await db.prepare(
+        `SELECT u.id, u.first_name || ' ' || u.last_name as name,
+         (SELECT COUNT(*) FROM rfq_department_tasks rdt WHERE rdt.assigned_to = u.id AND rdt.status IN ('assigned','in_progress')) as active_rfqs
+         FROM users u WHERE u.company_id = ? AND u.department_id = ? AND u.is_active = 1 ORDER BY u.first_name`
+      ).bind(user.company_id, department_id).all<any>();
+      return json({ users: res.results || [] });
+    } catch {
+      try {
+        const res = await db.prepare(
+          `SELECT id, first_name || ' ' || last_name as name FROM users WHERE company_id = ? AND department_id = ? AND is_active = 1 ORDER BY first_name`
+        ).bind(user.company_id, department_id).all<any>();
+        return json({ users: (res.results || []).map((u: any) => ({ ...u, active_rfqs: 0 })) });
+      } catch { return json({ users: [] }); }
+    }
+  }
+
+  if (action === 'override_owner') {
+    const { rfq_id, department_id, original_owner_id, new_owner_id, reason } = body;
+    if (!rfq_id || !department_id || !new_owner_id) return json({ error: 'rfq_id, department_id, new_owner_id required' }, 400);
+    try {
+      const id = crypto.randomUUID();
+      await db.prepare(
+        `INSERT INTO rfq_owner_overrides (id, rfq_id, department_id, original_owner_id, new_owner_id, changed_by, reason) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(rfq_id, department_id) DO UPDATE SET original_owner_id=excluded.original_owner_id, new_owner_id=excluded.new_owner_id, changed_by=excluded.changed_by, reason=excluded.reason, changed_at=datetime('now')`
+      ).bind(id, rfq_id, department_id, original_owner_id || null, new_owner_id, user.id, reason || null).run();
+    } catch {}
+    try {
+      await db.prepare(
+        `INSERT INTO activity (id, user_id, type, entity_type, entity_id, description, metadata) VALUES (?, ?, 'owner_changed', 'rfq', ?, ?, ?)`
+      ).bind(crypto.randomUUID(), user.id, rfq_id, `Owner changed for department ${department_id}`, JSON.stringify({ department_id, original_owner_id, new_owner_id, reason })).run();
+    } catch {}
+    return json({ success: true });
   }
 
   return json({ error: 'Invalid action' }, 400);

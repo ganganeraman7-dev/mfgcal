@@ -180,7 +180,7 @@ async function getExecKpis(db: D1Database, c: string, f: ReportFilters) {
     db.prepare(`SELECT COUNT(*) as v FROM rfq_outcomes WHERE company_id=? AND outcome='won' AND strftime('%Y',outcome_date)=?`).bind(c, String(yr)).first<{v:number}>(),
     db.prepare(`SELECT COUNT(*) as v FROM rfq_outcomes WHERE company_id=? AND outcome='lost' AND strftime('%Y',outcome_date)=?`).bind(c, String(yr)).first<{v:number}>(),
     db.prepare(`SELECT COALESCE(SUM(business_potential),0) as v FROM rfqs WHERE company_id=? AND current_status NOT IN ('won','lost','cancelled')`).bind(c).first<{v:number}>(),
-    db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id=? AND quote_due_date<date('now') AND current_status NOT IN ('won','lost','cancelled','hold','quote_submitted')`).bind(c).first<{v:number}>(),
+    db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id=? AND quote_submission_due_date<date('now') AND current_status NOT IN ('won','lost','cancelled','hold','quote_submitted')`).bind(c).first<{v:number}>(),
     db.prepare(`SELECT COALESCE(AVG(ROUND(julianday('now') - julianday(rfq_received_date))),0) as v FROM rfqs WHERE company_id=? AND current_status NOT IN ('won','lost','cancelled')`).bind(c).first<{v:number}>(),
     db.prepare(`SELECT COALESCE(AVG(julianday(o.outcome_date)-julianday(r.rfq_received_date)),0) as v FROM rfq_outcomes o JOIN rfqs r ON o.rfq_id=r.id WHERE o.company_id=?`).bind(c).first<{v:number}>(),
     db.prepare(`SELECT COALESCE(AVG(final_margin_pct),0) as v FROM cost_sheets WHERE company_id=? AND status='approved'`).bind(c).first<{v:number}>(),

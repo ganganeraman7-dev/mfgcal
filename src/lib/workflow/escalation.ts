@@ -107,6 +107,23 @@ export async function processOverdueTasksAndEscalate(db: D1Database, env: { BREV
         `INSERT INTO notifications (id, company_id, user_id, rfq_id, notification_type, title, message, created_at) VALUES (?, ?, ?, ?, 'task_overdue', ?, ?, ?)`
       ).bind(crypto.randomUUID(), task.company_id, task.assigned_by, task.rfq_id, `Escalation: Task Overdue (Day ${overdueDays})`, `Task for ${task.internal_rfq_number} is ${overdueDays} days overdue. Assigned to: ${task.assigned_name}.`, ts).run();
       escalated++;
+
+      // Notify backup owner from project_team_mappings
+      try {
+        const rfqProject = await db.prepare(`SELECT project_id FROM rfqs WHERE id = ?`).bind(task.rfq_id).first<{ project_id: string | null }>();
+        if (rfqProject?.project_id) {
+          const backup = await db.prepare(
+            `SELECT ptm.backup_owner_id, u.email FROM project_team_mappings ptm JOIN users u ON ptm.backup_owner_id = u.id WHERE ptm.project_id = ? AND ptm.department_id = ? AND ptm.backup_owner_id IS NOT NULL`
+          ).bind(rfqProject.project_id, task.department_id).first<{ backup_owner_id: string; email: string }>();
+          if (backup && backup.backup_owner_id !== task.assigned_to) {
+            await db.prepare(
+              `INSERT INTO notifications (id, company_id, user_id, rfq_id, notification_type, title, message, created_at) VALUES (?, ?, ?, ?, 'task_overdue', ?, ?, ?)`
+            ).bind(crypto.randomUUID(), task.company_id, backup.backup_owner_id, task.rfq_id, `Backup Escalation: Task Overdue (Day ${overdueDays})`, `Task for ${task.internal_rfq_number} is ${overdueDays} days overdue. You are the backup owner.`, ts).run();
+            await queueEscalationEmail(db, task.company_id, task.rfq_id, backup.email, `Backup: ${task.internal_rfq_number} overdue ${overdueDays} days`, ts);
+            escalated++;
+          }
+        }
+      } catch {}
     }
 
     if (level.action === 'email_management' || level.action === 'critical_escalation') {

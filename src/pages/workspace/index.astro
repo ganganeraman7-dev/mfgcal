@@ -34,7 +34,7 @@ if (wfRole === 'business_development') {
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'consolidation'`).bind(user.company_id).first<{c:number}>(),
     db.prepare(`SELECT COUNT(*) as c FROM rfq_parallel_reviews WHERE company_id = ? AND status = 'clarification_requested'`).bind(user.company_id).first<{c:number}>().catch(()=>({c:0})),
     db.prepare(`SELECT COUNT(*) as c FROM rfq_parallel_reviews WHERE company_id = ? AND status = 'rejected'`).bind(user.company_id).first<{c:number}>().catch(()=>({c:0})),
-    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status IN ('reviewing','parallel_review','consolidation') AND due_date < date('now')`).bind(user.company_id).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status IN ('reviewing','parallel_review','consolidation') AND quote_submission_due_date < date('now')`).bind(user.company_id).first<{c:number}>(),
   ]);
   roleData = { assigned: assigned?.c||0, preparation: preparation?.c||0, consolidation: consolidation?.c||0, clarifications: clarifications?.c||0, rejections: rejections?.c||0, overdue: overdue?.c||0 };
 } else if (['manufacturing_engineering','tool_engineering','material','sourcing'].includes(wfRole)) {
@@ -79,7 +79,7 @@ if (isDeptUser) {
     db.prepare("SELECT type, entity_type, description, created_at FROM activity WHERE user_id = ? ORDER BY created_at DESC LIMIT 8").bind(user.id).all<any>(),
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND assigned_to = ? AND ${SQL.active}`).bind(user.company_id, user.id).first<{c:number}>().catch(()=>({c:0})),
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND assigned_to = ? AND ${SQL.overdue}`).bind(user.company_id, user.id).first<{c:number}>().catch(()=>({c:0})),
-    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND assigned_to = ? AND ${SQL.active} AND due_date <= date('now','+5 hours','+30 minutes')`).bind(user.company_id, user.id).first<{c:number}>().catch(()=>({c:0})),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND assigned_to = ? AND ${SQL.active} AND quote_submission_due_date <= date('now','+5 hours','+30 minutes')`).bind(user.company_id, user.id).first<{c:number}>().catch(()=>({c:0})),
   ]);
 } else {
   const myWorkFilter = isManagerRole ? `company_id = ?` : `company_id = ? AND assigned_to = ?`;
@@ -88,12 +88,12 @@ if (isDeptUser) {
     db.prepare("SELECT type, entity_type, description, created_at FROM activity WHERE user_id = ? ORDER BY created_at DESC LIMIT 8").bind(user.id).all<{type:string,entity_type:string,description:string,created_at:string}>(),
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE ${myWorkFilter} AND ${SQL.active}`).bind(...myWorkBinds).first<{c:number}>().catch(()=>({c:0})),
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE ${myWorkFilter} AND ${SQL.overdue}`).bind(...myWorkBinds).first<{c:number}>().catch(()=>({c:0})),
-    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE ${myWorkFilter} AND ${SQL.active} AND due_date <= date('now','+5 hours','+30 minutes')`).bind(...myWorkBinds).first<{c:number}>().catch(()=>({c:0})),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE ${myWorkFilter} AND ${SQL.active} AND quote_submission_due_date <= date('now','+5 hours','+30 minutes')`).bind(...myWorkBinds).first<{c:number}>().catch(()=>({c:0})),
     db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.active} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>(),
     db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.won} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>(),
     db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.lost} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>(),
-    db.prepare(`SELECT r.id, r.rfq_number, r.part_name, r.due_date, r.status, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND ${REMINDER_SQL.overdue} ORDER BY r.due_date ASC`).bind(user.company_id).all<any>(),
-    db.prepare(`SELECT r.id, r.rfq_number, r.part_name, r.due_date, r.status, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND ${REMINDER_SQL.dueToday} ORDER BY r.rfq_number`).bind(user.company_id).all<any>(),
+    db.prepare(`SELECT r.id, r.rfq_number, r.part_name, r.quote_submission_due_date, r.status, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND ${REMINDER_SQL.overdue} ORDER BY r.quote_submission_due_date ASC`).bind(user.company_id).all<any>(),
+    db.prepare(`SELECT r.id, r.rfq_number, r.part_name, r.quote_submission_due_date, r.status, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND ${REMINDER_SQL.dueToday} ORDER BY r.rfq_number`).bind(user.company_id).all<any>(),
   ]);
 }
 const myWorkQueue = { pending: myPending?.c||0, overdue: myOverdue?.c||0, awaitingAction: myAwaitingAction?.c||0 };
@@ -294,7 +294,7 @@ function humanizeActivity(desc: string): string {
                   <h4 class="text-xs font-medium text-danger mb-2 uppercase tracking-wide">🚨 Overdue ({overdueList.results.length})</h4>
                   <div class="space-y-1.5" data-paginated-col><div data-paginated-list>
                     {overdueList.results.map((r: any) => {
-                      const daysOverdue = Math.floor((Date.now() - new Date(r.due_date).getTime()) / 86400000);
+                      const daysOverdue = Math.floor((Date.now() - new Date(r.quote_submission_due_date).getTime()) / 86400000);
                       return (
                         <a href={`/workspace/rfqs/${r.id}`} data-paginated-item class="block p-2 bg-danger/5 border border-danger/20 rounded-lg hover:bg-danger/10 transition-colors">
                           <p class="text-xs font-medium truncate">{r.rfq_number}</p>

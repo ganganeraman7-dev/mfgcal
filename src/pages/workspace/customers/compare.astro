@@ -120,7 +120,7 @@ function computeStats(rfqs: any[], customerId: string) {
     if (val > highestRfqValue) highestRfqValue = val;
     if (r.status === 'won') { wonRfqs++; wonRevenue += val; if (!lastWonDate || r.created_at > lastWonDate) lastWonDate = r.created_at; }
     else if (r.status === 'lost') { lostRfqs++; lostRevenue += val; }
-    else { openRfqs++; pipelineRevenue += val; if (r.due_date && r.due_date < today) overdueRfqs++; }
+    else { openRfqs++; pipelineRevenue += val; if (r.quote_submission_due_date && r.quote_submission_due_date < today) overdueRfqs++; }
     if (['quote_sent', 'quote_ready', 'won', 'lost'].includes(r.status)) quotedRfqs++;
     if (!lastRfqDate || r.created_at > lastRfqDate) lastRfqDate = r.created_at;
     const cat = r.product_category || 'Other';
@@ -247,6 +247,15 @@ if (customerData.length < 2 && statusFilter) {
 
 const totalAllRevenue = customerData.reduce((s, d) => s + d.wonRevenue, 0);
 
+// Leader detection with tie awareness
+const revLeaderCount = maxRevenue > 0 ? customerData.filter(d => d.wonRevenue === maxRevenue).length : 0;
+const winLeaderCount = maxWinRate > 0 ? customerData.filter(d => d.winRate === maxWinRate).length : 0;
+const volLeaderCount = maxRfqCount > 0 ? customerData.filter(d => d.totalRfqs === maxRfqCount).length : 0;
+const revIsTied = revLeaderCount > 1;
+const winIsTied = winLeaderCount > 1;
+const revAllEqual = revLeaderCount === customerData.length;
+const winAllEqual = winLeaderCount === customerData.length;
+
 // Rankings
 const byRevenue = [...customerData].sort((a, b) => b.wonRevenue - a.wonRevenue);
 const byWinRate = [...customerData].sort((a, b) => b.winRate - a.winRate);
@@ -264,8 +273,8 @@ function generateInsights(d: CData): string[] {
   if (d.overdueRfqs > 0) ins.push(`${d.overdueRfqs} overdue RFQ${d.overdueRfqs > 1 ? 's' : ''} need attention${periodRef}.`);
   const pct = totalAllRevenue > 0 ? Math.round((d.wonRevenue / totalAllRevenue) * 100) : 0;
   if (pct >= 30) ins.push(`Revenue concentration risk: ${pct}% of total revenue${periodRef}.`);
-  if (d.wonRevenue === maxRevenue && maxRevenue > 0 && customerData.length > 2) ins.push(`Top revenue contributor${periodRef}.`);
-  if (d.winRate === maxWinRate && maxWinRate > 0 && customerData.length > 2) ins.push(`Highest win rate${periodRef}.`);
+  if (d.wonRevenue === maxRevenue && maxRevenue > 0 && revLeaderCount === 1) ins.push(`Revenue Leader${periodRef}.`);
+  if (d.winRate === maxWinRate && maxWinRate > 0 && winLeaderCount === 1) ins.push(`Win Rate Leader${periodRef}.`);
   if (d.pipelineRevenue > 0) ins.push(`Pipeline: ${formatCurrency(d.pipelineRevenue, defaultCurrency)} in active opportunities${periodRef}.`);
   if (hasDateFilter) ins.push(`Filtered metrics shown for ${filterLabel}.`);
   return ins.slice(0, 8);
@@ -406,9 +415,9 @@ const baseUrl = '/workspace/customers/compare';
       <h2 class="heading-2-workspace mb-4">KPI Overview</h2>
       <div class="compare-grid grid grid-cols-1 sm:grid-cols-2 gap-4" data-cols={Math.min(customerData.length, 5)}>
         {customerData.map((d, i) => {
-          const isBestRevenue = d.wonRevenue === maxRevenue && maxRevenue > 0;
-          const isBestWinRate = d.winRate === maxWinRate && maxWinRate > 0;
-          const borderColor = isBestRevenue ? 'border-success/60' : 'border-border';
+          const isRevLeader = d.wonRevenue === maxRevenue && maxRevenue > 0;
+          const isWinLeader = d.winRate === maxWinRate && maxWinRate > 0;
+          const borderColor = isRevLeader && !revIsTied ? 'border-success/60' : 'border-border';
           return (
             <div class={`bg-surface-card border ${borderColor} rounded-xl p-4 space-y-3 min-w-0`}>
               <div class="flex items-center gap-2 mb-2">
@@ -417,8 +426,16 @@ const baseUrl = '/workspace/customers/compare';
               </div>
               <div class="flex items-center gap-2 flex-wrap">
                 <span class={`px-2 py-0.5 rounded text-xs font-medium ${d.currentStatus === 'Active' ? 'bg-success/10 text-success' : d.currentStatus === 'Cooling' ? 'bg-warning/10 text-warning' : 'bg-danger/10 text-danger'}`}>{d.currentStatus}</span>
-                {isBestRevenue && (<span class="px-1.5 py-0.5 bg-amber-500/10 text-amber-500 text-xs rounded">💰 Top</span>)}
-                {isBestWinRate && !isBestRevenue && (<span class="px-1.5 py-0.5 bg-blue-500/10 text-blue-400 text-xs rounded">🏆 Win</span>)}
+                {isRevLeader && !revAllEqual && (
+                  revIsTied
+                    ? <span class="px-1.5 py-0.5 bg-amber-500/10 text-amber-500 text-xs rounded" title={`Tied Revenue Leader: ${formatCompactCurrency(d.wonRevenue, defaultCurrency).full}`}>💰 Tied</span>
+                    : <span class="px-1.5 py-0.5 bg-amber-500/10 text-amber-500 text-xs rounded" title={`Highest Won Revenue: ${formatCompactCurrency(d.wonRevenue, defaultCurrency).full}`}>💰 Revenue Leader</span>
+                )}
+                {isWinLeader && !winAllEqual && !isRevLeader && (
+                  winIsTied
+                    ? <span class="px-1.5 py-0.5 bg-blue-500/10 text-blue-400 text-xs rounded" title={`Tied Win Rate Leader: ${d.winRate}%`}>🏆 Tied</span>
+                    : <span class="px-1.5 py-0.5 bg-blue-500/10 text-blue-400 text-xs rounded" title={`Highest Win Rate: ${d.winRate}%`}>🏆 Win Rate Leader</span>
+                )}
               </div>
               <div class="grid grid-cols-2 gap-2 text-xs">
                 <div><span class="text-text-muted">Total RFQs</span><p class="font-bold text-sm">{d.totalRfqs}</p></div>
@@ -452,18 +469,18 @@ const baseUrl = '/workspace/customers/compare';
           </thead>
           <tbody class="divide-y divide-border">
             <tr class="bg-surface-elevated/50"><td colspan={customerData.length + 1} class="p-2 px-3 font-semibold text-xs uppercase tracking-wide text-text-muted">RFQ Metrics</td></tr>
-            <tr><td class="p-3 sm:p-4 sm:sticky sm:left-0 sm:z-10 bg-surface-card">RFQs Received</td>{customerData.map((d) => (<td class={`p-3 sm:p-4 text-center font-medium ${d.totalRfqs === maxRfqCount ? 'text-success' : ''}`}>{d.totalRfqs}</td>))}</tr>
+            <tr><td class="p-3 sm:p-4 sm:sticky sm:left-0 sm:z-10 bg-surface-card">RFQs Received</td>{customerData.map((d) => (<td class={`p-3 sm:p-4 text-center font-medium ${d.totalRfqs === maxRfqCount && volLeaderCount === 1 ? 'text-success' : ''}`}>{d.totalRfqs}</td>))}</tr>
             <tr><td class="p-3 sm:p-4 sm:sticky sm:left-0 sm:z-10 bg-surface-card">RFQs Won</td>{customerData.map((d) => (<td class="p-3 sm:p-4 text-center text-success font-medium">{d.wonRfqs}</td>))}</tr>
             <tr><td class="p-3 sm:p-4 sm:sticky sm:left-0 sm:z-10 bg-surface-card">RFQs Lost</td>{customerData.map((d) => (<td class="p-3 sm:p-4 text-center text-danger">{d.lostRfqs}</td>))}</tr>
             <tr><td class="p-3 sm:p-4 sm:sticky sm:left-0 sm:z-10 bg-surface-card">Open / Overdue</td>{customerData.map((d) => (<td class="p-3 sm:p-4 text-center whitespace-nowrap">{d.openRfqs} / <span class={d.overdueRfqs > 0 ? 'text-danger' : ''}>{d.overdueRfqs}</span></td>))}</tr>
             <tr class="bg-surface-elevated/50"><td colspan={customerData.length + 1} class="p-2 px-3 font-semibold text-xs uppercase tracking-wide text-text-muted">Revenue</td></tr>
-            <tr><td class="p-3 sm:p-4 sm:sticky sm:left-0 sm:z-10 bg-surface-card">Won Revenue</td>{customerData.map((d) => (<td class={`p-3 sm:p-4 text-center font-medium whitespace-nowrap ${d.wonRevenue === maxRevenue ? 'text-success' : ''}`}>{formatCurrency(d.wonRevenue, defaultCurrency)}</td>))}</tr>
+            <tr><td class="p-3 sm:p-4 sm:sticky sm:left-0 sm:z-10 bg-surface-card">Won Revenue</td>{customerData.map((d) => (<td class={`p-3 sm:p-4 text-center font-medium whitespace-nowrap ${d.wonRevenue === maxRevenue && revLeaderCount === 1 ? 'text-success' : ''}`}>{formatCurrency(d.wonRevenue, defaultCurrency)}</td>))}</tr>
             <tr><td class="p-3 sm:p-4 sm:sticky sm:left-0 sm:z-10 bg-surface-card">Lost Revenue</td>{customerData.map((d) => (<td class="p-3 sm:p-4 text-center text-danger whitespace-nowrap">{formatCurrency(d.lostRevenue, defaultCurrency)}</td>))}</tr>
             <tr><td class="p-3 sm:p-4 sm:sticky sm:left-0 sm:z-10 bg-surface-card">Pipeline</td>{customerData.map((d) => (<td class="p-3 sm:p-4 text-center whitespace-nowrap">{formatCurrency(d.pipelineRevenue, defaultCurrency)}</td>))}</tr>
             <tr><td class="p-3 sm:p-4 sm:sticky sm:left-0 sm:z-10 bg-surface-card">Avg RFQ Value</td>{customerData.map((d) => (<td class="p-3 sm:p-4 text-center whitespace-nowrap">{formatCurrency(d.avgRfqValue, defaultCurrency)}</td>))}</tr>
             <tr><td class="p-3 sm:p-4 sm:sticky sm:left-0 sm:z-10 bg-surface-card">Highest Value</td>{customerData.map((d) => (<td class="p-3 sm:p-4 text-center whitespace-nowrap">{formatCurrency(d.highestRfqValue, defaultCurrency)}</td>))}</tr>
             <tr class="bg-surface-elevated/50"><td colspan={customerData.length + 1} class="p-2 px-3 font-semibold text-xs uppercase tracking-wide text-text-muted">Performance</td></tr>
-            <tr><td class="p-3 sm:p-4 sm:sticky sm:left-0 sm:z-10 bg-surface-card">Win Rate</td>{customerData.map((d) => (<td class={`p-3 sm:p-4 text-center font-medium ${d.winRate === maxWinRate ? 'text-success' : ''}`}>{d.winRate}%</td>))}</tr>
+            <tr><td class="p-3 sm:p-4 sm:sticky sm:left-0 sm:z-10 bg-surface-card">Win Rate</td>{customerData.map((d) => (<td class={`p-3 sm:p-4 text-center font-medium ${d.winRate === maxWinRate && winLeaderCount === 1 ? 'text-success' : ''}`}>{d.winRate}%</td>))}</tr>
             <tr><td class="p-3 sm:p-4 sm:sticky sm:left-0 sm:z-10 bg-surface-card">Loss Rate</td>{customerData.map((d) => (<td class="p-3 sm:p-4 text-center">{d.lossRate}%</td>))}</tr>
             <tr><td class="p-3 sm:p-4 sm:sticky sm:left-0 sm:z-10 bg-surface-card">Conversion</td>{customerData.map((d) => (<td class="p-3 sm:p-4 text-center">{d.quoteConversionRate}%</td>))}</tr>
             <tr><td class="p-3 sm:p-4 sm:sticky sm:left-0 sm:z-10 bg-surface-card">RFQs/Month</td>{customerData.map((d) => (<td class="p-3 sm:p-4 text-center">{d.avgRfqsPerMonth}</td>))}</tr>

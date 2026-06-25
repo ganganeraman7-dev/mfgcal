@@ -5,31 +5,39 @@ import { sendEmail } from '../../../lib/email';
 import { logAudit, getClientIp } from '../../../lib/audit';
 import { generateRfqNumber } from '../../../lib/rfq-pipeline';
 
-const user = Astro.locals.user!;
-const can = Astro.locals.can!;
-if (!can('rfqs', 'create')) return Astro.redirect('/workspace/403');
-const db = (Astro.locals as any).runtime?.env?.DB;
-const resendKey = ((Astro.locals as any).runtime?.env?.BREVO_API_KEY || '').trim() || undefined;
+let pageError = '';
+let user: any = {};
+let customers: { results: any[] } = { results: [] };
+let projects: { results: any[] } = { results: [] };
+let departments: any[] = [];
+let workflowTemplates: any[] = [];
 let error = '';
 let errors: Record<string, string> = {};
-
-if (!db) { error = 'Database connection unavailable'; }
-
-const customers = db ? await db.prepare("SELECT id, company_name FROM customers WHERE company_id = ? AND health_status = 'active' ORDER BY company_name").bind(user.company_id).all<any>() : { results: [] };
-const projects = db ? await db.prepare("SELECT id, name FROM projects WHERE company_id = ? ORDER BY name").bind(user.company_id).all<any>() : { results: [] };
-let departments: any[] = [];
-try { const res = await db.prepare("SELECT id, department_name, default_sla_days FROM departments WHERE company_id = ? AND is_active = 1 ORDER BY sort_order, department_name").bind(user.company_id).all<any>(); departments = res.results || []; } catch {}
-let workflowTemplates: any[] = [];
-try { const res = await db.prepare("SELECT id, name, manufacturing_process FROM workflow_templates WHERE company_id = ? AND is_active = 1 ORDER BY is_default DESC, name").bind(user.company_id).all<any>(); workflowTemplates = res.results || []; } catch {}
-const settings = db ? await db.prepare("SELECT default_currency FROM user_settings WHERE user_id = ?").bind(user.id).first<any>() : null;
-const defaultCurrency = settings?.default_currency || 'INR';
+let defaultCurrency = 'INR';
 const currencySymbols: Record<string, string> = {INR:'₹',USD:'$',EUR:'€',GBP:'£',AED:'د.إ',SAR:'﷼',AUD:'A$',CAD:'C$',JPY:'¥'};
-const currencySymbol = currencySymbols[defaultCurrency] || defaultCurrency;
+let currencySymbol = '₹';
+
+try {
+  user = Astro.locals.user || {};
+  const canFn: any = Astro.locals.can;
+  if (!user?.id || !canFn) return Astro.redirect('/workspace/login');
+  if (!canFn('rfqs', 'create')) return Astro.redirect('/workspace/403');
+  const db = (Astro.locals as any).runtime?.env?.DB;
+  const resendKey = ((Astro.locals as any).runtime?.env?.BREVO_API_KEY || '').trim() || undefined;
+
+  if (!db) { error = 'Database connection unavailable'; }
+
+  try { if (db) customers = await db.prepare("SELECT id, company_name FROM customers WHERE company_id = ? AND health_status = 'active' ORDER BY company_name").bind(user.company_id).all<any>(); } catch { try { if (db) customers = await db.prepare("SELECT id, company_name FROM customers WHERE user_id = ? ORDER BY company_name").bind(user.id).all<any>(); } catch {} }
+  try { if (db) projects = await db.prepare("SELECT id, name, customer_id FROM projects WHERE company_id = ? ORDER BY name").bind(user.company_id).all<any>(); } catch { try { if (db) projects = await db.prepare("SELECT id, name, customer_id FROM projects WHERE user_id = ? ORDER BY name").bind(user.id).all<any>(); } catch {} }
+  try { if (db) { const res = await db.prepare("SELECT id, department_name, default_sla_days FROM departments WHERE company_id = ? AND is_active = 1 ORDER BY sort_order, department_name").bind(user.company_id).all<any>(); departments = res.results || []; } } catch {}
+  try { if (db) { const res = await db.prepare("SELECT id, name, manufacturing_process FROM workflow_templates WHERE company_id = ? AND is_active = 1 ORDER BY is_default DESC, name").bind(user.company_id).all<any>(); workflowTemplates = res.results || []; } } catch {}
+  try { if (db) { const settings = await db.prepare("SELECT default_currency FROM user_settings WHERE user_id = ?").bind(user.id).first<any>(); defaultCurrency = settings?.default_currency || 'INR'; } } catch {}
+  currencySymbol = currencySymbols[defaultCurrency] || defaultCurrency;
 
 if (Astro.request.method === 'POST') {
+ try {
   const form = await Astro.request.formData();
   const isDraft = form.get('action') === 'draft';
-  const rfq_number = ''; // auto-generated on save
   const customer_id = form.get('customer_id')?.toString() || null;
   const customer_rfq_number = form.get('customer_rfq_number')?.toString().trim() || null;
   const internal_rfq_reference = form.get('internal_rfq_reference')?.toString().trim() || null;
@@ -44,11 +52,11 @@ if (Astro.request.method === 'POST') {
   const part_name = form.get('part_name')?.toString().trim() || null;
   const quantity = parseInt(form.get('quantity')?.toString() || '0') || null;
   const quantity_unit = form.get('quantity_unit')?.toString() || 'pieces';
-  const due_date = form.get('due_date')?.toString() || null;
+
   const priority = form.get('priority')?.toString() || 'medium';
   const status = form.get('status')?.toString() || 'new';
   const currency_code = form.get('currency_code')?.toString() || 'INR';
-  const follow_up_date = form.get('follow_up_date')?.toString() || null;
+
   const material = rfq_type === 'single_part' ? (form.get('material')?.toString().trim() || null) : null;
   const thickness = rfq_type === 'single_part' ? (parseFloat(form.get('thickness')?.toString() || '0') || null) : null;
   const product_category = form.get('product_category')?.toString().trim() || null;
@@ -68,32 +76,34 @@ if (Astro.request.method === 'POST') {
     if (!customer_id) errors.customer_id = 'Customer is required';
   }
 
+  // Project-Customer mismatch validation
+  if (project_id && customer_id) {
+    const proj = projects.results.find((p: any) => p.id === project_id);
+    if (proj?.customer_id && proj.customer_id !== customer_id) {
+      errors.customer_id = 'Customer does not match the selected project';
+    }
+  }
+
   // Timeline validation
   if (rfq_received_date) {
     if (quote_submission_due_date && quote_submission_due_date < rfq_received_date)
       errors.quote_submission_due_date = 'Quote Submission Due Date cannot be before RFQ Received Date.';
-    if (due_date && due_date < rfq_received_date)
-      errors.due_date = 'Due Date cannot be before RFQ Received Date.';
-    if (follow_up_date && follow_up_date < rfq_received_date)
-      errors.follow_up_date = 'Next Follow-Up Date cannot be before RFQ Received Date.';
   }
   if (quote_submission_due_date && customer_decision_date && customer_decision_date < quote_submission_due_date)
     errors.customer_decision_date = 'Customer Decision Date cannot be earlier than Quote Submission Due Date.';
   if (customer_decision_date && sop_date && sop_date < customer_decision_date)
     errors.sop_date = 'SOP Date cannot be earlier than Customer Decision Date.';
-  if (follow_up_date && due_date && follow_up_date > due_date)
-    errors.follow_up_date = errors.follow_up_date || 'Next Follow-Up Date cannot be after Due Date.';
 
   if (Object.keys(errors).length === 0) {
     const id = crypto.randomUUID();
     const is_draft = isDraft ? 1 : 0;
     const generatedRfqNumber = await generateRfqNumber(db, user.company_id);
     try {
-      await db.prepare(`INSERT INTO rfqs (id, user_id, company_id, project_id, customer_id, rfq_number, customer_rfq_number, internal_rfq_reference, rfq_type, manufacturing_process, rfq_source, part_name, quantity, quantity_unit, due_date, priority, status, currency_code, follow_up_date, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, customer_drawing_number, customer_part_number, industry) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .bind(id, user.id, user.company_id, project_id, customer_id, generatedRfqNumber, customer_rfq_number, internal_rfq_reference, rfq_type, manufacturing_process, rfq_source, part_name, quantity, quantity_unit, due_date, priority, isDraft ? 'new' : status, currency_code, follow_up_date, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, customer_drawing_number, customer_part_number, industry).run();
+      await db.prepare(`INSERT INTO rfqs (id, user_id, company_id, project_id, customer_id, rfq_number, customer_rfq_number, internal_rfq_reference, rfq_type, manufacturing_process, rfq_source, part_name, quantity, quantity_unit, priority, status, currency_code, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, customer_drawing_number, customer_part_number, industry) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind(id, user.id, user.company_id, project_id, customer_id, generatedRfqNumber, customer_rfq_number, internal_rfq_reference, rfq_type, manufacturing_process, rfq_source, part_name, quantity, quantity_unit, priority, isDraft ? 'new' : status, currency_code, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, customer_drawing_number, customer_part_number, industry).run();
     } catch (_) {
-      await db.prepare(`INSERT INTO rfqs (id, user_id, company_id, project_id, customer_id, rfq_number, customer_rfq_number, internal_rfq_reference, rfq_type, rfq_source, part_name, quantity, quantity_unit, due_date, priority, status, currency_code, follow_up_date, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, customer_drawing_number, customer_part_number, industry) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .bind(id, user.id, user.company_id, project_id, customer_id, generatedRfqNumber, customer_rfq_number, internal_rfq_reference, rfq_type, rfq_source, part_name, quantity, quantity_unit, due_date, priority, isDraft ? 'new' : status, currency_code, follow_up_date, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, customer_drawing_number, customer_part_number, industry).run();
+      await db.prepare(`INSERT INTO rfqs (id, user_id, company_id, project_id, customer_id, rfq_number, customer_rfq_number, internal_rfq_reference, rfq_type, rfq_source, part_name, quantity, quantity_unit, priority, status, currency_code, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, customer_drawing_number, customer_part_number, industry) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind(id, user.id, user.company_id, project_id, customer_id, generatedRfqNumber, customer_rfq_number, internal_rfq_reference, rfq_type, rfq_source, part_name, quantity, quantity_unit, priority, isDraft ? 'new' : status, currency_code, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, customer_drawing_number, customer_part_number, industry).run();
     }
 
     // Save child parts for assembly RFQs
@@ -124,45 +134,11 @@ if (Astro.request.method === 'POST') {
       }
     }
 
-    await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, ?, 'rfq', ?, ?)")
-      .bind(crypto.randomUUID(), user.id, isDraft ? 'drafted' : 'created', id, `${isDraft ? 'Drafted' : 'Created'} RFQ "${rfq_number}"`).run();
-    await logAudit(db, { userId: user.id, userEmail: user.email, action: 'rfq.created', entityType: 'rfq', entityId: id, newValue: { rfq_number, part_name, status: isDraft ? 'new' : status }, ipAddress: getClientIp(Astro.request) });
+    try { await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, ?, 'rfq', ?, ?)")
+      .bind(crypto.randomUUID(), user.id, isDraft ? 'drafted' : 'created', id, `${isDraft ? 'Drafted' : 'Created'} RFQ "${generatedRfqNumber}"`).run(); } catch {}
+    try { await logAudit(db, { userId: user.id, userEmail: user.email, action: 'rfq.created', entityType: 'rfq', entityId: id, newValue: { rfq_number: generatedRfqNumber, part_name, status: isDraft ? 'new' : status }, ipAddress: getClientIp(Astro.request) }); } catch {}
 
-    // Email notification if due date set
-    if (!isDraft && due_date) {
-      const nowIST = new Date(Date.now() + 5.5 * 3600000);
-      const dueDateObj = new Date(due_date);
-      const daysUntil = Math.ceil((dueDateObj.getTime() - nowIST.getTime()) / 86400000);
-      const notifTitle = daysUntil <= 0 ? 'RFQ Overdue' : daysUntil === 1 ? 'RFQ Due Tomorrow' : `RFQ Due in ${daysUntil} Days`;
-      const notifMsg = `${rfq_number}${part_name ? ` — ${part_name}` : ''} deadline: ${dueDateObj.toLocaleDateString('en-IN')}`;
-      await db.prepare("INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .bind(crypto.randomUUID(), user.id, id, 'due_date_set', notifTitle, notifMsg, `/workspace/rfqs/${id}`).run();
 
-      if (resendKey) {
-        const color = daysUntil <= 0 ? '#ef4444' : daysUntil === 1 ? '#f97316' : '#6366f1';
-        const emailHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"></head>
-<body style="margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f4f4f5;color:#18181b">
-<div style="max-width:600px;margin:0 auto;padding:32px 16px">
-<div style="background:#fff;border-radius:12px;border:1px solid #e4e4e7;padding:32px">
-<div style="background:${color}10;border:1px solid ${color}30;border-radius:8px;padding:12px 16px;margin-bottom:24px">
-<p style="margin:0;font-size:14px;font-weight:600;color:${color}">${notifTitle}</p>
-</div>
-<p style="font-size:14px;color:#71717a;margin:0 0 20px">Hi ${user.name},</p>
-<table style="width:100%;border-collapse:collapse;font-size:14px;margin-bottom:24px">
-<tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10px 0;color:#71717a;width:35%">RFQ Number</td><td style="padding:10px 0;font-weight:500">${rfq_number}</td></tr>
-${part_name ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10px 0;color:#71717a">Part / Assembly</td><td style="padding:10px 0">${part_name}</td></tr>` : ''}
-<tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10px 0;color:#71717a">Due Date</td><td style="padding:10px 0;font-weight:500;color:${color}">${dueDateObj.toLocaleDateString('en-IN')}</td></tr>
-<tr><td style="padding:10px 0;color:#71717a">Priority</td><td style="padding:10px 0;text-transform:capitalize">${priority}</td></tr>
-</table>
-<a href="https://mfgcal.com/workspace/rfqs/${id}" style="display:inline-block;padding:12px 24px;background:#6366f1;color:#fff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:500">View RFQ →</a>
-</div>
-<p style="text-align:center;font-size:12px;color:#a1a1aa;margin:16px 0 0">Sent by MfgCal</p>
-</div></body></html>`;
-        const emailResult = await sendEmail(resendKey, { to: user.email, subject: `${notifTitle}: ${rfq_number}`, html: emailHtml });
-        await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, ?, 'rfq', ?, ?)")
-          .bind(crypto.randomUUID(), user.id, emailResult.success ? 'email_sent' : 'email_failed', id, emailResult.success ? `Email sent: ${notifTitle}` : `Email failed: ${emailResult.error}`).run();
-      }
-    }
 
     // Save workflow timeline (new unified format)
     const timelineTemplate = form.get('timeline_template_id')?.toString() || null;
@@ -189,7 +165,9 @@ ${part_name ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10
 
     return Astro.redirect(isDraft ? '/workspace/rfqs' : `/workspace/rfqs/${id}`);
   }
+ } catch (e: any) { error = `Save failed: ${e?.message || 'Unknown error'}`; }
 }
+} catch (e: any) { pageError = e?.message || 'Page load error'; }
 
 const inputClass = "w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors";
 const labelClass = "block text-sm font-medium mb-1.5";
@@ -204,6 +182,7 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
       <h1 class="heading-1-workspace mt-2">New RFQ</h1>
     </div>
 
+    {pageError && <div class="mb-4 p-3 bg-danger/10 border border-danger/30 rounded-lg text-sm text-danger">Debug: {pageError}</div>}
     {error && <div class="mb-4 p-3 bg-danger/10 border border-danger/30 rounded-lg text-sm text-danger">{error}</div>}
     {Object.keys(errors).length > 0 && <div class="mb-4 p-3 bg-danger/10 border border-danger/30 rounded-lg text-sm text-danger">Please fix the highlighted errors below.</div>}
 
@@ -288,7 +267,7 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
               <label for="project_id" class={labelClass}>Link to Project</label>
               <select id="project_id" name="project_id" class={inputClass}>
                 <option value="">No project</option>
-                {projects.results.map((p: any) => <option value={p.id}>{p.name}</option>)}
+                {projects.results.map((p: any) => <option value={p.id} data-customer-id={p.customer_id || ''}>{p.name}</option>)}
               </select>
             </div>
           </div>
@@ -310,6 +289,8 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
                 {customers.results.map((c: any) => <option value={c.id}>{c.company_name}</option>)}
               </select>
               {errors.customer_id && <p class="text-xs text-danger mt-1">{errors.customer_id}</p>}
+              <p id="customer-auto-msg" class="text-xs text-primary mt-1 hidden">Auto-selected from project</p>
+              <p id="customer-mismatch-msg" class="text-xs text-danger mt-1 hidden">Customer does not match the selected project</p>
             </div>
             <div>
               <label for="customer_rfq_number" class={labelClass}>Customer RFQ Number</label>
@@ -456,20 +437,6 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
               <p id="err_sop_date" class="text-xs text-danger mt-1 hidden"></p>
             </div>
           </div>
-          <div class="grid sm:grid-cols-3 gap-4">
-            <div>
-              <label for="follow_up_date" class={labelClass}>Next Follow-Up Date</label>
-              <input type="date" id="follow_up_date" name="follow_up_date" class={errors.follow_up_date ? errorInputClass : inputClass} />
-              {errors.follow_up_date && <p class="text-xs text-danger mt-1">{errors.follow_up_date}</p>}
-              <p id="err_follow_up_date" class="text-xs text-danger mt-1 hidden"></p>
-            </div>
-            <div>
-              <label for="due_date" class={labelClass}>Due Date</label>
-              <input type="date" id="due_date" name="due_date" class={errors.due_date ? errorInputClass : inputClass} />
-              {errors.due_date && <p class="text-xs text-danger mt-1">{errors.due_date}</p>}
-              <p id="err_due_date" class="text-xs text-danger mt-1 hidden"></p>
-            </div>
-          </div>
           <!-- Auto-suggestion banner -->
           <div id="date-suggestions" class="hidden p-3 bg-primary/5 border border-primary/20 rounded-lg text-sm">
             <p class="font-medium text-primary mb-2">Suggested timeline based on RFQ Received Date:</p>
@@ -510,12 +477,34 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
                 <thead>
                   <tr class="border-b border-border text-left text-text-muted">
                     <th class="pb-2 pr-3 font-medium">Department</th>
-                    <th class="pb-2 pr-3 font-medium">Assigned To</th>
-                    <th class="pb-2 font-medium">Target Date</th>
+                    <th class="pb-2 pr-3 font-medium">Owner</th>
+                    <th class="pb-2 pr-3 font-medium">Target Date</th>
+                    <th class="pb-2 font-medium"></th>
                   </tr>
                 </thead>
                 <tbody id="timeline-tbody"></tbody>
               </table>
+            </div>
+          </div>
+
+          <!-- Change Owner Modal -->
+          <div id="owner-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50">
+            <div class="bg-surface-card border border-border rounded-xl w-full max-w-md mx-4 p-6">
+              <div class="flex justify-between items-center mb-4">
+                <h3 class="font-semibold">Change Owner</h3>
+                <button type="button" id="owner-modal-close" class="text-text-muted hover:text-text-primary">✕</button>
+              </div>
+              <p class="text-xs text-text-muted mb-1">Department: <span id="modal-dept-name" class="font-medium text-text-primary"></span></p>
+              <p class="text-xs text-text-muted mb-4">Current: <span id="modal-current-owner" class="font-medium text-text-primary"></span></p>
+              <div id="modal-users-list" class="space-y-2 max-h-60 overflow-y-auto mb-4"></div>
+              <div class="mb-4">
+                <label class="text-xs text-text-muted block mb-1">Reason (optional)</label>
+                <input type="text" id="modal-reason" class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm" placeholder="e.g. Owner on leave" />
+              </div>
+              <div class="flex gap-2 justify-end">
+                <button type="button" id="owner-modal-cancel" class="px-4 py-2 text-sm border border-border rounded-lg hover:bg-surface-elevated">Cancel</button>
+                <button type="button" id="owner-modal-confirm" class="px-4 py-2 text-sm bg-primary text-white rounded-lg hover:bg-primary-hover">Confirm</button>
+              </div>
             </div>
           </div>
 
@@ -744,7 +733,7 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
   }
 
   // --- Timeline Validation & Auto-Suggestions ---
-  const dateFields = ['rfq_received_date', 'customer_decision_date', 'sop_date', 'follow_up_date', 'due_date'];
+  const dateFields = ['rfq_received_date', 'customer_decision_date', 'sop_date'];
   const dateInputs = Object.fromEntries(dateFields.map(f => [f, document.getElementById(f) as HTMLInputElement]));
   const dateErrors = Object.fromEntries(dateFields.map(f => [f, document.getElementById('err_' + f)!]));
   const errorBorder = 'border-danger';
@@ -755,18 +744,10 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
     const errs: Record<string, string> = {};
     const quoteSubmissionDate = (document.getElementById('timeline_submission_date') as HTMLInputElement)?.value || '';
 
-    if (vals.rfq_received_date) {
-      if (vals.due_date && vals.due_date < vals.rfq_received_date)
-        errs.due_date = 'Due Date cannot be before RFQ Received Date.';
-      if (vals.follow_up_date && vals.follow_up_date < vals.rfq_received_date)
-        errs.follow_up_date = 'Next Follow-Up Date cannot be before RFQ Received Date.';
-    }
     if (quoteSubmissionDate && vals.customer_decision_date && vals.customer_decision_date < quoteSubmissionDate)
       errs.customer_decision_date = 'Customer Decision Date cannot be earlier than Quote Submission Due Date.';
     if (vals.customer_decision_date && vals.sop_date && vals.sop_date < vals.customer_decision_date)
       errs.sop_date = 'SOP Date cannot be earlier than Customer Decision Date.';
-    if (vals.follow_up_date && vals.due_date && vals.follow_up_date > vals.due_date)
-      errs.follow_up_date = errs.follow_up_date || 'Next Follow-Up Date cannot be after Due Date.';
 
     // Update UI
     for (const f of dateFields) {
@@ -841,27 +822,12 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
   const tlWarning = document.getElementById('timeline-warning')!;
   const tlNoTemplate = document.getElementById('no-template-msg')!;
   const customerSelect = document.getElementById('customer_id') as HTMLSelectElement;
+  const projectSelectTl = document.getElementById('project_id') as HTMLSelectElement;
   let currentTimeline: any[] = [];
-  let teamMap: Record<string, { user_id: string; user_name: string }> = {};
-  let allUsers: { id: string; name: string }[] = [];
 
-  // Load all users once
-  fetch('/workspace/api/timeline', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'get_users' }) })
-    .then(r => r.json()).then(d => { allUsers = d.users || []; }).catch(() => {});
-
-  // Load team when customer changes
-  if (customerSelect) {
-    customerSelect.addEventListener('change', async () => {
-      teamMap = {};
-      const cid = customerSelect.value;
-      if (!cid) return;
-      try {
-        const res = await fetch('/workspace/api/timeline', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'get_team', customer_id: cid }) });
-        const data = await res.json();
-        for (const m of data.team || []) { teamMap[m.department_name] = { user_id: m.user_id, user_name: m.user_name }; }
-        if (currentTimeline.length > 0) renderTimeline();
-      } catch {}
-    });
+  // Re-generate timeline when project changes (to re-resolve owners from project_team_mappings)
+  if (projectSelectTl) {
+    projectSelectTl.addEventListener('change', () => { if (currentTimeline.length > 0) generateTimeline(); });
   }
 
   async function generateTimeline() {
@@ -875,7 +841,8 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
     }
     tlNoTemplate.classList.add('hidden');
     try {
-      const res = await fetch('/workspace/api/timeline', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'calculate', template_id: templateId, submission_date: submissionDate }) });
+      const projectId = projectSelectTl?.value || '';
+      const res = await fetch('/workspace/api/timeline', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'calculate', template_id: templateId, submission_date: submissionDate, project_id: projectId || undefined }) });
       const data = await res.json();
       if (data.timeline) { currentTimeline = data.timeline; renderTimeline(); }
     } catch {}
@@ -885,8 +852,9 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
     tlGrid.classList.remove('hidden');
     const submissionDate = tlSubmission.value;
     tlTbody.innerHTML = currentTimeline.map((step: any, i: number) => {
-      const assigned = teamMap[step.department_name];
-      const userOptions = allUsers.map(u => `<option value="${u.id}" ${assigned && u.id === assigned.user_id ? 'selected' : ''}>${u.name}</option>`).join('');
+      const ownerDisplay = step.owner_name
+        ? `<span class="font-medium text-text-primary">${step.owner_name}</span>`
+        : `<span class="text-text-muted italic">Unassigned</span>`;
       return `
       <tr class="border-b border-border/50">
         <td class="py-2.5 pr-3">
@@ -895,25 +863,26 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
           <input type="hidden" name="timeline_dept_id[]" value="${step.department_id}" />
           <input type="hidden" name="timeline_dept_name[]" value="${step.department_name}" />
           <input type="hidden" name="timeline_sequence[]" value="${step.sequence}" />
-          <input type="hidden" name="timeline_duration[]" value="0" />
+          <input type="hidden" name="timeline_duration[]" value="${step.duration_days || 1}" />
+          <input type="hidden" name="timeline_assigned_user[]" value="${step.owner_id || ''}" />
         </td>
         <td class="py-2.5 pr-3">
-          <select name="timeline_assigned_user[]" class="px-2 py-1.5 bg-surface-elevated border border-border rounded-lg text-xs focus:outline-none focus:border-primary w-[150px]">
-            <option value="">— Select —</option>
-            ${userOptions}
-          </select>
+          <div class="flex items-center gap-2">
+            ${ownerDisplay}
+            <button type="button" data-idx="${i}" class="change-owner-btn text-[11px] px-2 py-0.5 border border-border rounded hover:bg-surface-elevated text-primary transition-colors">Change</button>
+          </div>
         </td>
-        <td class="py-2.5">
+        <td class="py-2.5 pr-3">
           <input type="date" name="timeline_target_date[]" value="${step.target_date}" data-idx="${i}" class="tl-date-input px-2 py-1.5 bg-surface-elevated border border-border rounded-lg text-xs focus:outline-none focus:border-primary w-[140px]" />
         </td>
+        <td></td>
       </tr>`;
     }).join('');
-    // Submission row
-    tlTbody.innerHTML += `<tr class="bg-primary/5"><td class="py-2.5 pr-3 font-semibold">Quote Submission</td><td class="py-2.5"></td><td class="py-2.5 font-semibold text-primary">${submissionDate}</td></tr>`;
-    bindDateInputs();
+    tlTbody.innerHTML += `<tr class="bg-primary/5"><td class="py-2.5 pr-3 font-semibold" colspan="2">Quote Submission</td><td class="py-2.5 font-semibold text-primary" colspan="2">${submissionDate}</td></tr>`;
+    bindTimelineEvents();
   }
 
-  function bindDateInputs() {
+  function bindTimelineEvents() {
     tlTbody.querySelectorAll('.tl-date-input').forEach(input => {
       input.addEventListener('change', async (e) => {
         const idx = parseInt((e.target as HTMLElement).dataset.idx!);
@@ -921,12 +890,152 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
         try {
           const res = await fetch('/workspace/api/timeline', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'recalculate', steps: currentTimeline, changed_index: idx, new_date: newDate }) });
           const data = await res.json();
-          if (data.timeline) { currentTimeline = data.timeline; renderTimeline(); }
+          if (data.timeline) {
+            // Preserve owner info from currentTimeline
+            data.timeline.forEach((s: any, i: number) => { s.owner_id = currentTimeline[i]?.owner_id; s.owner_name = currentTimeline[i]?.owner_name; });
+            currentTimeline = data.timeline; renderTimeline();
+          }
         } catch {}
       });
     });
+    // Change Owner buttons
+    tlTbody.querySelectorAll('.change-owner-btn').forEach(btn => {
+      btn.addEventListener('click', (e) => { openOwnerModal(parseInt((e.target as HTMLElement).dataset.idx!)); });
+    });
+  }
+
+  // --- Change Owner Modal ---
+  const ownerModal = document.getElementById('owner-modal')!;
+  const modalDeptName = document.getElementById('modal-dept-name')!;
+  const modalCurrentOwner = document.getElementById('modal-current-owner')!;
+  const modalUsersList = document.getElementById('modal-users-list')!;
+  const modalReason = document.getElementById('modal-reason') as HTMLInputElement;
+  let modalStepIdx = -1;
+  let modalSelectedUserId = '';
+
+  document.getElementById('owner-modal-close')!.addEventListener('click', closeOwnerModal);
+  document.getElementById('owner-modal-cancel')!.addEventListener('click', closeOwnerModal);
+  document.getElementById('owner-modal-confirm')!.addEventListener('click', confirmOwnerChange);
+
+  function closeOwnerModal() { ownerModal.classList.add('hidden'); ownerModal.classList.remove('flex'); }
+
+  async function openOwnerModal(idx: number) {
+    modalStepIdx = idx;
+    modalSelectedUserId = '';
+    const step = currentTimeline[idx];
+    modalDeptName.textContent = step.department_name;
+    modalCurrentOwner.textContent = step.owner_name || 'Unassigned';
+    modalReason.value = '';
+    modalUsersList.innerHTML = '<p class="text-xs text-text-muted">Loading...</p>';
+    ownerModal.classList.remove('hidden');
+    ownerModal.classList.add('flex');
+
+    try {
+      const res = await fetch('/workspace/api/timeline', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'get_department_users', department_id: step.department_id }) });
+      const data = await res.json();
+      const users = data.users || [];
+      if (users.length === 0) {
+        modalUsersList.innerHTML = '<p class="text-xs text-text-muted">No users in this department.</p>';
+        return;
+      }
+      modalUsersList.innerHTML = users.map((u: any) => {
+        const workload = u.active_rfqs > 10 ? 'text-danger' : u.active_rfqs > 5 ? 'text-warning' : 'text-success';
+        const isCurrent = u.id === step.owner_id;
+        return `<label class="flex items-center gap-3 p-2 rounded-lg hover:bg-surface-elevated cursor-pointer border ${isCurrent ? 'border-primary/30 bg-primary/5' : 'border-transparent'}">
+          <input type="radio" name="modal_owner" value="${u.id}" class="modal-owner-radio" ${isCurrent ? 'checked' : ''} />
+          <div class="flex-1">
+            <span class="text-sm font-medium">${u.name}</span>
+            ${isCurrent ? '<span class="ml-1 text-[10px] text-primary">(current)</span>' : ''}
+          </div>
+          <span class="text-xs ${workload}">${u.active_rfqs} Active RFQs</span>
+        </label>`;
+      }).join('');
+      modalUsersList.querySelectorAll('.modal-owner-radio').forEach(r => {
+        r.addEventListener('change', (e) => { modalSelectedUserId = (e.target as HTMLInputElement).value; });
+      });
+    } catch { modalUsersList.innerHTML = '<p class="text-xs text-danger">Failed to load users.</p>'; }
+  }
+
+  function confirmOwnerChange() {
+    if (!modalSelectedUserId || modalStepIdx < 0) return;
+    const step = currentTimeline[modalStepIdx];
+    // Update local state
+    const selectedRadio = modalUsersList.querySelector(`input[value="${modalSelectedUserId}"]`) as HTMLElement;
+    const nameEl = selectedRadio?.closest('label')?.querySelector('.font-medium');
+    step.owner_id = modalSelectedUserId;
+    step.owner_name = nameEl?.textContent?.replace('(current)', '').trim() || '';
+    // Update hidden input
+    const hiddenInputs = tlTbody.querySelectorAll('input[name="timeline_assigned_user[]"]');
+    if (hiddenInputs[modalStepIdx]) (hiddenInputs[modalStepIdx] as HTMLInputElement).value = modalSelectedUserId;
+    renderTimeline();
+    closeOwnerModal();
   }
 
   tlSubmission.addEventListener('change', generateTimeline);
   tlTemplate.addEventListener('change', generateTimeline);
+
+  // --- Project ↔ Customer Auto-Linking ---
+  const projectSelect = document.getElementById('project_id') as HTMLSelectElement;
+  const custSelect = document.getElementById('customer_id') as HTMLSelectElement;
+  const autoMsg = document.getElementById('customer-auto-msg')!;
+  const mismatchMsg = document.getElementById('customer-mismatch-msg')!;
+
+  // Store all original options
+  const allProjectOpts = Array.from(projectSelect.options).map(o => ({ value: o.value, text: o.text, customerId: o.dataset.customerId || '' }));
+  const allCustomerOpts = Array.from(custSelect.options).map(o => ({ value: o.value, text: o.text }));
+
+  // CASE 1 & 2: Project changed → auto-select or filter customer
+  projectSelect.addEventListener('change', () => {
+    autoMsg.classList.add('hidden');
+    mismatchMsg.classList.add('hidden');
+    const opt = projectSelect.selectedOptions[0];
+    const projCustomerId = opt?.dataset?.customerId || '';
+
+    // Restore all customer options
+    custSelect.innerHTML = '';
+    allCustomerOpts.forEach(o => { const el = document.createElement('option'); el.value = o.value; el.textContent = o.text; custSelect.appendChild(el); });
+
+    if (projCustomerId) {
+      // Project has a linked customer — auto-select it
+      custSelect.value = projCustomerId;
+      autoMsg.classList.remove('hidden');
+    } else {
+      custSelect.value = '';
+    }
+    custSelect.dispatchEvent(new Event('change'));
+  });
+
+  // CASE 3: Customer changed → filter projects to that customer (+ unlinked projects)
+  custSelect.addEventListener('change', () => {
+    mismatchMsg.classList.add('hidden');
+    const cid = custSelect.value;
+    const currentProjectId = projectSelect.value;
+
+    // Restore project options, filter to matching customer or no customer
+    projectSelect.innerHTML = '';
+    allProjectOpts.forEach(o => {
+      if (!o.value || !cid || !o.customerId || o.customerId === cid) {
+        const el = document.createElement('option'); el.value = o.value; el.textContent = o.text; el.dataset.customerId = o.customerId; projectSelect.appendChild(el);
+      }
+    });
+
+    // Try to keep current selection
+    if (currentProjectId) {
+      const stillExists = Array.from(projectSelect.options).some(o => o.value === currentProjectId);
+      projectSelect.value = stillExists ? currentProjectId : '';
+    }
+
+    // CASE 4: Mismatch validation
+    validateMismatch();
+  });
+
+  function validateMismatch() {
+    mismatchMsg.classList.add('hidden');
+    const projOpt = projectSelect.selectedOptions[0];
+    const projCustomerId = projOpt?.dataset?.customerId || '';
+    const selectedCustomer = custSelect.value;
+    if (projCustomerId && selectedCustomer && projCustomerId !== selectedCustomer) {
+      mismatchMsg.classList.remove('hidden');
+    }
+  }
 </script>
