@@ -66,14 +66,14 @@ const filterLabel = hasDateFilter ? `${filterFrom} to ${filterTo}` : 'All Time';
 
 // ─── Fetch Customers ─────────────────────────────────────────────────────────
 const placeholders = customerIds.map(() => '?').join(',');
-const customersResult = await db.prepare(`SELECT * FROM customers WHERE id IN (${placeholders}) AND user_id = ?`)
-  .bind(...customerIds, user.id).all<any>();
+const customersResult = await db.prepare(`SELECT * FROM customers WHERE id IN (${placeholders}) AND company_id = ?`)
+  .bind(...customerIds, user.company_id).all<any>();
 const customers = customersResult.results || [];
 if (customers.length < 2) return Astro.redirect('/workspace/customers');
 
 // ─── Fetch RFQs (with optional date + category filter in SQL) ────────────────
-let rfqSql = `SELECT * FROM rfqs WHERE customer_id IN (${placeholders}) AND user_id = ?`;
-const rfqParams: any[] = [...customerIds, user.id];
+let rfqSql = `SELECT * FROM rfqs WHERE customer_id IN (${placeholders}) AND company_id = ?`;
+const rfqParams: any[] = [...customerIds, user.company_id];
 if (hasDateFilter) { rfqSql += ` AND created_at >= ? AND created_at <= ?`; rfqParams.push(filterFrom + ' 00:00:00', filterTo + ' 23:59:59'); }
 if (categoryFilter) { rfqSql += ` AND product_category = ?`; rfqParams.push(categoryFilter); }
 rfqSql += ' ORDER BY created_at ASC';
@@ -81,12 +81,12 @@ const rfqsResult = await db.prepare(rfqSql).bind(...rfqParams).all<any>();
 const allRfqs = rfqsResult.results || [];
 
 // ─── Fetch ALL RFQs (unfiltered) for current customer state (Category B) ─────
-const allRfqsUnfiltered = (await db.prepare(`SELECT * FROM rfqs WHERE customer_id IN (${placeholders}) AND user_id = ? ORDER BY created_at ASC`)
-  .bind(...customerIds, user.id).all<any>()).results || [];
+const allRfqsUnfiltered = (await db.prepare(`SELECT * FROM rfqs WHERE customer_id IN (${placeholders}) AND company_id = ? ORDER BY created_at ASC`)
+  .bind(...customerIds, user.company_id).all<any>()).results || [];
 
 // Distinct categories for filter dropdown
-const catResult = await db.prepare(`SELECT DISTINCT product_category FROM rfqs WHERE customer_id IN (${placeholders}) AND user_id = ? AND product_category IS NOT NULL ORDER BY product_category`)
-  .bind(...customerIds, user.id).all<any>();
+const catResult = await db.prepare(`SELECT DISTINCT product_category FROM rfqs WHERE customer_id IN (${placeholders}) AND company_id = ? AND product_category IS NOT NULL ORDER BY product_category`)
+  .bind(...customerIds, user.company_id).all<any>();
 const availableCategories: string[] = (catResult.results || []).map((r: any) => r.product_category);
 
 // ─── Compute per-customer metrics from FILTERED data ─────────────────────────

@@ -1,6 +1,6 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
 import { c as createAstro, a as createComponent, f as renderComponent, r as renderTemplate, m as maybeRenderHead, b as addAttribute, g as renderScript } from '../../chunks/astro/server_mi8S-P_H.mjs';
-import { $ as $$WorkspaceLayout } from '../../chunks/WorkspaceLayout_Bf7zAoo6.mjs';
+import { $ as $$WorkspaceLayout } from '../../chunks/WorkspaceLayout_Bt10In9T.mjs';
 import { R as REPORT_CATALOG, c as canAccessReport, g as generateReport, e as exportToCsv } from '../../chunks/engine_CeCzwRq6.mjs';
 import { r as resolveAccessType } from '../../chunks/rbac_kD9lRziG.mjs';
 export { renderers } from '../../renderers.mjs';

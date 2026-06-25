@@ -1,8 +1,8 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
 import { c as createAstro, a as createComponent, f as renderComponent, r as renderTemplate, h as defineScriptVars, b as addAttribute, m as maybeRenderHead } from '../../../chunks/astro/server_mi8S-P_H.mjs';
-import { $ as $$WorkspaceLayout } from '../../../chunks/WorkspaceLayout_Bf7zAoo6.mjs';
-import { a as formatCompactCurrency, f as formatCurrency } from '../../../chunks/currency_vK3dncls.mjs';
-import { t as todayIST } from '../../../chunks/rfq-filters_CDccfxI4.mjs';
+import { $ as $$WorkspaceLayout } from '../../../chunks/WorkspaceLayout_Bt10In9T.mjs';
+import { f as formatCompactCurrency, a as formatCurrency } from '../../../chunks/currency_DDVk6Njd.mjs';
+import { t as todayIST } from '../../../chunks/rfq-filters_C92YUx8L.mjs';
 /* empty css                                         */
 export { renderers } from '../../../renderers.mjs';
 
@@ -99,11 +99,11 @@ const $$Compare = createComponent(async ($$result, $$props, $$slots) => {
   const hasDateFilter = !!(filterFrom && filterTo);
   const filterLabel = hasDateFilter ? `${filterFrom} to ${filterTo}` : "All Time";
   const placeholders = customerIds.map(() => "?").join(",");
-  const customersResult = await db.prepare(`SELECT * FROM customers WHERE id IN (${placeholders}) AND user_id = ?`).bind(...customerIds, user.id).all();
+  const customersResult = await db.prepare(`SELECT * FROM customers WHERE id IN (${placeholders}) AND company_id = ?`).bind(...customerIds, user.company_id).all();
   const customers = customersResult.results || [];
   if (customers.length < 2) return Astro2.redirect("/workspace/customers");
-  let rfqSql = `SELECT * FROM rfqs WHERE customer_id IN (${placeholders}) AND user_id = ?`;
-  const rfqParams = [...customerIds, user.id];
+  let rfqSql = `SELECT * FROM rfqs WHERE customer_id IN (${placeholders}) AND company_id = ?`;
+  const rfqParams = [...customerIds, user.company_id];
   if (hasDateFilter) {
     rfqSql += ` AND created_at >= ? AND created_at <= ?`;
     rfqParams.push(filterFrom + " 00:00:00", filterTo + " 23:59:59");
@@ -115,8 +115,8 @@ const $$Compare = createComponent(async ($$result, $$props, $$slots) => {
   rfqSql += " ORDER BY created_at ASC";
   const rfqsResult = await db.prepare(rfqSql).bind(...rfqParams).all();
   const allRfqs = rfqsResult.results || [];
-  const allRfqsUnfiltered = (await db.prepare(`SELECT * FROM rfqs WHERE customer_id IN (${placeholders}) AND user_id = ? ORDER BY created_at ASC`).bind(...customerIds, user.id).all()).results || [];
-  const catResult = await db.prepare(`SELECT DISTINCT product_category FROM rfqs WHERE customer_id IN (${placeholders}) AND user_id = ? AND product_category IS NOT NULL ORDER BY product_category`).bind(...customerIds, user.id).all();
+  const allRfqsUnfiltered = (await db.prepare(`SELECT * FROM rfqs WHERE customer_id IN (${placeholders}) AND company_id = ? ORDER BY created_at ASC`).bind(...customerIds, user.company_id).all()).results || [];
+  const catResult = await db.prepare(`SELECT DISTINCT product_category FROM rfqs WHERE customer_id IN (${placeholders}) AND company_id = ? AND product_category IS NOT NULL ORDER BY product_category`).bind(...customerIds, user.company_id).all();
   const availableCategories = (catResult.results || []).map((r) => r.product_category);
   function computeStats(rfqs, customerId) {
     let totalRfqs = 0, openRfqs = 0, wonRfqs = 0, lostRfqs = 0, quotedRfqs = 0, overdueRfqs = 0;

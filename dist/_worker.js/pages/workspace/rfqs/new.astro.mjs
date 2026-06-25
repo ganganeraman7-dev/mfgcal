@@ -1,6 +1,6 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
 import { c as createAstro, a as createComponent, f as renderComponent, g as renderScript, r as renderTemplate, m as maybeRenderHead, b as addAttribute } from '../../../chunks/astro/server_mi8S-P_H.mjs';
-import { $ as $$WorkspaceLayout } from '../../../chunks/WorkspaceLayout_Bf7zAoo6.mjs';
+import { $ as $$WorkspaceLayout } from '../../../chunks/WorkspaceLayout_Bt10In9T.mjs';
 import { s as sendEmail } from '../../../chunks/email_C11lvzjh.mjs';
 import { l as logAudit, g as getClientIp } from '../../../chunks/audit_Da4RSEQ0.mjs';
 import { generateRfqNumber } from '../../../chunks/rfq-pipeline_CF77QqW4.mjs';

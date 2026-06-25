@@ -1,6 +1,6 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
 import { c as createAstro, a as createComponent, r as renderTemplate, f as renderComponent, m as maybeRenderHead, b as addAttribute, F as Fragment } from '../../../../chunks/astro/server_mi8S-P_H.mjs';
-import { $ as $$WorkspaceLayout } from '../../../../chunks/WorkspaceLayout_Bf7zAoo6.mjs';
+import { $ as $$WorkspaceLayout } from '../../../../chunks/WorkspaceLayout_Bt10In9T.mjs';
 import { r as recalculateCostSheet, s as submitForApproval, b as approveCostSheet, d as rejectCostSheet, a as createCostSheet, h as calcMaterialCost, i as calcProcessCost } from '../../../../chunks/engine_CDAP6eKy.mjs';
 export { renderers } from '../../../../renderers.mjs';
 

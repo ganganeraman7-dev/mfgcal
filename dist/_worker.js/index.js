@@ -1,7 +1,7 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
 import { renderers } from './renderers.mjs';
 import { c as createExports } from './chunks/server_CygCOEN_.mjs';
-import { manifest } from './manifest_DR2sbVnz.mjs';
+import { manifest } from './manifest_tRV9OZKV.mjs';
 
 const serverIslandMap = new Map();;
 

@@ -1,9 +1,9 @@
 globalThis.process ??= {}; globalThis.process.env ??= {};
 import { c as createAstro, a as createComponent, f as renderComponent, r as renderTemplate, h as defineScriptVars, b as addAttribute, g as renderScript, m as maybeRenderHead } from '../../../chunks/astro/server_mi8S-P_H.mjs';
-import { $ as $$WorkspaceLayout } from '../../../chunks/WorkspaceLayout_Bf7zAoo6.mjs';
+import { $ as $$WorkspaceLayout } from '../../../chunks/WorkspaceLayout_Bt10In9T.mjs';
 import { s as sendEmail, a as buildQuoteEmailHtml, c as buildFollowUpEmailHtml } from '../../../chunks/email_C11lvzjh.mjs';
-import { t as todayIST, i as isOverdue } from '../../../chunks/rfq-filters_CDccfxI4.mjs';
-import { f as formatCurrency, a as formatCompactCurrency } from '../../../chunks/currency_vK3dncls.mjs';
+import { t as todayIST, i as isOverdue } from '../../../chunks/rfq-filters_C92YUx8L.mjs';
+import { a as formatCurrency, f as formatCompactCurrency } from '../../../chunks/currency_DDVk6Njd.mjs';
 import { computeCompletion, canTransitionToQuoteReady } from '../../../chunks/costing-workflow_D5RpOwL_.mjs';
 import { l as logAudit, g as getClientIp } from '../../../chunks/audit_Da4RSEQ0.mjs';
 export { renderers } from '../../../renderers.mjs';

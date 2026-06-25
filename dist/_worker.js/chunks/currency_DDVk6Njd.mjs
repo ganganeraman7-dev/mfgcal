@@ -43,4 +43,4 @@ function formatCompactCurrency(value, code) {
   return { compact: full, full };
 }
 
-export { formatCompactCurrency as a, currencySymbol as c, formatCurrency as f };
+export { formatCurrency as a, currencySymbol as c, formatCompactCurrency as f };
