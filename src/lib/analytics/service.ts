@@ -5,6 +5,7 @@
 
 import type { AnalyticsFilters, ManagementKpis, AgeingBucket, CustomerIntelligence, CustomerHealth, DeptPerformance, WinLossAnalysis, PipelineBreakdown, CycleTimeAnalytics, MonthlyTrend, YearComparison, CriticalRfq, PricingAnalytics, UserPerformance, WorkloadItem, RevisionAnalytics, ClarificationAnalytics, RejectionAnalytics } from './types';
 import { AGEING_BUCKETS } from './types';
+import { getStatusFromDays } from '../customers/status';
 
 // ============================================================
 // MANAGEMENT KPIs (12 metrics)
@@ -93,7 +94,7 @@ export async function getCustomerIntelligence(db: D1Database, f: AnalyticsFilter
 
   return (customers.results || []).map((c: any) => {
     const daysSince = c.last_rfq_date ? Math.floor((Date.now() - new Date(c.last_rfq_date).getTime()) / 86400000) : 999;
-    const health: CustomerHealth = daysSince <= 30 ? 'active' : daysSince <= 90 ? 'cooling' : daysSince <= 180 ? 'dormant' : 'at_risk';
+    const health: CustomerHealth = getStatusFromDays(daysSince).status as CustomerHealth;
     const closed = (c.won_rfqs || 0) + (c.lost_rfqs || 0);
     const prevYr = c.previous_year_rfqs || 0;
     return {

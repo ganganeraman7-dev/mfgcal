@@ -3,6 +3,7 @@ export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 import { formatCurrency, formatCompactCurrency } from '../../../lib/currency';
 import { todayIST } from '../../../lib/rfq-filters';
+import { getStatusFromDays } from '../../../lib/customers/status';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
@@ -157,9 +158,7 @@ function computeCurrentState(rfqs: any[], customerId: string) {
   }
   const lastDateStr = lastRfqDate?.slice(0, 10) || null;
   const daysSince = lastDateStr ? Math.floor((new Date(today + 'T00:00:00Z').getTime() - new Date(lastDateStr + 'T00:00:00Z').getTime()) / 86400000) : 999;
-  let currentStatus = 'Dormant';
-  if (daysSince <= 30) currentStatus = 'Active';
-  else if (daysSince <= 90) currentStatus = 'Cooling';
+  const currentStatus = getStatusFromDays(daysSince).label;
 
   const activityScore = Math.max(0, Math.min(25, 25 - Math.floor(daysSince / 4)));
   const revenueScore = Math.min(25, Math.floor(wonRevenue / (totalValue || 1) * 25));

@@ -4,6 +4,8 @@
  * product mix, part performance, win/loss, pipeline, dormancy, relationship.
  */
 
+import { getStatusFromDays } from './status';
+
 // ============================================================
 // TYPES
 // ============================================================
@@ -182,7 +184,7 @@ function scoreToGrade(s: number): HealthGrade {
 }
 
 function classifyCustomer(score: number, pipeline: number, daysSince: number): StrategicClass {
-  if (daysSince > 180) return 'dormant';
+  if (getStatusFromDays(daysSince).status === 'dormant') return 'dormant';
   if (score < 30) return 'at_risk';
   if (score >= 75 && pipeline > 5000000) return 'strategic';
   if (score >= 55) return 'preferred';
@@ -474,14 +476,12 @@ export async function getDormancy(db: D1Database, companyId: string, customerId:
   const daysSinceRfq = row?.last_rfq ? Math.floor((Date.now() - new Date(row.last_rfq).getTime()) / 86400000) : 999;
   const daysSinceAward = row?.last_award ? Math.floor((Date.now() - new Date(row.last_award).getTime()) / 86400000) : 999;
 
-  let status: DormancyStatus = 'healthy';
-  if (daysSinceRfq > 180) status = 'at_risk';
-  else if (daysSinceRfq > 90) status = 'dormant';
-  else if (daysSinceRfq > 60) status = 'cooling';
+  const custStatus = getStatusFromDays(daysSinceRfq);
+  const status: DormancyStatus = custStatus.status === 'active' ? 'healthy' : custStatus.status;
 
   return {
     days_since_last_rfq: daysSinceRfq, days_since_last_award: daysSinceAward,
-    status, risk_level: status === 'at_risk' ? 'High' : status === 'dormant' ? 'Medium' : status === 'cooling' ? 'Low' : 'None',
+    status, risk_level: custStatus.riskLevel === 'high' ? 'High' : custStatus.riskLevel === 'medium' ? 'Medium' : 'Low',
   };
 }
 

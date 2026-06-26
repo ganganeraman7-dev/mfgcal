@@ -2,6 +2,7 @@
 export const prerender = false;
 import WorkspaceLayout from '../../../../layouts/WorkspaceLayout.astro';
 import { formatCompactCurrency } from '../../../../lib/currency';
+import { getStatusFromDays, THRESHOLDS } from '../../../../lib/customers/status';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
@@ -124,8 +125,9 @@ if (pipelineValue > 10000000) healthScore += 15; else if (pipelineValue > 500000
 healthScore = Math.max(0, Math.min(100, healthScore));
 
 const healthGrade = healthScore >= 80 ? 'Excellent' : healthScore >= 65 ? 'Good' : healthScore >= 45 ? 'Fair' : healthScore >= 25 ? 'Poor' : 'Critical';
-const strategicClass = daysSinceLastRfq > 180 ? 'Dormant' : healthScore < 30 ? 'At Risk' : healthScore >= 75 && pipelineValue > 5000000 ? 'Strategic' : healthScore >= 55 ? 'Preferred' : 'Standard';
-const dormStatus = daysSinceLastRfq > 180 ? 'At Risk' : daysSinceLastRfq > 90 ? 'Dormant' : daysSinceLastRfq > 60 ? 'Cooling' : 'Healthy';
+const custStatus = getStatusFromDays(daysSinceLastRfq);
+const strategicClass = custStatus.status === 'dormant' ? 'Dormant' : healthScore < 30 ? 'At Risk' : healthScore >= 75 && pipelineValue > 5000000 ? 'Strategic' : healthScore >= 55 ? 'Preferred' : 'Standard';
+const dormStatus = custStatus.label;
 
 // Year performance sorted
 const yearPerf = Object.entries(yearMap).map(([y, d]) => ({year: parseInt(y), ...d, winRate: (d.won+d.lost)>0 ? Math.round(d.won/(d.won+d.lost)*100) : 0, avgVal: d.received>0 ? Math.round(d.totalVal/d.received) : 0})).sort((a,b) => a.year - b.year);
@@ -166,10 +168,10 @@ const recentYears = yearPerf.slice(-2);
 const revGrowth = recentYears.length >= 2 && recentYears[0].revenue > 0 ? Math.round(((recentYears[1].revenue - recentYears[0].revenue) / recentYears[0].revenue) * 100) : 0;
 const rfqTrend = recentYears.length >= 2 ? (recentYears[1].received > recentYears[0].received ? 'Increasing' : recentYears[1].received < recentYears[0].received ? 'Declining' : 'Stable') : 'Stable';
 const pipelineHealth = pipelineValue > 5000000 ? 'Strong' : pipelineValue > 1000000 ? 'Moderate' : 'Weak';
-const riskLevel = dormStatus === 'At Risk' ? 'High' : dormStatus === 'Dormant' ? 'Medium' : dormStatus === 'Cooling' ? 'Low' : 'None';
+const riskLevel = custStatus.riskLevel === 'high' ? 'High' : custStatus.riskLevel === 'medium' ? 'Medium' : 'Low';
 
 let recommendation = '';
-if (daysSinceLastRfq > 90) recommendation = `No RFQ received for ${daysSinceLastRfq} days. Immediate engagement required.`;
+if (daysSinceLastRfq >= THRESHOLDS.COOLING) recommendation = `No RFQ received for ${daysSinceLastRfq} days. Immediate engagement required.`;
 else if (revGrowth > 20) recommendation = `Revenue growing ${revGrowth}% YoY. Strengthen relationship and expand product coverage.`;
 else if (winRate < 30 && closed > 3) recommendation = `Win rate at ${winRate}%. Review pricing strategy and loss reasons.`;
 else if (pipelineValue > 5000000) recommendation = `Strong pipeline of ${fmtC(pipelineValue).compact}. Focus on conversion.`;
@@ -177,7 +179,7 @@ else recommendation = 'Stable account. Monitor RFQ frequency and maintain engage
 
 const gradeColors: Record<string, string> = { Excellent: 'text-success', Good: 'text-blue-400', Fair: 'text-amber-400', Poor: 'text-orange-400', Critical: 'text-danger' };
 const classColors: Record<string, string> = { Strategic: 'bg-purple-500/10 text-purple-400', Preferred: 'bg-blue-500/10 text-blue-400', Standard: 'bg-gray-500/10 text-gray-400', 'At Risk': 'bg-danger/10 text-danger', Dormant: 'bg-amber-500/10 text-amber-400' };
-const dormColorMap: Record<string, string> = { Healthy: 'text-success', Cooling: 'text-amber-400', Dormant: 'text-orange-400', 'At Risk': 'text-danger' };
+const dormColorMap: Record<string, string> = { Active: 'text-success', Cooling: 'text-warning', Dormant: 'text-danger' };
 ---
 
 
@@ -381,7 +383,7 @@ const dormColorMap: Record<string, string> = { Healthy: 'text-success', Cooling:
       <div class="flex justify-between"><span class="text-xs text-text-muted">Status</span><span class={`text-sm font-bold ${dormColorMap[dormStatus] || ''}`}>{dormStatus}</span></div>
       <div class="flex justify-between"><span class="text-xs text-text-muted">Risk Level</span><span class={`text-sm font-bold ${riskLevel === 'High' ? 'text-danger' : riskLevel === 'Medium' ? 'text-amber-400' : 'text-success'}`}>{riskLevel}</span></div>
     </div>
-    {daysSinceLastRfq > 60 && daysSinceLastRfq < 999 && <div class="mt-3 p-2 bg-danger/10 border border-danger/20 rounded-lg"><p class="text-xs text-danger">⚠️ No RFQ for {daysSinceLastRfq} days</p></div>}
+    {daysSinceLastRfq >= THRESHOLDS.COOLING && daysSinceLastRfq < 999 && <div class="mt-3 p-2 bg-danger/10 border border-danger/20 rounded-lg"><p class="text-xs text-danger">⚠️ No RFQ for {daysSinceLastRfq} days</p></div>}
   </div>
 
   <div class="bg-surface-card border border-border rounded-xl p-5">

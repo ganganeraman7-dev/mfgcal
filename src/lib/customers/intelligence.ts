@@ -3,6 +3,8 @@
  * Health scoring, trend analysis, rankings, opportunities, alerts.
  */
 
+import { getStatusFromDays } from './status';
+
 // ============================================================
 // TYPES
 // ============================================================
@@ -70,10 +72,8 @@ export interface CustomerRanking {
 // ============================================================
 
 export function calculateHealthStatus(daysSinceLastRfq: number): CustomerHealth {
-  if (daysSinceLastRfq <= 30) return 'active';
-  if (daysSinceLastRfq <= 90) return 'cooling';
-  if (daysSinceLastRfq <= 180) return 'dormant';
-  return 'at_risk';
+  const result = getStatusFromDays(daysSinceLastRfq);
+  return result.status as CustomerHealth;
 }
 
 export function calculateHealthScore(params: {

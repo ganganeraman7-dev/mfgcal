@@ -3,6 +3,7 @@ export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 import { formatCurrency, formatCompactCurrency } from '../../../lib/currency';
 import { todayIST } from '../../../lib/rfq-filters';
+import { getStatusFromDays, THRESHOLDS } from '../../../lib/customers/status';
 import { logAudit, getClientIp } from '../../../lib/audit';
 
 const user = Astro.locals.user!;
@@ -82,10 +83,11 @@ for (const c of customers.results) {
 
   const lastRfqDateStr = lastRfqDate?.slice(0, 10) || null;
   const daysSince = lastRfqDateStr ? Math.floor((new Date(today + 'T00:00:00Z').getTime() - new Date(lastRfqDateStr + 'T00:00:00Z').getTime()) / 86400000) : null;
-  let healthStatus: 'active' | 'cooling' | 'dormant' = 'dormant';
-  if (daysSince !== null && daysSince <= 30) { healthStatus = 'active'; activeCount++; }
-  else if (daysSince !== null && daysSince <= 90) { healthStatus = 'cooling'; coolingCount++; }
-  else { dormantCount++; }
+  const statusResult = getStatusFromDays(daysSince ?? 999);
+  const healthStatus = statusResult.status;
+  if (healthStatus === 'active') activeCount++;
+  else if (healthStatus === 'cooling') coolingCount++;
+  else dormantCount++;
 
   customerStats[c.id] = { total, won, lost, active, winRate: (won + lost) > 0 ? Math.round((won / (won + lost)) * 100) : 0, totalValue, wonValue, pipelineValue, lastRfqDate: lastRfqDateStr, daysSince, healthStatus };
 
