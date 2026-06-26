@@ -137,7 +137,7 @@ interface GeneratedRfq {
 function generateAllRfqs(rand: () => number): GeneratedRfq[] {
   const rfqs: GeneratedRfq[] = [];
   let rfqCounter = 1001;
-  const now = new Date(2026, 5, 13); // June 13, 2026
+  const now = new Date(2026, 5, 26); // June 26, 2026
 
   for (const [yearStr, targets] of Object.entries(MONTHLY_TARGETS)) {
     const year = parseInt(yearStr);
@@ -247,7 +247,7 @@ function generateAllRfqs(rand: () => number): GeneratedRfq[] {
   const activeCustomers = [0, 1, 2, 3, 4, 5, 6, 7, 8];
   for (const ci of activeCustomers) {
     const recentDate = randomDateInMonth(2026, 4, rand); // May 2026
-    const d = new Date(2026, 5, Math.floor(rand() * 10) + 2, 10, 30); // June 2-12
+    const d = new Date(2026, 5, Math.floor(rand() * 10) + 15, 10, 30); // June 15-25
     const part = pick(PARTS, rand);
     const qty = pick(QUANTITIES, rand);
     const basePrice = part.thickness * 50 + rand() * 200;
