@@ -1,3 +1,4 @@
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import type { APIRoute } from 'astro';
 import { canManageTeam, ROLE_LABELS, type Role } from '../../lib/rbac';
@@ -5,8 +6,8 @@ import { sendEmail } from '../../lib/email';
 
 export const POST: APIRoute = async ({ locals, request }) => {
   const user = locals.user;
-  const db = locals.runtime.env.DB;
-  const brevoKey = locals.runtime.env.BREVO_API_KEY;
+  const db = env.DB;
+  const brevoKey = env.BREVO_API_KEY;
   if (!user || !canManageTeam(user.role)) return new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
 
   const { invitation_id } = await request.json() as any;

@@ -1,0 +1,133 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { advanceWorkflow } from '../src/lib/rfq-pipeline';
+
+/**
+ * DEPARTMENT REVIEW — REAL-SCHEMA INTEGRATION SUITE
+ * --------------------------------------------------
+ * The mock-based transition tests can't catch wrong column names because they
+ * return canned values. This suite builds the ACTUAL deployed schema
+ * (schema.sql + migrations, incl. 051) in node:sqlite and runs advanceWorkflow
+ * for real — so a query like `users.department_id` / `users.is_active`
+ * (which don't exist) WOULD surface as a thrown error here.
+ */
+
+class Stmt {
+  constructor(private db: DatabaseSync, private sql: string, private binds: any[] = []) {}
+  bind(...args: any[]) { return new Stmt(this.db, this.sql, args); }
+  async first<T = any>(): Promise<T | null> { return (this.db.prepare(this.sql).get(...this.binds) as T) ?? null; }
+  async all<T = any>(): Promise<{ results: T[] }> { return { results: this.db.prepare(this.sql).all(...this.binds) as T[] }; }
+  async run() { return { success: true, meta: this.db.prepare(this.sql).run(...this.binds) } as any; }
+  _exec() { this.db.prepare(this.sql).run(...this.binds); }
+}
+class D1Adapter {
+  constructor(public raw: DatabaseSync) {}
+  prepare(sql: string) { return new Stmt(this.raw, sql); }
+  async batch(stmts: Stmt[]) { const out: any[] = []; for (const s of stmts) { (s as any)._exec(); out.push({ success: true }); } return out; }
+}
+
+function splitStatements(sql: string): string[] {
+  return sql.split('\n').map(l => { const i = l.indexOf('--'); return i >= 0 ? l.slice(0, i) : l; })
+    .join('\n').split(';').map(s => s.trim()).filter(Boolean);
+}
+function applyTolerant(db: DatabaseSync, sql: string) {
+  for (const s of splitStatements(sql)) { try { db.exec(s); } catch { /* ignore dup/already-exists */ } }
+}
+
+let raw: DatabaseSync;
+let db: any;
+const CO = 'co-1';
+
+beforeEach(() => {
+  if (typeof globalThis.crypto?.randomUUID !== 'function') {
+    // @ts-ignore
+    globalThis.crypto = { ...(globalThis.crypto || {}), randomUUID: () => 'uuid-' + Math.random().toString(36).slice(2) } as any;
+  }
+  raw = new DatabaseSync(':memory:');
+  raw.exec('PRAGMA foreign_keys = OFF;');
+  const root = process.cwd();
+  applyTolerant(raw, readFileSync(join(root, 'schema.sql'), 'utf8'));
+  for (const f of readdirSync(join(root, 'migrations')).filter(f => f.endsWith('.sql')).sort()) {
+    applyTolerant(raw, readFileSync(join(root, 'migrations', f), 'utf8'));
+  }
+  db = new D1Adapter(raw);
+
+  // Seed: company users + departments + RFQs ready to enter Department Review.
+  raw.exec(`INSERT INTO users (id,email,password_hash,name,department,status,company_id,created_at) VALUES
+    ('u-1','a@x.com','h','Alice','Business Development','active','${CO}','2026-01-01'),
+    ('u-q','q@x.com','h','Quinn','Quality','active','${CO}','2026-01-02')`);
+  raw.exec(`INSERT INTO customers (id,user_id,company_name,company_id) VALUES ('cust-1','u-1','Acme','${CO}')`);
+  raw.exec(`INSERT INTO departments (id,company_id,department_code,department_name,is_active,sort_order) VALUES
+    ('d-q','${CO}','QUAL','Quality',1,1),
+    ('d-t','${CO}','TOOL','Tooling',1,2)`);
+  const mkRfq = (id: string) => raw.exec(`INSERT INTO rfqs (id,user_id,customer_id,rfq_number,status,company_id,created_at) VALUES ('${id}','u-1','cust-1','RFQ-${id}','reviewing','${CO}','2026-06-01 10:00:00')`);
+  mkRfq('r-ok'); mkRfq('r-none'); mkRfq('r-noowner');
+
+  // r-ok: target for Quality (which has active user u-q)
+  raw.exec(`INSERT INTO rfq_department_targets (id,company_id,rfq_id,department_id,department_name,target_date,status) VALUES ('t-1','${CO}','r-ok','d-q','Quality','2026-07-15','not_started')`);
+  // r-noowner: target for Tooling (no active user in that department)
+  raw.exec(`INSERT INTO rfq_department_targets (id,company_id,rfq_id,department_id,department_name,target_date,status) VALUES ('t-2','${CO}','r-noowner','d-t','Tooling','2026-07-15','not_started')`);
+});
+
+describe('Send to Department Review — happy path (real schema)', () => {
+  it('does NOT throw (no users.department_id/is_active 500) and succeeds', async () => {
+    let threw = false; let res: any;
+    try { res = await advanceWorkflow(db, 'r-ok', 'reviewing', 'parallel_review', 'u-1', CO); }
+    catch { threw = true; }
+    expect(threw, 'advanceWorkflow must not throw → no HTTP 500').toBe(false);
+    expect(res.success, JSON.stringify(res)).toBe(true);
+  });
+
+  it('atomically updates stage, creates a department task with an owner, and marks the target assigned', async () => {
+    await advanceWorkflow(db, 'r-ok', 'reviewing', 'parallel_review', 'u-1', CO);
+
+    const rfq = raw.prepare(`SELECT status FROM rfqs WHERE id='r-ok'`).get() as any;
+    expect(rfq.status).toBe('parallel_review');
+
+    const tasks = raw.prepare(`SELECT * FROM rfq_department_tasks WHERE rfq_id='r-ok'`).all() as any[];
+    expect(tasks.length).toBe(1);
+    expect(tasks[0].assigned_to).toBe('u-q');       // owner resolved via users.department = departments.department_name
+    expect(tasks[0].status).toBe('assigned');
+
+    const target = raw.prepare(`SELECT status, assigned_to FROM rfq_department_targets WHERE id='t-1'`).get() as any;
+    expect(target.status).toBe('assigned');
+    expect(target.assigned_to).toBe('u-q');
+
+    const activity = raw.prepare(`SELECT COUNT(*) c FROM activity WHERE entity_id='r-ok' AND type='status_changed'`).get() as any;
+    expect(activity.c).toBeGreaterThanOrEqual(1);    // audit trail written in same batch
+  });
+});
+
+describe('Send to Department Review — validation guards (4xx, not 500)', () => {
+  it('blocks entry when NO department is selected, and does not change the stage', async () => {
+    const res = await advanceWorkflow(db, 'r-none', 'reviewing', 'parallel_review', 'u-1', CO);
+    expect(res.success).toBe(false);
+    expect(res.error).toMatch(/select at least one department/i);
+    const rfq = raw.prepare(`SELECT status FROM rfqs WHERE id='r-none'`).get() as any;
+    expect(rfq.status).toBe('reviewing'); // unchanged — atomic, no partial write
+    const tasks = raw.prepare(`SELECT COUNT(*) c FROM rfq_department_tasks WHERE rfq_id='r-none'`).get() as any;
+    expect(tasks.c).toBe(0);
+  });
+
+  it('blocks entry when a selected department has no active owner', async () => {
+    const res = await advanceWorkflow(db, 'r-noowner', 'reviewing', 'parallel_review', 'u-1', CO);
+    expect(res.success).toBe(false);
+    expect(res.error).toMatch(/no active owner/i);
+    expect(res.error).toMatch(/Tooling/);
+    const rfq = raw.prepare(`SELECT status FROM rfqs WHERE id='r-noowner'`).get() as any;
+    expect(rfq.status).toBe('reviewing');
+    const tasks = raw.prepare(`SELECT COUNT(*) c FROM rfq_department_tasks WHERE rfq_id='r-noowner'`).get() as any;
+    expect(tasks.c).toBe(0); // nothing created when blocked
+  });
+});
+
+describe('migration 051 — department tables exist with the right shape', () => {
+  it('rfq_department_tasks exists and rfq_department_targets has department_name/assigned_to/status', () => {
+    const tables = raw.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((r: any) => r.name);
+    expect(tables).toContain('rfq_department_tasks');
+    const cols = raw.prepare("PRAGMA table_info(rfq_department_targets)").all().map((r: any) => r.name);
+    expect(cols).toEqual(expect.arrayContaining(['department_name', 'assigned_to', 'status']));
+  });
+});

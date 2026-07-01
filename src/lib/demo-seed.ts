@@ -125,7 +125,7 @@ interface GeneratedRfq {
   quantity: number; quantity_unit: string; due_date: string;
   priority: string; status: string; estimated_value: number;
   currency_code: string; target_price: number; win_probability: number;
-  business_priority: string; follow_up_date: string;
+  business_priority: string;
   rfq_received_date: string; quote_submission_due_date: string;
   customer_decision_date: string; sop_date: string; expected_award_date: string;
   drawing_2d_available: number; drawing_3d_available: number;
@@ -167,8 +167,8 @@ function generateAllRfqs(rand: () => number): GeneratedRfq[] {
           // Recent
           status = pickWeighted(['reviewing', 'costing', 'quote_ready', 'quote_sent', 'won', 'lost'], [15, 25, 20, 20, 10, 10], rand);
         } else {
-          // Very recent
-          status = pickWeighted(['new', 'reviewing', 'costing'], [40, 35, 25], rand);
+          // Very recent (already handed to Product Development on save — never 'new')
+          status = pickWeighted(['reviewing', 'parallel_review', 'costing'], [40, 35, 25], rand);
         }
 
         const qty = pick(QUANTITIES, rand);
@@ -179,7 +179,6 @@ function generateAllRfqs(rand: () => number): GeneratedRfq[] {
 
         const dueDaysAfterCreate = Math.floor(rand() * 30) + 7;
         const dueDate = addDaysToDate(createdDate, dueDaysAfterCreate);
-        const followUpDate = addDaysToDate(createdDate, Math.floor(rand() * 14) + 3);
 
         // Assign project: customers 0-9 map to projects 0-9, ~60% of their RFQs get a project
         const projectIdx = custIdx < PROJECTS.length && rand() > 0.4 ? custIdx : null;
@@ -215,7 +214,6 @@ function generateAllRfqs(rand: () => number): GeneratedRfq[] {
           target_price: targetPrice,
           win_probability: winProb,
           business_priority: pick(BIZ_PRIORITIES, rand),
-          follow_up_date: formatDate(followUpDate),
           rfq_received_date: formatDate(createdDate),
           quote_submission_due_date: formatDate(dueDate),
           customer_decision_date: formatDate(addDaysToDate(dueDate, 14)),
@@ -262,11 +260,11 @@ function generateAllRfqs(rand: () => number): GeneratedRfq[] {
       product_number: `PN-RECENT-${ci}`, material: part.material, thickness: part.thickness,
       quantity: qty, quantity_unit: 'pieces',
       due_date: formatDate(addDaysToDate(d, 14)),
-      priority: 'medium', status: pickWeighted(['new', 'reviewing', 'costing'], [40, 35, 25], rand),
+      priority: 'medium', status: pickWeighted(['reviewing', 'parallel_review', 'costing'], [40, 35, 25], rand),
       estimated_value: Math.round(qty * basePrice),
       currency_code: 'INR', target_price: Math.round(basePrice * 0.9),
       win_probability: Math.round(30 + rand() * 50),
-      business_priority: 'normal', follow_up_date: formatDate(addDaysToDate(d, 7)),
+      business_priority: 'normal',
       rfq_received_date: formatDate(d), quote_submission_due_date: formatDate(addDaysToDate(d, 14)),
       customer_decision_date: formatDate(addDaysToDate(d, 28)),
       sop_date: formatDate(addDaysToDate(d, 120)), expected_award_date: formatDate(addDaysToDate(d, 21)),
@@ -377,7 +375,7 @@ export async function seedDemoData(db: D1Database): Promise<{ success: boolean; 
       const r = rfqs[i];
       const id = `rfq-${String(i + 1).padStart(4, '0')}`;
       rfqIds.push(id);
-      stmts.push(db.prepare(`INSERT INTO rfqs (id, user_id, project_id, customer_id, rfq_number, customer_rfq_number, rfq_type, rfq_source, part_name, product_category, product_number, material, thickness, quantity, quantity_unit, due_date, priority, status, estimated_value, currency_code, target_price, win_probability, business_priority, follow_up_date, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, expected_award_date, customer_location, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, is_draft, notes, created_at, updated_at, won_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`)
+      stmts.push(db.prepare(`INSERT INTO rfqs (id, user_id, project_id, customer_id, rfq_number, customer_rfq_number, rfq_type, rfq_source, part_name, product_category, product_number, material, thickness, quantity, quantity_unit, due_date, priority, status, estimated_value, currency_code, target_price, win_probability, business_priority, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, expected_award_date, customer_location, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, is_draft, notes, created_at, updated_at, won_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`)
         .bind(
           id, DEMO_USER.id,
           r.project_idx !== null ? projectIds[r.project_idx] : null,
@@ -387,7 +385,7 @@ export async function seedDemoData(db: D1Database): Promise<{ success: boolean; 
           r.material, r.thickness, r.quantity, r.quantity_unit,
           r.due_date, r.priority, r.status,
           r.estimated_value, r.currency_code, r.target_price, r.win_probability,
-          r.business_priority, r.follow_up_date,
+          r.business_priority,
           r.rfq_received_date, r.quote_submission_due_date, r.customer_decision_date,
           r.sop_date, r.expected_award_date, r.customer_location,
           r.drawing_2d_available, r.drawing_3d_available, r.step_file_available, r.dxf_file_available,
@@ -429,7 +427,6 @@ export async function seedDemoData(db: D1Database): Promise<{ success: boolean; 
     { type: 'rfq_due', title: 'RFQ Due Tomorrow', message: `${rfqs[rfqs.length - 1]?.rfq_number || 'RFQ'} is due tomorrow`, link: `/workspace/rfqs/${rfqIds[rfqIds.length - 1]}` },
     { type: 'rfq_overdue', title: 'RFQ Overdue', message: `${rfqs[rfqs.length - 5]?.rfq_number || 'RFQ'} is overdue by 2 days`, link: `/workspace/rfqs/${rfqIds[rfqIds.length - 5]}` },
     { type: 'rfq_won', title: 'RFQ Won!', message: 'Tata Auto Components order confirmed — ₹4.2L', link: `/workspace/rfqs/${rfqIds[0]}` },
-    { type: 'follow_up', title: 'Follow-up Reminder', message: `Follow up on ${rfqs[rfqs.length - 3]?.rfq_number || 'RFQ'}`, link: `/workspace/rfqs/${rfqIds[rfqIds.length - 3]}` },
     { type: 'rfq_due', title: 'RFQ Due This Week', message: `${rfqs[rfqs.length - 8]?.rfq_number || 'RFQ'} due in 3 days`, link: `/workspace/rfqs/${rfqIds[rfqIds.length - 8]}` },
   ].map((n, i) => db.prepare('INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(`notif-${String(i + 1).padStart(3, '0')}`, DEMO_USER.id, rfqIds[Math.max(0, rfqIds.length - (i + 1) * 5)], n.type, n.title, n.message, n.link, 0, `2026-06-${String(13 - i).padStart(2, '0')} 10:00:00`));
@@ -466,7 +463,7 @@ export async function seedDemoData(db: D1Database): Promise<{ success: boolean; 
   // ─── Final Report ────────────────────────────────────────────────────────
   const wonCount = rfqs.filter(r => r.status === 'won').length;
   const lostCount = rfqs.filter(r => r.status === 'lost').length;
-  const pipelineValue = rfqs.filter(r => !['won', 'lost'].includes(r.status)).reduce((sum, r) => sum + r.estimated_value, 0);
+  const pipelineValue = rfqs.filter(r => ['quote_sent', 'quote_submitted'].includes(r.status)).reduce((sum, r) => sum + r.estimated_value, 0);
 
   const report = {
     customers: CUSTOMERS.length,

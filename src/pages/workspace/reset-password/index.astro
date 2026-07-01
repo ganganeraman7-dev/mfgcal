@@ -1,9 +1,10 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import '../../../styles/global.css';
 import { resetPassword } from '../../../lib/auth';
 
-const db = Astro.locals.runtime.env.DB;
+const db = env.DB;
 const token = Astro.url.searchParams.get('token') || '';
 let error = '';
 let success = false;

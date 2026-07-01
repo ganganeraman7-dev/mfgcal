@@ -12,6 +12,7 @@ export interface User {
   department: string | null;
   created_at: string;
   role: import('./rbac').Role;
+  access_type: import('./rbac').AccessType | null;
   vendor_id?: string | null;
 }
 
@@ -40,7 +41,7 @@ export async function hashPassword(password: string): Promise<string> {
 
 async function verifyPassword(password: string, stored: string): Promise<boolean> {
   // Support both legacy (salt:hash) and new (pbkdf2:iterations:salt:hash) formats
-  let salt: Uint8Array, iterations: number, storedHash: string;
+  let salt: BufferSource, iterations: number, storedHash: string;
   if (stored.startsWith('pbkdf2:')) {
     const parts = stored.split(':');
     iterations = parseInt(parts[1]);
@@ -80,7 +81,7 @@ export async function createUser(db: D1Database, email: string, password: string
     db.prepare('INSERT INTO users (id, email, password_hash, name, company, company_id, role, onboarding_completed) VALUES (?, ?, ?, ?, ?, ?, ?, 0)').bind(id, email.toLowerCase(), password_hash, name, company || null, companyId, 'owner'),
     db.prepare('INSERT INTO user_settings (user_id) VALUES (?)').bind(id),
   ]);
-  return { id, email: email.toLowerCase(), name, company: company || null, company_id: companyId, department: null, created_at: new Date().toISOString(), role: 'owner' };
+  return { id, email: email.toLowerCase(), name, company: company || null, company_id: companyId, department: null, created_at: new Date().toISOString(), role: 'owner', access_type: null };
 }
 
 /** Create user from invitation (joins existing company, does NOT create a new one) */
@@ -92,15 +93,15 @@ export async function createInvitedUser(db: D1Database, email: string, password:
     db.prepare('INSERT INTO users (id, email, password_hash, name, company, company_id, role, department) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(id, email.toLowerCase(), password_hash, name, companyRow?.name || null, companyId, role, department || null),
     db.prepare('INSERT INTO user_settings (user_id) VALUES (?)').bind(id),
   ]);
-  return { id, email: email.toLowerCase(), name, company: companyRow?.name || null, company_id: companyId, department: department || null, created_at: new Date().toISOString(), role: role as any };
+  return { id, email: email.toLowerCase(), name, company: companyRow?.name || null, company_id: companyId, department: department || null, created_at: new Date().toISOString(), role: role as any, access_type: null };
 }
 
 export async function authenticateUser(db: D1Database, email: string, password: string): Promise<User | null> {
-  const row = await db.prepare('SELECT id, email, password_hash, name, company, company_id, department, created_at, role FROM users WHERE email = ?').bind(email.toLowerCase()).first<any>();
+  const row = await db.prepare('SELECT id, email, password_hash, name, company, company_id, department, created_at, role, access_type FROM users WHERE email = ?').bind(email.toLowerCase()).first<any>();
   if (!row) return null;
   const valid = await verifyPassword(password, row.password_hash);
   if (!valid) return null;
-  return { id: row.id, email: row.email, name: row.name, company: row.company, company_id: row.company_id || null, department: row.department || null, created_at: row.created_at, role: row.role || 'viewer' };
+  return { id: row.id, email: row.email, name: row.name, company: row.company, company_id: row.company_id || null, department: row.department || null, created_at: row.created_at, role: row.role || 'viewer', access_type: row.access_type || null };
 }
 
 export async function createSession(db: D1Database, userId: string, request?: Request): Promise<Session> {

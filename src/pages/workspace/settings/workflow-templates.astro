@@ -1,10 +1,12 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
+import { isOwnerOrAdmin } from '../../../lib/rbac';
 
 const user = Astro.locals.user!;
-if (!['owner', 'admin', 'super_admin'].includes(user.role)) return Astro.redirect('/workspace/403');
-const db = Astro.locals.runtime.env.DB;
+if (!isOwnerOrAdmin(user.role)) return Astro.redirect('/workspace/403');
+const db = env.DB;
 let success = '';
 let error = '';
 

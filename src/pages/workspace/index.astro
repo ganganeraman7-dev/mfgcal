@@ -1,12 +1,19 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../layouts/WorkspaceLayout.astro';
 import RoleDashboard from '../../components/RoleDashboard.astro';
+import BdDashboard from '../../components/BdDashboard.astro';
+import PdDashboard from '../../components/PdDashboard.astro';
+import DeptReviewerDashboard from '../../components/DeptReviewerDashboard.astro';
+import PricingDashboard from '../../components/PricingDashboard.astro';
+import MgmtDashboard from '../../components/MgmtDashboard.astro';
 import { SQL, REMINDER_SQL, DATE_NOW_IST, todayIST } from '../../lib/rfq-filters';
 import { formatCompactCurrency } from '../../lib/currency';
+import { getStageLabel } from '../../lib/rfq-pipeline';
 
 const user = Astro.locals.user!;
-const db = Astro.locals.runtime.env.DB;
+const db = env.DB;
 import { getWorkflowRole } from '../../lib/rbac';
 import { getUserTier } from '../../lib/workspaces';
 const wfRole = getWorkflowRole(user);
@@ -23,7 +30,7 @@ if (wfRole === 'business_development') {
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'quote_ready'`).bind(user.company_id).first<{c:number}>(),
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'won'`).bind(user.company_id).first<{c:number}>(),
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'lost'`).bind(user.company_id).first<{c:number}>(),
-    db.prepare(`SELECT COALESCE(SUM(estimated_value),0) as v FROM rfqs WHERE company_id = ? AND status NOT IN ('won','lost','archived')`).bind(user.company_id).first<{v:number}>(),
+    db.prepare(`SELECT COALESCE(SUM(estimated_value),0) as v FROM rfqs WHERE company_id = ? AND status IN ('quote_sent','quote_submitted')`).bind(user.company_id).first<{v:number}>(),
   ]);
   const wonN = won?.c||0; const lostN = lost?.c||0;
   roleData = { created: created?.c||0, awaitingPD: awaitingPD?.c||0, awaitingQuote: awaitingQuote?.c||0, won: wonN, lost: lostN, winRate: (wonN+lostN)>0?Math.round((wonN/(wonN+lostN))*100):0, pipeline: pipeline?.v||0 };
@@ -89,7 +96,7 @@ if (isDeptUser) {
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE ${myWorkFilter} AND ${SQL.active}`).bind(...myWorkBinds).first<{c:number}>().catch(()=>({c:0})),
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE ${myWorkFilter} AND ${SQL.overdue}`).bind(...myWorkBinds).first<{c:number}>().catch(()=>({c:0})),
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE ${myWorkFilter} AND ${SQL.active} AND quote_submission_due_date <= date('now','+5 hours','+30 minutes')`).bind(...myWorkBinds).first<{c:number}>().catch(()=>({c:0})),
-    db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.active} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>(),
+    db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.pipeline} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>(),
     db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.won} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>(),
     db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.lost} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>(),
     db.prepare(`SELECT r.id, r.rfq_number, r.part_name, r.quote_submission_due_date, r.status, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND ${REMINDER_SQL.overdue} ORDER BY r.quote_submission_due_date ASC`).bind(user.company_id).all<any>(),
@@ -137,7 +144,8 @@ function timeAgo(date: string) {
   return `${days}d ago`;
 }
 
-const stageNames: Record<string,string> = { new:'New', reviewing:'Product Development Review', parallel_review:'Parallel Department Review', consolidation:'Consolidation', costing:'Customer Pricing', quote_preparation:'Quote Preparation', management_review:'Management Review', quote_ready:'Quote Ready', quote_sent:'Quote Sent', won:'Won', lost:'Lost', archived:'Archived' };
+// Stage labels come from the single canonical source (rfq-pipeline.getStageLabel).
+const stageNames = new Proxy({} as Record<string, string>, { get: (_t, key: string) => getStageLabel(key) });
 
 function humanizeActivity(desc: string): string {
   // Convert "Status changed: costing → management_review" to human-readable
@@ -172,235 +180,12 @@ function humanizeActivity(desc: string): string {
     </div>
 
     <!-- ROLE-BASED KPIs -->
-    {wfRole === 'business_development' && <RoleDashboard role="business_development" data={roleData} pipelineDisplay={pipelineDisplay} />}
-    {wfRole === 'product_development' && <RoleDashboard role="product_development" data={roleData} pipelineDisplay="" />}
-    {['manufacturing_engineering','tool_engineering','material','sourcing'].includes(wfRole) && <RoleDashboard role="dept_reviewer" data={roleData} pipelineDisplay="" />}
-    {wfRole === 'customer_pricing' && <RoleDashboard role="customer_pricing" data={roleData} pipelineDisplay="" />}
+    {wfRole === 'business_development' && <BdDashboard user={user} db={db} />}
+    {wfRole === 'product_development' && <PdDashboard user={user} db={db} />}
+    {['manufacturing_engineering','tool_engineering','material','sourcing'].includes(wfRole) && <DeptReviewerDashboard user={user} db={db} deptType={wfRole} />}
+    {wfRole === 'customer_pricing' && <PricingDashboard user={user} db={db} />}
+    {(wfRole === 'management' || wfRole === 'admin' || wfRole === 'read_only') && <MgmtDashboard user={user} db={db} />}
 
-    {(wfRole === 'management' || wfRole === 'admin') && (
-      <p class="text-xs text-text-muted">Full executive view</p>
-      <a href="/workspace/queue" class="inline-flex items-center gap-2 mt-2 px-4 py-2 bg-primary text-white text-xs font-medium rounded-lg hover:bg-primary-hover transition-colors">📊 Department Queue & Bottleneck Dashboard →</a>
-    )}
-
-    <!-- Generic KPI Cards (hidden for department users) -->
-    {!isDeptUser && <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-      {kpis.map(kpi => (
-        <a href={kpi.href} title={kpi.tooltip} class="bg-surface-card border border-border rounded-xl p-4 hover:border-primary hover:-translate-y-1 hover:shadow-lg cursor-pointer transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 focus:ring-offset-surface block">
-          <div class="flex items-center gap-2 mb-2">
-            <div class:list={["w-8 h-8 rounded-lg flex items-center justify-center", `bg-${kpi.color}/10`]}>
-              {kpi.icon === 'clipboard' && <svg class="w-4 h-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>}
-              {kpi.icon === 'clock' && <svg class="w-4 h-4 text-warning" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>}
-              {kpi.icon === 'alert' && <svg class="w-4 h-4 text-danger" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0zM12 9v4M12 17h.01"/></svg>}
-              {kpi.icon === 'check' && <svg class="w-4 h-4 text-success" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><path d="M22 4L12 14.01l-3-3"/></svg>}
-              {kpi.icon === 'x' && <svg class="w-4 h-4 text-danger" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M15 9l-6 6M9 9l6 6"/></svg>}
-            </div>
-          </div>
-          <p class="text-2xl font-bold">{kpi.value}</p>
-          <p class="text-xs text-text-muted mt-0.5">{kpi.label}</p>
-        </a>
-      ))}
-    </div>
-
-    <!-- Two-column layout for activity and upcoming -->
-    <div class="grid lg:grid-cols-3 gap-6">
-      <!-- Pipeline / Won / Lost Value -->
-      {(pipelineValue.results.length > 0 || wonValue.results.length > 0 || lostValue.results.length > 0) && (
-        <div class="lg:col-span-3 grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div class="bg-surface-card border border-border rounded-xl p-5 flex flex-col">
-            <div class="flex items-center gap-2 mb-3">
-              <span class="w-2 h-2 rounded-full bg-blue-500"></span>
-              <h3 class="heading-3-label">Active Pipeline</h3>
-            </div>
-            <div class="space-y-2 flex-1">
-              {pipelineValue.results.length > 0 ? pipelineValue.results.map(row => (
-                <div class="flex items-center justify-between">
-                  <span class="text-xs text-text-muted">{row.currency_code}</span>
-                  <span class="text-sm font-semibold text-blue-500" title={formatCompactCurrency(Number(row.total), row.currency_code).full}>{formatCompactCurrency(Number(row.total), row.currency_code).compact}</span>
-                </div>
-              )) : <p class="text-xs text-text-muted">No data</p>}
-            </div>
-          </div>
-          <div class="bg-surface-card border border-border rounded-xl p-5 flex flex-col">
-            <div class="flex items-center gap-2 mb-3">
-              <span class="w-2 h-2 rounded-full bg-success"></span>
-              <h3 class="heading-3-label">Won Value</h3>
-            </div>
-            <div class="space-y-2 flex-1">
-              {wonValue.results.length > 0 ? wonValue.results.map(row => (
-                <div class="flex items-center justify-between">
-                  <span class="text-xs text-text-muted">{row.currency_code}</span>
-                  <span class="text-sm font-semibold text-success" title={formatCompactCurrency(Number(row.total), row.currency_code).full}>{formatCompactCurrency(Number(row.total), row.currency_code).compact}</span>
-                </div>
-              )) : <p class="text-xs text-text-muted">No data</p>}
-            </div>
-          </div>
-          <div class="bg-surface-card border border-border rounded-xl p-5 flex flex-col">
-            <div class="flex items-center gap-2 mb-3">
-              <span class="w-2 h-2 rounded-full bg-danger"></span>
-              <h3 class="heading-3-label">Lost Value</h3>
-            </div>
-            <div class="space-y-2 flex-1">
-              {lostValue.results.length > 0 ? lostValue.results.map(row => (
-                <div class="flex items-center justify-between">
-                  <span class="text-xs text-text-muted">{row.currency_code}</span>
-                  <span class="text-sm font-semibold text-danger" title={formatCompactCurrency(Number(row.total), row.currency_code).full}>{formatCompactCurrency(Number(row.total), row.currency_code).compact}</span>
-                </div>
-              )) : <p class="text-xs text-text-muted">No data</p>}
-            </div>
-          </div>
-        </div>
-      )}
-
-      <!-- Recent Activity + Reminder Center — 2-col layout -->
-      <div class:list={["lg:col-span-3 grid grid-cols-1 gap-4", !isDeptUser && "lg:grid-cols-2"]}>
-        <!-- Recent Activity -->
-        <div class="bg-surface-card border border-border rounded-xl flex flex-col min-h-[360px] max-h-[420px]">
-          <div class="p-4 border-b border-border shrink-0">
-            <h2 class="heading-2-workspace">Recent Activity</h2>
-          </div>
-          <div class="p-4 overflow-y-auto flex-1">
-            {recentActivity.results.length === 0 ? (
-              <p class="text-sm text-text-muted text-center py-6">No activity yet.</p>
-            ) : (
-              <div class="space-y-3">
-                {recentActivity.results.map(item => (
-                  <div class="flex items-start gap-3">
-                    <div class="w-2 h-2 rounded-full bg-primary mt-2 shrink-0"></div>
-                    <div class="flex-1">
-                      <p class="text-sm">{humanizeActivity(item.description)}</p>
-                      <p class="text-xs text-text-muted">{timeAgo(item.created_at)}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <!-- Reminder Center (hidden for department users) -->
-        {!isDeptUser && <div class="bg-surface-card border border-border rounded-xl flex flex-col min-h-[360px] max-h-[420px]">
-          <div class="p-4 border-b border-border shrink-0">
-            <h2 class="heading-2-workspace flex items-center gap-2">
-              <svg class="w-4 h-4 text-warning" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 01-3.46 0"/></svg>
-              Reminder Center
-            </h2>
-          </div>
-          <div class="p-4 overflow-y-auto flex-1">
-            {(overdueList.results.length === 0 && dueTodayList.results.length === 0) ? (
-              <p class="text-sm text-text-muted text-center py-6">No urgent items — all caught up!</p>
-            ) : (
-              <div class="grid grid-cols-2 gap-3">
-                <div>
-                  <h4 class="text-xs font-medium text-danger mb-2 uppercase tracking-wide">🚨 Overdue ({overdueList.results.length})</h4>
-                  <div class="space-y-1.5" data-paginated-col><div data-paginated-list>
-                    {overdueList.results.map((r: any) => {
-                      const daysOverdue = Math.floor((Date.now() - new Date(r.quote_submission_due_date).getTime()) / 86400000);
-                      return (
-                        <a href={`/workspace/rfqs/${r.id}`} data-paginated-item class="block p-2 bg-danger/5 border border-danger/20 rounded-lg hover:bg-danger/10 transition-colors">
-                          <p class="text-xs font-medium truncate">{r.rfq_number}</p>
-                          {r.customer_name && <p class="text-[10px] text-text-muted truncate">{r.customer_name}</p>}
-                          <div class="flex items-center justify-between mt-0.5">
-                            <span class="text-[10px] text-danger">{daysOverdue}d overdue</span>
-                            <span class="text-[10px] px-1 rounded bg-surface-elevated text-text-muted capitalize">{r.status?.replace(/_/g, ' ')}</span>
-                          </div>
-                        </a>
-                      );
-                    })}
-                  </div></div>
-                </div>
-                <div>
-                  <h4 class="text-xs font-medium text-warning mb-2 uppercase tracking-wide">⚠ Due Today ({dueTodayList.results.length})</h4>
-                  <div class="space-y-1.5" data-paginated-col><div data-paginated-list>
-                    {dueTodayList.results.map((r: any) => (
-                      <a href={`/workspace/rfqs/${r.id}`} data-paginated-item class="block p-2 bg-warning/5 border border-warning/20 rounded-lg hover:bg-warning/10 transition-colors">
-                        <p class="text-xs font-medium truncate">{r.rfq_number}</p>
-                        {r.customer_name && <p class="text-[10px] text-text-muted truncate">{r.customer_name}</p>}
-                        <span class="text-[10px] px-1 rounded bg-surface-elevated text-text-muted capitalize">{r.status?.replace(/_/g, ' ')}</span>
-                      </a>
-                    ))}
-                  </div></div>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>}
-      </div>
-    </div>
-
-    <!-- My Work Queue -->
-    <div class="bg-surface-card border border-border rounded-xl">
-      <div class="p-4 border-b border-border">
-        <h2 class="heading-2-workspace flex items-center gap-2">
-          <svg class="w-4 h-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
-          {isManagerRole ? 'Company Work Queue' : 'My Work Queue'}
-        </h2>
-      </div>
-      <div class="p-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <a href={isManagerRole ? "/workspace/rfqs?status=open" : isDeptUser ? "/workspace/queue" : "/workspace/rfqs?assigned_to=me&status=open"} class="flex items-center gap-3 p-4 bg-primary/5 border border-primary/20 rounded-lg hover:bg-primary/10 transition-colors">
-          <div class="text-2xl font-bold text-primary">{myWorkQueue.pending}</div>
-          <div><p class="text-sm font-medium">{isManagerRole ? 'Active RFQs' : 'My Pending RFQs'}</p><p class="text-xs text-text-muted">{isManagerRole ? 'Company-wide active' : 'Assigned to me, active'}</p></div>
-        </a>
-        <a href={isManagerRole ? "/workspace/rfqs?due_date=overdue&status=open" : isDeptUser ? "/workspace/queue" : "/workspace/rfqs?assigned_to=me&due_date=overdue"} class="flex items-center gap-3 p-4 bg-danger/5 border border-danger/20 rounded-lg hover:bg-danger/10 transition-colors">
-          <div class="text-2xl font-bold text-danger">{myWorkQueue.overdue}</div>
-          <div><p class="text-sm font-medium">{isManagerRole ? 'Overdue RFQs' : 'My Overdue RFQs'}</p><p class="text-xs text-text-muted">Past due date</p></div>
-        </a>
-        <a href={isManagerRole ? "/workspace/rfqs?due_date=due_this_week&status=open" : isDeptUser ? "/workspace/queue" : "/workspace/rfqs?assigned_to=me&due_date=due_this_week"} class="flex items-center gap-3 p-4 bg-warning/5 border border-warning/20 rounded-lg hover:bg-warning/10 transition-colors">
-          <div class="text-2xl font-bold text-warning">{myWorkQueue.awaitingAction}</div>
-          <div><p class="text-sm font-medium">Awaiting Action</p><p class="text-xs text-text-muted">Due today or overdue</p></div>
-        </a>
-      </div>
-    </div>
-
-    <!-- Quick Actions -->
-    {!isDeptUser && <div class="grid sm:grid-cols-3 gap-3">
-      <a href="/workspace/rfqs/new" class="flex items-center gap-3 p-4 bg-surface-card border border-border rounded-xl hover:border-primary transition-colors">
-        <div class="w-10 h-10 bg-primary/10 rounded-lg flex items-center justify-center">
-          <svg class="w-5 h-5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
-        </div>
-        <div>
-          <p class="text-sm font-medium">New RFQ</p>
-          <p class="text-xs text-text-muted">Track a new quote request</p>
-        </div>
-      </a>
-      <a href="/workspace/projects/new" class="flex items-center gap-3 p-4 bg-surface-card border border-border rounded-xl hover:border-primary transition-colors">
-        <div class="w-10 h-10 bg-primary/10 rounded-lg flex items-center justify-center">
-          <svg class="w-5 h-5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/></svg>
-        </div>
-        <div>
-          <p class="text-sm font-medium">New Project</p>
-          <p class="text-xs text-text-muted">Organize your work</p>
-        </div>
-      </a>
-      <a href="/" class="flex items-center gap-3 p-4 bg-surface-card border border-border rounded-xl hover:border-primary transition-colors">
-        <div class="w-10 h-10 bg-primary/10 rounded-lg flex items-center justify-center">
-          <svg class="w-5 h-5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg>
-        </div>
-        <div>
-          <p class="text-sm font-medium">Calculators</p>
-          <p class="text-xs text-text-muted">Run a calculation</p>
-        </div>
-      </a>
-    </div>}
-    {isDeptUser && <div class="grid sm:grid-cols-2 gap-3">
-      <a href="/workspace/queue" class="flex items-center gap-3 p-4 bg-surface-card border border-border rounded-xl hover:border-primary transition-colors">
-        <div class="w-10 h-10 bg-primary/10 rounded-lg flex items-center justify-center">
-          <svg class="w-5 h-5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
-        </div>
-        <div>
-          <p class="text-sm font-medium">My Queue</p>
-          <p class="text-xs text-text-muted">View assigned work</p>
-        </div>
-      </a>
-      <a href="/workspace/search" class="flex items-center gap-3 p-4 bg-surface-card border border-border rounded-xl hover:border-primary transition-colors">
-        <div class="w-10 h-10 bg-primary/10 rounded-lg flex items-center justify-center">
-          <svg class="w-5 h-5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-        </div>
-        <div>
-          <p class="text-sm font-medium">Search</p>
-          <p class="text-xs text-text-muted">Find assigned RFQs</p>
-        </div>
-      </a>
-    </div>}
   </div>
 
   <script>

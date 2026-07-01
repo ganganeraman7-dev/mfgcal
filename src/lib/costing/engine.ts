@@ -198,7 +198,7 @@ export async function compareQuotations(db: D1Database, rfqId: string, companyId
 
 export async function getCostingMetrics(db: D1Database, companyId: string) {
   const [pipeline, won, lost, avgVal, avgMargin, submitted, wonQ, lostQ] = await Promise.all([
-    db.prepare(`SELECT COALESCE(SUM(annual_revenue),0) as v FROM cost_sheets WHERE company_id = ? AND status = 'approved'`).bind(companyId).first<{v:number}>(),
+    db.prepare(`SELECT COALESCE(SUM(quoted_price + COALESCE(tooling_price,0)),0) as v FROM quotations WHERE company_id = ? AND status = 'submitted'`).bind(companyId).first<{v:number}>(),
     db.prepare(`SELECT COALESCE(SUM(o.business_value),0) as v FROM rfq_outcomes o WHERE o.company_id = ? AND o.outcome = 'won'`).bind(companyId).first<{v:number}>(),
     db.prepare(`SELECT COALESCE(SUM(r.business_potential),0) as v FROM rfq_outcomes o JOIN rfqs r ON o.rfq_id = r.id WHERE o.company_id = ? AND o.outcome = 'lost'`).bind(companyId).first<{v:number}>(),
     db.prepare(`SELECT COALESCE(AVG(final_price_per_part),0) as v FROM cost_sheets WHERE company_id = ? AND status = 'approved'`).bind(companyId).first<{v:number}>(),

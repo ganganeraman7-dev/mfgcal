@@ -1,0 +1,174 @@
+---
+import { SQL, REMINDER_SQL, DATE_NOW_IST, todayIST } from '../lib/rfq-filters';
+import { formatCompactCurrency } from '../lib/currency';
+import WorkQueue from './WorkQueue.astro';
+import PersonalNotifications from './PersonalNotifications.astro';
+
+interface Props { user: any; db: any; }
+const { user, db } = Astro.props;
+const today = todayIST();
+const cc = (v: number) => formatCompactCurrency(v, 'INR');
+const cid = user.company_id;
+
+// KPIs
+const [total, active, overdueCount, won, lost, pipelineVal, revenueWon, revenueLost] = await Promise.all([
+  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id=?").bind(cid).first(),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND ${SQL.active}`).bind(cid).first(),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND ${SQL.overdue}`).bind(cid).first(),
+  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status='won'").bind(cid).first(),
+  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status='lost'").bind(cid).first(),
+  db.prepare(`SELECT COALESCE(SUM(estimated_value),0) as v FROM rfqs WHERE company_id=? AND ${SQL.pipeline}`).bind(cid).first(),
+  db.prepare("SELECT COALESCE(SUM(estimated_value),0) as v FROM rfqs WHERE company_id=? AND status='won'").bind(cid).first(),
+  db.prepare("SELECT COALESCE(SUM(estimated_value),0) as v FROM rfqs WHERE company_id=? AND status='lost'").bind(cid).first(),
+]);
+const wonN = won?.c||0; const lostN = lost?.c||0;
+const winRate = (wonN+lostN) > 0 ? Math.round((wonN/(wonN+lostN))*100) : 0;
+
+// Work Queue — Management only owns management_review stage
+const workQueue = await db.prepare(`
+  SELECT r.id, r.rfq_number, r.part_name, r.status, r.priority, r.quote_submission_due_date, r.estimated_value, r.updated_at, c.company_name as customer_name
+  FROM rfqs r LEFT JOIN customers c ON r.customer_id=c.id
+  WHERE r.company_id=? AND r.status='management_review'
+  ORDER BY CASE WHEN r.quote_submission_due_date<${DATE_NOW_IST} THEN 0 WHEN r.quote_submission_due_date=${DATE_NOW_IST} THEN 1 WHEN r.priority='critical' THEN 2 ELSE 3 END, r.quote_submission_due_date ASC NULLS LAST LIMIT 15
+`).bind(cid).all();
+
+// Department Bottlenecks
+const [bizDev, productDev, custPricing, mgmtReview, quoteSent] = await Promise.all([
+  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('new','rfq_received')").bind(cid).first(),
+  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('reviewing','parallel_review','consolidation')").bind(cid).first(),
+  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('costing','quote_ready')").bind(cid).first(),
+  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status='management_review'").bind(cid).first(),
+  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status='quote_sent'").bind(cid).first(),
+]);
+
+// Overdue & Due Today lists
+const [overdueList, dueTodayList] = await Promise.all([
+  db.prepare(`SELECT r.id, r.rfq_number, r.quote_submission_due_date, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id=c.id WHERE r.company_id=? AND ${REMINDER_SQL.overdue} ORDER BY r.quote_submission_due_date ASC LIMIT 8`).bind(cid).all(),
+  db.prepare(`SELECT r.id, r.rfq_number, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id=c.id WHERE r.company_id=? AND ${REMINDER_SQL.dueToday} LIMIT 8`).bind(cid).all(),
+]);
+
+// Recent Activity
+const recentActivity = await db.prepare("SELECT type, description, created_at FROM activity WHERE user_id=? ORDER BY created_at DESC LIMIT 15").bind(user.id).all();
+
+// Personal Notifications
+const personalNotifs = await db.prepare("SELECT id, type, title, message, link, created_at FROM notifications WHERE user_id=? AND is_read=0 ORDER BY created_at DESC LIMIT 10").bind(user.id).all().catch(()=>({results:[]}));
+
+function timeAgo(date: string) { const d = Date.now()-new Date(date).getTime(); const m=Math.floor(d/60000); if(m<60) return `${m}m ago`; const h=Math.floor(m/60); if(h<24) return `${h}h ago`; return `${Math.floor(h/24)}d ago`; }
+function daysOverdue(due: string): number { return Math.max(0, Math.round((new Date(today+'T00:00:00Z').getTime()-new Date(due+'T00:00:00Z').getTime())/86400000)); }
+---
+
+<div class="space-y-6">
+  <!-- KPI Row 1 -->
+  <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+    <a href="/workspace/rfqs" class="bg-surface-card border border-border rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors">
+      <p class="text-text-muted text-xs">Total RFQs</p><p class="text-2xl font-bold mt-1">{total?.c||0}</p>
+    </a>
+    <a href="/workspace/rfqs?status=open" class="bg-surface-card border border-primary/30 rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors">
+      <p class="text-text-muted text-xs">Active</p><p class="text-2xl font-bold mt-1 text-primary">{active?.c||0}</p>
+    </a>
+    <a href="/workspace/rfqs?due_date=overdue&status=open" class:list={["bg-surface-card border rounded-lg p-3 hover:bg-surface-elevated transition-colors", (overdueCount?.c||0)>0?"border-danger/50":"border-border"]}>
+      <p class="text-text-muted text-xs">Overdue</p><p class:list={["text-2xl font-bold mt-1",(overdueCount?.c||0)>0?"text-danger":""]}>{overdueCount?.c||0}</p>
+    </a>
+    <a href="/workspace/rfqs?status=won" class="bg-surface-card border border-success/30 rounded-lg p-3 hover:border-success/50 hover:bg-surface-elevated transition-colors">
+      <p class="text-text-muted text-xs">Won</p><p class="text-2xl font-bold mt-1 text-success">{wonN}</p>
+    </a>
+    <a href="/workspace/rfqs?status=lost" class="bg-surface-card border border-danger/30 rounded-lg p-3 hover:border-danger/50 hover:bg-surface-elevated transition-colors">
+      <p class="text-text-muted text-xs">Lost</p><p class="text-2xl font-bold mt-1 text-danger">{lostN}</p>
+    </a>
+    <a href="/workspace/rfqs?status_in=won,lost" class="bg-surface-card border border-border rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors">
+      <p class="text-text-muted text-xs">Win Rate</p><p class="text-2xl font-bold mt-1">{winRate}%</p>
+    </a>
+  </div>
+
+  <!-- KPI Row 2 - Financial -->
+  <div class="grid grid-cols-3 gap-3">
+    <a href="/workspace/rfqs?status=open" class="bg-surface-card border border-border rounded-lg p-3 hover:border-blue-500/50 hover:bg-surface-elevated transition-colors text-center">
+      <p class="text-text-muted text-xs">Pipeline Value</p><p class="text-xl font-bold mt-1 text-blue-400" title={cc(pipelineVal?.v||0).full}>{cc(pipelineVal?.v||0).compact}</p>
+    </a>
+    <a href="/workspace/rfqs?status=won" class="bg-surface-card border border-border rounded-lg p-3 hover:border-success/50 hover:bg-surface-elevated transition-colors text-center">
+      <p class="text-text-muted text-xs">Revenue Won</p><p class="text-xl font-bold mt-1 text-success" title={cc(revenueWon?.v||0).full}>{cc(revenueWon?.v||0).compact}</p>
+    </a>
+    <a href="/workspace/rfqs?status=lost" class="bg-surface-card border border-border rounded-lg p-3 hover:border-danger/50 hover:bg-surface-elevated transition-colors text-center">
+      <p class="text-text-muted text-xs">Revenue Lost</p><p class="text-xl font-bold mt-1 text-danger" title={cc(revenueLost?.v||0).full}>{cc(revenueLost?.v||0).compact}</p>
+    </a>
+  </div>
+
+  <!-- Work Queue (Management Approvals) -->
+  <WorkQueue items={workQueue.results||[]} role="management" today={today} />
+
+  <!-- Department Bottlenecks -->
+  <div class="bg-surface-card border border-border rounded-xl p-4">
+    <h3 class="text-sm font-semibold mb-3">Department Bottlenecks</h3>
+    <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
+      <a href="/workspace/rfqs?status_in=new,rfq_received" class="p-3 bg-surface-elevated rounded-lg text-center hover:border-primary/30 border border-transparent transition-colors">
+        <p class="text-xl font-bold">{bizDev?.c||0}</p><p class="text-[10px] text-text-muted">Business Dev</p>
+      </a>
+      <a href="/workspace/rfqs?status_in=reviewing,parallel_review,consolidation" class="p-3 bg-surface-elevated rounded-lg text-center hover:border-primary/30 border border-transparent transition-colors">
+        <p class="text-xl font-bold">{productDev?.c||0}</p><p class="text-[10px] text-text-muted">Product Dev</p>
+      </a>
+      <a href="/workspace/rfqs?status_in=costing,quote_ready" class="p-3 bg-surface-elevated rounded-lg text-center hover:border-primary/30 border border-transparent transition-colors">
+        <p class="text-xl font-bold">{custPricing?.c||0}</p><p class="text-[10px] text-text-muted">Pricing</p>
+      </a>
+      <a href="/workspace/rfqs?status=management_review" class="p-3 bg-surface-elevated rounded-lg text-center hover:border-primary/30 border border-transparent transition-colors">
+        <p class="text-xl font-bold">{mgmtReview?.c||0}</p><p class="text-[10px] text-text-muted">Mgmt Review</p>
+      </a>
+      <a href="/workspace/rfqs?status=quote_sent" class="p-3 bg-surface-elevated rounded-lg text-center hover:border-primary/30 border border-transparent transition-colors">
+        <p class="text-xl font-bold">{quoteSent?.c||0}</p><p class="text-[10px] text-text-muted">Quote Sent</p>
+      </a>
+    </div>
+  </div>
+
+  <!-- Overdue & Due Today -->
+  <div class="grid sm:grid-cols-2 gap-4">
+    <div class="bg-surface-card border border-border rounded-xl p-4">
+      <h3 class="text-xs font-semibold text-danger mb-2">🚨 Overdue ({overdueList.results?.length||0})</h3>
+      {(overdueList.results||[]).length === 0 ? <p class="text-xs text-text-muted">No overdue RFQs</p> : (
+        <div class="space-y-1.5 max-h-[180px] overflow-y-auto">
+          {(overdueList.results||[]).map((r: any) => (
+            <a href={`/workspace/rfqs/${r.id}`} class="block p-2 bg-danger/5 border border-danger/20 rounded hover:bg-danger/10 transition-colors">
+              <div class="flex justify-between"><span class="text-xs font-medium">{r.rfq_number}</span><span class="text-[10px] text-danger">{daysOverdue(r.quote_submission_due_date)}d</span></div>
+              <p class="text-[10px] text-text-muted truncate">{r.customer_name||''}</p>
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+    <div class="bg-surface-card border border-border rounded-xl p-4">
+      <h3 class="text-xs font-semibold text-warning mb-2">⚠️ Due Today ({dueTodayList.results?.length||0})</h3>
+      {(dueTodayList.results||[]).length === 0 ? <p class="text-xs text-text-muted">No RFQs due today</p> : (
+        <div class="space-y-1.5 max-h-[180px] overflow-y-auto">
+          {(dueTodayList.results||[]).map((r: any) => (
+            <a href={`/workspace/rfqs/${r.id}`} class="block p-2 bg-warning/5 border border-warning/20 rounded hover:bg-warning/10 transition-colors">
+              <p class="text-xs font-medium">{r.rfq_number}</p>
+              <p class="text-[10px] text-text-muted truncate">{r.customer_name||''}</p>
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  </div>
+
+  <!-- Recent Activity -->
+  <div class="bg-surface-card border border-border rounded-xl">
+    <div class="p-3 border-b border-border"><h3 class="text-xs font-semibold text-text-muted">Recent Activity</h3></div>
+    <div class="p-3 max-h-[200px] overflow-y-auto">
+      {(recentActivity.results||[]).length === 0 ? <p class="text-xs text-text-muted text-center py-4">No activity.</p> : (
+        <div class="space-y-2">{(recentActivity.results||[]).map((a: any) => (
+          <div class="flex items-start gap-2"><div class="w-1.5 h-1.5 rounded-full bg-primary mt-1.5 shrink-0"></div><div class="flex-1"><p class="text-xs">{a.description}</p><p class="text-[10px] text-text-muted">{timeAgo(a.created_at)}</p></div></div>
+        ))}</div>
+      )}
+    </div>
+  </div>
+
+  <!-- Personal Notifications -->
+  <PersonalNotifications notifications={personalNotifs.results||[]} />
+
+  <!-- Quick Actions -->
+  <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
+    <a href="/workspace/analytics" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors"><span class="text-sm">📈</span><span class="text-xs font-medium">View Pipeline</span></a>
+    <a href="/workspace/analytics" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors"><span class="text-sm">📊</span><span class="text-xs font-medium">Analytics</span></a>
+    <a href="/workspace/reports" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors"><span class="text-sm">📋</span><span class="text-xs font-medium">Reports</span></a>
+    <a href="/workspace/queue" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors"><span class="text-sm">📦</span><span class="text-xs font-medium">Queue</span></a>
+    <a href="/workspace/settings" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors"><span class="text-sm">⚙️</span><span class="text-xs font-medium">Settings</span></a>
+  </div>
+</div>

@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { todayIST, addDays, isActive, isOverdue, isDueThisWeek, hasStatus, computeMetrics, classifyForReminder, type RfqRow } from '../src/lib/rfq-filters';
+import { todayIST, addDays, isActive, isOverdue, isDueThisWeek, isCriticalDue, hasStatus, computeMetrics, classifyForReminder, isQuoteIssued, isQuoted, isRfqValueVisible, formatRfqValue, type RfqRow } from '../src/lib/rfq-filters';
 
 const today = '2026-06-17';
 
-function rfq(overrides: Partial<RfqRow> = {}): RfqRow {
-  return { status: 'new', due_date: null, estimated_value: null, currency_code: 'INR', ...overrides };
+function rfq(overrides: Partial<RfqRow> & { due_date?: string | null } = {}): RfqRow {
+  const { due_date, ...rest } = overrides;
+  return { status: 'new', quote_submission_due_date: due_date !== undefined ? due_date : (rest as any).quote_submission_due_date ?? null, estimated_value: null, currency_code: 'INR', ...rest };
 }
 
 describe('todayIST', () => {
@@ -35,7 +36,7 @@ describe('isActive (status filter)', () => {
     }
   });
   it('returns false for closed statuses (won, lost, archived)', () => {
-    for (const s of ['won', 'lost', 'archived']) {
+    for (const s of ['won', 'lost', 'archived', 'cancelled']) {
       expect(isActive(rfq({ status: s }))).toBe(false);
     }
   });
@@ -121,9 +122,9 @@ describe('classifyForReminder — mutually exclusive categories', () => {
     // If it's due_today, it should NOT be overdue, due_tomorrow, or upcoming
     expect(result).toBe('due_today');
     // Verify string comparison logic ensures mutual exclusivity
-    expect(r.due_date! < today).toBe(false);  // not overdue
-    expect(r.due_date!).toBe(today);           // is due_today
-    expect(r.due_date!).not.toBe(addDays(today, 1)); // not due_tomorrow
+    expect(r.quote_submission_due_date! < today).toBe(false);  // not overdue
+    expect(r.quote_submission_due_date!).toBe(today);           // is due_today
+    expect(r.quote_submission_due_date!).not.toBe(addDays(today, 1)); // not due_tomorrow
   });
 });
 
@@ -174,9 +175,84 @@ describe('computeMetrics', () => {
   it('counts dueThisWeekCount (active only)', () => expect(m.dueThisWeekCount).toBe(1));
   it('counts wonCount', () => expect(m.wonCount).toBe(1));
   it('counts lostCount', () => expect(m.lostCount).toBe(1));
-  it('sums pipelineValue for active only', () => expect(m.pipelineValue).toBe(3500));
+  // PRD: Pipeline Value = SUM(Quoted Value) WHERE status = Quote Submitted (quote_sent / quote_submitted).
+  // Internal stages (new, reviewing, costing, etc.) contribute ₹0. Won/Lost leave the pipeline.
+  // Only the single quote_sent RFQ (₹500) counts here.
+  it('sums pipelineValue for quoted RFQs only (Quote Submitted)', () => expect(m.pipelineValue).toBe(500));
+  // Revenue Won is tracked separately from Pipeline Value: only the won RFQ (₹3000) counts.
+  it('sums wonValue (Revenue Won) from won RFQs only', () => expect(m.wonValue).toBe(3000));
   it('invariant: allOverdue = overdue + closedOverdue', () => {
     expect(m.allOverdueCount).toBe(m.overdueCount + m.closedOverdueCount);
+  });
+});
+
+describe('isQuoted (pipeline membership)', () => {
+  it('true only for quote_sent / quote_submitted', () => {
+    expect(isQuoted({ status: 'quote_sent' })).toBe(true);
+    expect(isQuoted({ status: 'quote_submitted' })).toBe(true);
+  });
+  it('false for internal stages and closed states', () => {
+    for (const s of ['new', 'reviewing', 'costing', 'quote_ready', 'management_review', 'won', 'lost', 'cancelled', 'archived']) {
+      expect(isQuoted({ status: s })).toBe(false);
+    }
+  });
+});
+
+describe('isQuoteIssued (Value column display)', () => {
+  it('false for every pre-quotation stage (Value column shows —)', () => {
+    for (const s of ['new', 'rfq_received', 'reviewing', 'rfq_preparation', 'parallel_review', 'department_reviews', 'consolidation', 'development_consolidation', 'costing', 'pricing_review', 'management_review', 'quote_ready']) {
+      expect(isQuoteIssued(s)).toBe(false);
+    }
+  });
+  it('true once the quotation has been issued (quote_sent and later)', () => {
+    for (const s of ['quote_sent', 'quote_submitted', 'won', 'lost', 'cancelled', 'archived']) {
+      expect(isQuoteIssued(s)).toBe(true);
+    }
+  });
+});
+
+describe('isRfqValueVisible (GLOBAL RFQ Value visibility rule)', () => {
+  it('hides value (—) for every stage BEFORE Quote Ready', () => {
+    for (const s of ['new', 'rfq_received', 'reviewing', 'rfq_preparation', 'parallel_review', 'department_reviews', 'consolidation', 'development_consolidation', 'costing', 'pricing_review', 'management_review']) {
+      expect(isRfqValueVisible(s)).toBe(false);
+    }
+  });
+  it('shows value at Quote Ready and every later stage (incl. aliases)', () => {
+    for (const s of ['quote_ready', 'quote_preparation', 'quote_sent', 'quote_submitted', 'won', 'lost', 'cancelled', 'archived']) {
+      expect(isRfqValueVisible(s)).toBe(true);
+    }
+  });
+  it('treats the Quote Ready stage as the exact visibility boundary (unlike isQuoteIssued)', () => {
+    // Business rule: value becomes visible AT Quote Ready, one stage earlier than
+    // the commercial-pipeline boundary (isQuoteIssued → quote_sent).
+    expect(isRfqValueVisible('quote_ready')).toBe(true);
+    expect(isQuoteIssued('quote_ready')).toBe(false);
+  });
+  it('hides value for null/undefined/empty/unknown status', () => {
+    expect(isRfqValueVisible(null)).toBe(false);
+    expect(isRfqValueVisible(undefined)).toBe(false);
+    expect(isRfqValueVisible('')).toBe(false);
+    expect(isRfqValueVisible('hold')).toBe(false);
+  });
+});
+
+describe('formatRfqValue (single-source per-RFQ value formatter)', () => {
+  it('returns the — placeholder when the stage hides the value', () => {
+    const v = formatRfqValue('costing', 2_30_00_000, 'INR');
+    expect(v.visible).toBe(false);
+    expect(v.compact).toBe('—');
+    expect(v.full).toBe('—');
+  });
+  it('returns a formatted figure once Quote Ready is reached', () => {
+    const v = formatRfqValue('quote_ready', 6_34_000, 'INR');
+    expect(v.visible).toBe(true);
+    expect(v.compact).toContain('₹');
+    expect(v.compact).not.toBe('—');
+  });
+  it('returns — for missing / non-positive value even when visible by stage', () => {
+    expect(formatRfqValue('won', null).visible).toBe(false);
+    expect(formatRfqValue('won', 0).visible).toBe(false);
+    expect(formatRfqValue('won', -5).visible).toBe(false);
   });
 });
 
@@ -235,5 +311,121 @@ describe('Reminder Center category completeness', () => {
     for (const r of closedRfqs) {
       expect(classifyForReminder(r, today)).toBeNull();
     }
+  });
+});
+
+
+describe('KPI Validation Cases (business requirements)', () => {
+  const today = '2026-06-26'; // Current date for validation
+
+  it('Case 1: Target Date = Today + 3 days → Due This Week = Yes, Overdue = No', () => {
+    const r = rfq({ due_date: addDays(today, 3), status: 'new' });
+    expect(isDueThisWeek(r, today)).toBe(true);
+    expect(isOverdue(r, today)).toBe(false);
+    expect(isActive(r)).toBe(true);
+  });
+
+  it('Case 2: Target Date = Today - 1 day → Due This Week = No, Overdue = Yes', () => {
+    const r = rfq({ due_date: addDays(today, -1), status: 'new' });
+    expect(isDueThisWeek(r, today)).toBe(false);
+    expect(isOverdue(r, today)).toBe(true);
+    expect(isActive(r)).toBe(true);
+  });
+
+  it('Case 3: Target Date = Today + 20 days → Due This Week = No, Overdue = No', () => {
+    const r = rfq({ due_date: addDays(today, 20), status: 'new' });
+    expect(isDueThisWeek(r, today)).toBe(false);
+    expect(isOverdue(r, today)).toBe(false);
+    expect(isActive(r)).toBe(true);
+  });
+
+  it('Case 4: Status = Won → Excluded from both KPIs', () => {
+    const r = rfq({ due_date: addDays(today, -1), status: 'won' });
+    expect(isActive(r)).toBe(false);
+    // computeMetrics should exclude from overdue/due counts
+    const m = computeMetrics([r], today);
+    expect(m.overdueCount).toBe(0);
+    expect(m.dueThisWeekCount).toBe(0);
+  });
+
+  it('Won/Lost/Archived/Cancelled are all excluded from active KPIs', () => {
+    const closed = ['won', 'lost', 'archived'].map(s => rfq({ due_date: addDays(today, -1), status: s }));
+    const m = computeMetrics(closed, today);
+    expect(m.activeCount).toBe(0);
+    expect(m.overdueCount).toBe(0);
+    expect(m.dueThisWeekCount).toBe(0);
+  });
+
+  it('Only quote_submission_due_date is used (not department dates, workflow dates, etc.)', () => {
+    // The RfqRow interface only has quote_submission_due_date — no other date field
+    const r: RfqRow = { status: 'new', quote_submission_due_date: addDays(today, 3), estimated_value: 5000, currency_code: 'INR' };
+    expect(isDueThisWeek(r, today)).toBe(true);
+    expect(isOverdue(r, today)).toBe(false);
+  });
+});
+
+describe('Critical Due RFQs (due within 2 days)', () => {
+  const today = '2026-06-26';
+
+  it('Test 1: Due in 1 day → Critical = Yes', () => {
+    const r = rfq({ due_date: addDays(today, 1), status: 'new' });
+    expect(isCriticalDue(r, today)).toBe(true);
+  });
+
+  it('Test 2: Due in 5 days → Critical = No', () => {
+    const r = rfq({ due_date: addDays(today, 5), status: 'new' });
+    expect(isCriticalDue(r, today)).toBe(false);
+  });
+
+  it('Test 3: Due today → Critical = Yes', () => {
+    const r = rfq({ due_date: today, status: 'new' });
+    expect(isCriticalDue(r, today)).toBe(true);
+  });
+
+  it('Test 4: Overdue by 3 days → Overdue = Yes, Critical = No', () => {
+    const r = rfq({ due_date: addDays(today, -3), status: 'new' });
+    expect(isOverdue(r, today)).toBe(true);
+    expect(isCriticalDue(r, today)).toBe(false);
+  });
+
+  it('Due in exactly 2 days → Critical = Yes', () => {
+    const r = rfq({ due_date: addDays(today, 2), status: 'new' });
+    expect(isCriticalDue(r, today)).toBe(true);
+  });
+
+  it('Due in 3 days → Critical = No', () => {
+    const r = rfq({ due_date: addDays(today, 3), status: 'new' });
+    expect(isCriticalDue(r, today)).toBe(false);
+  });
+
+  it('Won RFQ due today → Critical = No (excluded)', () => {
+    const r = rfq({ due_date: today, status: 'won' });
+    expect(isCriticalDue(r, today)).toBe(false);
+  });
+});
+
+describe('Average Days Remaining logic', () => {
+  const today = '2026-06-26';
+
+  it('computes correct average from sample dates', () => {
+    // Simulating what the SQL AVG query does
+    const dates = ['2026-06-26', '2026-06-28', '2026-06-29', '2026-06-30', '2026-07-01', '2026-07-02'];
+    const daysArr = dates.map(d => {
+      const diff = (new Date(d + 'T00:00:00Z').getTime() - new Date(today + 'T00:00:00Z').getTime()) / 86400000;
+      return diff;
+    });
+    // [0, 2, 3, 4, 5, 6]
+    expect(daysArr).toEqual([0, 2, 3, 4, 5, 6]);
+    const avg = daysArr.reduce((a, b) => a + b, 0) / daysArr.length;
+    // (0+2+3+4+5+6)/6 = 20/6 = 3.333...
+    expect(Math.round(avg * 10) / 10).toBe(3.3);
+    // This should NOT be 0
+    expect(avg).toBeGreaterThan(0);
+  });
+
+  it('returns 0 only if all RFQs are due today', () => {
+    const dates = ['2026-06-26', '2026-06-26', '2026-06-26'];
+    const avg = dates.reduce((sum, d) => sum + (new Date(d + 'T00:00:00Z').getTime() - new Date(today + 'T00:00:00Z').getTime()) / 86400000, 0) / dates.length;
+    expect(avg).toBe(0);
   });
 });

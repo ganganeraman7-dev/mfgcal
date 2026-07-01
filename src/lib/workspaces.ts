@@ -17,7 +17,10 @@ export interface Workspace {
 export type UserTier = 'admin' | 'management' | 'department';
 
 export function getUserTier(role: Role): UserTier {
-  if (['super_admin', 'owner', 'admin'].includes(role)) return 'admin';
+  // Business Development has Admin-equivalent access throughout the app, so it
+  // shares the Admin tier (full navigation + unrestricted routes). Only the
+  // role NAME differs. 'sales' is the legacy alias for business_development.
+  if (['super_admin', 'owner', 'admin', 'business_development', 'sales'].includes(role)) return 'admin';
   if (role === 'management') return 'management';
   return 'department';
 }

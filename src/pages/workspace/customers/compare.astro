@@ -1,4 +1,5 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 import { formatCurrency, formatCompactCurrency } from '../../../lib/currency';
@@ -8,7 +9,7 @@ import { getStatusFromDays } from '../../../lib/customers/status';
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
 if (!can('customers', 'export')) return Astro.redirect('/workspace/403');
-const db = Astro.locals.runtime.env.DB;
+const db = env.DB;
 const settings = await db.prepare("SELECT default_currency FROM user_settings WHERE user_id = ?").bind(user.id).first<any>();
 const defaultCurrency = settings?.default_currency || 'INR';
 const today = todayIST();

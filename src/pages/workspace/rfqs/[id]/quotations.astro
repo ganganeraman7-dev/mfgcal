@@ -1,10 +1,11 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../../layouts/WorkspaceLayout.astro';
 
 const { id } = Astro.params;
-const user = Astro.locals.user;
-const db = Astro.locals.runtime.env.DB;
+const user = Astro.locals.user!;
+const db = env.DB;
 
 const rfq = await db.prepare('SELECT internal_rfq_number, part_name FROM rfqs WHERE id = ? AND company_id = ?').bind(id, user.company_id).first();
 if (!rfq) return Astro.redirect('/workspace/rfqs');

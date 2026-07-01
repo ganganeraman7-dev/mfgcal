@@ -1,3 +1,4 @@
+import { env } from 'cloudflare:workers';
 /**
  * Reminder & Escalation Cron Worker
  * Runs daily: processes reminders, overdue checks, escalations, email queue.
@@ -109,7 +110,7 @@ async function processEscalations(db: D1Database, env: Env): Promise<number> {
     const overdueDays = Math.floor((Date.now() - new Date(task.target_date).getTime()) / 86400000);
 
     // Find highest matching escalation level
-    let matchedLevel = ESCALATION_MATRIX[0];
+    let matchedLevel: typeof ESCALATION_MATRIX[number] = ESCALATION_MATRIX[0];
     for (const level of ESCALATION_MATRIX) {
       if (overdueDays >= level.overdue_days) matchedLevel = level;
     }

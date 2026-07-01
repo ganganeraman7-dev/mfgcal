@@ -1,3 +1,4 @@
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import type { APIRoute } from 'astro';
 import { getManagementKpis, getAgeingAnalytics, getCustomerIntelligence, getDeptPerformance, getWinLossAnalysis, getPipelineBreakdown, getCycleTimeAnalytics, getMonthlyTrends, getYearComparison, getCriticalRfqs, getPricingAnalytics, getUserPerformance, getWorkload } from '../../../lib/analytics/service';
@@ -8,7 +9,7 @@ export const GET: APIRoute = async ({ locals, url }) => {
   const user = locals.user;
   if (!user) return json({error:'Unauthorized'}, 401);
   if (!user.company_id) return json({error:'No workspace'}, 403);
-  const db = locals.runtime.env.DB;
+  const db = env.DB;
   const report = url.searchParams.get('report') || 'kpis';
   const f = { company_id: user.company_id, year: parseInt(url.searchParams.get('year') || '') || undefined };
   try {

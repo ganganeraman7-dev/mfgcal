@@ -1,3 +1,4 @@
+import { env } from 'cloudflare:workers';
 import type { APIRoute } from 'astro';
 import { can } from '../../../../../lib/rbac';
 import { logAudit, getClientIp } from '../../../../../lib/audit';
@@ -5,8 +6,8 @@ import { generateSignedToken, verifySignedToken, verifyReviewAttachmentAccess, S
 
 export const GET: APIRoute = async ({ params, url, locals, request }) => {
   const { id: rfqId, fileId } = params;
-  const db = locals.runtime.env.DB;
-  const storage = locals.runtime.env.STORAGE;
+  const db = env.DB;
+  const storage = env.STORAGE;
   const user = locals.user;
 
   if (!user) return new Response('Unauthorized', { status: 401, headers: SECURITY_HEADERS });
@@ -37,7 +38,7 @@ export const GET: APIRoute = async ({ params, url, locals, request }) => {
       await logAudit(db, { userId: user.id, userEmail: user.email, action: 'file.downloaded', entityType: 'file', entityId: fileId!, newValue: { file_name: att?.file_name, rfq_id: rfqId }, ipAddress: getClientIp(request) });
     }
 
-    return new Response(object.body, {
+    return new Response(object.body as unknown as ReadableStream, {
       headers: { ...SECURITY_HEADERS, 'content-type': contentType, 'content-disposition': disposition, 'content-length': String(att?.file_size || '') },
     });
   }

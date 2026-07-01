@@ -112,57 +112,79 @@ export async function generateReport(db: D1Database, reportId: string, filters: 
   return { title: def.name, generated_at: new Date().toISOString(), filters, ...result };
 }
 
+/**
+ * Query engine — aligned to the DEPLOYED (Model-A) schema:
+ *   rfqs.status (NOT current_status), rfqs.rfq_number (NOT internal_rfq_number),
+ *   rfqs.estimated_value (NOT business_potential), customers.company_name
+ *   (NOT customer_name), users.name (NOT first/last). Outcomes are derived
+ *   from rfqs.status (there is no rfq_outcomes table). Status history lives in
+ *   rfq_status_log. There is no department-task table in the deployed schema.
+ */
+const CLOSED_STATUSES = `('won','lost','cancelled','archived','hold')`;
+const QUOTED_STATUSES = `('quote_ready','quote_sent','quote_submitted')`;
+
 async function executeReportQuery(db: D1Database, reportId: string, f: ReportFilters): Promise<{ columns: string[]; rows: any[]; totals?: Record<string, number>; kpis?: any[] }> {
   try {
   const c = f.company_id;
   const dateFilter = buildDateFilter(f);
+  const ageExpr = `CAST(julianday('now') - julianday(COALESCE(r.rfq_received_date, r.created_at)) AS INTEGER)`;
+  const outcomeExpr = `CASE WHEN r.status='won' THEN 'Won' WHEN r.status='lost' THEN 'Lost' WHEN r.status='cancelled' THEN 'Cancelled' ELSE '—' END`;
 
   switch (reportId) {
-    case 'rfq_master': {
-      const rows = await db.prepare(`SELECT r.internal_rfq_number as rfq_number, cu.customer_name as customer, r.customer_part_number as part_number, r.industry, r.product_type, u.first_name||' '||u.last_name as owner, r.current_status as status, r.created_at, r.quote_due_date as due_date, CAST(julianday('now') - julianday(r.rfq_received_date) AS INTEGER) as age, r.revision_count, COALESCE(o.outcome,'—') as outcome FROM rfqs r LEFT JOIN customers cu ON r.customer_id=cu.id LEFT JOIN users u ON r.rfq_owner_id=u.id LEFT JOIN rfq_outcomes o ON o.rfq_id=r.id WHERE r.company_id=? ${dateFilter} ORDER BY r.created_at DESC`).bind(c).all<any>();
-      return { columns: ['RFQ Number','Customer','Part Number','Industry','Product Type','Owner','Status','Created','Due Date','Age','Rev','Outcome'], rows: rows.results || [] };
+    case 'rfq_master':
+    case 'rfq_traceability': {
+      const rows = await db.prepare(`SELECT r.rfq_number, cu.company_name as customer, r.part_name, r.product_category as category, COALESCE(u.name,'—') as owner, r.status, r.created_at as created, r.quote_submission_due_date as due_date, ${ageExpr} as age, ${outcomeExpr} as outcome FROM rfqs r LEFT JOIN customers cu ON r.customer_id=cu.id LEFT JOIN users u ON r.user_id=u.id WHERE r.company_id=? ${dateFilter} ORDER BY r.created_at DESC`).bind(c).all<any>();
+      return { columns: ['RFQ Number','Customer','Part Name','Category','Owner','Status','Created','Due Date','Age','Outcome'], rows: rows.results || [] };
     }
     case 'rfq_status': {
-      const rows = await db.prepare(`SELECT current_status as status, COUNT(*) as count, COALESCE(SUM(business_potential),0) as value FROM rfqs WHERE company_id=? ${dateFilter} GROUP BY current_status ORDER BY count DESC`).bind(c).all<any>();
+      const rows = await db.prepare(`SELECT r.status, COUNT(*) as count, COALESCE(SUM(r.estimated_value),0) as value FROM rfqs r WHERE r.company_id=? ${dateFilter} GROUP BY r.status ORDER BY count DESC`).bind(c).all<any>();
       return { columns: ['Status','Count','Value'], rows: rows.results || [] };
     }
     case 'rfq_ageing': {
       const buckets = [{ l: '0-7 Days', min: 0, max: 7 }, { l: '8-14 Days', min: 8, max: 14 }, { l: '15-30 Days', min: 15, max: 30 }, { l: '31-60 Days', min: 31, max: 60 }, { l: '60+ Days', min: 61, max: 9999 }];
       const rows: any[] = [];
-      const total = (await db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND current_status NOT IN ('won','lost','cancelled') ${dateFilter}`).bind(c).first<{c:number}>())?.c || 1;
+      const total = (await db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE r.company_id=? AND r.status NOT IN ${CLOSED_STATUSES} ${dateFilter}`).bind(c).first<{c:number}>())?.c || 1;
       for (const b of buckets) {
-        const r = await db.prepare(`SELECT COUNT(*) as count, COALESCE(SUM(business_potential),0) as value FROM rfqs WHERE company_id=? AND ROUND(julianday('now') - julianday(rfq_received_date)) >= ? AND ROUND(julianday('now') - julianday(rfq_received_date)) <= ? AND current_status NOT IN ('won','lost','cancelled')`).bind(c, b.min, b.max).first<any>();
+        const r = await db.prepare(`SELECT COUNT(*) as count, COALESCE(SUM(estimated_value),0) as value FROM rfqs WHERE company_id=? AND ROUND(julianday('now') - julianday(COALESCE(rfq_received_date, created_at))) >= ? AND ROUND(julianday('now') - julianday(COALESCE(rfq_received_date, created_at))) <= ? AND status NOT IN ${CLOSED_STATUSES}`).bind(c, b.min, b.max).first<any>();
         rows.push({ bucket: b.l, count: r?.count || 0, value: r?.value || 0, percentage: Math.round(((r?.count || 0) / total) * 100) });
       }
       return { columns: ['Bucket','Count','Value','%'], rows };
     }
     case 'rfq_delay': {
-      const rows = await db.prepare(`SELECT r.internal_rfq_number as rfq_number, cu.customer_name as customer, d.department_name as department, dt.assigned_date, dt.target_date, dt.actual_completion_date, CASE WHEN dt.actual_completion_date IS NOT NULL THEN CAST(julianday(dt.actual_completion_date)-julianday(dt.target_date) AS INTEGER) ELSE CAST(julianday('now')-julianday(dt.target_date) AS INTEGER) END as delay_days FROM rfq_department_tasks dt JOIN rfqs r ON dt.rfq_id=r.id JOIN customers cu ON r.customer_id=cu.id JOIN departments d ON dt.department_id=d.id WHERE dt.company_id=? AND dt.target_date < date('now') AND dt.status NOT IN ('completed') ${dateFilter} ORDER BY delay_days DESC`).bind(c).all<any>();
-      return { columns: ['RFQ','Customer','Department','Assigned','Due','Completed','Delay Days'], rows: rows.results || [] };
+      // Deployed schema has no department-task table; report overdue open RFQs instead.
+      const rows = await db.prepare(`SELECT r.rfq_number, cu.company_name as customer, COALESCE(u.name,'—') as owner, r.quote_submission_due_date as due_date, CAST(julianday('now') - julianday(r.quote_submission_due_date) AS INTEGER) as delay_days, r.status FROM rfqs r LEFT JOIN customers cu ON r.customer_id=cu.id LEFT JOIN users u ON r.user_id=u.id WHERE r.company_id=? AND r.quote_submission_due_date IS NOT NULL AND r.quote_submission_due_date < date('now') AND r.status NOT IN ${CLOSED_STATUSES} ${dateFilter} ORDER BY delay_days DESC`).bind(c).all<any>();
+      return { columns: ['RFQ Number','Customer','Owner','Due Date','Delay Days','Status'], rows: rows.results || [] };
     }
-    case 'customer_master': {
-      const rows = await db.prepare(`SELECT cu.customer_name, cu.customer_code, cu.customer_type, cu.industry, COUNT(r.id) as open_rfqs, SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won, SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost, COALESCE(SUM(CASE WHEN r.current_status NOT IN ('won','lost','cancelled') THEN r.business_potential ELSE 0 END),0) as pipeline, cu.health_status FROM customers cu LEFT JOIN rfqs r ON r.customer_id=cu.id LEFT JOIN rfq_outcomes o ON o.rfq_id=r.id WHERE cu.company_id=? AND cu.status='active' GROUP BY cu.id ORDER BY pipeline DESC`).bind(c).all<any>();
-      return { columns: ['Customer','Code','Type','Industry','Open RFQs','Won','Lost','Pipeline','Health'], rows: rows.results || [] };
+    case 'customer_master':
+    case 'customer_performance':
+    case 'customer_activity': {
+      const rows = await db.prepare(`SELECT cu.company_name as customer, cu.contact_person, COUNT(r.id) as total_rfqs, SUM(CASE WHEN r.status='won' THEN 1 ELSE 0 END) as won, SUM(CASE WHEN r.status='lost' THEN 1 ELSE 0 END) as lost, COALESCE(SUM(CASE WHEN r.status IN ${QUOTED_STATUSES} THEN r.estimated_value ELSE 0 END),0) as pipeline FROM customers cu LEFT JOIN rfqs r ON r.customer_id=cu.id WHERE cu.company_id=? GROUP BY cu.id ORDER BY pipeline DESC`).bind(c).all<any>();
+      return { columns: ['Customer','Contact','Total RFQs','Won','Lost','Pipeline'], rows: rows.results || [] };
     }
-    case 'dept_performance': {
-      const rows = await db.prepare(`SELECT d.department_name, COUNT(dt.id) as assigned, SUM(CASE WHEN dt.status='completed' THEN 1 ELSE 0 END) as completed, SUM(CASE WHEN dt.status IN ('assigned','in_progress') THEN 1 ELSE 0 END) as pending, SUM(CASE WHEN dt.status='overdue' THEN 1 ELSE 0 END) as overdue, ROUND(AVG(CASE WHEN dt.actual_completion_date IS NOT NULL THEN julianday(dt.actual_completion_date)-julianday(dt.assigned_date) END),1) as avg_days FROM departments d LEFT JOIN rfq_department_tasks dt ON dt.department_id=d.id AND dt.company_id=d.company_id WHERE d.company_id=? AND d.department_code NOT IN ('BD','ADMIN','MGMT') GROUP BY d.id`).bind(c).all<any>();
-      return { columns: ['Department','Assigned','Completed','Pending','Overdue','Avg Days'], rows: rows.results || [] };
+    case 'dept_performance':
+    case 'dept_workload': {
+      // No department-task table in the deployed schema; list configured departments + SLA.
+      const rows = await db.prepare(`SELECT department_name as department, department_code as code, default_sla_days as sla_days, CASE WHEN is_active=1 THEN 'Active' ELSE 'Inactive' END as status FROM departments WHERE company_id=? ORDER BY sort_order, department_name`).bind(c).all<any>();
+      return { columns: ['Department','Code','SLA Days','Status'], rows: rows.results || [] };
     }
-    case 'quote_summary': {
-      const rows = await db.prepare(`SELECT q.quotation_number||'-R'||q.revision as quote_number, cu.customer_name as customer, q.quoted_price, cs.final_margin_pct as margin_pct, q.status FROM quotations q JOIN rfqs r ON q.rfq_id=r.id JOIN customers cu ON r.customer_id=cu.id JOIN cost_sheets cs ON q.cost_sheet_id=cs.id WHERE q.company_id=? ORDER BY q.created_at DESC`).bind(c).all<any>();
-      return { columns: ['Quote Number','Customer','Price','Margin %','Status'], rows: rows.results || [] };
+    case 'quote_summary':
+    case 'quote_success': {
+      const rows = await db.prepare(`SELECT r.rfq_number, cu.company_name as customer, COALESCE(r.quoted_price,0) as quoted_price, COALESCE(r.total_quote_value,0) as total_value, COALESCE(r.quotation_reference,'—') as quote_ref, r.status FROM rfqs r LEFT JOIN customers cu ON r.customer_id=cu.id WHERE r.company_id=? AND r.status IN ('quote_ready','quote_sent','quote_submitted','won','lost') ${dateFilter} ORDER BY r.created_at DESC`).bind(c).all<any>();
+      return { columns: ['RFQ Number','Customer','Quoted Price','Total Value','Quote Ref','Status'], rows: rows.results || [] };
     }
     case 'audit_workflow': {
-      const rows = await db.prepare(`SELECT al.performed_at as date, r.internal_rfq_number as rfq, al.action_type as action, al.old_value, al.new_value, u.first_name||' '||u.last_name as performed_by FROM rfq_activity_logs al JOIN rfqs r ON al.rfq_id=r.id JOIN users u ON al.performed_by=u.id WHERE al.company_id=? ${dateFilter} ORDER BY al.performed_at DESC LIMIT 500`).bind(c).all<any>();
-      return { columns: ['Date','RFQ','Action','Old Value','New Value','By'], rows: rows.results || [] };
+      const rows = await db.prepare(`SELECT sl.created_at as date, r.rfq_number as rfq, sl.old_status, sl.new_status, sl.reason, COALESCE(u.name,'—') as performed_by FROM rfq_status_log sl JOIN rfqs r ON sl.rfq_id=r.id LEFT JOIN users u ON sl.user_id=u.id WHERE r.company_id=? ${dateFilter.replace(/r\.created_at/g, 'sl.created_at')} ORDER BY sl.created_at DESC LIMIT 500`).bind(c).all<any>();
+      return { columns: ['Date','RFQ','Old Status','New Status','Reason','By'], rows: rows.results || [] };
     }
-    case 'exec_monthly': {
+    case 'exec_monthly':
+    case 'exec_quarterly':
+    case 'exec_yearly': {
       const kpis = await getExecKpis(db, c, f);
       return { columns: [], rows: [], kpis };
     }
     default: {
       // Generic fallback for other reports
-      const rows = await db.prepare(`SELECT r.internal_rfq_number, r.current_status, CAST(julianday('now') - julianday(r.rfq_received_date) AS INTEGER) as rfq_age_days, r.business_potential FROM rfqs r WHERE r.company_id=? ${dateFilter} ORDER BY r.created_at DESC LIMIT 200`).bind(c).all<any>();
+      const rows = await db.prepare(`SELECT r.rfq_number, r.status, ${ageExpr} as age, COALESCE(r.estimated_value,0) as value FROM rfqs r WHERE r.company_id=? ${dateFilter} ORDER BY r.created_at DESC LIMIT 200`).bind(c).all<any>();
       return { columns: ['RFQ Number','Status','Age','Value'], rows: rows.results || [] };
     }
   }
@@ -172,17 +194,16 @@ async function executeReportQuery(db: D1Database, reportId: string, f: ReportFil
   }
 }
 
-async function getExecKpis(db: D1Database, c: string, f: ReportFilters) {
-  const yr = f.year || new Date().getFullYear();
+async function getExecKpis(db: D1Database, c: string, _f: ReportFilters) {
   const [total, open, won, lost, pipeline, overdue, avgAge, avgCycle, avgMargin] = await Promise.all([
     db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id=?`).bind(c).first<{v:number}>(),
-    db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id=? AND current_status NOT IN ('won','lost','cancelled','hold')`).bind(c).first<{v:number}>(),
-    db.prepare(`SELECT COUNT(*) as v FROM rfq_outcomes WHERE company_id=? AND outcome='won' AND strftime('%Y',outcome_date)=?`).bind(c, String(yr)).first<{v:number}>(),
-    db.prepare(`SELECT COUNT(*) as v FROM rfq_outcomes WHERE company_id=? AND outcome='lost' AND strftime('%Y',outcome_date)=?`).bind(c, String(yr)).first<{v:number}>(),
-    db.prepare(`SELECT COALESCE(SUM(business_potential),0) as v FROM rfqs WHERE company_id=? AND current_status NOT IN ('won','lost','cancelled')`).bind(c).first<{v:number}>(),
-    db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id=? AND quote_submission_due_date<date('now') AND current_status NOT IN ('won','lost','cancelled','hold','quote_submitted')`).bind(c).first<{v:number}>(),
-    db.prepare(`SELECT COALESCE(AVG(ROUND(julianday('now') - julianday(rfq_received_date))),0) as v FROM rfqs WHERE company_id=? AND current_status NOT IN ('won','lost','cancelled')`).bind(c).first<{v:number}>(),
-    db.prepare(`SELECT COALESCE(AVG(julianday(o.outcome_date)-julianday(r.rfq_received_date)),0) as v FROM rfq_outcomes o JOIN rfqs r ON o.rfq_id=r.id WHERE o.company_id=?`).bind(c).first<{v:number}>(),
+    db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id=? AND status NOT IN ('won','lost','cancelled','archived','hold')`).bind(c).first<{v:number}>(),
+    db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id=? AND status='won'`).bind(c).first<{v:number}>(),
+    db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id=? AND status='lost'`).bind(c).first<{v:number}>(),
+    db.prepare(`SELECT COALESCE(SUM(estimated_value),0) as v FROM rfqs WHERE company_id=? AND status IN ('quote_ready','quote_sent','quote_submitted')`).bind(c).first<{v:number}>(),
+    db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id=? AND quote_submission_due_date<date('now') AND status NOT IN ('won','lost','cancelled','archived','hold')`).bind(c).first<{v:number}>(),
+    db.prepare(`SELECT COALESCE(AVG(ROUND(julianday('now') - julianday(COALESCE(rfq_received_date, created_at)))),0) as v FROM rfqs WHERE company_id=? AND status NOT IN ('won','lost','cancelled','archived','hold')`).bind(c).first<{v:number}>(),
+    db.prepare(`SELECT COALESCE(AVG(julianday(won_at) - julianday(COALESCE(rfq_received_date, created_at))),0) as v FROM rfqs WHERE company_id=? AND status='won' AND won_at IS NOT NULL`).bind(c).first<{v:number}>(),
     db.prepare(`SELECT COALESCE(AVG(final_margin_pct),0) as v FROM cost_sheets WHERE company_id=? AND status='approved'`).bind(c).first<{v:number}>(),
   ]);
   const w = won?.v || 0, l = lost?.v || 0;

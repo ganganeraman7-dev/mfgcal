@@ -1,3 +1,4 @@
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import type { APIRoute } from 'astro';
 import { calculateTimeline, recalculateFromOverride } from '../../../lib/workflow/timeline';
@@ -8,7 +9,7 @@ const json = (d: any, s = 200) => new Response(JSON.stringify(d), { status: s, h
 export const POST: APIRoute = async ({ locals, request }) => {
   const user = locals.user;
   if (!user) return json({ error: 'Unauthorized' }, 401);
-  const db = locals.runtime.env.DB;
+  const db = env.DB;
   const body = await request.json() as any;
   const { action } = body;
 

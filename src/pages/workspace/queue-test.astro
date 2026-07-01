@@ -1,7 +1,8 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 const user = Astro.locals.user;
-const db = Astro.locals.runtime?.env?.DB;
+const db = env.DB;
 let error = '';
 let data: any[] = [];
 

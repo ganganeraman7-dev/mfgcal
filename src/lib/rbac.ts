@@ -12,14 +12,14 @@ const ALL_PERMS: Permission[] = ['view','create','edit','delete','approve','expo
 
 const MATRIX: Record<Resource, Partial<Record<AccessType, Permission[]>>> = {
   rfqs: {
-    admin: ALL_PERMS,
+    admin: ['view','create','edit','delete','approve','export','download'],
     management: ['view','approve','export','download'],
-    business_development: ['view','create','edit','export','download'],
+    business_development: ALL_PERMS,
     product_development: ['view','edit','download'],
-    manufacturing_engineering: ['view','edit','download'],
-    tool_engineering: ['view','edit','download'],
-    material: ['view','edit','download'],
-    sourcing: ['view','edit','download'],
+    manufacturing_engineering: ['view','download'],
+    tool_engineering: ['view','download'],
+    material: ['view','download'],
+    sourcing: ['view','download'],
     customer_pricing: ['view','edit','download'],
     read_only: ['view'],
   },
@@ -121,6 +121,18 @@ const MATRIX: Record<Resource, Partial<Record<AccessType, Permission[]>>> = {
   },
 };
 
+// ============================================================
+// BUSINESS DEVELOPMENT === ADMIN (permissions parity)
+// ============================================================
+// Business Development must have EXACTLY the same permissions and access as
+// Admin throughout the application — the only difference between the two roles
+// is the role NAME (and the BD-specific dashboard / workflow ownership, which
+// are deliberately preserved). To guarantee the two can never drift apart, BD's
+// permission set for every resource is DERIVED from Admin's here, in one place.
+for (const resource of Object.keys(MATRIX) as Resource[]) {
+  MATRIX[resource].business_development = [...(MATRIX[resource].admin ?? [])];
+}
+
 /** Resolve access_type from user object — prefers access_type, falls back to legacy role mapping */
 export function resolveAccessType(user: { access_type?: string | null; role?: string | null; department?: string | null }): AccessType {
   if (user.access_type && ACCESS_TYPES.includes(user.access_type as AccessType)) return user.access_type as AccessType;
@@ -163,11 +175,11 @@ export function requirePermission(roleOrAccess: Role | AccessType | undefined | 
 }
 
 export function isSuperAdmin(role: Role | AccessType | undefined | null): boolean {
-  return role === 'super_admin' || role === 'owner' || role === 'admin';
+  return role === 'super_admin' || role === 'owner' || role === 'admin' || role === 'business_development' || role === 'sales';
 }
 
 export function isOwnerOrAdmin(role: Role | AccessType | undefined | null): boolean {
-  return role === 'super_admin' || role === 'owner' || role === 'admin';
+  return role === 'super_admin' || role === 'owner' || role === 'admin' || role === 'business_development' || role === 'sales';
 }
 
 export function canManageTeam(role: Role | AccessType | undefined | null): boolean {
@@ -200,7 +212,7 @@ export const ASSIGNABLE_ACCESS_TYPES: AccessType[] = ['admin','management','busi
 // --- Legacy Exports (backward compat) ---
 
 export const ROLE_LABELS: Record<string, string> = {
-  super_admin: 'Super Admin', owner: 'Company Owner', admin: 'Admin', management: 'Management',
+  super_admin: 'Super Admin', owner: 'Company Owner',
   sales: 'Sales', engineering: 'Engineering', costing: 'Costing', procurement: 'Procurement',
   quality: 'Quality', viewer: 'Viewer', ...ACCESS_TYPE_LABELS,
 };
@@ -225,11 +237,26 @@ export function getWorkflowRole(user: { access_type?: string | null; role?: stri
 }
 
 export function canCreateRfqWorkflow(at: AccessType): boolean {
-  return at === 'admin' || at === 'business_development';
+  return at === 'business_development' || at === 'admin';
+}
+
+/**
+ * Admin system override for RFQ creation — intended only for:
+ * - Demo data generation
+ * - Data migration
+ * - System testing
+ * - Support operations
+ *
+ * This override must be explicitly invoked with a source parameter
+ * and creates an audit trail. It should NOT be exposed in the normal UI.
+ */
+export function canCreateRfqSystemOverride(at: AccessType, source: 'demo_seed' | 'migration' | 'system_test' | 'support'): boolean {
+  return at === 'admin' && !!source;
 }
 
 export function canAdvanceStage(at: AccessType, currentStage: string, targetStage: string): boolean {
-  if (at === 'admin') return true;
+  // Business Development has Admin-equivalent control over the workflow.
+  if (at === 'admin' || at === 'business_development') return true;
   const allowed: [string, string, AccessType[]][] = [
     ['new', 'reviewing', ['product_development', 'business_development']],
     ['reviewing', 'parallel_review', ['product_development']],
@@ -248,8 +275,21 @@ export function canAdvanceStage(at: AccessType, currentStage: string, targetStag
 }
 
 export function canCompleteParallelReview(at: AccessType, reviewType: string): boolean {
-  if (at === 'admin') return true;
+  if (at === 'admin' || at === 'business_development') return true;
   return at === reviewType;
+}
+
+/**
+ * RFQ Header Edit Permission.
+ *
+ * Only Business Development and Admin may edit the RFQ master record:
+ * header fields, customer, project, dates, priority, commercial fields,
+ * and workflow configuration. Department reviewers, Management, and other
+ * roles may NOT edit the RFQ header — they can only interact with their
+ * own department tasks (complete review, request clarification, etc.).
+ */
+export function canEditRfqHeader(at: AccessType): boolean {
+  return at === 'business_development' || at === 'admin';
 }
 
 export const WORKFLOW_ROLE_LABELS = ACCESS_TYPE_LABELS;

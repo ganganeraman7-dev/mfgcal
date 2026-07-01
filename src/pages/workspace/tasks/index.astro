@@ -1,9 +1,10 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 
 const user = Astro.locals.user!;
-const db = Astro.locals.runtime.env.DB;
+const db = env.DB;
 
 // POST handler
 let postError = '';
@@ -23,6 +24,9 @@ if (Astro.request.method === 'POST') {
       } else if (action === 'complete' && task.status === 'in_progress') {
         await db.prepare("UPDATE rfq_department_tasks SET status = 'completed', actual_completion_date = datetime('now'), remarks = ?, updated_at = datetime('now') WHERE id = ?").bind(remarks, taskId).run();
         await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'status_changed', 'task', ?, ?)").bind(crypto.randomUUID(), user.id, taskId, 'Task completed').run();
+        // Auto-advance RFQ if all parallel department tasks are now complete
+        const { autoAdvanceIfParallelComplete } = await import('../../../lib/rfq-pipeline');
+        await autoAdvanceIfParallelComplete(db, task.rfq_id, user.company_id!, user.id);
       } else if (action === 'clarification') {
         await db.prepare("UPDATE rfq_department_tasks SET status = 'clarification', remarks = ?, updated_at = datetime('now') WHERE id = ?").bind(remarks, taskId).run();
         await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'status_changed', 'task', ?, ?)").bind(crypto.randomUUID(), user.id, taskId, `Clarification requested: ${remarks}`).run();

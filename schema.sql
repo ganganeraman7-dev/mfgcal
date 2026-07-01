@@ -78,7 +78,8 @@ CREATE TABLE IF NOT EXISTS rfqs (
   estimated_value REAL,
   currency_code TEXT NOT NULL DEFAULT 'INR',
   win_probability INTEGER,
-  follow_up_date TEXT,
+  -- DEPRECATED: follow_up_date column removed in migration 050. Retained in schema for reference only.
+  -- follow_up_date TEXT,
   material TEXT,
   thickness REAL,
   notes TEXT,

@@ -1,4 +1,5 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../../layouts/WorkspaceLayout.astro';
 import { formatCompactCurrency } from '../../../../lib/currency';
@@ -7,7 +8,7 @@ import { getStatusFromDays, THRESHOLDS } from '../../../../lib/customers/status'
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
 if (!can('customers', 'view')) return Astro.redirect('/workspace/403');
-const db = Astro.locals.runtime.env.DB;
+const db = env.DB;
 const customerId = Astro.params.id!;
 const companyId = user.company_id || '';
 
@@ -106,9 +107,11 @@ for (const r of allRfqs) {
     lossReasons[reason] = (lossReasons[reason] || 0) + 1;
   } else if (r.status !== 'cancelled' && r.status !== 'hold') {
     activeRfqs++;
-    pipelineValue += val;
-    if (yr > 0) yearMap[yr].pipeline += val;
-    partMap[part].pipeline += val;
+    if (r.status === 'quote_sent' || r.status === 'quote_submitted') {
+      pipelineValue += val;
+      if (yr > 0) yearMap[yr].pipeline += val;
+      partMap[part].pipeline += val;
+    }
   }
 }
 
@@ -130,7 +133,7 @@ const strategicClass = custStatus.status === 'dormant' ? 'Dormant' : healthScore
 const dormStatus = custStatus.label;
 
 // Year performance sorted
-const yearPerf = Object.entries(yearMap).map(([y, d]) => ({year: parseInt(y), ...d, winRate: (d.won+d.lost)>0 ? Math.round(d.won/(d.won+d.lost)*100) : 0, avgVal: d.received>0 ? Math.round(d.totalVal/d.received) : 0})).sort((a,b) => a.year - b.year);
+const yearPerf = Object.entries(yearMap).map(([y, d]) => ({year: parseInt(y), ...d, growth: 0, winRate: (d.won+d.lost)>0 ? Math.round(d.won/(d.won+d.lost)*100) : 0, avgVal: d.received>0 ? Math.round(d.totalVal/d.received) : 0})).sort((a,b) => a.year - b.year);
 let prevRev = 0;
 for (const y of yearPerf) { y.growth = prevRev > 0 ? Math.round(((y.revenue - prevRev) / prevRev) * 100) : 0; prevRev = y.revenue; }
 
@@ -194,7 +197,9 @@ const dormColorMap: Record<string, string> = { Active: 'text-success', Cooling: 
   <a href="/workspace/customers" class="inline-flex items-center gap-1.5 text-sm text-text-muted hover:text-primary"><svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M15 19l-7-7 7-7"/></svg>Back</a>
   <div class="flex gap-2">
     <button type="button" id="openCompareModal" class="px-3 py-1.5 text-xs border border-border rounded-lg hover:bg-surface-elevated">Compare</button>
+    {can('rfqs', 'create') && (
     <a href={`/workspace/rfqs/new?customer_id=${customer.id}`} class="px-3 py-1.5 text-xs bg-primary text-white rounded-lg">+ Create RFQ</a>
+    )}
   </div>
 </div>
 

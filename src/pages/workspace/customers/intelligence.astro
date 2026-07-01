@@ -1,9 +1,10 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 
-const user = Astro.locals.user;
-const db = Astro.locals.runtime.env.DB;
+const user = Astro.locals.user!;
+const db = env.DB;
 
 const { results: customers } = await db.prepare(`
   SELECT c.id, c.company_name, c.health_score, c.status,

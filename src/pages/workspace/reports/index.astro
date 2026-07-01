@@ -1,11 +1,12 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 import { REPORT_CATALOG, generateReport, exportToCsv, canAccessReport } from '../../../lib/reporting/engine';
 import { resolveAccessType } from '../../../lib/rbac';
 
 const user = Astro.locals.user!;
-const db = Astro.locals.runtime.env.DB;
+const db = env.DB;
 if (!user.company_id) return Astro.redirect('/workspace');
 
 const accessType = resolveAccessType(user);

@@ -1,4 +1,5 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import { validateSession, getSessionIdFromCookie } from '../../../../lib/auth';
 
@@ -7,7 +8,7 @@ if (Astro.request.method !== 'POST') {
   return new Response(JSON.stringify({ error: 'Method not allowed' }), { status: 405, headers: { 'Content-Type': 'application/json' } });
 }
 
-const db = Astro.locals.runtime.env.DB;
+const db = env.DB;
 const sessionId = getSessionIdFromCookie(Astro.request.headers.get('cookie'));
 if (!sessionId) {
   return new Response(JSON.stringify({ error: 'Not authenticated', redirect: '/workspace/login' }), { status: 401, headers: { 'Content-Type': 'application/json' } });

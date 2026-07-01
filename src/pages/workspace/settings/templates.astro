@@ -1,10 +1,11 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 import { REVIEW_CATEGORIES, DEFAULT_SUB_ACTIVITIES, getCategoryLabel } from '../../../lib/costing-workflow';
 
 const user = Astro.locals.user!;
-const db = Astro.locals.runtime.env.DB;
+const db = env.DB;
 let success = '';
 let error = '';
 

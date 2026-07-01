@@ -42,6 +42,83 @@ export async function listDepartments(db: D1Database, companyId: string): Promis
   return results || [];
 }
 
+/**
+ * Canonical default department set for a new/empty workspace.
+ * ADMIN is intentionally excluded — it is not a reviewing department and the
+ * Project Team Mapping screen filters it out anyway.
+ */
+export const DEFAULT_DEPARTMENTS: { code: string; name: string; sort: number }[] = [
+  { code: 'BD', name: 'Business Development', sort: 1 },
+  { code: 'PD', name: 'Product Development', sort: 2 },
+  { code: 'MFG_ENG', name: 'Manufacturing Engineering', sort: 3 },
+  { code: 'TOOL_ENG', name: 'Tool Engineering', sort: 4 },
+  { code: 'MATERIAL', name: 'Material', sort: 5 },
+  { code: 'SOURCING', name: 'Sourcing', sort: 6 },
+  { code: 'PRICING', name: 'Customer Pricing', sort: 7 },
+  { code: 'MGMT', name: 'Management', sort: 8 },
+];
+
+/**
+ * Self-healing department provisioning.
+ *
+ * Ensures the `departments` table exists and that the company has the standard
+ * department set. Idempotent: if any active departments already exist, it does
+ * nothing. This unblocks Project Team Mapping / workflow screens on workspaces
+ * whose departments were never seeded (no department-config UI exists yet).
+ *
+ * Returns the active department count after the operation.
+ */
+export async function ensureDefaultDepartments(db: D1Database, companyId: string): Promise<number> {
+  if (!companyId) return 0;
+
+  // 1. Make sure the table exists (handles DBs where migration 045 never ran).
+  try {
+    await db.prepare(
+      `CREATE TABLE IF NOT EXISTS departments (
+        id TEXT PRIMARY KEY,
+        company_id TEXT NOT NULL,
+        department_code TEXT NOT NULL,
+        department_name TEXT NOT NULL,
+        manager_id TEXT,
+        default_sla_days INTEGER NOT NULL DEFAULT 5,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        sort_order INTEGER NOT NULL DEFAULT 99,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(company_id, department_code)
+      )`
+    ).run();
+  } catch { /* table may already exist with a different but compatible shape */ }
+
+  // 2. Already populated? Leave custom configurations untouched.
+  let count = 0;
+  try {
+    const r = await db.prepare(`SELECT COUNT(*) as c FROM departments WHERE company_id = ? AND is_active = 1`).bind(companyId).first<{ c: number }>();
+    count = r?.c || 0;
+  } catch { count = 0; }
+  if (count > 0) return count;
+
+  // 3. Seed the standard set (idempotent via UNIQUE(company_id, department_code)).
+  for (const d of DEFAULT_DEPARTMENTS) {
+    try {
+      await db.prepare(
+        `INSERT OR IGNORE INTO departments (id, company_id, department_code, department_name, default_sla_days, is_active, sort_order) VALUES (?, ?, ?, ?, 5, 1, ?)`
+      ).bind(crypto.randomUUID(), companyId, d.code, d.name, d.sort).run();
+    } catch {
+      // Minimal fallback if optional columns (sort_order/default_sla_days) are absent.
+      try {
+        await db.prepare(
+          `INSERT OR IGNORE INTO departments (id, company_id, department_code, department_name, is_active) VALUES (?, ?, ?, ?, 1)`
+        ).bind(crypto.randomUUID(), companyId, d.code, d.name).run();
+      } catch { /* give up on this row */ }
+    }
+  }
+
+  try {
+    const r = await db.prepare(`SELECT COUNT(*) as c FROM departments WHERE company_id = ? AND is_active = 1`).bind(companyId).first<{ c: number }>();
+    return r?.c || 0;
+  } catch { return 0; }
+}
+
 /** List all departments including archived */
 export async function listAllDepartments(db: D1Database, companyId: string): Promise<Department[]> {
   const { results } = await db.prepare(

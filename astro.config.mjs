@@ -8,7 +8,7 @@ export default defineConfig({
   trailingSlash: 'always',
   output: 'server',
   adapter: cloudflare({
-    platformProxy: { enabled: true },
+    imageService: 'compile',
   }),
   integrations: [sitemap({
     filter: (page) => !['/403/', '/500/', '/maintenance/', '/workspace/'].some(p => page.includes(p)),

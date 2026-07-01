@@ -1,4 +1,5 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 
@@ -6,7 +7,7 @@ const user = Astro.locals.user!;
 const can = Astro.locals.can!;
 if (!can('audit_logs', 'view')) return Astro.redirect('/workspace/403');
 
-const db = Astro.locals.runtime.env.DB;
+const db = env.DB;
 const url = Astro.url;
 
 // Filters

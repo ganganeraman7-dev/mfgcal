@@ -1,3 +1,4 @@
+import { env } from 'cloudflare:workers';
 import type { APIRoute } from 'astro';
 import { loadCustomerDashboard, type DatePreset } from '../../../lib/customers/dashboard';
 
@@ -11,7 +12,7 @@ export const GET: APIRoute = async ({ locals, url }) => {
   const preset = (url.searchParams.get('preset') || 'lifetime') as DatePreset;
   const from = url.searchParams.get('from') || undefined;
   const to = url.searchParams.get('to') || undefined;
-  const db = locals.runtime.env.DB;
+  const db = env.DB;
 
   const data = await loadCustomerDashboard(db, user.company_id!, customerId, preset, from, to);
   if (!data) return new Response(JSON.stringify({ error: 'Customer not found' }), { status: 404 });

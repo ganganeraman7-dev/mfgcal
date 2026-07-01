@@ -1,13 +1,13 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
-import { todayIST } from '../../../lib/rfq-filters';
-import { formatCompactCurrency } from '../../../lib/currency';
+import { todayIST, formatRfqValue } from '../../../lib/rfq-filters';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
 if (!can('rfqs', 'view')) return Astro.redirect('/workspace/403');
-const db = Astro.locals.runtime.env.DB;
+const db = env.DB;
 
 const rfqs = await db.prepare("SELECT r.*, c.company_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? ORDER BY r.updated_at DESC")
   .bind(user.company_id).all<any>();
@@ -96,7 +96,7 @@ const priorityDots: Record<string, string> = { low: 'bg-text-muted', medium: 'bg
                           {daysLeft !== null && (daysLeft < 0 ? ' 🔴' : daysLeft < 3 ? ' 🟡' : '')}
                         </span>
                       ) : <span></span>}
-                      {rfq.estimated_value && <span class="text-text-muted" title={formatCompactCurrency(Number(rfq.estimated_value), rfq.currency_code || 'INR').full}>{formatCompactCurrency(Number(rfq.estimated_value), rfq.currency_code || 'INR').compact}</span>}
+                      {(() => { const v = formatRfqValue(rfq.status, rfq.estimated_value, rfq.currency_code); return v.visible ? <span class="text-text-muted" title={v.full}>{v.compact}</span> : <span></span>; })()}
                     </div>
                     {progress && progress.total > 0 && (
                       <div class="mt-1.5">

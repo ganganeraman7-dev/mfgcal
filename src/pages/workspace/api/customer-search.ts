@@ -1,3 +1,4 @@
+import { env } from 'cloudflare:workers';
 import type { APIRoute } from 'astro';
 
 export const GET: APIRoute = async ({ locals, url }) => {
@@ -6,7 +7,7 @@ export const GET: APIRoute = async ({ locals, url }) => {
 
   const q = (url.searchParams.get('q') || '').trim();
   const exclude = url.searchParams.get('exclude') || '';
-  const db = locals.runtime.env.DB;
+  const db = env.DB;
 
   let sql = 'SELECT id, company_name FROM customers WHERE company_id = ?';
   const params: any[] = [user.company_id];

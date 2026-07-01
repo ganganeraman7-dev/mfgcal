@@ -1,9 +1,10 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import { deleteSession, getSessionIdFromCookie, clearSessionCookie, validateSession } from '../../../lib/auth';
 import { logAudit, getClientIp } from '../../../lib/audit';
 
-const db = Astro.locals.runtime.env.DB;
+const db = env.DB;
 const sessionId = getSessionIdFromCookie(Astro.request.headers.get('cookie'));
 
 if (sessionId) {

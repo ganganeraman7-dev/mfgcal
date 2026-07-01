@@ -1,3 +1,4 @@
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import type { APIRoute } from 'astro';
 
@@ -8,7 +9,7 @@ function generateId(): string {
 
 /** POST: Submit access request (checks domain match) */
 export const POST: APIRoute = async ({ request, locals }) => {
-  const db = locals.runtime.env.DB;
+  const db = env.DB;
   const body = await request.json() as any;
   const email = body.email?.trim()?.toLowerCase();
   const name = body.name?.trim();

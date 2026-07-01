@@ -1,3 +1,4 @@
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import type { APIRoute } from 'astro';
 import { hashPassword } from '../../../lib/auth';
@@ -5,7 +6,7 @@ import { hashPassword } from '../../../lib/auth';
 const json = (d: any, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json' } });
 
 export const POST: APIRoute = async ({ locals }) => {
-  const db = locals.runtime.env.DB;
+  const db = env.DB;
   const companyId = 'demo_co';
   const pw = await hashPassword('demo@123');
 
@@ -96,11 +97,11 @@ export const POST: APIRoute = async ({ locals }) => {
       } else if (ageInDays > 14) {
         // Recent: active pipeline
         const r = Math.random();
-        status = r < 0.10 ? 'won' : r < 0.15 ? 'lost' : r < 0.30 ? 'quote_sent' : r < 0.50 ? 'costing' : r < 0.70 ? 'reviewing' : 'new';
+        status = r < 0.10 ? 'won' : r < 0.15 ? 'lost' : r < 0.30 ? 'quote_sent' : r < 0.50 ? 'costing' : r < 0.70 ? 'reviewing' : 'parallel_review';
       } else {
-        // Very recent: early stages
+        // Very recent: early stages (creation is instant → owned by Product Development, never 'new')
         const r = Math.random();
-        status = r < 0.40 ? 'new' : r < 0.70 ? 'reviewing' : 'costing';
+        status = r < 0.40 ? 'reviewing' : r < 0.70 ? 'parallel_review' : 'costing';
       }
 
       await db.prepare(`INSERT INTO rfqs (id, user_id, company_id, rfq_number, customer_id, part_name, manufacturing_process, priority, status, estimated_value, currency_code, rfq_received_date, due_date, quote_submission_due_date, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'),datetime('now'))`)

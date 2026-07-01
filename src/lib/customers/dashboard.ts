@@ -139,7 +139,7 @@ export async function getCustomerHeader(db: D1Database, companyId: string, custo
       COUNT(r.id) as total_rfqs,
       SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won,
       SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost,
-      COALESCE(SUM(CASE WHEN r.status NOT IN ('won','lost','cancelled') THEN COALESCE(r.annual_business_potential, r.estimated_value) ELSE 0 END),0) as pipeline
+      COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') THEN COALESCE(r.annual_business_potential, r.estimated_value) ELSE 0 END),0) as pipeline
     FROM customers c
     LEFT JOIN rfqs r ON r.customer_id = c.id
     LEFT JOIN rfq_outcomes o ON o.rfq_id = r.id
@@ -202,7 +202,7 @@ export async function getDashboardKpis(db: D1Database, companyId: string, custom
         SUM(CASE WHEN r.status NOT IN ('won','lost','cancelled','hold') THEN 1 ELSE 0 END) as active,
         SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won,
         SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost,
-        COALESCE(SUM(CASE WHEN r.status NOT IN ('won','lost','cancelled') THEN COALESCE(r.annual_business_potential, r.estimated_value) ELSE 0 END),0) as pipeline,
+        COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') THEN COALESCE(r.annual_business_potential, r.estimated_value) ELSE 0 END),0) as pipeline,
         COALESCE(SUM(CASE WHEN o.outcome='won' THEN o.business_value ELSE 0 END),0) as lifetime_rev,
         COALESCE(AVG(COALESCE(r.annual_business_potential, r.estimated_value)),0) as avg_val,
         COALESCE(MAX(COALESCE(r.annual_business_potential, r.estimated_value)),0) as largest,
@@ -258,7 +258,7 @@ export async function getYearPerformance(db: D1Database, companyId: string, cust
       SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won,
       SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost,
       COALESCE(SUM(CASE WHEN o.outcome='won' THEN o.business_value ELSE 0 END),0) as revenue,
-      COALESCE(SUM(CASE WHEN r.status NOT IN ('won','lost','cancelled') THEN COALESCE(r.annual_business_potential, r.estimated_value) ELSE 0 END),0) as pipeline,
+      COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') THEN COALESCE(r.annual_business_potential, r.estimated_value) ELSE 0 END),0) as pipeline,
       COALESCE(AVG(COALESCE(r.annual_business_potential, r.estimated_value)),0) as avg_val
     FROM rfqs r LEFT JOIN rfq_outcomes o ON o.rfq_id = r.id
     WHERE r.customer_id = ?
@@ -369,7 +369,7 @@ export async function getTopParts(db: D1Database, companyId: string, customerId:
     SELECT COALESCE(r.part_name, 'Unnamed') as part_name,
       COUNT(r.id) as rfq_count,
       COALESCE(SUM(CASE WHEN o.outcome='won' THEN o.business_value ELSE 0 END),0) as revenue,
-      COALESCE(SUM(CASE WHEN r.status NOT IN ('won','lost','cancelled') THEN COALESCE(r.annual_business_potential, r.estimated_value) ELSE 0 END),0) as pipeline,
+      COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') THEN COALESCE(r.annual_business_potential, r.estimated_value) ELSE 0 END),0) as pipeline,
       SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won,
       SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost,
       MAX(r.rfq_received_date) as last_rfq

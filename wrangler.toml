@@ -1,6 +1,11 @@
 name = "mfgcal"
-compatibility_date = "2024-12-01"
-pages_build_output_dir = "dist"
+main = "@astrojs/cloudflare/entrypoints/server"
+compatibility_date = "2025-05-21"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
 
 [[d1_databases]]
 binding = "DB"
@@ -18,7 +23,7 @@ bucket_name = "mfgcal-attachments"
 # All file access is mediated through Workers with signed URL validation.
 # Do NOT add `preview_bucket_name` or enable R2 public access in dashboard.
 
-# Secrets (set via `wrangler pages secret put BREVO_API_KEY --project-name mfgcal`)
+# Secrets (set via `npx wrangler secret put <KEY>`)
 # BREVO_API_KEY
 # SUPABASE_URL
 # SUPABASE_ANON_KEY

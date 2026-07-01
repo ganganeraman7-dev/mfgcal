@@ -1,4 +1,5 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import '../../styles/global.css';
 import { currencySymbol } from '../../lib/currency';
@@ -7,13 +8,12 @@ const DEMO_USER_ID = 'demo-user-precision-mfg';
 
 // Static fallback data matching the seeded dataset
 const FALLBACK = {
-  active: 47, dueWeek: 12, overdue: 2, projects: 18, won: 31, lost: 8,
+  active: 47, dueWeek: 12, projects: 18, won: 31, lost: 8,
   pipeline: 18400000, wonVal: 9250000,
   activity: [
     { type: 'won', description: 'RFQ RFQ-2026-1089 marked as Won — Tata Auto Components', created_at: '2026-06-11 14:30:00' },
     { type: 'quote_sent', description: 'Quote submitted for RFQ-2026-1102 — ₹8.5L', created_at: '2026-06-11 11:20:00' },
     { type: 'created', description: 'RFQ RFQ-2026-1150 created for Schneider Electric', created_at: '2026-06-11 09:15:00' },
-    { type: 'follow_up', description: 'Follow-up sent for RFQ-2026-1045 to Suresh Deshmukh', created_at: '2026-06-10 16:45:00' },
     { type: 'review', description: 'Engineering review completed for RFQ-2026-1078', created_at: '2026-06-10 14:00:00' },
     { type: 'won', description: 'RFQ RFQ-2026-1034 marked as Won — Cummins India', created_at: '2026-06-10 10:30:00' },
     { type: 'reminder', description: 'Reminder email sent for RFQ-2026-1023', created_at: '2026-06-09 17:00:00' },
@@ -37,7 +37,7 @@ const FALLBACK = {
     part_name: 'Motor Mount Bracket', material: 'SS304', thickness: 3.0, quantity: 5000,
     estimated_value: 450000, target_price: 82, win_probability: 72, rfq_source: 'Existing Customer',
     status: 'costing', priority: 'high',
-    rfq_received_date: '2026-05-20', due_date: '2026-06-18', follow_up_date: '2026-06-14', sop_date: '2026-09-15',
+    rfq_received_date: '2026-05-20', due_date: '2026-06-18', sop_date: '2026-09-15',
     drawing_2d_available: 1, drawing_3d_available: 1, step_file_available: 1, dxf_file_available: 1,
   },
   customers: [
@@ -73,7 +73,7 @@ let topCustomers: any, overdueList: any, dueSoonList: any, attachments: any;
 let useFallback = false;
 
 try {
-  const db = Astro.locals.runtime?.env?.DB;
+  const db = env.DB;
   if (!db) throw new Error('No DB');
 
   [activeRfqs, dueThisWeek, overdueRfqs, projectCount, wonRfqs, lostRfqs] = await Promise.all([
@@ -86,7 +86,7 @@ try {
   ]);
   if (!activeRfqs?.c) throw new Error('No data');
 
-  pipelineValue = await db.prepare("SELECT SUM(estimated_value) as total FROM rfqs WHERE user_id = ? AND estimated_value IS NOT NULL AND status NOT IN ('won','lost')").bind(DEMO_USER_ID).first<{total:number}>();
+  pipelineValue = await db.prepare("SELECT SUM(estimated_value) as total FROM rfqs WHERE user_id = ? AND estimated_value IS NOT NULL AND status IN ('quote_sent','quote_submitted')").bind(DEMO_USER_ID).first<{total:number}>();
   wonValue = await db.prepare("SELECT SUM(estimated_value) as total FROM rfqs WHERE user_id = ? AND estimated_value IS NOT NULL AND status = 'won'").bind(DEMO_USER_ID).first<{total:number}>();
   recentActivity = await db.prepare("SELECT type, description, created_at FROM activity WHERE user_id = ? ORDER BY created_at DESC LIMIT 10").bind(DEMO_USER_ID).all<any>();
   rfqList = await db.prepare("SELECT r.*, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.user_id = ? ORDER BY r.created_at DESC LIMIT 8").bind(DEMO_USER_ID).all<any>();
@@ -330,7 +330,6 @@ function formatDate(d: string) { return d ? new Date(d).toLocaleDateString('en-I
                 <div class="space-y-2 text-sm">
                   <div class="flex justify-between"><span class="text-[#71717a]">Received</span><span>{formatDate(detailRfq.rfq_received_date)}</span></div>
                   <div class="flex justify-between"><span class="text-[#71717a]">Due Date</span><span class="text-amber-400">{formatDate(detailRfq.due_date)}</span></div>
-                  <div class="flex justify-between"><span class="text-[#71717a]">Follow-up</span><span>{formatDate(detailRfq.follow_up_date)}</span></div>
                   <div class="flex justify-between"><span class="text-[#71717a]">SOP Date</span><span>{formatDate(detailRfq.sop_date)}</span></div>
                 </div>
               </div>

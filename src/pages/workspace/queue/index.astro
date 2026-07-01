@@ -1,7 +1,183 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
-// Redirect to merged analytics page
-const params = new URLSearchParams(Astro.url.search);
-params.set('tab', 'queue');
-return Astro.redirect(`/workspace/analytics?${params.toString()}`);
+import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
+import { resolveAccessType, ACCESS_TYPE_LABELS } from '../../../lib/rbac';
+import { loadWorkQueue, getQuickActions, formatTargetDate, formatRemainingDays, SLA_COLORS, PRIORITY_BADGES, type QueueItem } from '../../../lib/work-queue';
+import { formatCompactCurrency } from '../../../lib/currency';
+import { isRfqValueVisible } from '../../../lib/rfq-filters';
+
+const user = Astro.locals.user!;
+if (!user.company_id) return Astro.redirect('/workspace');
+const db = env.DB;
+const accessType = resolveAccessType(user);
+const deptLabel = ACCESS_TYPE_LABELS[accessType] || 'My Department';
+
+const items = await loadWorkQueue(db, user);
+const overdueCount = items.filter(i => i.sla === 'Overdue' || i.sla === 'Critical').length;
+const dueTodayCount = items.filter(i => i.sla === 'Due Today').length;
 ---
+
+<WorkspaceLayout title="My Work Queue" user={user}>
+  <div class="max-w-[1400px] mx-auto px-4 py-5 space-y-5">
+    <!-- Header -->
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div>
+        <h1 class="text-xl font-bold text-text">My Work Queue</h1>
+        <p class="text-xs text-text-muted mt-0.5">{deptLabel} · {items.length} actionable item{items.length !== 1 ? 's' : ''}</p>
+      </div>
+      <div class="flex items-center gap-3 text-xs">
+        {overdueCount > 0 && <span class="px-2.5 py-1 bg-red-500/15 text-red-400 rounded-full font-medium">{overdueCount} Overdue</span>}
+        {dueTodayCount > 0 && <span class="px-2.5 py-1 bg-yellow-500/15 text-yellow-400 rounded-full font-medium">{dueTodayCount} Due Today</span>}
+        <span class="text-text-muted" id="refresh-timer">Auto-refresh in 60s</span>
+      </div>
+    </div>
+
+    {items.length === 0 ? (
+      <div class="bg-surface-card border border-border rounded-xl p-12 text-center">
+        <p class="text-lg font-medium text-text">🎉 All caught up!</p>
+        <p class="text-sm text-text-muted mt-2">No RFQs require action from {deptLabel} right now.</p>
+      </div>
+    ) : (
+      <>
+        {/* Desktop Table */}
+        <div class="hidden lg:block bg-surface-card border border-border rounded-xl overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs">
+              <thead>
+                <tr class="border-b border-border bg-surface-elevated/50">
+                  <th class="px-3 py-2.5 text-left font-medium text-text-muted">Priority</th>
+                  <th class="px-3 py-2.5 text-left font-medium text-text-muted">RFQ</th>
+                  <th class="px-3 py-2.5 text-left font-medium text-text-muted">Customer</th>
+                  <th class="px-3 py-2.5 text-left font-medium text-text-muted">Project</th>
+                  <th class="px-3 py-2.5 text-left font-medium text-text-muted">Part</th>
+                  <th class="px-3 py-2.5 text-left font-medium text-text-muted">My Next Action</th>
+                  <th class="px-3 py-2.5 text-right font-medium text-text-muted">Days in Dept</th>
+                  <th class="px-3 py-2.5 text-right font-medium text-text-muted">Remaining</th>
+                  <th class="px-3 py-2.5 text-left font-medium text-text-muted">Target Date</th>
+                  <th class="px-3 py-2.5 text-center font-medium text-text-muted">SLA</th>
+                  <th class="px-3 py-2.5 text-right font-medium text-text-muted">Value</th>
+                  <th class="px-3 py-2.5 text-center font-medium text-text-muted">Actions</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-border">
+                {items.map((item) => {
+                  const remaining = formatRemainingDays(item.remaining_days);
+                  const actions = getQuickActions(accessType, item.id);
+                  return (
+                    <tr class="hover:bg-surface/50 transition-colors">
+                      <td class="px-3 py-2.5">
+                        <span class:list={["px-2 py-0.5 rounded text-[10px] font-semibold uppercase", PRIORITY_BADGES[item.priority] || PRIORITY_BADGES.medium]}>{item.priority}</span>
+                      </td>
+                      <td class="px-3 py-2.5">
+                        <a href={`/workspace/rfqs/${item.id}`} class="font-medium text-primary hover:underline">{item.rfq_number}</a>
+                        <div class="flex gap-1 mt-0.5">
+                          {item.revision_pending && <span title="Revision Pending" class="text-[9px]">🔄</span>}
+                          {item.escalated && <span title="Escalated" class="text-[9px]">⚡</span>}
+                          {item.has_unread_comments && <span title="Unread Comments" class="text-[9px]">💬</span>}
+                          {item.has_attachments && <span title="Has Attachments" class="text-[9px]">📎</span>}
+                          {item.waiting_customer && <span title="Waiting Customer" class="text-[9px]">⏳</span>}
+                        </div>
+                      </td>
+                      <td class="px-3 py-2.5 text-text-muted truncate max-w-[120px]">{item.customer_name || '—'}</td>
+                      <td class="px-3 py-2.5 text-text-muted truncate max-w-[100px]">{item.project_name || '—'}</td>
+                      <td class="px-3 py-2.5 truncate max-w-[100px]">{item.part_name || '—'}</td>
+                      <td class="px-3 py-2.5 font-medium text-text">{item.action_required}</td>
+                      <td class="px-3 py-2.5 text-right font-medium">{item.days_in_department}<span class="text-text-muted font-normal ml-0.5">d</span></td>
+                      <td class:list={["px-3 py-2.5 text-right font-medium whitespace-nowrap", remaining.color]}>{remaining.text}</td>
+                      <td class="px-3 py-2.5 text-text-muted whitespace-nowrap">{formatTargetDate(item.target_date)}</td>
+                      <td class="px-3 py-2.5 text-center">
+                        <span class:list={["px-2 py-0.5 rounded-full text-[10px] font-medium whitespace-nowrap", SLA_COLORS[item.sla]]}>{item.sla}</span>
+                      </td>
+                      <td class="px-3 py-2.5 text-right text-text-muted whitespace-nowrap">
+                        {item.estimated_value && isRfqValueVisible(item.status) ? formatCompactCurrency(item.estimated_value, item.currency_code).compact : '—'}
+                      </td>
+                      <td class="px-3 py-2.5 text-center">
+                        <div class="flex items-center justify-center gap-1">
+                          <a href={actions[0]?.href || `/workspace/rfqs/${item.id}`} class="px-2.5 py-1 bg-primary/10 text-primary hover:bg-primary/20 rounded text-[10px] font-medium transition-colors">{actions[0]?.label || 'Open'}</a>
+                          {actions.length > 1 && (
+                            <div class="relative group">
+                              <button class="px-1.5 py-1 text-text-muted hover:text-text rounded hover:bg-surface-elevated transition-colors">⋮</button>
+                              <div class="hidden group-hover:block absolute right-0 top-full z-10 mt-1 bg-surface-card border border-border rounded-lg shadow-lg py-1 min-w-[120px]">
+                                {actions.slice(1).map(a => (
+                                  <a href={a.href} class="block px-3 py-1.5 text-[11px] text-text-muted hover:text-text hover:bg-surface-elevated transition-colors">{a.label}</a>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Mobile/Tablet Cards */}
+        <div class="lg:hidden space-y-3">
+          {items.map((item) => {
+            const remaining = formatRemainingDays(item.remaining_days);
+            const actions = getQuickActions(accessType, item.id);
+            return (
+              <div class="bg-surface-card border border-border rounded-xl p-4">
+                <div class="flex items-start justify-between gap-2 mb-2">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <span class:list={["px-2 py-0.5 rounded text-[10px] font-semibold uppercase", PRIORITY_BADGES[item.priority] || PRIORITY_BADGES.medium]}>{item.priority}</span>
+                      <a href={`/workspace/rfqs/${item.id}`} class="font-medium text-primary hover:underline text-sm">{item.rfq_number}</a>
+                      <span class:list={["px-2 py-0.5 rounded-full text-[10px] font-medium", SLA_COLORS[item.sla]]}>{item.sla}</span>
+                    </div>
+                    <p class="text-xs text-text-muted mt-1 truncate">{item.customer_name || '—'}{item.project_name ? ` · ${item.project_name}` : ''}{item.part_name ? ` · ${item.part_name}` : ''}</p>
+                  </div>
+                  <div class="flex gap-1 shrink-0">
+                    {item.revision_pending && <span class="text-[10px]">🔄</span>}
+                    {item.escalated && <span class="text-[10px]">⚡</span>}
+                    {item.has_unread_comments && <span class="text-[10px]">💬</span>}
+                  </div>
+                </div>
+                <div class="grid grid-cols-3 gap-3 text-xs mb-3">
+                  <div>
+                    <span class="text-text-muted block">Action</span>
+                    <span class="font-medium">{item.action_required}</span>
+                  </div>
+                  <div>
+                    <span class="text-text-muted block">In Dept</span>
+                    <span class="font-medium">{item.days_in_department}d</span>
+                  </div>
+                  <div>
+                    <span class="text-text-muted block">Remaining</span>
+                    <span class:list={["font-medium", remaining.color]}>{remaining.text}</span>
+                  </div>
+                </div>
+                <div class="flex items-center justify-between border-t border-border pt-2">
+                  <div class="flex items-center gap-3 text-[11px] text-text-muted">
+                    <span>{formatTargetDate(item.target_date)}</span>
+                    {item.estimated_value && isRfqValueVisible(item.status) && <span>{formatCompactCurrency(item.estimated_value, item.currency_code).compact}</span>}
+                  </div>
+                  <div class="flex gap-1">
+                    {actions.map(a => (
+                      <a href={a.href} class="px-2.5 py-1 bg-primary/10 text-primary hover:bg-primary/20 rounded text-[10px] font-medium transition-colors">{a.label}</a>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </>
+    )}
+  </div>
+
+  <script>
+    // Auto-refresh every 60 seconds
+    let countdown = 60;
+    const timer = document.getElementById('refresh-timer');
+    const interval = setInterval(() => {
+      countdown--;
+      if (timer) timer.textContent = `Auto-refresh in ${countdown}s`;
+      if (countdown <= 0) { clearInterval(interval); window.location.reload(); }
+    }, 1000);
+  </script>
+</WorkspaceLayout>

@@ -21,8 +21,9 @@ try {
   user = Astro.locals.user || {};
   const canFn: any = Astro.locals.can;
   if (!user?.id || !canFn) return Astro.redirect('/workspace/login');
+  // Only Business Development can create RFQs (enforced by RBAC matrix)
   if (!canFn('rfqs', 'create')) return Astro.redirect('/workspace/403');
-  const db = (Astro.locals as any).runtime?.env?.DB;
+  const db: D1Database = (Astro.locals as any).runtime?.env?.DB;
   const resendKey = ((Astro.locals as any).runtime?.env?.BREVO_API_KEY || '').trim() || undefined;
 
   if (!db) { error = 'Database connection unavailable'; }
@@ -98,12 +99,21 @@ if (Astro.request.method === 'POST') {
     const id = crypto.randomUUID();
     const is_draft = isDraft ? 1 : 0;
     const generatedRfqNumber = await generateRfqNumber(db, user.company_id);
+
+    // Creating an RFQ is an INSTANT action, not a pending workflow stage.
+    // A saved (non-draft) RFQ at the entry stage is handed off immediately to
+    // Product Development (`reviewing`) so it NEVER lingers in Business
+    // Development's queue as a "Create RFQ" task. Drafts stay in `new`
+    // (work-in-progress, excluded from every work queue). An explicit later
+    // stage (back-fill) is honoured as-is.
+    const finalStatus = isDraft ? 'new' : (status === 'new' ? 'reviewing' : status);
+    const autoAssignedToPd = !isDraft && status === 'new' && finalStatus === 'reviewing';
     try {
       await db.prepare(`INSERT INTO rfqs (id, user_id, company_id, project_id, customer_id, rfq_number, customer_rfq_number, internal_rfq_reference, rfq_type, manufacturing_process, rfq_source, part_name, quantity, quantity_unit, priority, status, currency_code, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, customer_drawing_number, customer_part_number, industry) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .bind(id, user.id, user.company_id, project_id, customer_id, generatedRfqNumber, customer_rfq_number, internal_rfq_reference, rfq_type, manufacturing_process, rfq_source, part_name, quantity, quantity_unit, priority, isDraft ? 'new' : status, currency_code, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, customer_drawing_number, customer_part_number, industry).run();
+        .bind(id, user.id, user.company_id, project_id, customer_id, generatedRfqNumber, customer_rfq_number, internal_rfq_reference, rfq_type, manufacturing_process, rfq_source, part_name, quantity, quantity_unit, priority, finalStatus, currency_code, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, customer_drawing_number, customer_part_number, industry).run();
     } catch (_) {
       await db.prepare(`INSERT INTO rfqs (id, user_id, company_id, project_id, customer_id, rfq_number, customer_rfq_number, internal_rfq_reference, rfq_type, rfq_source, part_name, quantity, quantity_unit, priority, status, currency_code, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, customer_drawing_number, customer_part_number, industry) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .bind(id, user.id, user.company_id, project_id, customer_id, generatedRfqNumber, customer_rfq_number, internal_rfq_reference, rfq_type, rfq_source, part_name, quantity, quantity_unit, priority, isDraft ? 'new' : status, currency_code, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, customer_drawing_number, customer_part_number, industry).run();
+        .bind(id, user.id, user.company_id, project_id, customer_id, generatedRfqNumber, customer_rfq_number, internal_rfq_reference, rfq_type, rfq_source, part_name, quantity, quantity_unit, priority, finalStatus, currency_code, material, thickness, notes, is_draft, customer_location, product_category, product_number, rfq_received_date, quote_submission_due_date, customer_decision_date, sop_date, drawing_2d_available, drawing_3d_available, step_file_available, dxf_file_available, customer_drawing_number, customer_part_number, industry).run();
     }
 
     // Save child parts for assembly RFQs
@@ -136,7 +146,67 @@ if (Astro.request.method === 'POST') {
 
     try { await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, ?, 'rfq', ?, ?)")
       .bind(crypto.randomUUID(), user.id, isDraft ? 'drafted' : 'created', id, `${isDraft ? 'Drafted' : 'Created'} RFQ "${generatedRfqNumber}"`).run(); } catch {}
-    try { await logAudit(db, { userId: user.id, userEmail: user.email, action: 'rfq.created', entityType: 'rfq', entityId: id, newValue: { rfq_number: generatedRfqNumber, part_name, status: isDraft ? 'new' : status }, ipAddress: getClientIp(Astro.request) }); } catch {}
+    try { await logAudit(db, { userId: user.id, userEmail: user.email, action: 'rfq.created', entityType: 'rfq', entityId: id, newValue: { rfq_number: generatedRfqNumber, part_name, status: finalStatus, created_by_department: user.access_type || user.department || 'business_development', creation_source: 'ui' }, ipAddress: getClientIp(Astro.request) }); } catch {}
+
+    // INSTANT OWNERSHIP TRANSFER → Product Development.
+    // Resolve PD owner from Project Team Mapping (single source of truth), not
+    // a random PD user. Sends immediate email + in-app notification.
+    if (autoAssignedToPd) {
+      const handoffTs = new Date().toISOString().replace('T', ' ').slice(0, 19);
+      try { await db.prepare("INSERT INTO rfq_status_history (id, company_id, rfq_id, old_status, new_status, changed_by, change_reason, changed_at) VALUES (?, ?, ?, 'new', 'reviewing', ?, ?, ?)")
+        .bind(crypto.randomUUID(), user.company_id, id, user.id, 'RFQ created and assigned to Product Development', handoffTs).run(); } catch {}
+      try { await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description, metadata) VALUES (?, ?, 'status_changed', 'rfq', ?, ?, ?)")
+        .bind(crypto.randomUUID(), user.id, id, 'Workflow: Business Development → Product Development', JSON.stringify({ from: 'new', to: 'reviewing', owner: 'Product Development' })).run(); } catch {}
+      try {
+        // 1. Resolve PD owner from project_team_mappings (primary → backup fallback).
+        let pdOwnerId: string | null = null;
+        let pdOwnerEmail: string | null = null;
+        let pdOwnerName: string | null = null;
+
+        if (project_id) {
+          const pdDept = await db.prepare(
+            "SELECT id FROM departments WHERE company_id = ? AND department_code = 'PD' AND is_active = 1"
+          ).bind(user.company_id).first<{ id: string }>();
+          if (pdDept) {
+            const ptm = await db.prepare(
+              `SELECT ptm.primary_owner_id, ptm.backup_owner_id
+               FROM project_team_mappings ptm WHERE ptm.project_id = ? AND ptm.department_id = ? AND ptm.company_id = ?`
+            ).bind(project_id, pdDept.id, user.company_id).first<{ primary_owner_id: string; backup_owner_id: string | null }>();
+            if (ptm) {
+              const primary = await db.prepare("SELECT id, email, name FROM users WHERE id = ? AND (status IS NULL OR status = 'active')").bind(ptm.primary_owner_id).first<{ id: string; email: string; name: string }>();
+              if (primary) { pdOwnerId = primary.id; pdOwnerEmail = primary.email; pdOwnerName = primary.name; }
+              else if (ptm.backup_owner_id) {
+                const backup = await db.prepare("SELECT id, email, name FROM users WHERE id = ? AND (status IS NULL OR status = 'active')").bind(ptm.backup_owner_id).first<{ id: string; email: string; name: string }>();
+                if (backup) { pdOwnerId = backup.id; pdOwnerEmail = backup.email; pdOwnerName = backup.name; }
+              }
+            }
+          }
+        }
+
+        // 2. Fallback: first active PD user company-wide (last resort).
+        if (!pdOwnerId) {
+          const fallback = await db.prepare(
+            "SELECT id, email, name FROM users WHERE company_id = ? AND (status IS NULL OR status = 'active') AND (access_type = 'product_development' OR department LIKE '%Product Development%') ORDER BY created_at LIMIT 1"
+          ).bind(user.company_id).first<{ id: string; email: string; name: string }>();
+          if (fallback) { pdOwnerId = fallback.id; pdOwnerEmail = fallback.email; pdOwnerName = fallback.name; }
+        }
+
+        // 3. In-app notification.
+        if (pdOwnerId) {
+          await db.prepare("INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link, is_read, created_at) VALUES (?, ?, ?, 'rfq_assigned', ?, ?, ?, 0, ?)")
+            .bind(crypto.randomUUID(), pdOwnerId, id, 'New RFQ Assigned to Product Development', `${generatedRfqNumber} is ready for Product Development review.`, `/workspace/rfqs/${id}`, handoffTs).run();
+        }
+
+        // 4. Immediate email via email_queue.
+        if (pdOwnerEmail) {
+          const subject = `[MfgCal] New RFQ Assigned: ${generatedRfqNumber}`;
+          const html = `<p>Hi ${pdOwnerName || 'Team'},</p><p>A new RFQ <strong>${generatedRfqNumber}</strong> has been created and assigned to Product Development for review.</p><p><a href="https://mfgcal.com/workspace/rfqs/${id}">Open RFQ →</a></p><p>— MfgCal Workflow</p>`;
+          await db.prepare(
+            "INSERT INTO email_queue (id, company_id, rfq_id, recipient_email, email_type, subject, status, created_at, body_html) VALUES (?, ?, ?, ?, 'rfq_assigned', ?, 'pending', ?, ?)"
+          ).bind(crypto.randomUUID(), user.company_id, id, pdOwnerEmail, subject, handoffTs, html).run();
+        }
+      } catch {}
+    }
 
 
 

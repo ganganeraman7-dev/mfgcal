@@ -1,11 +1,12 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import '../../../styles/global.css';
 import { authenticateUser, createSession, getSessionCookie, getSessionIdFromCookie, validateSession } from '../../../lib/auth';
 import { logAudit, getClientIp } from '../../../lib/audit';
 
 let error = '';
-const db = Astro.locals.runtime.env.DB;
+const db = env.DB;
 
 // If already logged in, redirect
 const sessionId = getSessionIdFromCookie(Astro.request.headers.get('cookie'));

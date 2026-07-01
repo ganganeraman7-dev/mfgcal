@@ -1,11 +1,12 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import '../../../styles/global.css';
 import { INDUSTRIES, COMPANY_TYPES, MANUFACTURING_PROCESSES } from '../../../lib/company-profile';
 import { ASSIGNABLE_ROLES, ROLE_LABELS } from '../../../lib/rbac';
 
 const user = Astro.locals.user;
-const db = Astro.locals.runtime.env.DB;
+const db = env.DB;
 if (!user) return Astro.redirect('/workspace/login');
 
 // Handle form submission (saves all steps at once)

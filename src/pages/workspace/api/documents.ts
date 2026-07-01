@@ -1,3 +1,4 @@
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import type { APIRoute } from 'astro';
 import { uploadDocument, downloadDocument, searchDocuments, getVersionHistory, getDocumentMetrics } from '../../../lib/documents/service';
@@ -8,7 +9,7 @@ export const GET: APIRoute = async ({ locals, url }) => {
   const user = locals.user;
   if (!user) return json({error:'Unauthorized'}, 401);
   if (!user.company_id) return json({error:'No workspace'}, 403);
-  const db = locals.runtime.env.DB;
+  const db = env.DB;
   const action = url.searchParams.get('action');
   try {
     if (action === 'metrics') return json(await getDocumentMetrics(db, user.company_id));
@@ -22,8 +23,8 @@ export const POST: APIRoute = async ({ locals, request }) => {
   const user = locals.user;
   if (!user) return json({error:'Unauthorized'}, 401);
   if (!user.company_id) return json({error:'No workspace'}, 403);
-  const db = locals.runtime.env.DB;
-  const storage = locals.runtime.env.STORAGE;
+  const db = env.DB;
+  const storage = env.STORAGE;
   try {
     const form = await request.formData();
     const file = form.get('file') as File;

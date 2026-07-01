@@ -1,10 +1,11 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import { createInvitedUser, createSession, getSessionCookie } from '../../../../lib/auth';
 import { logAudit, getClientIp } from '../../../../lib/audit';
 import { ASSIGNABLE_ROLES, ROLE_LABELS } from '../../../../lib/rbac';
 
-const db = Astro.locals.runtime.env.DB;
+const db = env.DB;
 const token = Astro.url.searchParams.get('token');
 let error = '';
 let success = '';
@@ -29,7 +30,7 @@ if (Astro.request.method === 'POST') {
     if (!name) error = 'Name is required.';
     else if (password.length < 8) error = 'Password must be at least 8 characters.';
     else {
-      const existingUser = await db.prepare('SELECT id FROM users WHERE email = ?').bind(invitation.email).first();
+      const existingUser = await db.prepare('SELECT id FROM users WHERE email = ?').bind(invitation.email).first<any>();
       if (existingUser) {
         await db.prepare('UPDATE users SET company_id = ?, role = ?, department = ? WHERE id = ?')
           .bind(invitation.company_id, invitation.role, invitation.department, existingUser.id).run();

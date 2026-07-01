@@ -1,11 +1,12 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../../layouts/WorkspaceLayout.astro';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
 if (!can('projects', 'view')) return Astro.redirect('/workspace/403');
-const db = Astro.locals.runtime.env.DB;
+const db = env.DB;
 const projectId = Astro.params.id!;
 const tab = Astro.url.searchParams.get('tab') || 'overview';
 const rfqStatusFilter = Astro.url.searchParams.get('status') || 'all';
@@ -486,7 +487,7 @@ const statusColors: Record<string, string> = {
           return filtered?.length === 0 ? (
             <div class="text-center py-12 bg-surface-card border border-border rounded-xl">
               <p class="text-text-muted text-sm">No RFQs match this filter.</p>
-              <a href="/workspace/rfqs/new" class="inline-block mt-3 text-sm text-primary hover:underline">Create an RFQ →</a>
+              {can('rfqs', 'create') && <a href="/workspace/rfqs/new" class="inline-block mt-3 text-sm text-primary hover:underline">Create an RFQ →</a>}
             </div>
           ) : (
             <div class="space-y-3">

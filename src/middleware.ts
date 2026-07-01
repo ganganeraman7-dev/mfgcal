@@ -13,6 +13,7 @@ const DEPT_BLOCKED_ROUTES = [
 ];
 
 export const onRequest = defineMiddleware(async (context, next) => {
+  try {
   const { pathname } = context.url;
 
   // Only protect workspace routes
@@ -23,14 +24,15 @@ export const onRequest = defineMiddleware(async (context, next) => {
     return next();
   }
 
-  const db = context.locals.runtime?.env?.DB;
+  const { env } = await import('cloudflare:workers');
+  const db = env.DB;
   if (!db) return next();
 
   const sessionId = getSessionIdFromCookie(context.request.headers.get('cookie'));
-  if (!sessionId) return context.redirect('/workspace/login');
+  if (!sessionId) return context.redirect('/workspace/login/');
 
   const result = await validateSession(db, sessionId);
-  if (!result) return context.redirect('/workspace/login');
+  if (!result) return context.redirect('/workspace/login/');
 
   context.locals.user = result.user;
   context.locals.session = result.session;
@@ -40,7 +42,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
   if (!pathname.startsWith('/workspace/onboarding') && !pathname.startsWith('/workspace/logout')) {
     const onboarded = await db.prepare("SELECT onboarding_completed FROM users WHERE id = ?").bind(result.user.id).first<any>();
     if (onboarded && !onboarded.onboarding_completed) {
-      return context.redirect('/workspace/onboarding');
+      return context.redirect('/workspace/onboarding/');
     }
   }
 
@@ -48,8 +50,12 @@ export const onRequest = defineMiddleware(async (context, next) => {
   const tier = getUserTier(result.user.role);
   if (tier === 'department') {
     const blocked = DEPT_BLOCKED_ROUTES.some(route => pathname.startsWith(route));
-    if (blocked) return context.redirect('/workspace/403');
+    if (blocked) return context.redirect('/workspace/403/');
   }
 
   return next();
+  } catch (e: any) {
+    console.error('Middleware error:', e?.message || e);
+    return context.redirect('/workspace/login/');
+  }
 });

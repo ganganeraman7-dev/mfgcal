@@ -1,4 +1,5 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 import { canManageTeam, ASSIGNABLE_ACCESS_TYPES, ACCESS_TYPE_LABELS, resolveAccessType, type AccessType } from '../../../lib/rbac';
@@ -7,7 +8,7 @@ import { invalidateAllSessions } from '../../../lib/auth';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
-const db = Astro.locals.runtime.env.DB;
+const db = env.DB;
 
 if (!canManageTeam(user.role)) return Astro.redirect('/workspace/403');
 if (!user.company_id) return Astro.redirect('/workspace');
@@ -64,7 +65,7 @@ if (Astro.request.method === 'POST') {
     success = 'Invitation revoked.';
   }
 
-  if (action === 'approve_request' && (user.role === 'owner' || user.role === 'super_admin' || user.role === 'admin')) {
+  if (action === 'approve_request' && (user.role === 'owner' || user.role === 'super_admin' || user.role === 'admin' || user.role === 'sales')) {
     const reqId = form.get('request_id')?.toString();
     if (reqId) {
       const req = await db.prepare("SELECT * FROM access_requests WHERE id = ? AND company_id = ? AND status = 'pending'").bind(reqId, user.company_id).first<any>();
@@ -79,7 +80,7 @@ if (Astro.request.method === 'POST') {
     }
   }
 
-  if (action === 'reject_request' && (user.role === 'owner' || user.role === 'super_admin' || user.role === 'admin')) {
+  if (action === 'reject_request' && (user.role === 'owner' || user.role === 'super_admin' || user.role === 'admin' || user.role === 'sales')) {
     const reqId = form.get('request_id')?.toString();
     if (reqId) {
       await db.prepare("UPDATE access_requests SET status = 'rejected', reviewed_by = ?, reviewed_at = datetime('now') WHERE id = ? AND company_id = ?").bind(user.id, reqId, user.company_id).run();
@@ -172,6 +173,7 @@ const company = await db.prepare("SELECT name, gst_number, industry, join_code, 
           <thead class="bg-surface-elevated border-b border-border">
             <tr>
               <th class="text-left px-4 py-3 font-medium text-text-muted text-xs">User</th>
+              <th class="text-left px-4 py-3 font-medium text-text-muted text-xs">Department</th>
               <th class="text-left px-4 py-3 font-medium text-text-muted text-xs">Access Type</th>
               <th class="text-left px-4 py-3 font-medium text-text-muted text-xs">Status</th>
               <th class="text-left px-4 py-3 font-medium text-text-muted text-xs">Last Login</th>
@@ -182,13 +184,14 @@ const company = await db.prepare("SELECT name, gst_number, industry, join_code, 
             {members.map((m: any) => {
               const isSelf = m.id === user.id;
               const isOwner = m.role === 'owner';
-              const canModify = !isSelf && !isOwner && (user.role === 'owner' || user.role === 'super_admin' || user.role === 'admin');
+              const canModify = !isSelf && !isOwner && (user.role === 'owner' || user.role === 'super_admin' || user.role === 'admin' || user.role === 'sales');
               return (
                 <tr class="hover:bg-surface-elevated/50">
                   <td class="px-4 py-3">
                     <p class="font-medium">{m.name || '—'}</p>
                     <p class="text-xs text-text-muted">{m.email}</p>
                   </td>
+                  <td class="px-4 py-3 text-sm">{m.department || '—'}</td>
                   <td class="px-4 py-3">
                     {canModify ? (
                       <form method="POST" class="inline"><input type="hidden" name="action" value="update_access_type"/><input type="hidden" name="target_user_id" value={m.id}/>

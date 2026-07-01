@@ -8,6 +8,8 @@
  * NOTE: Uses quote_submission_due_date as the primary deadline field.
  */
 
+import { formatCompactCurrency } from './currency';
+
 export interface RfqRow {
   status: string;
   quote_submission_due_date: string | null;
@@ -15,7 +17,143 @@ export interface RfqRow {
   currency_code: string | null;
 }
 
-const CLOSED_STATUSES = ['won', 'lost', 'archived'] as const;
+const CLOSED_STATUSES = ['won', 'lost', 'archived', 'cancelled'] as const;
+
+/**
+ * Statuses that count toward commercial Pipeline Value.
+ * An RFQ is a commercial opportunity ONLY after the quotation has been
+ * submitted to the customer. Internal stages (engineering review, costing,
+ * quotation preparation) contribute ₹0 to the pipeline.
+ *
+ * 'quote_sent' is the deployed DB status; 'quote_submitted' is the
+ * workflow-engine alias — both are accepted for safety.
+ */
+export const QUOTED_STATUSES = ['quote_sent', 'quote_submitted'] as const;
+
+/** True when the RFQ has been quoted to the customer and is awaiting a decision. */
+export function isQuoted(r: { status: string }): boolean {
+  return (QUOTED_STATUSES as readonly string[]).includes(r.status);
+}
+
+/**
+ * Stages BEFORE a quotation has been issued to the customer. While an RFQ is in
+ * any of these stages it has no official commercial value yet, so the Value
+ * column in lists/queues must display "—" instead of an estimate.
+ */
+export const PRE_QUOTE_STATUSES = [
+  'new', 'rfq_received',
+  'reviewing', 'rfq_preparation',
+  'parallel_review', 'department_reviews',
+  'consolidation', 'development_consolidation',
+  'costing', 'pricing_review',
+  'management_review',
+  'quote_ready',
+] as const;
+
+/**
+ * True once a quotation has officially been issued (status is quote_sent or
+ * later, including won/lost/cancelled/archived). Used to decide whether the
+ * Value column shows a commercial figure.
+ */
+export function isQuoteIssued(status: string): boolean {
+  return !(PRE_QUOTE_STATUSES as readonly string[]).includes(status);
+}
+
+// ============================================================
+// GLOBAL BUSINESS RULE — RFQ VALUE VISIBILITY (single source of truth)
+// ============================================================
+//
+// RFQ Value (estimated_value) must remain HIDDEN — every surface shows the
+// placeholder "—" — until Customer Pricing has finalized the quotation and the
+// RFQ has reached the "Quote Ready" stage (or any later stage). Before Quote
+// Ready the quotation is not finalized, so NO user may see the value on ANY
+// surface: dashboards, My Queue, Workflow Monitor, Pipeline, RFQ Detail, search
+// results, reports, analytics, customer history — including future pages.
+//
+// This is the ONE place the rule is defined. Components MUST call
+// isRfqValueVisible() / formatRfqValue() instead of re-implementing the check,
+// so the whole application follows the same rule automatically.
+//
+// NOTE: This is intentionally distinct from isQuoted()/isQuoteIssued(), which
+// govern the COMMERCIAL PIPELINE aggregate (quote_sent and later). Value
+// *display* becomes visible one stage earlier — the moment the quote is Ready.
+
+/**
+ * Pipeline stages (canonical + legacy aliases) at or after "Quote Ready" — the
+ * point at which Customer Pricing has finalized the quotation. Only RFQs in one
+ * of these stages may reveal their value.
+ */
+export const VALUE_VISIBLE_STATUSES = [
+  'quote_ready', 'quote_preparation',   // Quote Ready (canonical + legacy alias)
+  'quote_sent', 'quote_submitted',      // Quote submitted to the customer
+  'won',                                 // Order won (quote was issued)
+  'lost',                                // Order lost (quote was issued)
+  'cancelled',                           // Cancelled after quote submission
+  'archived',                            // Archived history (quote was issued)
+] as const;
+
+/**
+ * GLOBAL RULE: true only once the RFQ has reached Quote Ready (or later), i.e.
+ * pricing is finalized and the value may be displayed. Returns false for every
+ * earlier stage so the surface shows "—".
+ */
+export function isRfqValueVisible(status: string | null | undefined): boolean {
+  if (!status) return false;
+  return (VALUE_VISIBLE_STATUSES as readonly string[]).includes(status);
+}
+
+/**
+ * Single-source formatter for a per-RFQ value. Returns the placeholder "—"
+ * (visible:false) whenever the value must stay hidden by the global rule, or
+ * when there is no positive value; otherwise returns the compact + full strings.
+ *
+ * Usage:
+ *   const v = formatRfqValue(r.status, r.estimated_value, r.currency_code);
+ *   <span title={v.full}>{v.compact}</span>
+ */
+export function formatRfqValue(
+  status: string | null | undefined,
+  value: number | null | undefined,
+  currencyCode: string | null | undefined = 'INR',
+): { visible: boolean; compact: string; full: string } {
+  const num = Number(value);
+  if (!isRfqValueVisible(status) || !value || !Number.isFinite(num) || num <= 0) {
+    return { visible: false, compact: '—', full: '—' };
+  }
+  const f = formatCompactCurrency(num, currencyCode || 'INR');
+  return { visible: true, compact: f.compact, full: f.full };
+}
+
+/**
+ * WORKFLOW OWNER GROUPS — single source for the BD "Workflow Status" cards.
+ *
+ * These groups partition EVERY open (active) pipeline status by the department
+ * that currently owns the RFQ, so that:
+ *   • each card's count matches the filtered RFQ list it links to, and
+ *   • the six counts sum exactly to Total Open RFQs (status NOT closed).
+ *
+ * Both canonical statuses and their legacy aliases are listed so older rows
+ * are bucketed correctly. The same arrays drive the card count query AND the
+ * ?status_in=... link, guaranteeing count/list parity.
+ */
+export const WORKFLOW_OWNER_GROUPS = {
+  business_development: ['new', 'rfq_received'],
+  product_development: ['reviewing', 'rfq_preparation', 'consolidation', 'development_consolidation'],
+  parallel_review: ['parallel_review', 'department_reviews'],
+  customer_pricing: ['costing', 'pricing_review', 'quote_ready', 'quote_preparation'],
+  management: ['management_review'],
+  customer_decision: ['quote_sent', 'quote_submitted'],
+} as const;
+
+/** Comma-separated list for a ?status_in=... query-string filter. */
+export function ownerGroupCsv(group: readonly string[]): string {
+  return group.join(',');
+}
+
+/** Safe SQL `status IN (...)` clause for a fixed (non-user) status group. */
+export function ownerGroupInClause(group: readonly string[], column = 'status'): string {
+  return `${column} IN (${group.map((s) => `'${s}'`).join(',')})`;
+}
 
 /** IST date-only string for "today" (UTC+5:30) */
 export function todayIST(): string {
@@ -48,6 +186,13 @@ export function isDueThisWeek(r: RfqRow, today: string): boolean {
   return !!r.quote_submission_due_date && r.quote_submission_due_date >= today && r.quote_submission_due_date <= endOfWeek;
 }
 
+/** Critical due: quote_submission_due_date <= today + 2 days (not overdue) */
+export function isCriticalDue(r: RfqRow, today: string): boolean {
+  if (!r.quote_submission_due_date || !isActive(r)) return false;
+  const cutoff = addDays(today, 2);
+  return r.quote_submission_due_date >= today && r.quote_submission_due_date <= cutoff;
+}
+
 export function hasStatus(r: RfqRow, status: string): boolean {
   return r.status === status;
 }
@@ -62,24 +207,26 @@ export function computeMetrics(rfqs: RfqRow[], today = todayIST()) {
   let wonCount = 0;
   let lostCount = 0;
   let pipelineValue = 0;
+  let wonValue = 0;
 
   const endOfWeek = addDays(today, 7);
 
   for (const r of rfqs) {
     const active = isActive(r);
     if (active) activeCount++;
-    if (r.status === 'won') wonCount++;
+    if (r.status === 'won') { wonCount++; wonValue += Number(r.estimated_value) || 0; }
     if (r.status === 'lost') lostCount++;
     if (r.quote_submission_due_date && r.quote_submission_due_date < today) {
       if (active) overdueCount++;
       else closedOverdueCount++;
     }
     if (active && r.quote_submission_due_date && r.quote_submission_due_date >= today && r.quote_submission_due_date <= endOfWeek) dueThisWeekCount++;
-    if (active) pipelineValue += Number(r.estimated_value) || 0;
+    // Pipeline Value = ONLY quotations already submitted to the customer.
+    if (isQuoted(r)) pipelineValue += Number(r.estimated_value) || 0;
   }
 
   const allOverdueCount = overdueCount + closedOverdueCount;
-  return { totalRfqs, activeCount, overdueCount, closedOverdueCount, allOverdueCount, dueThisWeekCount, wonCount, lostCount, pipelineValue };
+  return { totalRfqs, activeCount, overdueCount, closedOverdueCount, allOverdueCount, dueThisWeekCount, wonCount, lostCount, pipelineValue, wonValue };
 }
 
 /** SQLite expression for current IST date */
@@ -87,14 +234,22 @@ export const DATE_NOW_IST = "date('now','+5 hours','+30 minutes')";
 
 /** SQL WHERE clauses — uses quote_submission_due_date as deadline */
 export const SQL = {
-  active: "status NOT IN ('won','lost','archived')",
-  overdue: `quote_submission_due_date < ${DATE_NOW_IST} AND status NOT IN ('won','lost','archived')`,
-  closedOverdue: `quote_submission_due_date < ${DATE_NOW_IST} AND status IN ('won','lost','archived')`,
+  active: "status NOT IN ('won','lost','archived','cancelled')",
+  overdue: `quote_submission_due_date < ${DATE_NOW_IST} AND status NOT IN ('won','lost','archived','cancelled')`,
+  closedOverdue: `quote_submission_due_date < ${DATE_NOW_IST} AND status IN ('won','lost','archived','cancelled')`,
   allOverdue: `quote_submission_due_date < ${DATE_NOW_IST}`,
-  dueThisWeek: `quote_submission_due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days') AND status NOT IN ('won','lost','archived')`,
+  dueThisWeek: `quote_submission_due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days') AND status NOT IN ('won','lost','archived','cancelled')`,
   won: "status = 'won'",
   lost: "status = 'lost'",
+  /** Commercial pipeline = quotations already submitted to the customer. */
+  pipeline: "status IN ('quote_sent','quote_submitted')",
 } as const;
+
+/** SQL fragment that sums Pipeline Value (only quoted RFQs contribute). */
+export const SQL_PIPELINE_VALUE = `COALESCE(SUM(CASE WHEN status IN ('quote_sent','quote_submitted') THEN estimated_value ELSE 0 END), 0)`;
+
+/** SQL fragment that sums Revenue Won (only won RFQs contribute). */
+export const SQL_WON_VALUE = `COALESCE(SUM(CASE WHEN status = 'won' THEN estimated_value ELSE 0 END), 0)`;
 
 /** Reminder Center classification — mutually exclusive categories for active RFQs */
 export function classifyForReminder(r: RfqRow, today: string): 'overdue' | 'due_today' | 'due_tomorrow' | 'upcoming' | null {
@@ -108,8 +263,8 @@ export function classifyForReminder(r: RfqRow, today: string): 'overdue' | 'due_
 
 /** Reminder Center SQL — mutually exclusive date categories */
 export const REMINDER_SQL = {
-  overdue: `quote_submission_due_date < ${DATE_NOW_IST} AND status NOT IN ('won','lost','archived')`,
-  dueToday: `quote_submission_due_date = ${DATE_NOW_IST} AND status NOT IN ('won','lost','archived')`,
-  dueTomorrow: `quote_submission_due_date = date('now','+5 hours','+30 minutes','+1 day') AND status NOT IN ('won','lost','archived')`,
-  upcoming: `quote_submission_due_date > date('now','+5 hours','+30 minutes','+1 day') AND status NOT IN ('won','lost','archived')`,
+  overdue: `quote_submission_due_date < ${DATE_NOW_IST} AND status NOT IN ('won','lost','archived','cancelled')`,
+  dueToday: `quote_submission_due_date = ${DATE_NOW_IST} AND status NOT IN ('won','lost','archived','cancelled')`,
+  dueTomorrow: `quote_submission_due_date = date('now','+5 hours','+30 minutes','+1 day') AND status NOT IN ('won','lost','archived','cancelled')`,
+  upcoming: `quote_submission_due_date > date('now','+5 hours','+30 minutes','+1 day') AND status NOT IN ('won','lost','archived','cancelled')`,
 } as const;

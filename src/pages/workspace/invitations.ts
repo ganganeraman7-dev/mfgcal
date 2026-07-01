@@ -1,3 +1,4 @@
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import type { APIRoute } from 'astro';
 import { canManageTeam, ASSIGNABLE_ACCESS_TYPES, ACCESS_TYPE_LABELS, type AccessType } from '../../lib/rbac';
@@ -12,7 +13,7 @@ function generateId(): string {
 /** POST /workspace/invitations — Send an invitation */
 export const POST: APIRoute = async ({ locals, request }) => {
   const user = locals.user;
-  const db = locals.runtime.env.DB;
+  const db = env.DB;
   if (!user) return new Response('Unauthorized', { status: 401 });
   if (!canManageTeam(user.role)) return new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
   if (!user.company_id) return new Response(JSON.stringify({ error: 'No company workspace' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
@@ -45,7 +46,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
   inviteUrl.searchParams.set('token', id);
 
   // Send invitation email
-  const brevoKey = locals.runtime.env.BREVO_API_KEY;
+  const brevoKey = env.BREVO_API_KEY;
   const companyName = user.company || 'a manufacturing workspace';
   if (brevoKey) {
     await sendEmail(brevoKey, {
@@ -66,7 +67,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
 /** DELETE /workspace/invitations — Cancel/revoke invitation */
 export const DELETE: APIRoute = async ({ locals, request }) => {
   const user = locals.user;
-  const db = locals.runtime.env.DB;
+  const db = env.DB;
   if (!user) return new Response('Unauthorized', { status: 401 });
   if (!canManageTeam(user.role)) return new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
 

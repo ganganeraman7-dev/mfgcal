@@ -21,7 +21,7 @@ export async function getManagementKpis(db: D1Database, f: AnalyticsFilters): Pr
     db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id = ? AND quote_submission_due_date < date('now') AND status NOT IN ('won','lost','cancelled','hold','quote_sent')`).bind(f.company_id).first<{v:number}>(),
     db.prepare(`SELECT 0 as v`).first<{v:number}>(),
     db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id = ? AND priority = 'critical' AND status NOT IN ('won','lost','cancelled')`).bind(f.company_id).first<{v:number}>(),
-    db.prepare(`SELECT COALESCE(SUM(annual_business_potential),0) as v FROM rfqs WHERE company_id = ? AND status NOT IN ('won','lost','cancelled')`).bind(f.company_id).first<{v:number}>(),
+    db.prepare(`SELECT COALESCE(SUM(annual_business_potential),0) as v FROM rfqs WHERE company_id = ? AND status IN ('quote_sent','quote_submitted')`).bind(f.company_id).first<{v:number}>(),
     db.prepare(`SELECT COALESCE(AVG(ROUND(julianday('now') - julianday(created_at))),0) as v FROM rfqs WHERE company_id = ? AND status NOT IN ('won','lost','cancelled')`).bind(f.company_id).first<{v:number}>(),
     db.prepare(`SELECT COALESCE(AVG(julianday(o.outcome_date) - julianday(r.created_at)),0) as v FROM rfq_outcomes o JOIN rfqs r ON o.rfq_id = r.id WHERE o.company_id = ? AND o.outcome IN ('won','lost')`).bind(f.company_id).first<{v:number}>().catch(()=>({v:0})),
   ]);
@@ -78,7 +78,7 @@ export async function getCustomerIntelligence(db: D1Database, f: AnalyticsFilter
       SUM(CASE WHEN r.status NOT IN ('won','lost','cancelled','hold') THEN 1 ELSE 0 END) as open_rfqs,
       SUM(CASE WHEN o.outcome = 'won' THEN 1 ELSE 0 END) as won_rfqs,
       SUM(CASE WHEN o.outcome = 'lost' THEN 1 ELSE 0 END) as lost_rfqs,
-      COALESCE(SUM(CASE WHEN r.status NOT IN ('won','lost','cancelled') THEN r.annual_business_potential ELSE 0 END),0) as pipeline_value,
+      COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') THEN r.annual_business_potential ELSE 0 END),0) as pipeline_value,
       COALESCE(SUM(CASE WHEN o.outcome = 'won' THEN o.business_value ELSE 0 END),0) as revenue_potential,
       COALESCE(AVG(r.annual_business_potential),0) as avg_rfq_value,
       COALESCE(AVG(CASE WHEN r.status NOT IN ('won','lost','cancelled') THEN ROUND(julianday('now') - julianday(r.created_at)) END),0) as avg_rfq_age,
@@ -238,7 +238,7 @@ export async function getMonthlyTrends(db: D1Database, f: AnalyticsFilters): Pro
       COUNT(*) as received,
       SUM(CASE WHEN o.outcome = 'won' THEN 1 ELSE 0 END) as won,
       SUM(CASE WHEN o.outcome = 'lost' THEN 1 ELSE 0 END) as lost,
-      COALESCE(SUM(CASE WHEN r.status NOT IN ('won','lost','cancelled') THEN r.annual_business_potential ELSE 0 END),0) as pipeline,
+      COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') THEN r.annual_business_potential ELSE 0 END),0) as pipeline,
       COALESCE(SUM(CASE WHEN o.outcome = 'won' THEN o.business_value ELSE 0 END),0) as revenue
     FROM rfqs r LEFT JOIN rfq_outcomes o ON o.rfq_id = r.id
     WHERE r.company_id = ? AND strftime('%Y', r.created_at) = ?
@@ -274,7 +274,7 @@ async function getYearMetrics(db: D1Database, companyId: string, year: number) {
     SELECT COUNT(*) as received,
       SUM(CASE WHEN o.outcome = 'won' THEN 1 ELSE 0 END) as won,
       SUM(CASE WHEN o.outcome = 'lost' THEN 1 ELSE 0 END) as lost,
-      COALESCE(SUM(r.annual_business_potential),0) as pipeline,
+      COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') THEN r.annual_business_potential ELSE 0 END),0) as pipeline,
       COALESCE(SUM(CASE WHEN o.outcome = 'won' THEN o.business_value ELSE 0 END),0) as revenue
     FROM rfqs r LEFT JOIN rfq_outcomes o ON o.rfq_id = r.id
     WHERE r.company_id = ? AND strftime('%Y', r.created_at) = ?
@@ -313,7 +313,7 @@ export async function getCriticalRfqs(db: D1Database, f: AnalyticsFilters): Prom
 export async function getPricingAnalytics(db: D1Database, f: AnalyticsFilters): Promise<PricingAnalytics> {
   const row = await db.prepare(`
     SELECT
-      COALESCE(SUM(CASE WHEN r.status NOT IN ('won','lost','cancelled') THEN r.annual_business_potential ELSE 0 END),0) as pipeline,
+      COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') THEN r.annual_business_potential ELSE 0 END),0) as pipeline,
       COALESCE(SUM(CASE WHEN o.outcome = 'won' THEN o.business_value ELSE 0 END),0) as won_val,
       COALESCE(SUM(CASE WHEN o.outcome = 'lost' THEN r.annual_business_potential ELSE 0 END),0) as lost_val,
       COALESCE(AVG(r.annual_business_potential),0) as avg_val,

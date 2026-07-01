@@ -1,4 +1,5 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import '../../../styles/global.css';
 import { createPasswordReset } from '../../../lib/auth';
@@ -6,8 +7,8 @@ import { sendEmail, buildPasswordResetEmailHtml } from '../../../lib/email';
 
 let success = false;
 let error = '';
-const db = Astro.locals.runtime.env.DB;
-const brevoKey = Astro.locals.runtime.env.BREVO_API_KEY;
+const db = env.DB;
+const brevoKey = env.BREVO_API_KEY;
 
 if (Astro.request.method === 'POST') {
   const form = await Astro.request.formData();

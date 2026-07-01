@@ -1,23 +1,45 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../../layouts/WorkspaceLayout.astro';
-import { sendEmail, buildQuoteEmailHtml, buildFollowUpEmailHtml } from '../../../../lib/email';
-import { isOverdue as checkOverdue, todayIST, addDays } from '../../../../lib/rfq-filters';
-import { formatCurrency, formatCompactCurrency } from '../../../../lib/currency';
+import { sendEmail, buildQuoteEmailHtml } from '../../../../lib/email';
+import { isOverdue as checkOverdue, todayIST, addDays, formatRfqValue, isRfqValueVisible } from '../../../../lib/rfq-filters';
+import { formatCurrency } from '../../../../lib/currency';
 import { REVIEW_CATEGORIES, STATUS_LABELS, STATUS_COLORS, computeCompletion, canTransitionToQuoteReady, canTransitionToQuoteSent, isCategoryFullyComplete, getCategoryLabel, type ReviewCategoryRow, type ReviewActivityRow } from '../../../../lib/costing-workflow';
 import { logAudit, getClientIp } from '../../../../lib/audit';
+import { getVisibleActions, canPerformAction } from '../../../../lib/workflow/permissions';
+import { getStageLabel } from '../../../../lib/rfq-pipeline';
+import { resolveAccessType, canEditRfqHeader } from '../../../../lib/rbac';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
 if (!can('rfqs', 'view')) return Astro.redirect('/workspace/403');
-const db = Astro.locals.runtime.env.DB;
-const resendKey = (Astro.locals.runtime.env.BREVO_API_KEY || '').trim() || undefined;
+const db = env.DB;
+const resendKey = (env.BREVO_API_KEY || '').trim() || undefined;
 const rfqId = Astro.params.id!;
 
-const rfq = await db.prepare("SELECT r.*, c.company_name, c.contact_person, c.email as customer_email, c.phone, p.name as project_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id LEFT JOIN projects p ON r.project_id = p.id WHERE r.id = ? AND r.company_id = ?")
-  .bind(rfqId, user.company_id).first<any>();
+// Validate rfqId is a plausible UUID to prevent unnecessary DB queries
+if (!rfqId || rfqId.length < 8) {
+  console.warn('[RFQ Detail] Invalid rfqId param:', rfqId, '- user:', user.id);
+  return Astro.redirect('/workspace/rfqs');
+}
 
-if (!rfq) return Astro.redirect('/workspace/rfqs');
+let rfq: any = null;
+try {
+  rfq = await db.prepare("SELECT r.*, c.company_name, c.contact_person, c.email as customer_email, c.phone, p.name as project_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id LEFT JOIN projects p ON r.project_id = p.id WHERE r.id = ? AND r.company_id = ?")
+    .bind(rfqId, user.company_id).first<any>();
+} catch (e: any) {
+  console.error('[RFQ Detail] DB error loading rfq', JSON.stringify({ rfqId, companyId: user.company_id, userId: user.id, error: e?.message || String(e) }));
+  return new Response(null, { status: 404, headers: { 'Location': '/workspace/rfqs' } });
+}
+
+if (!rfq) {
+  console.warn('[RFQ Detail] RFQ not found or not in company scope', JSON.stringify({ rfqId, companyId: user.company_id, userId: user.id }));
+  return Astro.redirect('/workspace/rfqs');
+}
+
+let companyDepts: any[] = [];
+try { const res = await db.prepare("SELECT id, department_name FROM departments WHERE company_id = ? AND is_active = 1 ORDER BY sort_order, department_name").bind(user.company_id).all<any>(); companyDepts = res.results || []; } catch {}
 
 // Handle POST actions
 if (Astro.request.method === 'POST') {
@@ -25,6 +47,12 @@ if (Astro.request.method === 'POST') {
   const action = form.get('action')?.toString();
 
   if (action === 'update_rfq') {
+    // RBAC: Only Business Development and Admin can edit the RFQ header.
+    if (!canEditRfqHeader(resolveAccessType(user))) {
+      console.warn('[RFQ Detail] Unauthorized edit attempt', JSON.stringify({ rfqId, userId: user.id, accessType: resolveAccessType(user) }));
+      return new Response(JSON.stringify({ error: 'Forbidden', message: 'Only Business Development can edit the RFQ header.' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+    }
+
     const isReadOnly = ['won', 'lost'].includes(rfq.status) && form.get('_reopen') !== '1';
     if (isReadOnly) return Astro.redirect(`/workspace/rfqs/${rfqId}`);
 
@@ -183,18 +211,26 @@ if (Astro.request.method === 'POST') {
   if (action === 'advance_status') {
     const newStatus = form.get('new_status')?.toString();
     if (newStatus) {
-      const { canTransition } = await import('../../../../lib/rfq-pipeline');
-      if (!canTransition(rfq.status, newStatus)) {
-        return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('Invalid status transition.')}`);
+      // Server-side permission enforcement
+      if (!canPerformAction({ currentStatus: rfq.status, userAccessType: resolveAccessType(user), userId: user.id, assignedUserId: rfq.assigned_to || rfq.rfq_owner_id || null }, newStatus)) {
+        return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('You do not have permission to perform this action.')}`);
       }
+      const { advanceWorkflow } = await import('../../../../lib/rfq-pipeline');
       // Quote Ready → Quote Sent blocked here too
       if (rfq.status === 'quote_ready' && newStatus === 'quote_sent') {
         return Astro.redirect(`/workspace/rfqs/${rfqId}?fill_commercial=1#commercial-quotation`);
       }
-      await db.prepare("UPDATE rfqs SET status = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?").bind(newStatus, rfqId, user.id).run();
-      await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'status_changed', 'rfq', ?, ?)")
-        .bind(crypto.randomUUID(), user.id, rfqId, `Status changed: ${rfq.status.replace('_',' ')} → ${newStatus.replace('_',' ')}`).run();
-      await logAudit(db, { userId: user.id, userEmail: user.email, action: 'rfq.status_changed', entityType: 'rfq', entityId: rfqId, oldValue: { status: rfq.status }, newValue: { status: newStatus }, ipAddress: getClientIp(Astro.request) });
+      const result = await advanceWorkflow(db, rfqId, rfq.status, newStatus, user.id, user.company_id!);
+      if (!result.success) {
+        return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent(result.error || 'Transition failed.')}`);
+      }
+      // Audit logging is non-critical — never let it fail the (already committed) transition
+      try {
+        await logAudit(db, { userId: user.id, userEmail: user.email, action: 'rfq.status_changed', entityType: 'rfq', entityId: rfqId, oldValue: { status: rfq.status }, newValue: { status: newStatus }, ipAddress: getClientIp(Astro.request) });
+      } catch (e: any) {
+        console.error('[advance_status] audit log failed', JSON.stringify({ rfqId, companyId: user.company_id, from: rfq.status, to: newStatus, error: e?.message || String(e) }));
+      }
+      return Astro.redirect(`/workspace/rfqs/${rfqId}?success=${encodeURIComponent('Workflow advanced successfully.')}`);
     }
     return Astro.redirect(`/workspace/rfqs/${rfqId}`);
   }
@@ -226,7 +262,7 @@ if (Astro.request.method === 'POST') {
       if (!allowedExts.includes(ext)) return Astro.redirect(`/workspace/rfqs/${rfqId}`);
       const attachId = crypto.randomUUID();
       const storageKey = `rfq/${rfqId}/${attachId}-${file.name}`;
-      const storage = Astro.locals.runtime.env.STORAGE;
+      const storage = env.STORAGE;
       await storage.put(storageKey, await file.arrayBuffer(), { httpMetadata: { contentType: file.type || 'application/octet-stream' } });
       await db.prepare("INSERT INTO rfq_attachments (id, rfq_id, user_id, file_name, file_size, file_type, storage_key) VALUES (?, ?, ?, ?, ?, ?, ?)")
         .bind(attachId, rfqId, user.id, file.name, file.size, file.type || 'application/octet-stream', storageKey).run();
@@ -243,7 +279,7 @@ if (Astro.request.method === 'POST') {
       const att = await db.prepare("SELECT file_name, storage_key FROM rfq_attachments WHERE id = ? AND user_id = ?").bind(attachId, user.id).first<any>();
       await db.prepare("DELETE FROM rfq_attachments WHERE id = ? AND user_id = ?").bind(attachId, user.id).run();
       if (att) {
-        await Astro.locals.runtime.env.STORAGE.delete(att.storage_key);
+        await env.STORAGE.delete(att.storage_key);
         await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'attachment_deleted', 'rfq', ?, ?)")
           .bind(crypto.randomUUID(), user.id, rfqId, `Deleted ${att.file_name}`).run();
       }
@@ -285,35 +321,6 @@ if (Astro.request.method === 'POST') {
       await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description, metadata) VALUES (?, ?, 'quote_sent', 'rfq', ?, ?, ?)")
         .bind(crypto.randomUUID(), user.id, rfqId, `Quote emailed to ${rfq.customer_email}`, JSON.stringify({ email_id: result.id })).run();
       return Astro.redirect(`/workspace/rfqs/${rfqId}?sent=1`);
-    }
-    return Astro.redirect(`/workspace/rfqs/${rfqId}?err=send_failed`);
-  }
-
-  if (action === 'send_followup') {
-    if (!rfq.customer_email) return Astro.redirect(`/workspace/rfqs/${rfqId}?err=no_email`);
-    if (!resendKey) return Astro.redirect(`/workspace/rfqs/${rfqId}?err=no_key`);
-
-    const daysSince = Math.floor((Date.now() - new Date(rfq.updated_at + 'Z').getTime()) / 86400000);
-    const html = buildFollowUpEmailHtml({
-      customerName: rfq.contact_person || rfq.company_name,
-      rfqNumber: rfq.rfq_number,
-      partName: rfq.part_name,
-      daysSinceQuote: daysSince || 1,
-      senderName: user.name,
-      senderCompany: user.company,
-    });
-
-    const result = await sendEmail(resendKey, {
-      to: rfq.customer_email,
-      subject: `Follow-up: ${rfq.rfq_number}${rfq.part_name ? ` — ${rfq.part_name}` : ''}`,
-      html,
-      replyTo: user.email,
-    });
-
-    if (result.success) {
-      await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description, metadata) VALUES (?, ?, 'followup_sent', 'rfq', ?, ?, ?)")
-        .bind(crypto.randomUUID(), user.id, rfqId, `Follow-up email sent to ${rfq.customer_email}`, JSON.stringify({ email_id: result.id })).run();
-      return Astro.redirect(`/workspace/rfqs/${rfqId}?sent=followup`);
     }
     return Astro.redirect(`/workspace/rfqs/${rfqId}?err=send_failed`);
   }
@@ -563,12 +570,89 @@ if (Astro.request.method === 'POST') {
 
     return Astro.redirect(`/workspace/rfqs/${rfqId}?sent=1`);
   }
+
+  // ─── Department Task Actions (Start, Complete, Request Clarification, Reject) ───
+  if (action === 'dept_task_action') {
+    const taskAction = form.get('task_action')?.toString();
+    const taskId = form.get('task_id')?.toString();
+    const remarks = form.get('remarks')?.toString().trim() || null;
+
+    if (!taskId || !taskAction) {
+      return Astro.redirect(`/workspace/rfqs/${rfqId}?error=Invalid task action`);
+    }
+
+    // Verify the task belongs to this user
+    const task = await db.prepare(
+      "SELECT id, status, rfq_id FROM rfq_department_tasks WHERE id = ? AND assigned_to = ? AND company_id = ?"
+    ).bind(taskId, user.id, user.company_id).first<{ id: string; status: string; rfq_id: string }>();
+
+    if (!task) {
+      return Astro.redirect(`/workspace/rfqs/${rfqId}?error=Task not found or not assigned to you`);
+    }
+
+    const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
+    const stmts: any[] = [];
+
+    if (taskAction === 'start') {
+      if (task.status !== 'assigned') {
+        return Astro.redirect(`/workspace/rfqs/${rfqId}?error=Task is not in assigned status`);
+      }
+      stmts.push(
+        db.prepare("UPDATE rfq_department_tasks SET status = 'in_progress', updated_at = ? WHERE id = ?").bind(ts, taskId)
+      );
+      stmts.push(
+        db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'task_started', 'rfq', ?, ?)")
+          .bind(crypto.randomUUID(), user.id, rfqId, `Department review started by ${user.name}`)
+      );
+    } else if (taskAction === 'complete') {
+      if (!['assigned', 'in_progress'].includes(task.status)) {
+        return Astro.redirect(`/workspace/rfqs/${rfqId}?error=Task cannot be completed from current status`);
+      }
+      stmts.push(
+        db.prepare("UPDATE rfq_department_tasks SET status = 'completed', remarks = ?, actual_completion_date = ?, updated_at = ? WHERE id = ?")
+          .bind(remarks, ts.slice(0, 10), ts, taskId)
+      );
+      stmts.push(
+        db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'task_completed', 'rfq', ?, ?)")
+          .bind(crypto.randomUUID(), user.id, rfqId, `Department review completed by ${user.name}`)
+      );
+    } else if (taskAction === 'request_clarification') {
+      stmts.push(
+        db.prepare("UPDATE rfq_department_tasks SET status = 'clarification_requested', clarification_reason = ?, updated_at = ? WHERE id = ?")
+          .bind(remarks || 'Clarification needed', ts, taskId)
+      );
+      stmts.push(
+        db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'clarification_requested', 'rfq', ?, ?)")
+          .bind(crypto.randomUUID(), user.id, rfqId, `Clarification requested by ${user.name}: ${remarks || 'No details provided'}`)
+      );
+    } else if (taskAction === 'reject') {
+      stmts.push(
+        db.prepare("UPDATE rfq_department_tasks SET status = 'rejected', rejection_reason = ?, updated_at = ? WHERE id = ?")
+          .bind(remarks || 'Rejected', ts, taskId)
+      );
+      stmts.push(
+        db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'task_rejected', 'rfq', ?, ?)")
+          .bind(crypto.randomUUID(), user.id, rfqId, `Department review rejected by ${user.name}: ${remarks || 'No reason provided'}`)
+      );
+    }
+
+    if (stmts.length > 0) {
+      await db.batch(stmts);
+      console.info('[DeptTaskAction]', JSON.stringify({ taskId, taskAction, userId: user.id, rfqId }));
+
+      // Auto-advance if all department tasks are now complete
+      if (taskAction === 'complete') {
+        const { autoAdvanceIfParallelComplete } = await import('../../../../lib/rfq-pipeline');
+        await autoAdvanceIfParallelComplete(db, rfqId, user.company_id, user.id);
+      }
+    }
+
+    return Astro.redirect(`/workspace/rfqs/${rfqId}?task_updated=1`);
+  }
 }
 
 // Fetch related data
 const customers = await db.prepare("SELECT id, company_name FROM customers WHERE user_id = ? ORDER BY company_name").bind(user.id).all<any>();
-let companyDepts: any[] = [];
-try { const res = await db.prepare("SELECT id, department_name FROM departments WHERE company_id = ? AND is_active = 1 ORDER BY sort_order, department_name").bind(user.company_id).all<any>(); companyDepts = res.results || []; } catch {}
 const rfqNotes = await db.prepare("SELECT * FROM notes WHERE rfq_id = ? AND user_id = ? ORDER BY created_at DESC").bind(rfqId, user.id).all<any>();
 const rfqActivity = await db.prepare("SELECT * FROM activity WHERE entity_type = 'rfq' AND entity_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 30").bind(rfqId, user.id).all<any>();
 const attachments = await db.prepare("SELECT * FROM rfq_attachments WHERE rfq_id = ? AND user_id = ? ORDER BY created_at DESC").bind(rfqId, user.id).all<any>();
@@ -651,7 +735,7 @@ for (const t of deptTasks) {
 // Fallback to parallel reviews for bottleneck
 if (!bottleneck && parallelReviews.length > 0) {
   const pending = parallelReviews.find((r: any) => r.status !== 'completed');
-  if (pending) bottleneck = { department_name: { manufacturing_engineering: 'Manufacturing Engineering', tool_engineering: 'Tool Engineering', material: 'Material', sourcing: 'Sourcing' }[pending.review_type] || pending.review_type, assigned_user_name: pending.reviewer_name, overdue_days: 0, status: pending.status };
+  if (pending) bottleneck = { department_name: ({ manufacturing_engineering: 'Manufacturing Engineering', tool_engineering: 'Tool Engineering', material: 'Material', sourcing: 'Sourcing' } as Record<string, string>)[pending.review_type] || pending.review_type, assigned_user_name: pending.reviewer_name, overdue_days: 0, status: pending.status };
 }
 
 // Current owner logic
@@ -666,6 +750,21 @@ const OWNER_MAP: Record<string, string> = {
 };
 const currentOwner = OWNER_MAP[rfq.status] || 'Unknown';
 
+// Workflow action permissions — dynamic engine
+const userAccessType = resolveAccessType(user);
+const userCanEditHeader = canEditRfqHeader(userAccessType);
+
+// Department task assigned to the current user (for action buttons)
+const myDeptTask = deptTasks.find((t: any) => t.assigned_to === user.id);
+const isDeptReviewer = ['manufacturing_engineering', 'tool_engineering', 'material', 'sourcing'].includes(userAccessType);
+
+const workflowActions = getVisibleActions({
+  currentStatus: rfq.status,
+  userAccessType,
+  userId: user.id,
+  assignedUserId: rfq.assigned_to || rfq.rfq_owner_id || null,
+});
+
 // If in department review, find specific waiting department
 let waitingOn = currentOwner;
 if (['parallel_review', 'department_reviews'].includes(rfq.status)) {
@@ -673,7 +772,7 @@ if (['parallel_review', 'department_reviews'].includes(rfq.status)) {
   if (pendingTask) waitingOn = pendingTask.department_name;
   else {
     const pendingReview = parallelReviews.find((r: any) => r.status !== 'completed');
-    if (pendingReview) waitingOn = { manufacturing_engineering: 'Manufacturing Engineering', tool_engineering: 'Tool Engineering', material: 'Material', sourcing: 'Sourcing' }[pendingReview.review_type] || pendingReview.review_type;
+    if (pendingReview) waitingOn = ({ manufacturing_engineering: 'Manufacturing Engineering', tool_engineering: 'Tool Engineering', material: 'Material', sourcing: 'Sourcing' } as Record<string, string>)[pendingReview.review_type] || pendingReview.review_type;
   }
 }
 
@@ -742,11 +841,6 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
         ✓ Quote emailed to customer successfully.
       </div>
     )}
-    {showSent === 'followup' && (
-      <div id="save-toast" class="fixed top-4 right-4 z-50 px-4 py-3 bg-success/10 border border-success/30 text-success rounded-lg text-sm font-medium shadow-lg animate-fade-in">
-        ✓ Follow-up email sent successfully.
-      </div>
-    )}
     {showErr && (
       <div id="save-toast" class="fixed top-4 right-4 z-50 px-4 py-3 bg-danger/10 border border-danger/30 text-danger rounded-lg text-sm font-medium shadow-lg animate-fade-in">
         {showErr === 'no_email' ? '✗ Customer has no email address.' : showErr === 'no_key' ? '✗ Email service not configured.' : '✗ Failed to send email. Please try again.'}
@@ -761,15 +855,15 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
     <!-- Header -->
     <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
       <div>
-        <a href="/workspace/rfqs" class="text-sm text-text-muted hover:text-primary transition-colors">← RFQs</a>
+        <a id="rfq-back-link" href="/workspace/rfqs" data-rfq-id={rfqId} class="text-sm text-text-muted hover:text-primary transition-colors">← Back</a>
         <h1 class="heading-1-workspace mt-1">{rfq.rfq_number}</h1>
         {rfq.part_name && <p class="text-sm text-text-muted mt-0.5">{rfq.part_name}</p>}
         <div class="flex items-center gap-3 mt-2 flex-wrap">
           <span class:list={["text-xs px-2.5 py-1 rounded-full capitalize font-medium border", statusColors[rfq.status] || '']}>
-            {({ new: 'RFQ Received', reviewing: 'Product Development Review', parallel_review: 'Department Review', consolidation: 'PD Consolidation', costing: 'Customer Pricing', management_review: 'Management Review', quote_ready: 'Quote Ready', quote_sent: 'Quote Submitted', won: 'Won', lost: 'Lost' })[rfq.status] || rfq.status.replace('_', ' ')}
+            {getStageLabel(rfq.status)}
           </span>
           <span class:list={["text-xs px-2 py-0.5 rounded-full capitalize", priorityColors[rfq.priority] || '']}>{rfq.priority}</span>
-          {rfq.estimated_value && <span class="text-xs font-medium" title={formatCompactCurrency(Number(rfq.estimated_value), rfq.currency_code || 'INR').full}>{formatCompactCurrency(Number(rfq.estimated_value), rfq.currency_code || 'INR').compact}</span>}
+          {(() => { const v = formatRfqValue(rfq.status, rfq.estimated_value, rfq.currency_code); return v.visible ? <span class="text-xs font-medium" title={v.full}>{v.compact}</span> : null; })()}
         </div>
         <!-- Workflow Summary Bar -->
         <div class="flex items-center gap-4 mt-3 text-xs text-text-muted flex-wrap">
@@ -787,70 +881,44 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
       </div>
       <div class="flex gap-2 flex-wrap" id="header-actions">
         <div id="view-actions" class="flex gap-2 items-center flex-wrap">
-          {/* Business Development actions */}
-          {rfq.status === 'new' && (
-            <form method="POST"><input type="hidden" name="action" value="advance_status" /><input type="hidden" name="new_status" value="reviewing" />
-              <button type="submit" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold transition-colors">Assign to Product Development</button>
-            </form>
-          )}
-          {/* Product Development actions */}
-          {rfq.status === 'reviewing' && (
-            <form method="POST"><input type="hidden" name="action" value="advance_status" /><input type="hidden" name="new_status" value="parallel_review" />
-              <button type="submit" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-semibold transition-colors">Send to Department Review</button>
-            </form>
-          )}
-          {/* PD Consolidation actions */}
-          {rfq.status === 'consolidation' && (
-            <form method="POST"><input type="hidden" name="action" value="advance_status" /><input type="hidden" name="new_status" value="costing" />
-              <button type="submit" class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold transition-colors">Send to Customer Pricing</button>
-            </form>
-          )}
-          {/* Customer Pricing actions */}
-          {rfq.status === 'costing' && (
-            <form method="POST"><input type="hidden" name="action" value="advance_status" /><input type="hidden" name="new_status" value="management_review" />
-              <button type="submit" class="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-lg text-xs font-semibold transition-colors">Send for Management Review</button>
-            </form>
-          )}
-          {/* Management Review actions */}
-          {rfq.status === 'management_review' && (
+          {/* Dynamic workflow actions — only visible to current stage owner */}
+          {workflowActions.length > 1 ? (
             <div class="flex gap-2">
-              <form method="POST"><input type="hidden" name="action" value="advance_status" /><input type="hidden" name="new_status" value="quote_ready" />
-                <button type="submit" class="px-4 py-2 bg-success hover:bg-success/90 text-white rounded-lg text-xs font-semibold transition-colors">✓ Approve</button>
-              </form>
-              <form method="POST"><input type="hidden" name="action" value="advance_status" /><input type="hidden" name="new_status" value="costing" />
-                <button type="submit" class="px-4 py-2 bg-warning hover:bg-warning/90 text-black rounded-lg text-xs font-semibold transition-colors">↩ Request Revision</button>
-              </form>
+              {workflowActions.map(action => (
+                <form method="POST"><input type="hidden" name="action" value="advance_status" /><input type="hidden" name="new_status" value={action.targetStatus} />
+                  <button type="submit" class:list={["px-4 py-2 text-white rounded-lg text-xs font-semibold transition-colors",
+                    action.style === 'success' ? 'bg-success hover:bg-success/90' :
+                    action.style === 'danger' ? 'bg-danger hover:bg-danger/90' :
+                    action.style === 'warning' ? 'bg-warning hover:bg-warning/90 text-black' :
+                    'bg-primary hover:bg-primary-hover'
+                  ]}>{action.label}</button>
+                </form>
+              ))}
             </div>
-          )}
-          {/* Quote Ready actions */}
-          {rfq.status === 'quote_ready' && (
-            <form method="POST"><input type="hidden" name="action" value="advance_status" /><input type="hidden" name="new_status" value="quote_sent" />
-              <button type="submit" class="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-semibold transition-colors">📤 Submit Quote</button>
+          ) : workflowActions.length === 1 ? (
+            <form method="POST"><input type="hidden" name="action" value="advance_status" /><input type="hidden" name="new_status" value={workflowActions[0].targetStatus} />
+              <button type="submit" class:list={["px-4 py-2 text-white rounded-lg text-xs font-semibold transition-colors",
+                workflowActions[0].style === 'success' ? 'bg-success hover:bg-success/90' :
+                workflowActions[0].style === 'danger' ? 'bg-danger hover:bg-danger/90' :
+                workflowActions[0].style === 'warning' ? 'bg-warning hover:bg-warning/90 text-black' :
+                'bg-primary hover:bg-primary-hover'
+              ]}>{workflowActions[0].label}</button>
             </form>
-          )}
-          {/* Quote Submitted actions */}
-          {rfq.status === 'quote_sent' && (
-            <div class="flex gap-2">
-              <form method="POST"><input type="hidden" name="action" value="advance_status" /><input type="hidden" name="new_status" value="won" />
-                <button type="submit" class="px-4 py-2 bg-success hover:bg-success/90 text-white rounded-lg text-xs font-semibold transition-colors">🏆 Mark Won</button>
-              </form>
-              <form method="POST"><input type="hidden" name="action" value="advance_status" /><input type="hidden" name="new_status" value="lost" />
-                <button type="submit" class="px-4 py-2 bg-danger hover:bg-danger/90 text-white rounded-lg text-xs font-semibold transition-colors">✕ Mark Lost</button>
-              </form>
-            </div>
-          )}
+          ) : null}
           {/* Edit / Reopen */}
           {isWonLost ? (
             <button type="button" id="btn-reopen" class="px-3 py-2 border border-border text-text-muted rounded-lg text-xs hover:bg-surface-elevated transition-colors">Reopen RFQ</button>
-          ) : (
+          ) : userCanEditHeader ? (
             <button type="button" id="btn-edit" class="px-3 py-2 border border-border text-text-muted rounded-lg text-xs hover:bg-surface-elevated transition-colors">Edit RFQ</button>
-          )}
+          ) : null}
         </div>
-        <!-- Edit mode buttons (hidden by default) -->
+        <!-- Edit mode buttons (hidden by default, BD/Admin only) -->
+        {userCanEditHeader && (
         <div id="edit-actions" class="hidden flex gap-2">
           <button type="submit" form="edit-form" class="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-medium transition-colors" id="btn-save">Save Changes</button>
           <button type="button" id="btn-cancel" class="px-3 py-2 border border-border text-text-muted rounded-lg text-xs hover:bg-surface-elevated transition-colors">Cancel</button>
         </div>
+        )}
       </div>
     </div>
 
@@ -904,7 +972,7 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
             <div class="min-w-0"><dt class="text-text-muted text-xs">Quantity</dt><dd class="mt-0.5 break-words">{rfq.quantity ? `${rfq.quantity.toLocaleString()} ${rfq.quantity_unit || 'pieces'}` : '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">RFQ Source</dt><dd class="mt-0.5 break-words capitalize">{rfq.rfq_source?.replace(/_/g, ' ') || '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Priority</dt><dd class="mt-0.5 break-words capitalize">{rfq.priority}</dd></div>
-            <div class="min-w-0"><dt class="text-text-muted text-xs">Estimated Value</dt><dd class="mt-0.5 break-words">{rfq.estimated_value ? formatCurrency(Number(rfq.estimated_value), rfq.currency_code || 'INR') : '—'}</dd></div>
+            <div class="min-w-0"><dt class="text-text-muted text-xs">Estimated Value</dt><dd class="mt-0.5 break-words">{isRfqValueVisible(rfq.status) && rfq.estimated_value ? formatCurrency(Number(rfq.estimated_value), rfq.currency_code || 'INR') : '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">RFQ Received Date</dt><dd class="mt-0.5 break-words">{rfq.rfq_received_date ? new Date(rfq.rfq_received_date).toLocaleDateString('en-IN') : '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Quote Submission Due</dt><dd class="mt-0.5 break-words">{rfq.quote_submission_due_date ? new Date(rfq.quote_submission_due_date).toLocaleDateString('en-IN') : '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">SOP Date</dt><dd class="mt-0.5 break-words">{rfq.sop_date ? new Date(rfq.sop_date).toLocaleDateString('en-IN') : '—'}</dd></div>
@@ -919,7 +987,8 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
           )}
         </div>
 
-        <!-- RFQ Details Card - Edit Mode (hidden by default) -->
+        <!-- RFQ Details Card - Edit Mode (hidden by default, BD/Admin only) -->
+        {userCanEditHeader && (
         <form id="edit-form" method="POST" class="hidden bg-surface-card border border-border rounded-xl p-5">
           <input type="hidden" name="action" value="update_rfq" />
           <input type="hidden" name="_reopen" id="reopen-flag" value="0" />
@@ -1136,6 +1205,7 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
             ) : <p class="text-xs text-text-muted italic">No departments configured.</p>}
           </div>
         </form>
+        )}
 
         <!-- Current Stage Banner -->
         <div class:list={["border rounded-xl p-4 mb-4", bottleneck && bottleneck.overdue_days > 0 ? 'bg-red-500/5 border-red-500/30' : 'bg-surface-card border-border']}>
@@ -1148,6 +1218,85 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
             <div><span class="text-text-muted block">Revision</span><span class="text-sm font-bold mt-0.5 block">R{revisions.length > 0 ? revisions[0].revision_number : 0}</span></div>
           </div>
         </div>
+
+        <!-- My Department Task (shown to assigned department reviewer) -->
+        {isDeptReviewer && myDeptTask && myDeptTask.status !== 'completed' && (
+        <div class="bg-surface-card border border-primary/30 rounded-xl p-4 mb-4">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-sm font-semibold flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-primary animate-pulse"></span>
+              My Review Task — {myDeptTask.department_name}
+            </h2>
+            <span class:list={["px-2 py-0.5 rounded text-[10px] font-medium",
+              myDeptTask.status === 'assigned' ? 'bg-blue-500/15 text-blue-400' :
+              myDeptTask.status === 'in_progress' ? 'bg-yellow-500/15 text-yellow-400' :
+              myDeptTask.status === 'clarification_requested' ? 'bg-purple-500/15 text-purple-400' :
+              'bg-gray-500/15 text-gray-400'
+            ]}>{myDeptTask.status === 'assigned' ? 'Assigned' : myDeptTask.status === 'in_progress' ? 'In Progress' : myDeptTask.status.replace(/_/g, ' ')}</span>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs mb-4">
+            <div><span class="text-text-muted block">Target Date</span><span class="font-medium">{myDeptTask.target_date ? new Date(myDeptTask.target_date + 'T00:00:00Z').toLocaleDateString('en-IN', {day:'2-digit',month:'short',year:'numeric'}) : '—'}</span></div>
+            <div><span class="text-text-muted block">Assigned</span><span class="font-medium">{myDeptTask.assigned_date ? new Date(myDeptTask.assigned_date).toLocaleDateString('en-IN', {day:'2-digit',month:'short'}) : '—'}</span></div>
+            <div><span class="text-text-muted block">Status</span><span class="font-medium capitalize">{myDeptTask.status.replace(/_/g, ' ')}</span></div>
+            <div><span class="text-text-muted block">Department</span><span class="font-medium">{myDeptTask.department_name}</span></div>
+          </div>
+          <form method="POST" class="flex flex-wrap gap-2">
+            <input type="hidden" name="action" value="dept_task_action" />
+            <input type="hidden" name="task_id" value={myDeptTask.id} />
+            {myDeptTask.status === 'assigned' && (
+              <button type="submit" name="task_action" value="start" class="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-medium transition-colors">
+                ▶ Start Review
+              </button>
+            )}
+            {['assigned', 'in_progress'].includes(myDeptTask.status) && (
+              <button type="submit" name="task_action" value="complete" class="px-4 py-2 bg-success hover:bg-success/90 text-white rounded-lg text-xs font-medium transition-colors">
+                ✓ Complete Review
+              </button>
+            )}
+            {['assigned', 'in_progress'].includes(myDeptTask.status) && (
+              <button type="button" onclick="document.getElementById('dept-clarification-form').classList.toggle('hidden')" class="px-3 py-2 border border-warning/50 text-warning rounded-lg text-xs hover:bg-warning/10 transition-colors">
+                ? Request Clarification
+              </button>
+            )}
+            {['assigned', 'in_progress'].includes(myDeptTask.status) && (
+              <button type="button" onclick="document.getElementById('dept-reject-form').classList.toggle('hidden')" class="px-3 py-2 border border-danger/50 text-danger rounded-lg text-xs hover:bg-danger/10 transition-colors">
+                ✕ Reject
+              </button>
+            )}
+          </form>
+          <!-- Clarification Form (hidden) -->
+          <form id="dept-clarification-form" method="POST" class="hidden mt-3 p-3 bg-surface-elevated rounded-lg border border-warning/20">
+            <input type="hidden" name="action" value="dept_task_action" />
+            <input type="hidden" name="task_id" value={myDeptTask.id} />
+            <input type="hidden" name="task_action" value="request_clarification" />
+            <label class="text-xs text-text-muted block mb-1">Clarification Details</label>
+            <textarea name="remarks" rows="2" class="w-full p-2 bg-surface-card border border-border rounded-lg text-xs focus:ring-1 focus:ring-primary focus:border-primary" placeholder="What information do you need?"></textarea>
+            <button type="submit" class="mt-2 px-3 py-1.5 bg-warning text-black rounded text-xs font-medium hover:bg-warning/90 transition-colors">Submit Clarification Request</button>
+          </form>
+          <!-- Reject Form (hidden) -->
+          <form id="dept-reject-form" method="POST" class="hidden mt-3 p-3 bg-surface-elevated rounded-lg border border-danger/20">
+            <input type="hidden" name="action" value="dept_task_action" />
+            <input type="hidden" name="task_id" value={myDeptTask.id} />
+            <input type="hidden" name="task_action" value="reject" />
+            <label class="text-xs text-text-muted block mb-1">Rejection Reason</label>
+            <textarea name="remarks" rows="2" class="w-full p-2 bg-surface-card border border-border rounded-lg text-xs focus:ring-1 focus:ring-primary focus:border-primary" placeholder="Why is this review being rejected?"></textarea>
+            <button type="submit" class="mt-2 px-3 py-1.5 bg-danger text-white rounded text-xs font-medium hover:bg-danger/90 transition-colors">Confirm Rejection</button>
+          </form>
+        </div>
+        )}
+
+        <!-- Completed Task Badge (show when already completed) -->
+        {isDeptReviewer && myDeptTask && myDeptTask.status === 'completed' && (
+        <div class="bg-success/5 border border-success/30 rounded-xl p-4 mb-4">
+          <div class="flex items-center gap-2">
+            <span class="text-success text-lg">✓</span>
+            <div>
+              <p class="text-sm font-semibold text-success">Review Completed — {myDeptTask.department_name}</p>
+              <p class="text-xs text-text-muted mt-0.5">Completed on {myDeptTask.actual_completion_date || myDeptTask.updated_at?.slice(0,10) || '—'}{myDeptTask.remarks ? ` • ${myDeptTask.remarks}` : ''}</p>
+            </div>
+          </div>
+        </div>
+        )}
 
         <!-- Workflow Progress (Dynamic with actual departments) -->
         <div class="bg-surface-card border border-border rounded-xl p-4 mb-4">
@@ -1353,8 +1502,8 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
             </div>
             <div class="grid sm:grid-cols-2 gap-3 p-4">
               {parallelReviews.map((review: any) => {
-                const reviewLabels = { manufacturing_engineering: 'Manufacturing Engineering', tool_engineering: 'Tool Engineering', material: 'Material', sourcing: 'Sourcing' };
-                const reviewColors = { pending: 'bg-gray-500/10 text-gray-400', in_progress: 'bg-blue-500/10 text-blue-400', completed: 'bg-success/10 text-success', rejected: 'bg-danger/10 text-danger' };
+                const reviewLabels: { [k: string]: string } = { manufacturing_engineering: 'Manufacturing Engineering', tool_engineering: 'Tool Engineering', material: 'Material', sourcing: 'Sourcing' };
+                const reviewColors: { [k: string]: string } = { pending: 'bg-gray-500/10 text-gray-400', in_progress: 'bg-blue-500/10 text-blue-400', completed: 'bg-success/10 text-success', rejected: 'bg-danger/10 text-danger' };
                 return (
                   <div class="border border-border rounded-lg p-3">
                     <div class="flex items-center justify-between mb-2">
@@ -1708,27 +1857,17 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
     editForm?.addEventListener('submit', (e) => {
       // Timeline validation
       const dueInput = document.getElementById('edit_due_date');
-      const followInput = document.getElementById('edit_follow_up_date');
       const errDue = document.getElementById('err_edit_due_date');
-      const errFollow = document.getElementById('err_edit_follow_up_date');
       let valid = true;
 
       if (errDue) { errDue.textContent = ''; errDue.classList.add('hidden'); dueInput?.classList.remove('border-danger'); dueInput?.classList.add('border-border'); }
-      if (errFollow) { errFollow.textContent = ''; errFollow.classList.add('hidden'); followInput?.classList.remove('border-danger'); followInput?.classList.add('border-border'); }
 
       const dueVal = dueInput?.value || '';
-      const followVal = followInput?.value || '';
 
       if (rfqReceivedDate) {
         if (dueVal && dueVal < rfqReceivedDate) {
           errDue.textContent = 'Due Date cannot be before RFQ Received Date.'; errDue.classList.remove('hidden'); dueInput.classList.add('border-danger'); dueInput.classList.remove('border-border'); valid = false;
         }
-        if (followVal && followVal < rfqReceivedDate) {
-          errFollow.textContent = 'Next Follow-Up Date cannot be before RFQ Received Date.'; errFollow.classList.remove('hidden'); followInput.classList.add('border-danger'); followInput.classList.remove('border-border'); valid = false;
-        }
-      }
-      if (followVal && dueVal && followVal > dueVal) {
-        errFollow.textContent = 'Next Follow-Up Date cannot be after Due Date.'; errFollow.classList.remove('hidden'); followInput.classList.add('border-danger'); followInput.classList.remove('border-border'); valid = false;
       }
 
       if (!valid) { e.preventDefault(); return; }
@@ -1739,5 +1878,93 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
         btnSave.classList.add('opacity-60');
       }
     });
+  </script>
+
+  <script>
+    /**
+     * Context-aware back navigation for the RFQ detail page.
+     *
+     * The generic "← RFQs" link used to always send users to /workspace/rfqs
+     * (which redirects some roles to the Dashboard). Instead we remember the
+     * page the user actually arrived from and return there — preserving its
+     * filters/sorting/pagination (carried in the URL) and, when possible,
+     * scroll position (via history.back(), which restores the prior list state).
+     *
+     * The origin is persisted per-RFQ in sessionStorage so it survives in-page
+     * form POSTs (e.g. Save / Approve) that redirect back onto this same page.
+     */
+    (function () {
+      const link = document.getElementById('rfq-back-link');
+      if (!link) return;
+      const rfqId = link.getAttribute('data-rfq-id') || '';
+      const key = 'rfqBack:' + rfqId;
+
+      function isRfqDetail(path: string) {
+        // /workspace/rfqs/<id> — single segment after rfqs, excluding known sub-routes.
+        const m = path.match(/^\/workspace\/rfqs\/([^\/]+)\/?$/);
+        return !!m && !['new', 'pipeline', 'costing-audit', 'reviews'].includes(m[1]);
+      }
+
+      function labelFor(path: string) {
+        if (path === '/workspace' || path === '/workspace/') return 'Dashboard';
+        if (path.startsWith('/workspace/queue')) return 'My Queue';
+        if (path.startsWith('/workspace/tasks')) return 'Completed Work';
+        if (path.startsWith('/workspace/search')) return 'Search Results';
+        if (path.startsWith('/workspace/rfqs/pipeline')) return 'Pipeline';
+        if (path.startsWith('/workspace/rfqs/reviews')) return 'Parallel Reviews';
+        if (path.startsWith('/workspace/rfqs')) return 'RFQs';
+        if (path.startsWith('/workspace/customers/')) return 'Customer';
+        if (path.startsWith('/workspace/customers')) return 'Customers';
+        if (path.startsWith('/workspace/projects/')) return 'Project';
+        if (path.startsWith('/workspace/projects')) return 'Projects';
+        if (path.startsWith('/workspace/analytics')) return 'Analytics';
+        if (path.startsWith('/workspace/reports')) return 'Reports';
+        return 'Back';
+      }
+
+      // Resolve the fresh same-origin referrer (full path + query), if usable.
+      let freshRef = '';
+      try {
+        if (document.referrer) {
+          const r = new URL(document.referrer);
+          if (r.origin === location.origin) {
+            const isThisRfq = r.pathname === '/workspace/rfqs/' + rfqId || r.pathname === '/workspace/rfqs/' + rfqId + '/';
+            // Ignore self and OTHER rfq detail pages — they aren't a list to return to.
+            if (!isThisRfq && !isRfqDetail(r.pathname)) {
+              freshRef = r.pathname + r.search;
+            }
+          }
+        }
+      } catch (e) {}
+
+      // Capture a new origin when we genuinely arrived from a list-like page;
+      // otherwise reuse the previously stored origin (survives in-page POSTs).
+      let origin = '';
+      try {
+        if (freshRef) {
+          origin = freshRef;
+          sessionStorage.setItem(key, origin);
+        } else {
+          origin = sessionStorage.getItem(key) || '';
+        }
+      } catch (e) {
+        origin = freshRef;
+      }
+
+      if (origin) {
+        const path = origin.split('?')[0];
+        link.setAttribute('href', origin);
+        link.textContent = '← ' + labelFor(path);
+        // When the immediately-previous page IS the origin, use history.back():
+        // this restores the list's scroll position and in-memory state, and keeps
+        // the in-app link consistent with the browser Back button.
+        link.addEventListener('click', function (ev) {
+          if (freshRef && freshRef === origin && history.length > 1) {
+            ev.preventDefault();
+            history.back();
+          }
+        });
+      }
+    })();
   </script>
 </WorkspaceLayout>

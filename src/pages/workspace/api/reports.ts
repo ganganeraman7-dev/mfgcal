@@ -1,3 +1,4 @@
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import type { APIRoute } from 'astro';
 import { REPORT_CATALOG, generateReport, exportToCsv, exportToExcelXml, canAccessReport } from '../../../lib/reporting/engine';
@@ -14,7 +15,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
   const user = locals.user;
   if (!user) return json({error:'Unauthorized'}, 401);
   if (!user.company_id) return json({error:'No workspace'}, 403);
-  const db = locals.runtime.env.DB;
+  const db = env.DB;
   const body = await request.json() as any;
   try {
     if (!canAccessReport(user.role, body.category || '')) return json({error:'Access denied'}, 403);

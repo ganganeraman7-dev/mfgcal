@@ -1,0 +1,156 @@
+---
+import { SQL, REMINDER_SQL, DATE_NOW_IST, todayIST } from '../lib/rfq-filters';
+import { formatCompactCurrency } from '../lib/currency';
+import { waitingOn as computeWaitingOn } from '../lib/pd-monitor';
+import WorkQueue from './WorkQueue.astro';
+import PersonalNotifications from './PersonalNotifications.astro';
+
+interface Props { user: any; db: any; }
+const { user, db } = Astro.props;
+
+const today = todayIST();
+const companyId = user.company_id;
+
+const stageLabels: Record<string, string> = { reviewing: 'Preparation', parallel_review: 'Dept Review', consolidation: 'Consolidation' };
+const priorityIcons: Record<string, string> = { high: '🔴', medium: '🟡', low: '🟢' };
+
+function daysLeft(dueDate: string | null): number | null {
+  if (!dueDate) return null;
+  const due = new Date(dueDate);
+  const now = new Date(today);
+  return Math.ceil((due.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+}
+
+// KPIs
+const assigned = await db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('reviewing','parallel_review','consolidation')`).bind(companyId).first();
+const inPrep = await db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status='reviewing'`).bind(companyId).first();
+const parallelReview = await db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status='parallel_review'`).bind(companyId).first();
+const consolidation = await db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status='consolidation'`).bind(companyId).first();
+const dueToday = await db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('reviewing','parallel_review','consolidation') AND quote_submission_due_date=?`).bind(companyId, today).first();
+const overdue = await db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('reviewing','parallel_review','consolidation') AND quote_submission_due_date<?`).bind(companyId, today).first();
+const completedToday = await db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND DATE(updated_at)=? AND status NOT IN ('reviewing','parallel_review','consolidation')`).bind(companyId, today).first();
+
+// Work Queue
+const workQueue = await db.prepare(`SELECT r.id, r.rfq_number, r.part_name, r.status, r.priority, r.quote_submission_due_date, r.estimated_value, r.updated_at, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id=c.id WHERE r.company_id=? AND r.status IN ('reviewing','parallel_review','consolidation') ORDER BY CASE WHEN r.quote_submission_due_date<? THEN 0 WHEN r.quote_submission_due_date=? THEN 1 WHEN r.priority='high' THEN 2 ELSE 3 END, r.quote_submission_due_date ASC LIMIT 15`).bind(companyId, today, today).all();
+
+// Waiting on Other Departments (PD perspective) — ONLY RFQs that Product
+// Development dispatched and is now blocked on, i.e. in Parallel Department
+// Review. Downstream stages (Customer Pricing / Management / BD) are NOT PD's
+// work and must never appear here. Each row shows the department currently
+// holding the RFQ, resolved from its open department-review task.
+const waitingRaw = await db.prepare(`SELECT r.id, r.rfq_number, r.status, r.updated_at, r.quote_submission_due_date, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id=c.id WHERE r.company_id=? AND r.status='parallel_review' ORDER BY r.updated_at ASC LIMIT 8`).bind(companyId).all();
+const waitingRows = (waitingRaw?.results || []) as any[];
+const waitingIds = waitingRows.map((r: any) => r.id);
+const waitingTasksByRfq: Record<string, any[]> = {};
+if (waitingIds.length > 0) {
+  try {
+    const t = await db.prepare(`SELECT dt.rfq_id, dt.status, dt.assigned_date, d.department_name FROM rfq_department_tasks dt JOIN departments d ON dt.department_id=d.id WHERE dt.rfq_id IN (${waitingIds.map(() => '?').join(',')}) AND dt.company_id=?`).bind(...waitingIds, companyId).all();
+    for (const row of (t?.results || []) as any[]) (waitingTasksByRfq[row.rfq_id] ||= []).push(row);
+  } catch {}
+}
+const waitingWithLabels = waitingRows.map((r: any) => ({ ...r, owner_label: computeWaitingOn(r.status, waitingTasksByRfq[r.id] || []) }));
+
+// Department Review Status
+const mfgEng = await db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks dt JOIN departments d ON dt.department_id=d.id WHERE dt.company_id=? AND d.department_name LIKE '%Manufacturing%' AND dt.status='assigned'`).bind(companyId).first().catch(() => ({ c: 0 }));
+const toolEng = await db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks dt JOIN departments d ON dt.department_id=d.id WHERE dt.company_id=? AND d.department_name LIKE '%Tool%' AND dt.status='assigned'`).bind(companyId).first().catch(() => ({ c: 0 }));
+const material = await db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks dt JOIN departments d ON dt.department_id=d.id WHERE dt.company_id=? AND d.department_name LIKE '%Material%' AND dt.status='assigned'`).bind(companyId).first().catch(() => ({ c: 0 }));
+const sourcing = await db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks dt JOIN departments d ON dt.department_id=d.id WHERE dt.company_id=? AND d.department_name LIKE '%Sourcing%' AND dt.status='assigned'`).bind(companyId).first().catch(() => ({ c: 0 }));
+
+// Upcoming Deadlines
+const dueThisWeek = await db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('reviewing','parallel_review','consolidation') AND quote_submission_due_date>? AND quote_submission_due_date<=DATE(?,'+7 days')`).bind(companyId, today, today).first();
+
+// Recent Activity
+const activities = await db.prepare(`SELECT * FROM activity WHERE user_id=? ORDER BY created_at DESC LIMIT 15`).bind(user.id).all().catch(() => ({ results: [] }));
+
+// Personal Notifications
+const personalNotifs = await db.prepare("SELECT id, type, title, message, link, created_at FROM notifications WHERE user_id=? AND is_read=0 ORDER BY created_at DESC LIMIT 10").bind(user.id).all().catch(()=>({results:[]}));
+
+const kpis = [
+  { label: 'My Assigned RFQs', value: assigned?.c ?? 0, href: '/workspace/rfqs?status_in=reviewing,parallel_review,consolidation', color: 'text-primary' },
+  { label: 'In Preparation', value: inPrep?.c ?? 0, href: '/workspace/rfqs?status=reviewing', color: 'text-primary' },
+  { label: 'Parallel Review', value: parallelReview?.c ?? 0, href: '/workspace/rfqs?status=parallel_review', color: 'text-primary' },
+  { label: 'Consolidation', value: consolidation?.c ?? 0, href: '/workspace/rfqs?status=consolidation', color: 'text-primary' },
+  { label: 'Due Today', value: dueToday?.c ?? 0, href: '/workspace/rfqs?status_in=reviewing,parallel_review,consolidation&due_date=due_today', color: 'text-warning' },
+  { label: 'Overdue', value: overdue?.c ?? 0, href: '/workspace/rfqs?status_in=reviewing,parallel_review,consolidation&due_date=overdue', color: 'text-danger' },
+  { label: 'Completed Today', value: completedToday?.c ?? 0, href: '/workspace/rfqs?status_in=reviewing,parallel_review,consolidation', color: 'text-success' },
+];
+
+const quickActions = [
+  { label: 'Approve RFQ', href: '/workspace/rfqs', icon: '✅' },
+  { label: 'Upload Documents', href: '/workspace/documents', icon: '📄' },
+  { label: 'View Queue', href: '/workspace/queue', icon: '📋' },
+  { label: 'Search', href: '/workspace/search', icon: '🔍' },
+];
+---
+
+<div class="space-y-6">
+  <!-- Section 1: KPIs -->
+  <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+    {kpis.map(kpi => (
+      <a href={kpi.href} class="bg-surface-card border border-border rounded-lg p-4 hover:border-primary/50 hover:bg-surface-elevated transition-colors block">
+        <p class="text-text-muted text-sm">{kpi.label}</p>
+        <p class={`text-2xl font-bold ${kpi.color}`}>{kpi.value}</p>
+      </a>
+    ))}
+  </div>
+
+  <!-- Section 2: Work Queue -->
+  <WorkQueue items={workQueue?.results||[]} role="product_development" today={today} waitingItems={waitingWithLabels} showValue={false} />
+
+  <!-- Section 3: Two-column grid -->
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+    <!-- Department Review Status -->
+    <div class="bg-surface-card border border-border rounded-lg p-4">
+      <h3 class="font-semibold mb-4">Department Review Status</h3>
+      <div class="space-y-3">
+        <div class="flex justify-between"><span class="text-text-muted">Manufacturing Engineering</span><span class="font-medium">{mfgEng?.c ?? 0} pending</span></div>
+        <div class="flex justify-between"><span class="text-text-muted">Tool Engineering</span><span class="font-medium">{toolEng?.c ?? 0} pending</span></div>
+        <div class="flex justify-between"><span class="text-text-muted">Material</span><span class="font-medium">{material?.c ?? 0} pending</span></div>
+        <div class="flex justify-between"><span class="text-text-muted">Sourcing</span><span class="font-medium">{sourcing?.c ?? 0} pending</span></div>
+      </div>
+    </div>
+
+    <!-- Upcoming Deadlines -->
+    <div class="bg-surface-card border border-border rounded-lg p-4">
+      <h3 class="font-semibold mb-4">Upcoming Deadlines</h3>
+      <div class="space-y-3">
+        <a href="/workspace/rfqs?status_in=reviewing,parallel_review,consolidation&due_date=overdue" class="flex justify-between hover:bg-surface-elevated transition-colors rounded p-1">
+          <span class="text-danger">Overdue</span><span class="font-medium text-danger">{overdue?.c ?? 0}</span>
+        </a>
+        <a href="/workspace/rfqs?status_in=reviewing,parallel_review,consolidation&due_date=due_today" class="flex justify-between hover:bg-surface-elevated transition-colors rounded p-1">
+          <span class="text-warning">Due Today</span><span class="font-medium text-warning">{dueToday?.c ?? 0}</span>
+        </a>
+        <a href="/workspace/rfqs?status_in=reviewing,parallel_review,consolidation&due_date=due_this_week" class="flex justify-between hover:bg-surface-elevated transition-colors rounded p-1">
+          <span class="text-text-muted">Due This Week</span><span class="font-medium">{dueThisWeek?.c ?? 0}</span>
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Section 4: Recent Activity -->
+  <div class="bg-surface-card border border-border rounded-lg p-4">
+    <h3 class="font-semibold mb-4">Recent Activity</h3>
+    <div class="space-y-2">
+      {(activities?.results ?? []).map((a: any) => (
+        <div class="flex justify-between items-center py-1 border-b border-border last:border-0">
+          <span class="text-sm">{a.description ?? a.action}</span>
+          <span class="text-xs text-text-muted">{a.created_at}</span>
+        </div>
+      ))}
+      {(activities?.results ?? []).length === 0 && <p class="text-text-muted text-sm">No recent activity</p>}
+    </div>
+  </div>
+
+  <!-- Personal Notifications -->
+  <PersonalNotifications notifications={personalNotifs.results||[]} />
+
+  <!-- Section 5: Quick Actions -->
+  <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+    {quickActions.map(action => (
+      <a href={action.href} class="bg-surface-card border border-border rounded-lg p-4 text-center hover:border-primary/50 hover:bg-surface-elevated transition-colors block">
+        <span class="text-2xl">{action.icon}</span>
+        <p class="mt-2 text-sm font-medium">{action.label}</p>
+      </a>
+    ))}
+  </div>
+</div>

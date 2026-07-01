@@ -177,7 +177,7 @@ export async function downloadDocument(
       .bind(crypto.randomUUID(), companyId, documentId, JSON.stringify({ version, user_role: userRole }), userId, ip, ts),
   ]);
 
-  return { stream: obj.body, fileName: doc.original_name, mimeType: doc.mime_type };
+  return { stream: obj.body as unknown as ReadableStream, fileName: doc.original_name, mimeType: doc.mime_type };
 }
 
 // ============================================================

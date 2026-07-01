@@ -1,40 +1,29 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 import RfqKpiCards from '../../../components/RfqKpiCards.astro';
-import { SQL, todayIST, DATE_NOW_IST } from '../../../lib/rfq-filters';
-import { formatCompactCurrency } from '../../../lib/currency';
+import PdRfqMonitor from '../../../components/PdRfqMonitor.astro';
+import { SQL, todayIST, DATE_NOW_IST, formatRfqValue } from '../../../lib/rfq-filters';
+import { getStageLabel } from '../../../lib/rfq-pipeline';
+import { getWorkflowRole } from '../../../lib/rbac';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
 if (!can('rfqs', 'view')) return Astro.redirect('/workspace/403');
-const db = Astro.locals.runtime.env.DB;
+const db = env.DB;
+
+// Product Development sees an OPERATIONAL monitor (work queue, reviews status,
+// waiting-on-other-departments) instead of the analytical / commercial monitor.
+const isPdMonitor = getWorkflowRole(user) === 'product_development';
+
 const defaultCurrency = (await db.prepare("SELECT default_currency FROM user_settings WHERE user_id = ?").bind(user.id).first<any>())?.default_currency || 'INR';
 
 // NO POST handler — workflow stages are controlled by workflow engine only
 
-// Stage display mapping (old DB values → new display labels)
-const STAGE_LABELS: Record<string, string> = {
-  new: 'Business Development',
-  rfq_received: 'Business Development',
-  reviewing: 'Product Development',
-  rfq_preparation: 'Product Development',
-  parallel_review: 'Parallel Department Review',
-  department_reviews: 'Parallel Department Review',
-  consolidation: 'PD Consolidation',
-  development_consolidation: 'PD Consolidation',
-  costing: 'Customer Pricing',
-  pricing_review: 'Customer Pricing',
-  management_review: 'Management Review',
-  quote_ready: 'Quote Ready',
-  quote_sent: 'Quote Submitted',
-  quote_submitted: 'Quote Submitted',
-  won: 'Won',
-  lost: 'Lost',
-  hold: 'Hold',
-  cancelled: 'Cancelled',
-  archived: 'Archived',
-};
+// Stage display labels come from the single canonical source (rfq-pipeline.getStageLabel),
+// so the list shows the exact same stage as the detail page, dashboard, timeline and queue.
+const STAGE_LABELS = new Proxy({} as Record<string, string>, { get: (_t, key: string) => getStageLabel(key) });
 
 const STAGE_COLORS: Record<string, string> = {
   new: 'bg-blue-500/15 text-blue-400 border-blue-500/30',
@@ -82,6 +71,7 @@ const OWNER_LABELS: Record<string, string> = {
 
 // Read filter params
 const statusFilter = Astro.url.searchParams.get('status') || '';
+const statusInFilter = Astro.url.searchParams.get('status_in') || '';
 const customerFilter = Astro.url.searchParams.get('customer') || '';
 const rfqDateFilter = Astro.url.searchParams.get('rfq_date') || '';
 const dueDateFilter = Astro.url.searchParams.get('due_date') || '';
@@ -103,6 +93,13 @@ const params: any[] = [user.company_id];
 if (statusFilter) {
   if (statusFilter === 'open') { query += ` AND ${SQL.active}`; }
   else { query += " AND r.status = ?"; params.push(statusFilter); }
+}
+if (!statusFilter && statusInFilter) {
+  const statuses = statusInFilter.split(',').map(s => s.trim()).filter(Boolean);
+  if (statuses.length > 0) {
+    query += ` AND r.status IN (${statuses.map(() => '?').join(',')})`;
+    params.push(...statuses);
+  }
 }
 if (customerFilter) {
   if (customerFilter.startsWith('cust-')) { query += " AND r.customer_id = ?"; params.push(customerFilter); }
@@ -140,6 +137,10 @@ else if (valueFilter === '50k_1L') { query += " AND r.estimated_value BETWEEN 50
 else if (valueFilter === '1L_plus') { query += " AND r.estimated_value > 100000"; }
 
 if (search) { query += " AND (r.rfq_number LIKE ? OR r.internal_rfq_reference LIKE ? OR r.customer_rfq_number LIKE ? OR r.part_name LIKE ? OR c.company_name LIKE ?)"; params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`); }
+
+// "My RFQs" filter — show only RFQs created by the current user
+const mineFilter = Astro.url.searchParams.get('mine') || '';
+if (mineFilter === '1') { query += " AND r.user_id = ?"; params.push(user.id); }
 
 const filteredBase = query;
 
@@ -288,6 +289,11 @@ else if (statusFilter === 'quote_sent') kpiMode = 'status_quote_sent';
 else if (statusFilter === 'won') kpiMode = 'status_won';
 else if (statusFilter === 'lost') kpiMode = 'status_lost';
 else if (statusFilter === 'new') kpiMode = 'stage';
+else if (statusInFilter) {
+  const sins = statusInFilter.split(',').map(s => s.trim());
+  if (sins.includes('won') && sins.includes('lost') && sins.length === 2) kpiMode = 'status_won';
+  else kpiMode = 'stage';
+}
 else if (customerFilter) kpiMode = 'customer';
 else if (dueDateFilter === 'overdue') kpiMode = 'due_overdue';
 else if (dueDateFilter === 'due_this_week' || dueDateFilter === 'due_today' || dueDateFilter === 'due_tomorrow') kpiMode = 'due_this_week';
@@ -302,7 +308,7 @@ if (kpiMode === 'status_open') {
   const [ov, dw, pv] = await Promise.all([
     db.prepare(kpiBase + ` AND r.quote_submission_due_date < ${DATE_NOW_IST}`).bind(...params).first<{cnt:number}>(),
     db.prepare(kpiBase + ` AND r.quote_submission_due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days')`).bind(...params).first<{cnt:number}>(),
-    db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
+    db.prepare(kpiValQ + ` AND ${SQL.pipeline}`).bind(...params).first<{v:number}>(),
   ]);
   const pipeVal = Number(pv?.v) || 0;
   metrics = { totalRfqs, pipelineValue: pipeVal, dueThisWeekCount: dw?.cnt || 0, overdueCount: ov?.cnt || 0, avgRfqValue: totalRfqs > 0 ? Math.round(pipeVal / totalRfqs) : 0 };
@@ -358,18 +364,23 @@ if (kpiMode === 'status_open') {
   const winRate = closedCount > 0 ? Math.round((wonCount / closedCount) * 100) : 0;
   metrics = { totalRfqs, openCount: oc?.cnt || 0, wonCount, winRate, totalValue: Number(tv?.v) || 0 };
 } else if (kpiMode === 'due_overdue') {
-  const [ov, crit] = await Promise.all([
+  const avgOvQ = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, `SELECT AVG(julianday(${DATE_NOW_IST}) - julianday(r.quote_submission_due_date)) as avg_days, MAX(julianday(${DATE_NOW_IST}) - julianday(r.quote_submission_due_date)) as max_days`);
+  const [ov, crit, ovDays] = await Promise.all([
     db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
-    db.prepare(kpiBase + " AND r.priority IN ('high','critical')").bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + ` AND r.quote_submission_due_date <= date('now','+5 hours','+30 minutes','+2 days')`).bind(...params).first<{cnt:number}>(),
+    db.prepare(avgOvQ + " AND r.quote_submission_due_date IS NOT NULL").bind(...params).first<{avg_days:number, max_days:number}>(),
   ]);
-  metrics = { totalRfqs, overdueValue: Number(ov?.v) || 0, avgDaysOverdue: 0, criticalOverdue: crit?.cnt || 0, oldestOverdueDays: 0 };
+  metrics = { totalRfqs, overdueValue: Number(ov?.v) || 0, avgDaysOverdue: Math.round(Number(ovDays?.avg_days) || 0), criticalOverdue: crit?.cnt || 0, oldestOverdueDays: Math.round(Number(ovDays?.max_days) || 0) };
 } else if (kpiMode === 'due_this_week') {
-  const [dv, ov, crit] = await Promise.all([
+  const avgQ = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, `SELECT AVG(julianday(r.quote_submission_due_date) - julianday(${DATE_NOW_IST})) as avg_days`);
+  const [dv, ov, crit, avgD] = await Promise.all([
     db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
     db.prepare(kpiBase + ` AND r.quote_submission_due_date < ${DATE_NOW_IST}`).bind(...params).first<{cnt:number}>(),
-    db.prepare(kpiBase + " AND r.priority IN ('high','critical')").bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + ` AND r.quote_submission_due_date <= date('now','+5 hours','+30 minutes','+2 days')`).bind(...params).first<{cnt:number}>(),
+    db.prepare(avgQ + " AND r.quote_submission_due_date IS NOT NULL").bind(...params).first<{avg_days:number}>(),
   ]);
-  metrics = { totalRfqs, overdueCount: ov?.cnt || 0, avgDaysRemaining: 0, criticalDue: crit?.cnt || 0, dueValue: Number(dv?.v) || 0 };
+  const avg = Number(avgD?.avg_days) || 0;
+  metrics = { totalRfqs, overdueCount: ov?.cnt || 0, avgDaysRemaining: Math.round(avg * 10) / 10, criticalDue: crit?.cnt || 0, dueValue: Number(dv?.v) || 0 };
 } else if (kpiMode === 'priority') {
   const [pv, oc, ov, wc, lc] = await Promise.all([
     db.prepare(kpiValQ + ` AND ${SQL.active}`).bind(...params).first<{v:number}>(),
@@ -415,9 +426,9 @@ if (kpiMode === 'status_open') {
   // Default mode — no filters active
   const wonYearStr = new Date(Date.now() + 5.5 * 3600_000).getFullYear().toString();
   const [ov, dw, pv, wy] = await Promise.all([
-    db.prepare(kpiBase + ` AND r.due_date < ${DATE_NOW_IST} AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
-    db.prepare(kpiBase + ` AND r.due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days') AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
-    db.prepare(kpiValQ + ` AND ${SQL.active}`).bind(...params).first<{v:number}>(),
+    db.prepare(kpiBase + ` AND r.quote_submission_due_date < ${DATE_NOW_IST} AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + ` AND r.quote_submission_due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days') AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiValQ + ` AND ${SQL.pipeline}`).bind(...params).first<{v:number}>(),
     db.prepare("SELECT SUM(estimated_value) as v FROM rfqs WHERE company_id = ? AND status = 'won' AND strftime('%Y', updated_at) = ?").bind(user.company_id, wonYearStr).first<{v:number}>(),
   ]);
   metrics = { totalRfqs, overdueCount: ov?.cnt || 0, dueThisWeekCount: dw?.cnt || 0, pipelineValue: Number(pv?.v) || 0, wonThisYearValue: Number(wy?.v) || 0 };
@@ -436,10 +447,11 @@ if (customerFilter.startsWith('cust-')) {
 const yearsResult = await db.prepare("SELECT DISTINCT strftime('%Y', created_at) as yr FROM rfqs WHERE company_id = ? ORDER BY yr DESC").bind(user.company_id).all<any>();
 const years: string[] = yearsResult.results.map((y: any) => y.yr).filter(Boolean);
 
-const hasFilters = !!(statusFilter || customerFilter || rfqDateFilter || dueDateFilter || priorityFilter || valueFilter || yearFilter || fromDate || toDate);
+const hasFilters = !!(statusFilter || statusInFilter || customerFilter || rfqDateFilter || dueDateFilter || priorityFilter || valueFilter || yearFilter || fromDate || toDate);
 
 const activeChips: { label: string; key: string; value: string }[] = [];
 if (statusFilter) activeChips.push({ label: `Stage: ${STAGE_LABELS[statusFilter] || statusFilter}`, key: 'status', value: statusFilter });
+if (statusInFilter) activeChips.push({ label: `Stages: ${statusInFilter.split(',').map(s => STAGE_LABELS[s.trim()] || s.trim()).join(', ')}`, key: 'status_in', value: statusInFilter });
 if (customerFilter) activeChips.push({ label: `Customer: ${customerDisplayName}`, key: 'customer', value: customerFilter });
 if (rfqDateFilter) {
   const rfqDateLabels: Record<string, string> = { today: 'Today', yesterday: 'Yesterday', last_7: 'Last 7 Days', last_30: 'Last 30 Days', this_month: 'This Month', last_month: 'Last Month', this_quarter: 'This Quarter', last_quarter: 'Last Quarter', this_year: 'This Year', last_year: 'Last Year', all_time: 'All Time' };
@@ -495,6 +507,9 @@ const priorityColors: Record<string, string> = {
 
 
 <WorkspaceLayout title="RFQs" user={user}>
+  {isPdMonitor ? (
+    <PdRfqMonitor user={user} db={db} />
+  ) : (
   <div class="space-y-4 sm:space-y-6">
     <!-- Header -->
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -503,18 +518,19 @@ const priorityColors: Record<string, string> = {
         <p class="text-text-muted text-sm mt-1">{totalRfqs} RFQ{totalRfqs !== 1 ? 's' : ''}{hasFilters ? ' (filtered)' : ''}</p>
       </div>
       <div class="flex gap-2">
-        <a href="/workspace/rfqs/pipeline" class="inline-flex items-center gap-2 px-4 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-card transition-colors">
-          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="1" y="3" width="6" height="18" rx="1"/><rect x="9" y="8" width="6" height="13" rx="1"/><rect x="17" y="5" width="6" height="16" rx="1"/></svg>
-          Pipeline
-        </a>
-        <a href="/workspace/rfqs/new" class="inline-flex items-center gap-2 px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">
-          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
-          New RFQ
-        </a>
+        {can('rfqs', 'create') && (
+          <a href="/workspace/rfqs/new" class="inline-flex items-center gap-2 px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+            Create RFQ
+          </a>
+        )}
       </div>
     </div>
 
-    <RfqKpiCards kpiMode={kpiMode} metrics={metrics} defaultCurrency={defaultCurrency} yearFilter={yearFilter} />
+    <div>
+      <RfqKpiCards kpiMode={kpiMode} metrics={metrics} defaultCurrency={defaultCurrency} yearFilter={yearFilter} />
+      {hasFilters && <p class="text-xs text-text-muted mt-1.5 flex items-center gap-1"><svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z"/></svg>Based on current filters</p>}
+    </div>
 
     <!-- Filter Bar -->
     <div class="bg-surface-card border border-border rounded-lg p-3">
@@ -631,7 +647,7 @@ const priorityColors: Record<string, string> = {
           <svg class="w-8 h-8 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
         </div>
         <p class="text-text-muted">{hasFilters || search ? 'No RFQs match your filters.' : 'No RFQs yet.'}</p>
-        {!hasFilters && !search && <a href="/workspace/rfqs/new" class="inline-block mt-3 text-sm text-primary hover:underline">Create your first RFQ →</a>}
+        {!hasFilters && !search && can('rfqs', 'create') && <a href="/workspace/rfqs/new" class="inline-block mt-3 text-sm text-primary hover:underline">Create your first RFQ →</a>}
       </div>
     ) : (
       <>
@@ -639,7 +655,7 @@ const priorityColors: Record<string, string> = {
         <div class="space-y-3 lg:hidden">
           {rfqs.results.map((r: any) => {
             const displayStage = getDisplayStage(r.id, r.status);
-            const daysLeft = getDaysLeft(r.due_date, r.status);
+            const daysLeft = getDaysLeft(r.quote_submission_due_date, r.status);
             return (
               <a href={`/workspace/rfqs/${r.id}`} class="block bg-surface-card border border-border rounded-lg p-4 hover:border-primary/50 transition-colors">
                 <div class="flex items-start justify-between gap-2">
@@ -653,14 +669,16 @@ const priorityColors: Record<string, string> = {
                   </span>
                 </div>
                 <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-muted">
-                  {r.due_date && (
+                  {r.quote_submission_due_date && (
                     <span class:list={["font-medium", daysLeft !== null && daysLeft < 0 ? 'text-danger' : daysLeft !== null && daysLeft < 3 ? 'text-warning' : '']}>
-                      {new Date(r.due_date + 'T00:00:00Z').toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
+                      {new Date(r.quote_submission_due_date + 'T00:00:00Z').toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
                       {daysLeft !== null && (daysLeft < 0 ? ' 🔴' : daysLeft < 3 ? ' 🟡' : ' 🟢')}
                     </span>
                   )}
                   {r.priority && <span class:list={["capitalize font-medium", r.priority === 'critical' ? 'text-danger' : r.priority === 'high' ? 'text-orange-400' : '']}>{r.priority}</span>}
-                  {r.estimated_value && <span class="font-medium" title={formatCompactCurrency(Number(r.estimated_value), r.currency_code || 'INR').full}>{formatCompactCurrency(Number(r.estimated_value), r.currency_code || 'INR').compact}</span>}
+                  {(() => { const v = formatRfqValue(r.status, r.estimated_value, r.currency_code); return v.visible
+                    ? <span class="font-medium" title={v.full}>{v.compact}</span>
+                    : <span class="text-text-muted" title="RFQ Value is hidden until the quotation is Quote Ready">—</span>; })()}
                 </div>
               </a>
             );
@@ -670,25 +688,25 @@ const priorityColors: Record<string, string> = {
 
         {/* Desktop Table */}
         <div class="hidden lg:block overflow-x-auto">
-          <table class="w-full text-sm">
+          <table class="w-full text-sm min-w-[800px]">
             <thead>
               <tr class="border-b border-border text-left">
-                <th class="pb-3 font-medium text-text-muted text-xs">RFQ #</th>
+                <th class="pb-3 pl-2 font-medium text-text-muted text-xs">RFQ #</th>
                 <th class="pb-3 font-medium text-text-muted text-xs">Part Name</th>
                 <th class="pb-3 font-medium text-text-muted text-xs">Customer</th>
                 <th class="pb-3 font-medium text-text-muted text-xs">Current Stage</th>
                 <th class="pb-3 font-medium text-text-muted text-xs">Target Quote Date</th>
                 <th class="pb-3 font-medium text-text-muted text-xs">Priority</th>
-                <th class="pb-3 font-medium text-text-muted text-xs text-right">Value</th>
+                <th class="pb-3 pr-2 font-medium text-text-muted text-xs text-right">Value</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-border">
               {rfqs.results.map((r: any) => {
                 const displayStage = getDisplayStage(r.id, r.status);
-                const daysLeft = getDaysLeft(r.due_date, r.status);
+                const daysLeft = getDaysLeft(r.quote_submission_due_date, r.status);
                 return (
                   <tr class="hover:bg-surface-card/50 transition-colors">
-                    <td class="py-3 pr-4">
+                    <td class="py-3 pl-2 pr-4">
                       <a href={`/workspace/rfqs/${r.id}`} class="font-medium text-primary hover:underline">{r.rfq_number}</a>
                       {r.internal_rfq_reference && <p class="text-[10px] text-text-muted mt-0.5">{r.internal_rfq_reference}</p>}
                     </td>
@@ -700,15 +718,15 @@ const priorityColors: Record<string, string> = {
                       </span>
                     </td>
                     <td class="py-3 pr-4 text-xs whitespace-nowrap">
-                      {r.due_date ? (
+                      {r.quote_submission_due_date ? (
                         <span class:list={["font-medium", daysLeft === null ? '' : daysLeft < 0 ? 'text-danger' : daysLeft === 0 ? 'text-danger' : daysLeft < 3 ? 'text-warning' : 'text-text-muted']}>
-                          {new Date(r.due_date + 'T00:00:00Z').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                          {new Date(r.quote_submission_due_date + 'T00:00:00Z').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
                           {daysLeft !== null && (daysLeft < 0 ? ' 🔴' : daysLeft === 0 ? ' 🔴' : daysLeft < 3 ? ' 🟡' : ' 🟢')}
                         </span>
                       ) : <span class="text-text-muted">—</span>}
                     </td>
                     <td class="py-3 pr-4"><span class:list={["text-xs font-medium capitalize px-2 py-0.5 rounded-full", r.priority === 'critical' ? 'bg-red-500/15 text-red-400' : r.priority === 'high' ? 'bg-orange-500/15 text-orange-400' : r.priority === 'medium' ? 'bg-yellow-500/15 text-yellow-400' : 'bg-gray-500/10 text-text-muted']}>{r.priority || 'normal'}</span></td>
-                    <td class="py-3 text-xs text-right font-medium">{r.estimated_value ? (() => { const f = formatCompactCurrency(Number(r.estimated_value), r.currency_code || 'INR'); return <span title={f.full}>{f.compact}</span>; })() : '—'}</td>
+                    <td class="py-3 pr-2 text-xs text-right font-medium">{(() => { const v = formatRfqValue(r.status, r.estimated_value, r.currency_code); return v.visible ? <span title={v.full}>{v.compact}</span> : <span class="text-text-muted" title="RFQ Value is hidden until the quotation is Quote Ready">—</span>; })()}</td>
                   </tr>
                 );
               })}
@@ -748,6 +766,7 @@ const priorityColors: Record<string, string> = {
       </div>
     )}
   </div>
+  )}
 </WorkspaceLayout>
 
 <script>

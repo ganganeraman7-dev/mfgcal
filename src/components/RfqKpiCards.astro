@@ -209,7 +209,7 @@ const cc = (v: number) => formatCompactCurrency(v, defaultCurrency);
     <p class="text-xl font-semibold mt-1">{metrics.avgDaysOverdue} Days</p>
   </div>
   <div class="bg-surface-card border border-danger/30 rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Critical Overdue</p>
+    <p class="text-text-muted text-xs" title="Due within next 2 days">Critical Overdue</p>
     <p class:list={["text-xl font-semibold mt-1", metrics.criticalOverdue > 0 ? "text-danger" : ""]}>{metrics.criticalOverdue}</p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
@@ -232,7 +232,7 @@ const cc = (v: number) => formatCompactCurrency(v, defaultCurrency);
     <p class="text-xl font-semibold mt-1">{metrics.avgDaysRemaining} Days</p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Critical Due RFQs</p>
+    <p class="text-text-muted text-xs" title="Due within next 2 days">Critical Due RFQs</p>
     <p class:list={["text-xl font-semibold mt-1", metrics.criticalDue > 0 ? "text-danger" : ""]}>{metrics.criticalDue}</p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">

@@ -1,0 +1,396 @@
+---
+/**
+ * Product Development — Operational RFQ Monitor.
+ *
+ * This is the PD-specific view of /workspace/rfqs. Unlike the analytical
+ * monitor shown to Business Development / Management, it is built purely for
+ * getting work DONE:
+ *   - Operational KPIs (assigned / pending reviews / awaiting assignment /
+ *     awaiting consolidation / due today / overdue / clarifications)
+ *   - A focused work queue scoped to RFQs PD owns
+ *     (reviewing, parallel_review, consolidation)
+ *   - "Current Stage", "Reviews Status" (e.g. 2/4), "Waiting On" (the
+ *     department currently holding the RFQ), "Days in Stage" and a clear,
+ *     task-oriented "My Next Action"
+ *   - A "Waiting on Other Departments" section listing only the RFQs PD has
+ *     dispatched and is now blocked on
+ *
+ * Deliberately NO commercial columns (no Value / Pipeline) and no management
+ * metrics — those belong to the analytical monitor.
+ */
+import { DATE_NOW_IST, todayIST } from '../lib/rfq-filters';
+import { getStageLabel } from '../lib/rfq-pipeline';
+import {
+  reviewsStatus as computeReviewsStatus,
+  waitingOn as computeWaitingOn,
+  nextAction as computeNextAction,
+  daysInStage as computeDaysInStage,
+} from '../lib/pd-monitor';
+
+interface Props {
+  user: any;
+  db: D1Database;
+}
+const { user, db } = Astro.props;
+const companyId = user.company_id;
+const today = todayIST();
+
+// PD owns these workflow stages.
+const PD_STATUS_SQL = "('reviewing','parallel_review','consolidation')";
+
+// ---- Read light operational filters -------------------------------------
+// pd : all | reviewing | parallel_review | consolidation | clarifications
+// due: today | overdue | week
+// q  : free-text search
+const pdFilter = Astro.url.searchParams.get('pd') || 'all';
+const dueFilter = Astro.url.searchParams.get('due') || '';
+const search = (Astro.url.searchParams.get('q') || '').trim();
+
+// ---- KPIs ----------------------------------------------------------------
+const count = async (sql: string, ...binds: any[]): Promise<number> => {
+  try {
+    const row = await db.prepare(sql).bind(...binds).first<{ c: number }>();
+    return row?.c ?? 0;
+  } catch {
+    return 0;
+  }
+};
+
+const [assigned, pendingReviews, awaitingAssignment, awaitingConsolidation, dueToday, overdue, clarifications] = await Promise.all([
+  count(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status IN ${PD_STATUS_SQL}`, companyId),
+  count(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'parallel_review'`, companyId),
+  count(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'reviewing'`, companyId),
+  count(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'consolidation'`, companyId),
+  count(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status IN ${PD_STATUS_SQL} AND quote_submission_due_date = ${DATE_NOW_IST}`, companyId),
+  count(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status IN ${PD_STATUS_SQL} AND quote_submission_due_date < ${DATE_NOW_IST}`, companyId),
+  count(`SELECT COUNT(*) as c FROM rfq_parallel_reviews WHERE company_id = ? AND status = 'clarification_requested'`, companyId),
+]);
+
+const kpis = [
+  { label: 'Assigned RFQs', value: assigned, href: '/workspace/rfqs?pd=all', tone: 'text-primary', border: 'border-primary/30', hint: 'All RFQs owned by Product Development' },
+  { label: 'Pending Reviews', value: pendingReviews, href: '/workspace/rfqs?pd=parallel_review', tone: 'text-purple-400', border: 'border-purple-500/30', hint: 'In department review' },
+  { label: 'Awaiting Dept Assignment', value: awaitingAssignment, href: '/workspace/rfqs?pd=reviewing', tone: 'text-indigo-400', border: 'border-indigo-500/30', hint: 'In preparation — assign departments' },
+  { label: 'Awaiting Consolidation', value: awaitingConsolidation, href: '/workspace/rfqs?pd=consolidation', tone: 'text-violet-400', border: 'border-violet-500/30', hint: 'Reviews done — consolidate & approve' },
+  { label: 'Due Today', value: dueToday, href: '/workspace/rfqs?pd=all&due=today', tone: dueToday > 0 ? 'text-warning' : '', border: 'border-warning/30', hint: 'Due for quote submission today' },
+  { label: 'Overdue', value: overdue, href: '/workspace/rfqs?pd=all&due=overdue', tone: overdue > 0 ? 'text-danger' : '', border: 'border-danger/30', hint: 'Past quote submission due date' },
+  { label: 'Clarifications', value: clarifications, href: '/workspace/rfqs?pd=clarifications', tone: clarifications > 0 ? 'text-warning' : '', border: 'border-warning/30', hint: 'Departments awaiting clarification from PD' },
+];
+
+// ---- Build the scoped work-queue query ----------------------------------
+let listSql = `SELECT r.id, r.rfq_number, r.internal_rfq_reference, r.part_name, r.status, r.priority,
+                      r.quote_submission_due_date, r.updated_at, r.created_at, c.company_name as customer_name
+               FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id
+               WHERE r.company_id = ? AND r.status IN ${PD_STATUS_SQL}`;
+const binds: any[] = [companyId];
+
+if (pdFilter === 'reviewing' || pdFilter === 'parallel_review' || pdFilter === 'consolidation') {
+  listSql += ` AND r.status = ?`;
+  binds.push(pdFilter);
+}
+
+// Clarifications: restrict to RFQs that have a department review awaiting PD clarification.
+if (pdFilter === 'clarifications') {
+  listSql += ` AND r.id IN (SELECT rfq_id FROM rfq_parallel_reviews WHERE company_id = ? AND status = 'clarification_requested')`;
+  binds.push(companyId);
+}
+
+if (dueFilter === 'today') { listSql += ` AND r.quote_submission_due_date = ${DATE_NOW_IST}`; }
+else if (dueFilter === 'overdue') { listSql += ` AND r.quote_submission_due_date < ${DATE_NOW_IST}`; }
+else if (dueFilter === 'week') { listSql += ` AND r.quote_submission_due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days')`; }
+
+if (search) {
+  listSql += ` AND (r.rfq_number LIKE ? OR r.internal_rfq_reference LIKE ? OR r.part_name LIKE ? OR c.company_name LIKE ?)`;
+  binds.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`);
+}
+
+// Most urgent first: overdue → due today → high priority → soonest due date.
+listSql += ` ORDER BY
+  CASE WHEN r.quote_submission_due_date < ${DATE_NOW_IST} THEN 0
+       WHEN r.quote_submission_due_date = ${DATE_NOW_IST} THEN 1
+       WHEN r.priority IN ('critical','high') THEN 2 ELSE 3 END,
+  r.quote_submission_due_date ASC,
+  r.updated_at ASC
+  LIMIT 200`;
+
+const listResult = await db.prepare(listSql).bind(...binds).all<any>();
+const rows: any[] = listResult.results || [];
+
+// ---- Department review data (for Reviews Status + Waiting On) -------------
+const ids = rows.map(r => r.id);
+const deptTasksByRfq: Record<string, any[]> = {};
+const parallelReviewsByRfq: Record<string, any[]> = {};
+
+if (ids.length > 0) {
+  try {
+    const t = await db.prepare(
+      `SELECT dt.rfq_id, dt.status, dt.target_date, dt.assigned_date, d.department_name
+       FROM rfq_department_tasks dt JOIN departments d ON dt.department_id = d.id
+       WHERE dt.rfq_id IN (${ids.map(() => '?').join(',')}) AND dt.company_id = ?`
+    ).bind(...ids, companyId).all<any>();
+    for (const r of t.results || []) (deptTasksByRfq[r.rfq_id] ||= []).push(r);
+  } catch {}
+  try {
+    const pr = await db.prepare(
+      `SELECT rfq_id, review_type, status FROM rfq_parallel_reviews WHERE rfq_id IN (${ids.map(() => '?').join(',')})`
+    ).bind(...ids).all<any>();
+    for (const r of pr.results || []) (parallelReviewsByRfq[r.rfq_id] ||= []).push(r);
+  } catch {}
+}
+
+/** Reviews completed / total for an RFQ (only meaningful in parallel_review). */
+function reviewsStatus(rfqId: string, status: string): { done: number; total: number; applicable: boolean } {
+  return computeReviewsStatus(status, deptTasksByRfq[rfqId] || [], parallelReviewsByRfq[rfqId] || []);
+}
+
+/** The department currently holding the RFQ (who PD is waiting on). */
+function waitingOn(rfqId: string, status: string): string {
+  return computeWaitingOn(status, deptTasksByRfq[rfqId] || [], parallelReviewsByRfq[rfqId] || []);
+}
+
+/** Days the RFQ has spent in its current stage. */
+function daysInStage(rfqId: string, status: string, updatedAt: string): number {
+  return computeDaysInStage(status, updatedAt, today, deptTasksByRfq[rfqId] || []);
+}
+
+/** Clear, task-oriented next action for PD. */
+function nextAction(rfqId: string, status: string): string {
+  return computeNextAction(status, deptTasksByRfq[rfqId] || [], parallelReviewsByRfq[rfqId] || []);
+}
+
+const STAGE_BADGE: Record<string, string> = {
+  reviewing: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30',
+  parallel_review: 'bg-purple-500/15 text-purple-400 border-purple-500/30',
+  consolidation: 'bg-violet-500/15 text-violet-400 border-violet-500/30',
+};
+
+/** SLA chip from the due date. */
+function sla(due: string | null): { label: string; cls: string } {
+  if (!due) return { label: 'No Date', cls: 'bg-gray-500/10 text-gray-400 border-gray-500/20' };
+  const diff = Math.round((new Date(due.slice(0, 10) + 'T00:00:00Z').getTime() - new Date(today + 'T00:00:00Z').getTime()) / 86400000);
+  if (diff < -3) return { label: `${Math.abs(diff)}d overdue`, cls: 'bg-red-500/20 text-red-400 border-red-500/30 animate-pulse' };
+  if (diff < 0) return { label: `${Math.abs(diff)}d overdue`, cls: 'bg-red-500/15 text-red-400 border-red-500/30' };
+  if (diff === 0) return { label: 'Due today', cls: 'bg-orange-500/15 text-orange-400 border-orange-500/30' };
+  if (diff === 1) return { label: 'Due tomorrow', cls: 'bg-amber-500/15 text-amber-400 border-amber-500/30' };
+  if (diff <= 3) return { label: `${diff}d left`, cls: 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20' };
+  return { label: `${diff}d left`, cls: 'bg-green-500/10 text-green-400 border-green-500/20' };
+}
+
+function fmtDate(dateStr: string | null): string {
+  if (!dateStr) return '—';
+  const d = dateStr.slice(0, 10);
+  if (d.length !== 10) return '—';
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const [y, m, day] = d.split('-');
+  return `${day}-${months[parseInt(m) - 1]}-${y}`;
+}
+
+const priorityIcon: Record<string, string> = { critical: '🔴', high: '🟠', medium: '🟡', low: '⚪' };
+
+// ---- Waiting on Other Departments ----------------------------------------
+// Only the RFQs PD has dispatched and is now blocked on (parallel_review).
+const waitingRows = rows
+  .filter(r => r.status === 'parallel_review')
+  .map(r => {
+    const rs = reviewsStatus(r.id, r.status);
+    return {
+      ...r,
+      dept: waitingOn(r.id, r.status),
+      days: daysInStage(r.id, r.status, r.updated_at),
+      done: rs.done,
+      total: rs.total,
+    };
+  });
+
+const filterChips: { label: string; active: boolean; href: string }[] = [
+  { label: 'All', active: pdFilter === 'all' && !dueFilter, href: '/workspace/rfqs' },
+  { label: 'In Preparation', active: pdFilter === 'reviewing', href: '/workspace/rfqs?pd=reviewing' },
+  { label: 'In Department Review', active: pdFilter === 'parallel_review', href: '/workspace/rfqs?pd=parallel_review' },
+  { label: 'In Consolidation', active: pdFilter === 'consolidation', href: '/workspace/rfqs?pd=consolidation' },
+  { label: 'Clarifications', active: pdFilter === 'clarifications', href: '/workspace/rfqs?pd=clarifications' },
+  { label: 'Overdue', active: dueFilter === 'overdue', href: '/workspace/rfqs?pd=all&due=overdue' },
+  { label: 'Due Today', active: dueFilter === 'today', href: '/workspace/rfqs?pd=all&due=today' },
+];
+---
+
+<div class="space-y-5">
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <div>
+      <h1 class="heading-1-workspace">Product Development — RFQ Monitor</h1>
+      <p class="text-text-muted text-sm mt-1">{assigned} RFQ{assigned !== 1 ? 's' : ''} assigned to Product Development</p>
+    </div>
+    <a href="/workspace/queue" class="inline-flex items-center gap-2 px-4 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-card transition-colors self-start">
+      <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
+      My Queue
+    </a>
+  </div>
+
+  <!-- Operational KPIs -->
+  <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
+    {kpis.map(k => (
+      <a href={k.href} title={k.hint} class:list={["bg-surface-card border rounded-lg p-3 hover:bg-surface-elevated transition-colors block", k.border]}>
+        <p class="text-text-muted text-xs leading-tight">{k.label}</p>
+        <p class:list={["text-2xl font-bold mt-1", k.tone]}>{k.value}</p>
+      </a>
+    ))}
+  </div>
+
+  <!-- Filter chips + search -->
+  <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+    <div class="flex flex-wrap gap-2">
+      {filterChips.map(c => (
+        <a href={c.href} class:list={["px-3 py-1.5 rounded-full text-xs font-medium border transition-colors", c.active ? "bg-primary text-white border-primary" : "border-border text-text-muted hover:bg-surface-card hover:text-text"]}>{c.label}</a>
+      ))}
+    </div>
+    <form method="GET" class="relative w-full lg:w-72">
+      <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+      <input type="text" name="q" value={search} placeholder="Search RFQ#, part, customer..." class="w-full pl-10 pr-4 py-2 bg-surface border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+      {pdFilter !== 'all' && <input type="hidden" name="pd" value={pdFilter} />}
+      {dueFilter && <input type="hidden" name="due" value={dueFilter} />}
+    </form>
+  </div>
+
+  <!-- My Work Queue -->
+  <div class="bg-surface-card border border-border rounded-xl overflow-hidden">
+    <div class="p-4 border-b border-border flex items-center gap-2">
+      <svg class="w-4 h-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
+      <h2 class="text-sm font-semibold">My Work Queue</h2>
+      <span class="text-[10px] px-1.5 py-0.5 rounded-full bg-primary/10 text-primary font-medium">{rows.length}</span>
+    </div>
+
+    {rows.length === 0 ? (
+      <div class="p-10 text-center">
+        <p class="text-2xl mb-2">🎉</p>
+        <p class="text-sm font-medium">No RFQs in this view.</p>
+        <p class="text-xs text-text-muted mt-1">{search || pdFilter !== 'all' || dueFilter ? 'Try clearing filters.' : 'All caught up — nothing assigned to Product Development.'}</p>
+      </div>
+    ) : (
+      <>
+        <!-- Desktop table -->
+        <div class="hidden lg:block overflow-x-auto">
+          <table class="w-full text-xs">
+            <thead class="bg-surface-elevated">
+              <tr class="text-text-muted text-left">
+                <th class="px-2 py-2.5 font-medium w-6"></th>
+                <th class="px-2 py-2.5 font-medium">RFQ</th>
+                <th class="px-2 py-2.5 font-medium">Customer</th>
+                <th class="px-2 py-2.5 font-medium">Current Stage</th>
+                <th class="px-2 py-2.5 font-medium text-center">Reviews Status</th>
+                <th class="px-2 py-2.5 font-medium">Waiting On</th>
+                <th class="px-2 py-2.5 font-medium text-center">Days in Stage</th>
+                <th class="px-2 py-2.5 font-medium">My Next Action</th>
+                <th class="px-2 py-2.5 font-medium text-center">SLA</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-border">
+              {rows.map(r => {
+                const rs = reviewsStatus(r.id, r.status);
+                const dept = waitingOn(r.id, r.status);
+                const days = daysInStage(r.id, r.status, r.updated_at);
+                const action = nextAction(r.id, r.status);
+                const s = sla(r.quote_submission_due_date);
+                const isOwnedByPd = dept === 'Product Development';
+                return (
+                  <tr class:list={["hover:bg-surface-elevated/50 transition-colors", (s.label.includes('overdue')) && "bg-danger/5"]}>
+                    <td class="px-2 py-2.5 text-center">{priorityIcon[r.priority] || '⚪'}</td>
+                    <td class="px-2 py-2.5">
+                      <a href={`/workspace/rfqs/${r.id}`} class="text-primary hover:underline font-medium">{r.rfq_number}</a>
+                      <p class="text-[10px] text-text-muted truncate max-w-[140px]">{r.part_name || ''}</p>
+                    </td>
+                    <td class="px-2 py-2.5 text-text-muted truncate max-w-[130px]">{r.customer_name || '—'}</td>
+                    <td class="px-2 py-2.5">
+                      <span class:list={["text-[11px] font-medium rounded-md px-2 py-0.5 border whitespace-nowrap", STAGE_BADGE[r.status] || 'bg-gray-500/15 text-gray-400 border-gray-500/30']}>{getStageLabel(r.status)}</span>
+                    </td>
+                    <td class="px-2 py-2.5 text-center">
+                      {rs.applicable && rs.total > 0
+                        ? <span class:list={["font-medium", rs.done >= rs.total ? 'text-success' : 'text-warning']}>{rs.done}/{rs.total}</span>
+                        : <span class="text-text-muted">—</span>}
+                    </td>
+                    <td class="px-2 py-2.5">
+                      <span class:list={["px-1.5 py-0.5 rounded text-[10px]", isOwnedByPd ? 'bg-primary/10 text-primary' : 'bg-amber-500/15 text-amber-400']}>{dept}</span>
+                    </td>
+                    <td class="px-2 py-2.5 text-center">{days}d</td>
+                    <td class="px-2 py-2.5 font-medium">{action}</td>
+                    <td class="px-2 py-2.5 text-center"><span class:list={["px-1.5 py-0.5 rounded-full text-[10px] font-medium border whitespace-nowrap", s.cls]}>{s.label}</span></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Mobile cards -->
+        <div class="lg:hidden divide-y divide-border">
+          {rows.map(r => {
+            const rs = reviewsStatus(r.id, r.status);
+            const dept = waitingOn(r.id, r.status);
+            const days = daysInStage(r.id, r.status, r.updated_at);
+            const action = nextAction(r.id, r.status);
+            const s = sla(r.quote_submission_due_date);
+            return (
+              <a href={`/workspace/rfqs/${r.id}`} class="block p-4 hover:bg-surface-elevated/50 transition-colors">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <p class="font-medium text-primary text-sm">{priorityIcon[r.priority] || '⚪'} {r.rfq_number}</p>
+                    <p class="text-sm truncate mt-0.5">{r.part_name || '—'}</p>
+                    {r.customer_name && <p class="text-xs text-text-muted mt-0.5">{r.customer_name}</p>}
+                  </div>
+                  <span class:list={["text-[11px] font-medium rounded-md px-2 py-0.5 border whitespace-nowrap shrink-0", STAGE_BADGE[r.status] || 'bg-gray-500/15 text-gray-400 border-gray-500/30']}>{getStageLabel(r.status)}</span>
+                </div>
+                <p class="text-xs font-medium mt-2">{action}</p>
+                <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-text-muted">
+                  <span>Waiting on: <span class={dept === 'Product Development' ? 'text-primary' : 'text-amber-400'}>{dept}</span></span>
+                  {rs.applicable && rs.total > 0 && <span>Reviews: <span class={rs.done >= rs.total ? 'text-success' : 'text-warning'}>{rs.done}/{rs.total}</span></span>}
+                  <span>{days}d in stage</span>
+                  <span class:list={["px-1.5 py-0.5 rounded-full border", s.cls]}>{s.label}</span>
+                </div>
+              </a>
+            );
+          })}
+        </div>
+      </>
+    )}
+  </div>
+
+  <!-- Waiting on Other Departments -->
+  {waitingRows.length > 0 && (
+    <div class="bg-surface-card border border-border rounded-xl overflow-hidden">
+      <div class="p-3 border-b border-border flex items-center gap-2">
+        <svg class="w-3.5 h-3.5 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+        <h3 class="text-xs font-semibold text-text-muted">Waiting on Other Departments</h3>
+        <span class="px-1.5 py-0.5 rounded-full bg-surface-elevated text-[10px]">{waitingRows.length}</span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-xs">
+          <thead class="bg-surface-elevated">
+            <tr class="text-text-muted text-left">
+              <th class="px-3 py-2 font-medium">RFQ</th>
+              <th class="px-3 py-2 font-medium hidden sm:table-cell">Customer</th>
+              <th class="px-3 py-2 font-medium">Waiting On</th>
+              <th class="px-3 py-2 font-medium text-center">Reviews Status</th>
+              <th class="px-3 py-2 font-medium text-center">Days Waiting</th>
+              <th class="px-3 py-2 font-medium hidden md:table-cell">Target Date</th>
+              <th class="px-3 py-2 font-medium text-center">SLA</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-border">
+            {waitingRows.map(r => {
+              const s = sla(r.quote_submission_due_date);
+              return (
+                <tr class="hover:bg-surface-elevated/50 transition-colors">
+                  <td class="px-3 py-2"><a href={`/workspace/rfqs/${r.id}`} class="text-primary/80 hover:underline font-medium">{r.rfq_number}</a></td>
+                  <td class="px-3 py-2 hidden sm:table-cell truncate max-w-[140px] text-text-muted">{r.customer_name || '—'}</td>
+                  <td class="px-3 py-2"><span class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px]">{r.dept}</span></td>
+                  <td class="px-3 py-2 text-center">{r.total > 0 ? <span class:list={[r.done >= r.total ? 'text-success' : 'text-warning', 'font-medium']}>{r.done}/{r.total}</span> : '—'}</td>
+                  <td class="px-3 py-2 text-center font-medium">{r.days}d</td>
+                  <td class="px-3 py-2 hidden md:table-cell text-text-muted">{fmtDate(r.quote_submission_due_date)}</td>
+                  <td class="px-3 py-2 text-center"><span class:list={["px-1.5 py-0.5 rounded-full text-[10px] font-medium border whitespace-nowrap", s.cls]}>{s.label}</span></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )}
+</div>

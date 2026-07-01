@@ -1,4 +1,5 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import { createSession, getSessionCookie } from '../../../lib/auth';
 import { getSupabaseClient } from '../../../lib/supabase';
@@ -8,7 +9,6 @@ if (Astro.request.method === 'POST') {
   const { access_token } = await Astro.request.json();
   if (!access_token) return new Response('Missing token', { status: 400 });
 
-  const env = Astro.locals.runtime.env;
   const supabase = getSupabaseClient(env);
   const { data: { user }, error } = await supabase.auth.getUser(access_token);
   if (error || !user) return new Response('Invalid token', { status: 401 });
