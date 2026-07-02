@@ -2,6 +2,7 @@
 import { SQL, DATE_NOW_IST, todayIST } from '../lib/rfq-filters';
 import WorkQueue from './WorkQueue.astro';
 import PersonalNotifications from './PersonalNotifications.astro';
+import { loadWorkQueue } from '../lib/work-queue';
 
 interface Props { user: any; db: any; deptType: string; }
 const { user, db, deptType } = Astro.props;
@@ -10,7 +11,13 @@ const today = todayIST();
 const DEPT_LABELS: Record<string,string> = { manufacturing_engineering:'Manufacturing Engineering', tool_engineering:'Tool Engineering', material:'Material', sourcing:'Sourcing' };
 const deptLabel = DEPT_LABELS[deptType] || deptType;
 
-// KPIs
+// Load queue items via the shared loadWorkQueue service — the SAME function
+// that the My Queue page (/workspace/queue/) uses. This guarantees KPI counts
+// and queue items are always consistent between Dashboard and My Queue.
+const queueItems = await loadWorkQueue(db, { ...user, access_type: deptType });
+
+// KPIs — derived from the same rfq_department_tasks table that loadWorkQueue queries.
+// We still use lightweight COUNT queries for numeric KPIs (cheaper than loading full rows).
 const [assigned, inProgress, completed, overdue] = await Promise.all([
   db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to=? AND status IN ('assigned','in_progress')`).bind(user.id).first().catch(()=>({c:0})),
   db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to=? AND status='in_progress'`).bind(user.id).first().catch(()=>({c:0})),
@@ -18,16 +25,13 @@ const [assigned, inProgress, completed, overdue] = await Promise.all([
   db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to=? AND status='assigned' AND created_at < date('now','-7 days')`).bind(user.id).first().catch(()=>({c:0})),
 ]);
 
-// Work Queue — map department tasks to WorkQueue item shape
-const queue = await db.prepare(`SELECT dt.id, dt.rfq_id as id, dt.status, dt.created_at, dt.updated_at, r.rfq_number, r.part_name, r.priority, r.quote_submission_due_date, r.estimated_value, c.company_name as customer_name FROM rfq_department_tasks dt LEFT JOIN rfqs r ON dt.rfq_id=r.id LEFT JOIN customers c ON r.customer_id=c.id WHERE dt.assigned_to=? AND dt.status IN ('assigned','in_progress') ORDER BY CASE WHEN r.quote_submission_due_date<? THEN 0 WHEN r.quote_submission_due_date=? THEN 1 WHEN r.priority='critical' THEN 2 WHEN r.priority='high' THEN 3 ELSE 4 END, dt.created_at ASC LIMIT 15`).bind(user.id, today, today).all().catch(()=>({results:[]}));
-
 console.info('[DeptReviewerDashboard] Tasks loaded', JSON.stringify({
   userId: user.id, deptType,
   assigned: assigned?.c || 0,
   inProgress: inProgress?.c || 0,
   completed: completed?.c || 0,
   overdue: overdue?.c || 0,
-  queueItems: (queue.results || []).length,
+  queueItems: queueItems.length,
 }));
 
 // Recent Activity
@@ -49,15 +53,15 @@ function timeAgo(date: string) {
 <div class="space-y-6">
   <!-- KPIs -->
   <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-    <a href="/workspace/tasks?status=assigned" class="bg-surface-card border border-border rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors">
+    <a href="/workspace/tasks/?status=assigned" class="bg-surface-card border border-border rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors">
       <p class="text-text-muted text-xs">My Assigned</p>
       <p class="text-2xl font-bold mt-1 text-primary">{assigned?.c||0}</p>
     </a>
-    <a href="/workspace/tasks?status=in_progress" class="bg-surface-card border border-primary/30 rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors">
+    <a href="/workspace/tasks/?status=in_progress" class="bg-surface-card border border-primary/30 rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors">
       <p class="text-text-muted text-xs">In Progress</p>
       <p class="text-2xl font-bold mt-1 text-warning">{inProgress?.c||0}</p>
     </a>
-    <a href="/workspace/tasks?status=completed" class="bg-surface-card border border-success/30 rounded-lg p-3 hover:border-success/50 hover:bg-surface-elevated transition-colors">
+    <a href="/workspace/tasks/?status=completed" class="bg-surface-card border border-success/30 rounded-lg p-3 hover:border-success/50 hover:bg-surface-elevated transition-colors">
       <p class="text-text-muted text-xs">Completed</p>
       <p class="text-2xl font-bold mt-1 text-success">{completed?.c||0}</p>
     </a>
@@ -68,7 +72,7 @@ function timeAgo(date: string) {
   </div>
 
   <!-- Work Queue -->
-  <WorkQueue items={queue.results||[]} role={deptType} today={today} />
+  <WorkQueue items={queueItems} role={deptType} today={today} />
 
   <!-- Recent Activity -->
   <div class="bg-surface-card border border-border rounded-xl">
@@ -96,13 +100,13 @@ function timeAgo(date: string) {
 
   <!-- Quick Actions -->
   <div class="grid grid-cols-2 gap-3">
-    <a href="/workspace/queue" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors">
+    <a href="/workspace/queue/" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors">
       <div class="w-8 h-8 bg-primary/10 rounded-lg flex items-center justify-center shrink-0">
         <svg class="w-4 h-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
       </div>
       <span class="text-xs font-medium">My Queue</span>
     </a>
-    <a href="/workspace/search" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors">
+    <a href="/workspace/search/" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors">
       <div class="w-8 h-8 bg-primary/10 rounded-lg flex items-center justify-center shrink-0">
         <svg class="w-4 h-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
       </div>

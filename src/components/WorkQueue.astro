@@ -75,7 +75,7 @@ const priorityIcons: Record<string,string> = { critical:'🔴', high:'🟠', med
       My Work Queue
       {items.length > 0 && <span class="text-[10px] px-1.5 py-0.5 rounded-full bg-primary/10 text-primary font-medium">{items.length}</span>}
     </h2>
-    <a href="/workspace/rfqs?stage=quote_sent" class="text-xs text-primary hover:underline">View All →</a>
+    <a href="/workspace/rfqs/?stage=quote_sent" class="text-xs text-primary hover:underline">View All →</a>
   </div>
 
   {items.length === 0 ? (
@@ -103,12 +103,12 @@ const priorityIcons: Record<string,string> = { critical:'🔴', high:'🟠', med
         <tbody class="divide-y divide-border">
           {items.map((r: any) => {
             const sla = getSla(r.quote_submission_due_date, r.status);
-            const days = daysInDept(r.updated_at || r.created_at);
+            const days = daysInDept(r.stage_entered_at || r.updated_at || r.created_at);
             return (
               <tr class:list={["hover:bg-surface-elevated/50 transition-colors", sla.label === 'Critical' && "bg-danger/5", sla.label === 'Overdue' && "bg-danger/5"]}>
                 <td class="px-2 py-2.5 text-center">{priorityIcons[r.priority] || '⚪'}</td>
                 <td class="px-2 py-2.5">
-                  <a href={`/workspace/rfqs/${r.id}`} class="text-primary hover:underline font-medium">{r.rfq_number}</a>
+                  <a href={`/workspace/rfqs/${r.id}/`} class="text-primary hover:underline font-medium">{r.rfq_number}</a>
                   <p class="text-[10px] text-text-muted truncate max-w-[100px] hidden lg:block">{r.part_name || ''}</p>
                 </td>
                 <td class="px-2 py-2.5 text-text-muted truncate max-w-[120px] hidden sm:table-cell">{r.customer_name || '—'}</td>
@@ -117,7 +117,7 @@ const priorityIcons: Record<string,string> = { critical:'🔴', high:'🟠', med
                 <td class="px-2 py-2.5 hidden lg:table-cell">{r.quote_submission_due_date || '—'}</td>
                 <td class="px-2 py-2.5 text-center"><span class:list={["px-1.5 py-0.5 rounded-full text-[10px] font-medium border", sla.color]}>{sla.label}</span></td>
                 {showValue && <td class="px-2 py-2.5 text-right hidden lg:table-cell">{r.estimated_value && isRfqValueVisible(r.status) ? cc(Number(r.estimated_value)).compact : '—'}</td>}
-                <td class="px-2 py-2.5 text-center"><a href={`/workspace/rfqs/${r.id}`} class="px-2 py-1 rounded bg-primary/10 text-primary text-[10px] font-medium hover:bg-primary/20 transition-colors">Open</a></td>
+                <td class="px-2 py-2.5 text-center"><a href={`/workspace/rfqs/${r.id}/`} class="px-2 py-1 rounded bg-primary/10 text-primary text-[10px] font-medium hover:bg-primary/20 transition-colors">Open</a></td>
               </tr>
             );
           })}
@@ -152,14 +152,14 @@ const priorityIcons: Record<string,string> = { critical:'🔴', high:'🟠', med
         </thead>
         <tbody class="divide-y divide-border">
           {waitingItems.map((r: any) => {
-            const days = daysInDept(r.updated_at);
+            const days = daysInDept(r.stage_entered_at || r.updated_at);
             const sla = getSla(r.quote_submission_due_date, r.status);
             return (
               <tr class="hover:bg-surface-elevated/50 transition-colors">
-                <td class="px-3 py-2"><a href={`/workspace/rfqs/${r.id}`} class="text-primary/70 hover:underline">{r.rfq_number}</a></td>
+                <td class="px-3 py-2"><a href={`/workspace/rfqs/${r.id}/`} class="text-primary/70 hover:underline">{r.rfq_number}</a></td>
                 <td class="px-3 py-2 hidden sm:table-cell truncate max-w-[120px]">{r.customer_name || '—'}</td>
                 <td class="px-3 py-2"><span class="px-1.5 py-0.5 rounded bg-surface-elevated text-[10px]">{r.owner_label || r.status}</span></td>
-                <td class="px-3 py-2 hidden md:table-cell text-text-muted">{fmtDate(r.updated_at)}</td>
+                <td class="px-3 py-2 hidden md:table-cell text-text-muted">{fmtDate(r.stage_entered_at || r.updated_at)}</td>
                 <td class="px-3 py-2 text-center font-medium">{days}d</td>
                 <td class="px-3 py-2 hidden lg:table-cell text-text-muted">{r.quote_submission_due_date || '—'}</td>
                 <td class="px-3 py-2 text-center"><span class:list={["px-1.5 py-0.5 rounded-full text-[10px] font-medium border", sla.color]}>{sla.label}</span></td>

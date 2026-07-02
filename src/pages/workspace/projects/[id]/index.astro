@@ -5,7 +5,7 @@ import WorkspaceLayout from '../../../../layouts/WorkspaceLayout.astro';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
-if (!can('projects', 'view')) return Astro.redirect('/workspace/403');
+if (!can('projects', 'view')) return Astro.redirect('/workspace/403/');
 const db = env.DB;
 const projectId = Astro.params.id!;
 const tab = Astro.url.searchParams.get('tab') || 'overview';
@@ -14,7 +14,7 @@ const rfqStatusFilter = Astro.url.searchParams.get('status') || 'all';
 const project = await db.prepare("SELECT p.*, c.company_name as customer_name FROM projects p LEFT JOIN customers c ON p.customer_id = c.id WHERE p.id = ? AND p.user_id = ?")
   .bind(projectId, user.id).first<any>();
 
-if (!project) return Astro.redirect('/workspace/projects');
+if (!project) return Astro.redirect('/workspace/projects/');
 
 // Handle note addition
 if (Astro.request.method === 'POST') {
@@ -29,7 +29,7 @@ if (Astro.request.method === 'POST') {
       await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'note_added', 'project', ?, ?)")
         .bind(crypto.randomUUID(), user.id, projectId, `Added note to "${project.name}"`).run();
     }
-    return Astro.redirect(`/workspace/projects/${projectId}?tab=notes`);
+    return Astro.redirect(`/workspace/projects/${projectId}/?tab=notes`);
   }
 
   if (action === 'update_status') {
@@ -40,7 +40,7 @@ if (Astro.request.method === 'POST') {
 
   if (action === 'delete') {
     await db.prepare("DELETE FROM projects WHERE id = ? AND user_id = ?").bind(projectId, user.id).run();
-    return Astro.redirect('/workspace/projects');
+    return Astro.redirect('/workspace/projects/');
   }
 }
 
@@ -131,7 +131,7 @@ if (tab === 'activity') {
       rfq_number: r.rfq_number, rfq_id: r.id,
       customer_name: customerMap[r.customer_id] || null,
       estimated_value: r.estimated_value,
-      link: `/workspace/rfqs/${r.id}`,
+      link: `/workspace/rfqs/${r.id}/`,
     })));
   }
 
@@ -147,7 +147,7 @@ if (tab === 'activity') {
       estimated_value: r.estimated_value,
       old_status: sl.old_status, new_status: sl.new_status,
       reason: sl.reason, created_at: sl.created_at,
-      link: `/workspace/rfqs/${r.id}`,
+      link: `/workspace/rfqs/${r.id}/`,
       description: null,
     })));
   }
@@ -242,7 +242,7 @@ const statusColors: Record<string, string> = {
     <!-- Header -->
     <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
       <div>
-        <a href="/workspace/projects" class="text-sm text-text-muted hover:text-primary transition-colors">← Projects</a>
+        <a href="/workspace/projects/" class="text-sm text-text-muted hover:text-primary transition-colors">← Projects</a>
         <h1 class="heading-1-workspace mt-1">{project.name}</h1>
         <div class="flex items-center gap-3 mt-2">
           <span class:list={["text-xs px-2 py-0.5 rounded-full", statusColors[project.status] || statusColors.active]}>{project.status}</span>
@@ -271,7 +271,7 @@ const statusColors: Record<string, string> = {
     <div class="border-b border-border overflow-x-auto">
       <nav class="flex gap-0 min-w-max">
         {tabs.map(t => (
-          <a href={`/workspace/projects/${projectId}?tab=${t.id}`} class:list={["px-4 py-3 text-sm border-b-2 transition-colors whitespace-nowrap", tab === t.id ? "border-primary text-primary font-medium" : "border-transparent text-text-muted hover:text-text"]}>
+          <a href={`/workspace/projects/${projectId}/?tab=${t.id}`} class:list={["px-4 py-3 text-sm border-b-2 transition-colors whitespace-nowrap", tab === t.id ? "border-primary text-primary font-medium" : "border-transparent text-text-muted hover:text-text"]}>
             {t.label}
           </a>
         ))}
@@ -292,19 +292,19 @@ const statusColors: Record<string, string> = {
         <div>
           <h3 class="text-sm font-semibold text-text mb-3">RFQ Summary</h3>
           <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <a href={`/workspace/projects/${projectId}?tab=rfqs&status=all`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
+            <a href={`/workspace/projects/${projectId}/?tab=rfqs&status=all`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
               <p class="text-xs text-text-muted">Total RFQs</p>
               <p class="text-2xl font-bold text-text mt-1">{overviewData.totalRfqs}</p>
             </a>
-            <a href={`/workspace/projects/${projectId}?tab=rfqs&status=active`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
+            <a href={`/workspace/projects/${projectId}/?tab=rfqs&status=active`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
               <p class="text-xs text-text-muted">Active</p>
               <p class="text-2xl font-bold text-blue-400 mt-1">{overviewData.activeRfqs}</p>
             </a>
-            <a href={`/workspace/projects/${projectId}?tab=rfqs&status=won`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
+            <a href={`/workspace/projects/${projectId}/?tab=rfqs&status=won`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
               <p class="text-xs text-text-muted">Won</p>
               <p class="text-2xl font-bold text-success mt-1">{overviewData.wonRfqs}</p>
             </a>
-            <a href={`/workspace/projects/${projectId}?tab=rfqs&status=lost`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
+            <a href={`/workspace/projects/${projectId}/?tab=rfqs&status=lost`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
               <p class="text-xs text-text-muted">Lost</p>
               <p class="text-2xl font-bold text-danger mt-1">{overviewData.lostRfqs}</p>
             </a>
@@ -315,19 +315,19 @@ const statusColors: Record<string, string> = {
         <div>
           <h3 class="text-sm font-semibold text-text mb-3">Value Summary</h3>
           <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <a href={`/workspace/projects/${projectId}?tab=rfqs&status=all`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
+            <a href={`/workspace/projects/${projectId}/?tab=rfqs&status=all`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
               <p class="text-xs text-text-muted">Total RFQ Value</p>
               <p class="text-lg font-bold text-text mt-1">{formatINR(overviewData.totalValue) || '₹0'}</p>
             </a>
-            <a href={`/workspace/projects/${projectId}?tab=rfqs&status=active`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
+            <a href={`/workspace/projects/${projectId}/?tab=rfqs&status=active`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
               <p class="text-xs text-text-muted">Active Pipeline</p>
               <p class="text-lg font-bold text-blue-400 mt-1">{formatINR(overviewData.activeValue) || '₹0'}</p>
             </a>
-            <a href={`/workspace/projects/${projectId}?tab=rfqs&status=won`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
+            <a href={`/workspace/projects/${projectId}/?tab=rfqs&status=won`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
               <p class="text-xs text-text-muted">Won Value</p>
               <p class="text-lg font-bold text-success mt-1">{formatINR(overviewData.wonValue) || '₹0'}</p>
             </a>
-            <a href={`/workspace/projects/${projectId}?tab=rfqs&status=lost`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
+            <a href={`/workspace/projects/${projectId}/?tab=rfqs&status=lost`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
               <p class="text-xs text-text-muted">Lost Value</p>
               <p class="text-lg font-bold text-danger mt-1">{formatINR(overviewData.lostValue) || '₹0'}</p>
             </a>
@@ -395,7 +395,7 @@ const statusColors: Record<string, string> = {
                   <tbody>
                     {overviewData.recentRfqs.map((r: any) => (
                       <tr class="border-b border-border last:border-0 hover:bg-surface-elevated/50">
-                        <td class="px-4 py-2.5"><a href={`/workspace/rfqs/${r.id}`} class="text-primary hover:underline font-medium">{r.rfq_number}</a></td>
+                        <td class="px-4 py-2.5"><a href={`/workspace/rfqs/${r.id}/`} class="text-primary hover:underline font-medium">{r.rfq_number}</a></td>
                         <td class="px-4 py-2.5 text-text">{r.part_name || '-'}</td>
                         <td class="px-4 py-2.5"><span class:list={["text-xs px-2 py-0.5 rounded-full", r.status === 'won' ? 'bg-success/10 text-success' : r.status === 'lost' ? 'bg-danger/10 text-danger' : 'bg-primary/10 text-primary']}>{statusLabel(r.status)}</span></td>
                         <td class="px-4 py-2.5 text-text">{formatINR(r.estimated_value) || '-'}</td>
@@ -413,7 +413,7 @@ const statusColors: Record<string, string> = {
         <div>
           <div class="flex items-center justify-between mb-3">
             <h3 class="text-sm font-semibold text-text">Recent Activity</h3>
-            <a href={`/workspace/projects/${projectId}?tab=activity`} class="text-xs text-primary hover:underline">View Full Activity</a>
+            <a href={`/workspace/projects/${projectId}/?tab=activity`} class="text-xs text-primary hover:underline">View Full Activity</a>
           </div>
           {overviewData.recentActivity.length === 0 ? (
             <div class="bg-surface-card border border-border rounded-xl p-6 text-center">
@@ -452,7 +452,7 @@ const statusColors: Record<string, string> = {
                     <p class="text-sm font-medium">{c.name || c.calculator_type}</p>
                     <p class="text-xs text-text-muted mt-0.5">{c.calculator_type} · {new Date(c.created_at + 'Z').toLocaleDateString()}</p>
                   </div>
-                  <a href={`/workspace/calculations/${c.id}`} class="text-xs text-primary hover:underline">View</a>
+                  <a href={`/workspace/calculations/${c.id}/`} class="text-xs text-primary hover:underline">View</a>
                 </div>
               </div>
             ))}
@@ -471,7 +471,7 @@ const statusColors: Record<string, string> = {
             { id: 'won', label: 'Won' },
             { id: 'lost', label: 'Lost' },
           ].map(f => (
-            <a href={`/workspace/projects/${projectId}?tab=rfqs&status=${f.id}`}
+            <a href={`/workspace/projects/${projectId}/?tab=rfqs&status=${f.id}`}
               class:list={["px-3 py-1.5 rounded-full text-xs font-medium border transition-colors",
                 rfqStatusFilter === f.id
                   ? "bg-primary/10 text-primary border-primary/30"
@@ -487,12 +487,12 @@ const statusColors: Record<string, string> = {
           return filtered?.length === 0 ? (
             <div class="text-center py-12 bg-surface-card border border-border rounded-xl">
               <p class="text-text-muted text-sm">No RFQs match this filter.</p>
-              {can('rfqs', 'create') && <a href="/workspace/rfqs/new" class="inline-block mt-3 text-sm text-primary hover:underline">Create an RFQ →</a>}
+              {can('rfqs', 'create') && <a href="/workspace/rfqs/new/" class="inline-block mt-3 text-sm text-primary hover:underline">Create an RFQ →</a>}
             </div>
           ) : (
             <div class="space-y-3">
               {filtered?.map((r: any) => (
-                <a href={`/workspace/rfqs/${r.id}`} class="block bg-surface-card border border-border rounded-xl p-4 hover:border-border-hover transition-colors">
+                <a href={`/workspace/rfqs/${r.id}/`} class="block bg-surface-card border border-border rounded-xl p-4 hover:border-border-hover transition-colors">
                   <div class="flex items-center justify-between">
                     <div>
                       <p class="text-sm font-medium">{r.rfq_number}</p>
@@ -545,7 +545,7 @@ const statusColors: Record<string, string> = {
                   { id: 'calculation', label: 'Calculation', count: activityCounts.calculation },
                   { id: 'customer', label: 'Customer', count: activityCounts.customer },
                 ].filter(f => f.id === 'all' || f.count > 0)).map(f => (
-                  <a href={`/workspace/projects/${projectId}?tab=activity&filter=${f.id}`}
+                  <a href={`/workspace/projects/${projectId}/?tab=activity&filter=${f.id}`}
                     class:list={["px-3 py-1.5 rounded-full text-xs font-medium border transition-colors",
                       activityFilter === f.id
                         ? "bg-primary/10 text-primary border-primary/30"

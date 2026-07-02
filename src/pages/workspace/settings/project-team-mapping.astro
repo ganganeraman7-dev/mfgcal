@@ -6,7 +6,7 @@ import { isOwnerOrAdmin } from '../../../lib/rbac';
 import { ensureDefaultDepartments } from '../../../lib/departments';
 
 const user = Astro.locals.user!;
-if (!isOwnerOrAdmin(user.role)) return Astro.redirect('/workspace/403');
+if (!isOwnerOrAdmin(user.role)) return Astro.redirect('/workspace/403/');
 const db = env.DB;
 if (!user.company_id) return Astro.redirect('/workspace');
 let success = '';
@@ -139,7 +139,7 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
 <WorkspaceLayout title="Project Team Mapping" user={user}>
   <div class="max-w-3xl space-y-6">
     <div>
-      <a href="/workspace/settings" class="text-sm text-text-muted hover:text-primary">← Back to Settings</a>
+      <a href="/workspace/settings/" class="text-sm text-text-muted hover:text-primary">← Back to Settings</a>
       <h1 class="heading-1-workspace mt-2">Project Team Mapping</h1>
       <p class="text-text-muted text-sm mt-1">Assign primary and backup owners per department for each project. This is the single source of truth for RFQ ownership — auto-loaded when creating RFQs.</p>
     </div>

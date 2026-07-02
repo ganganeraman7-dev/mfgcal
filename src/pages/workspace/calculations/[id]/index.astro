@@ -9,7 +9,7 @@ const { id } = Astro.params;
 
 const calc = await db.prepare("SELECT sc.*, p.name as project_name FROM saved_calculations sc LEFT JOIN projects p ON sc.project_id = p.id WHERE sc.id = ? AND sc.user_id = ?").bind(id, user.id).first<any>();
 
-if (!calc) return Astro.redirect('/workspace/calculations');
+if (!calc) return Astro.redirect('/workspace/calculations/');
 
 const inputs = JSON.parse(calc.inputs || '[]');
 const results = JSON.parse(calc.results || '[]');
@@ -20,7 +20,7 @@ const resultItems = Array.isArray(results) ? results : Object.entries(results).m
 <WorkspaceLayout title={calc.name || calc.calculator_type} user={user}>
   <div class="space-y-6 max-w-3xl">
     <div class="flex items-center gap-3">
-      <a href="/workspace/calculations" class="p-1.5 text-text-muted hover:text-text transition-colors">
+      <a href="/workspace/calculations/" class="p-1.5 text-text-muted hover:text-text transition-colors">
         <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M15 19l-7-7 7-7"/></svg>
       </a>
       <div>

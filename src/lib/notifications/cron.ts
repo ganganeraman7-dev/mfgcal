@@ -77,7 +77,7 @@ async function processReminders(db: D1Database, env: Env): Promise<number> {
           department: task.department_name,
           target_date: task.target_date,
           overdue_days: String(schedule.days_before === 0 ? 'Due Today' : `${schedule.days_before} days remaining`),
-          rfq_link: `https://mfgcal.com/workspace/rfqs/${task.rfq_id}`,
+          rfq_link: `https://mfgcal.com/workspace/rfqs/${task.rfq_id}/`,
         },
         triggered_by: 'system',
       });
@@ -158,7 +158,7 @@ async function processEscalations(db: D1Database, env: Env): Promise<number> {
         target_date: task.target_date,
         overdue_days: String(overdueDays),
         escalation_level: String(matchedLevel.level),
-        rfq_link: `https://mfgcal.com/workspace/rfqs/${task.rfq_id}`,
+        rfq_link: `https://mfgcal.com/workspace/rfqs/${task.rfq_id}/`,
       },
       triggered_by: 'system',
     });
@@ -186,7 +186,7 @@ async function processRfqOverdue(db: D1Database, env: Env): Promise<void> {
       company_id: rfq.company_id,
       rfq_id: rfq.id,
       recipients: [{ user_id: rfq.rfq_owner_id, email: rfq.email, name: rfq.name }],
-      vars: { rfq_number: rfq.internal_rfq_number, customer_name: rfq.customer_name || '', due_date: rfq.quote_due_date, rfq_link: `https://mfgcal.com/workspace/rfqs/${rfq.id}` },
+      vars: { rfq_number: rfq.internal_rfq_number, customer_name: rfq.customer_name || '', due_date: rfq.quote_due_date, rfq_link: `https://mfgcal.com/workspace/rfqs/${rfq.id}/` },
       triggered_by: 'system',
     });
   }

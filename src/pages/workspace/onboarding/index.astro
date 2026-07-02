@@ -7,7 +7,7 @@ import { ASSIGNABLE_ROLES, ROLE_LABELS } from '../../../lib/rbac';
 
 const user = Astro.locals.user;
 const db = env.DB;
-if (!user) return Astro.redirect('/workspace/login');
+if (!user) return Astro.redirect('/workspace/login/');
 
 // Handle form submission (saves all steps at once)
 if (Astro.request.method === 'POST') {

@@ -7,7 +7,6 @@ import { processNotificationCron } from '../../../lib/notifications/cron';
 export const POST: APIRoute = async ({ locals, request }) => {
   const user = (locals as any).user;
   if (!user) return new Response('Unauthorized', { status: 401 });
-  const env = (locals as any).runtime.env;
   const db = env.DB;
   const body = await request.json();
   const { action } = body;

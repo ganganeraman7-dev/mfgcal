@@ -9,7 +9,7 @@ const token = Astro.url.searchParams.get('token') || '';
 let error = '';
 let success = false;
 
-if (!token) return Astro.redirect('/workspace/login');
+if (!token) return Astro.redirect('/workspace/login/');
 
 if (Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
@@ -51,7 +51,7 @@ if (Astro.request.method === 'POST') {
               <svg class="w-6 h-6 text-success" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M5 13l4 4L19 7"/></svg>
             </div>
             <p class="text-sm">Password reset successfully!</p>
-            <a href="/workspace/login" class="inline-block mt-4 text-sm text-primary hover:underline">Sign in with new password</a>
+            <a href="/workspace/login/" class="inline-block mt-4 text-sm text-primary hover:underline">Sign in with new password</a>
           </div>
         ) : (
           <>

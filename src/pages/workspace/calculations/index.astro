@@ -23,7 +23,7 @@ if (Astro.request.method === 'POST') {
   const id = form.get('id')?.toString();
   if (id) {
     await db.prepare("DELETE FROM saved_calculations WHERE id = ? AND company_id = ?").bind(id, user.company_id).run();
-    return Astro.redirect('/workspace/calculations');
+    return Astro.redirect('/workspace/calculations/');
   }
 }
 
@@ -54,9 +54,9 @@ const calcTypes = allTypes.results.map((r: any) => r.calculator_type);
       </form>
       {calcTypes.length > 0 && (
         <div class="flex gap-2 flex-wrap">
-          <a href="/workspace/calculations" class:list={["px-3 py-2 rounded-lg text-xs border transition-colors", !typeFilter ? "border-primary bg-primary/10 text-primary" : "border-border text-text-muted hover:text-text"]}>All</a>
+          <a href="/workspace/calculations/" class:list={["px-3 py-2 rounded-lg text-xs border transition-colors", !typeFilter ? "border-primary bg-primary/10 text-primary" : "border-border text-text-muted hover:text-text"]}>All</a>
           {calcTypes.map((t: any) => (
-            <a href={`/workspace/calculations?type=${encodeURIComponent(t)}${search ? `&q=${encodeURIComponent(search)}` : ''}`} class:list={["px-3 py-2 rounded-lg text-xs border transition-colors", typeFilter === t ? "border-primary bg-primary/10 text-primary" : "border-border text-text-muted hover:text-text"]}>{t}</a>
+            <a href={`/workspace/calculations/?type=${encodeURIComponent(t)}${search ? `&q=${encodeURIComponent(search)}` : ''}`} class:list={["px-3 py-2 rounded-lg text-xs border transition-colors", typeFilter === t ? "border-primary bg-primary/10 text-primary" : "border-border text-text-muted hover:text-text"]}>{t}</a>
           ))}
         </div>
       )}
@@ -79,7 +79,7 @@ const calcTypes = allTypes.results.map((r: any) => r.calculator_type);
           return (
             <div class="bg-surface-card border border-border rounded-xl p-4 hover:border-primary/50 transition-colors">
               <div class="flex items-start justify-between gap-4">
-                <a href={`/workspace/calculations/${c.id}`} class="min-w-0 flex-1 block">
+                <a href={`/workspace/calculations/${c.id}/`} class="min-w-0 flex-1 block">
                   <div class="flex items-center gap-2">
                     <h3 class="card-title truncate">{c.name || c.calculator_type}</h3>
                     <span class="text-xs bg-surface-elevated px-2 py-0.5 rounded text-text-muted shrink-0">{c.calculator_type}</span>

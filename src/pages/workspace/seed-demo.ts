@@ -13,7 +13,7 @@ export const POST: APIRoute = async ({ locals }) => {
     return new Response(JSON.stringify({ success: false, message: 'Forbidden — super admin only' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
   }
 
-  const db = (locals as any).runtime.env.DB;
+  const db = env.DB;
   if (!db) return new Response(JSON.stringify({ success: false, message: 'DB not available' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
 
   try {

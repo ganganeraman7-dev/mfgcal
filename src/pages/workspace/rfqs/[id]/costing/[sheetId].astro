@@ -20,11 +20,11 @@ if (Astro.request.method === 'POST') {
   } else if (action === 'reject') {
     await db.prepare("UPDATE cost_sheets SET status = 'rejected', updated_at = datetime() WHERE id = ? AND company_id = ?").bind(sheetId, user.company_id).run();
   }
-  return Astro.redirect(`/workspace/rfqs/${id}/costing/${sheetId}`);
+  return Astro.redirect(`/workspace/rfqs/${id}/costing/${sheetId}/`);
 }
 
 const sheet = await db.prepare('SELECT * FROM cost_sheets WHERE id = ? AND company_id = ?').bind(sheetId, user.company_id).first<any>();
-if (!sheet) return Astro.redirect(`/workspace/rfqs/${id}/costing`);
+if (!sheet) return Astro.redirect(`/workspace/rfqs/${id}/costing/`);
 
 const rfq = await db.prepare('SELECT internal_rfq_number, part_name FROM rfqs WHERE id = ? AND company_id = ?').bind(id, user.company_id).first();
 const { results: materials } = await db.prepare('SELECT * FROM cost_sheet_materials WHERE cost_sheet_id = ?').bind(sheetId).all();

@@ -1,0 +1,95 @@
+---
+/**
+ * Pagination component — drop into any page with a table/list.
+ * Wraps rows in data-paginated-row and shows page controls.
+ * 
+ * Usage:
+ *   1. Add `data-paginated-table` to your <tbody> or list container
+ *   2. Add `data-paginated-row` to each row/item
+ *   3. Place <Pagination /> after the table
+ * 
+ * Props:
+ *   defaultSize: initial page size (default: 10)
+ *   sizes: array of page size options (default: [5, 10, 20])
+ *   containerId: optional ID if multiple paginated tables on one page
+ */
+interface Props {
+  defaultSize?: number;
+  sizes?: number[];
+  containerId?: string;
+}
+
+const { defaultSize = 10, sizes = [5, 10, 20], containerId } = Astro.props;
+const id = containerId || 'pagination';
+---
+
+<div class="flex items-center justify-between px-4 py-3 border-t border-border" data-pagination-controls={id} data-default-size={defaultSize}>
+  <div class="flex items-center gap-2 text-xs text-text-muted">
+    <span>Show</span>
+    <select data-page-size class="bg-surface border border-border rounded px-2 py-1 text-xs text-text focus:outline-none focus:border-primary">
+      {sizes.map(s => (
+        <option value={s} selected={s === defaultSize}>{s}</option>
+      ))}
+    </select>
+    <span>per page</span>
+  </div>
+  <div class="flex items-center gap-2">
+    <span data-page-info class="text-xs text-text-muted"></span>
+    <div class="flex gap-1">
+      <button data-page-prev class="px-2 py-1 text-xs rounded border border-border hover:bg-surface-elevated disabled:opacity-40 disabled:cursor-not-allowed text-text-muted">&larr; Prev</button>
+      <button data-page-next class="px-2 py-1 text-xs rounded border border-border hover:bg-surface-elevated disabled:opacity-40 disabled:cursor-not-allowed text-text-muted">Next &rarr;</button>
+    </div>
+  </div>
+</div>
+
+<script define:vars={{ id, defaultSize }}>
+  (function() {
+    const controls = document.querySelector(`[data-pagination-controls="${id}"]`);
+    if (!controls) return;
+
+    const container = document.querySelector(`[data-paginated-table="${id}"]`) || document.querySelector('[data-paginated-table]');
+    if (!container) return;
+
+    const rows = Array.from(container.querySelectorAll('[data-paginated-row]'));
+    if (rows.length === 0) return;
+
+    const sizeSelect = controls.querySelector('[data-page-size]');
+    const info = controls.querySelector('[data-page-info]');
+    const prevBtn = controls.querySelector('[data-page-prev]');
+    const nextBtn = controls.querySelector('[data-page-next]');
+
+    let pageSize = defaultSize;
+    let currentPage = 0;
+
+    function render() {
+      const totalPages = Math.ceil(rows.length / pageSize);
+      currentPage = Math.min(currentPage, totalPages - 1);
+      if (currentPage < 0) currentPage = 0;
+
+      const start = currentPage * pageSize;
+      const end = Math.min(start + pageSize, rows.length);
+
+      rows.forEach((row, i) => {
+        row.style.display = (i >= start && i < end) ? '' : 'none';
+      });
+
+      info.textContent = `${start + 1}–${end} of ${rows.length}`;
+      prevBtn.disabled = currentPage === 0;
+      nextBtn.disabled = currentPage >= totalPages - 1;
+
+      // Hide controls if all items fit in one page
+      controls.style.display = rows.length <= Math.min(...Array.from(sizeSelect.options).map(o => parseInt(o.value))) ? 'none' : '';
+    }
+
+    sizeSelect.addEventListener('change', () => {
+      pageSize = parseInt(sizeSelect.value);
+      currentPage = 0;
+      render();
+    });
+
+    prevBtn.addEventListener('click', () => { currentPage--; render(); });
+    nextBtn.addEventListener('click', () => { currentPage++; render(); });
+
+    render();
+  })();
+</script>

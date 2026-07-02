@@ -7,7 +7,7 @@ import { getStatusFromDays, THRESHOLDS } from '../../../../lib/customers/status'
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
-if (!can('customers', 'view')) return Astro.redirect('/workspace/403');
+if (!can('customers', 'view')) return Astro.redirect('/workspace/403/');
 const db = env.DB;
 const customerId = Astro.params.id!;
 const companyId = user.company_id || '';
@@ -27,7 +27,7 @@ try {
   loadError = 'Customer query failed: ' + (e?.message || String(e));
 }
 
-if (!customer && !loadError) return Astro.redirect('/workspace/customers');
+if (!customer && !loadError) return Astro.redirect('/workspace/customers/');
 
 // Load RFQs for this customer
 let allRfqs: any[] = [];
@@ -189,16 +189,16 @@ const dormColorMap: Record<string, string> = { Active: 'text-success', Cooling: 
 <WorkspaceLayout title={customer ? `${customer.company_name} — Intelligence` : 'Customer'} user={user}>
 <div class="space-y-5">
 
-{loadError && <div class="bg-danger/10 border border-danger/20 rounded-xl p-5"><p class="text-danger font-bold">Error</p><p class="text-sm text-text-muted mt-1">{loadError}</p><a href="/workspace/customers" class="text-sm text-primary mt-2 inline-block">← Back</a></div>}
+{loadError && <div class="bg-danger/10 border border-danger/20 rounded-xl p-5"><p class="text-danger font-bold">Error</p><p class="text-sm text-text-muted mt-1">{loadError}</p><a href="/workspace/customers/" class="text-sm text-primary mt-2 inline-block">← Back</a></div>}
 
 {customer && <>
 <!-- Back + Actions -->
 <div class="flex items-center justify-between">
-  <a href="/workspace/customers" class="inline-flex items-center gap-1.5 text-sm text-text-muted hover:text-primary"><svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M15 19l-7-7 7-7"/></svg>Back</a>
+  <a href="/workspace/customers/" class="inline-flex items-center gap-1.5 text-sm text-text-muted hover:text-primary"><svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M15 19l-7-7 7-7"/></svg>Back</a>
   <div class="flex gap-2">
     <button type="button" id="openCompareModal" class="px-3 py-1.5 text-xs border border-border rounded-lg hover:bg-surface-elevated">Compare</button>
     {can('rfqs', 'create') && (
-    <a href={`/workspace/rfqs/new?customer_id=${customer.id}`} class="px-3 py-1.5 text-xs bg-primary text-white rounded-lg">+ Create RFQ</a>
+    <a href={`/workspace/rfqs/new/?customer_id=${customer.id}`} class="px-3 py-1.5 text-xs bg-primary text-white rounded-lg">+ Create RFQ</a>
     )}
   </div>
 </div>

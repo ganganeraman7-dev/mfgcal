@@ -146,27 +146,27 @@ function formatKpiDays(val: number | null): string {
   <div>
     <h2 class="text-xs font-semibold uppercase tracking-wider text-text-muted mb-3">Today's Priorities</h2>
     <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-      <a href="/workspace/rfqs?mine=1&status=open" class="bg-surface-card border border-border rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors">
+      <a href="/workspace/rfqs/?mine=1&status=open" class="bg-surface-card border border-border rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors">
         <p class="text-text-muted text-xs">My RFQs</p>
         <p class="text-2xl font-bold mt-1 text-primary">{kpi1.myActive}</p>
       </a>
-      <a href="/workspace/rfqs?status=open" class="bg-surface-card border border-border rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors">
+      <a href="/workspace/rfqs/?status=open" class="bg-surface-card border border-border rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors">
         <p class="text-text-muted text-xs">Total Open RFQs (Company)</p>
         <p class="text-2xl font-bold mt-1">{kpi1.companyOpen}</p>
       </a>
-      <a href="/workspace/rfqs?rfq_date=this_month" class="bg-surface-card border border-border rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors">
+      <a href="/workspace/rfqs/?rfq_date=this_month" class="bg-surface-card border border-border rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors">
         <p class="text-text-muted text-xs">New This Month</p>
         <p class="text-2xl font-bold mt-1">{kpi1.createdMonth}</p>
       </a>
-      <a href="/workspace/rfqs?due_date=due_today" class:list={["bg-surface-card border rounded-lg p-3 hover:bg-surface-elevated transition-colors", kpi1.dueToday === 0 ? "border-success/30" : kpi1.dueToday <= 5 ? "border-warning/50" : "border-danger/50"]}>
+      <a href="/workspace/rfqs/?due_date=due_today" class:list={["bg-surface-card border rounded-lg p-3 hover:bg-surface-elevated transition-colors", kpi1.dueToday === 0 ? "border-success/30" : kpi1.dueToday <= 5 ? "border-warning/50" : "border-danger/50"]}>
         <p class="text-text-muted text-xs">Due Today</p>
         <p class:list={["text-2xl font-bold mt-1", kpi1.dueToday === 0 ? "text-success" : kpi1.dueToday <= 5 ? "text-warning" : "text-danger"]}>{kpi1.dueToday}</p>
       </a>
-      <a href="/workspace/rfqs?due_date=due_this_week&status=open" class="bg-surface-card border border-warning/30 rounded-lg p-3 hover:border-warning/50 hover:bg-surface-elevated transition-colors">
+      <a href="/workspace/rfqs/?due_date=due_this_week&status=open" class="bg-surface-card border border-warning/30 rounded-lg p-3 hover:border-warning/50 hover:bg-surface-elevated transition-colors">
         <p class="text-text-muted text-xs">Due This Week</p>
         <p class="text-2xl font-bold mt-1 text-warning">{kpi1.dueWeek}</p>
       </a>
-      <a href="/workspace/rfqs?due_date=overdue&status=open" class:list={["bg-surface-card border rounded-lg p-3 hover:bg-surface-elevated transition-colors", kpi1.overdue > 0 ? "border-danger/50 bg-danger/5" : "border-border"]}>
+      <a href="/workspace/rfqs/?due_date=overdue&status=open" class:list={["bg-surface-card border rounded-lg p-3 hover:bg-surface-elevated transition-colors", kpi1.overdue > 0 ? "border-danger/50 bg-danger/5" : "border-border"]}>
         <p class="text-text-muted text-xs">Overdue</p>
         <p class:list={["text-2xl font-bold mt-1", kpi1.overdue > 0 ? "text-danger animate-pulse" : ""]}>{kpi1.overdue}</p>
       </a>
@@ -179,27 +179,27 @@ function formatKpiDays(val: number | null): string {
       <span class="text-[10px] text-text-muted">Totals to {kpi1.companyOpen} Open RFQ{kpi1.companyOpen !== 1 ? 's' : ''}</span>
     </div>
     <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-      <a href={`/workspace/rfqs?status_in=${ownerGroupCsv(WF.business_development)}`} class="bg-surface-card border border-blue-500/30 rounded-lg p-3 hover:border-blue-500/50 hover:bg-surface-elevated transition-colors">
+      <a href={`/workspace/rfqs/?status_in=${ownerGroupCsv(WF.business_development)}`} class="bg-surface-card border border-blue-500/30 rounded-lg p-3 hover:border-blue-500/50 hover:bg-surface-elevated transition-colors">
         <p class="text-text-muted text-xs">With Business Development</p>
         <p class="text-2xl font-bold mt-1 text-blue-400">{kpi1.wfBD}</p>
       </a>
-      <a href={`/workspace/rfqs?status_in=${ownerGroupCsv(WF.product_development)}`} class="bg-surface-card border border-indigo-500/30 rounded-lg p-3 hover:border-indigo-500/50 hover:bg-surface-elevated transition-colors">
+      <a href={`/workspace/rfqs/?status_in=${ownerGroupCsv(WF.product_development)}`} class="bg-surface-card border border-indigo-500/30 rounded-lg p-3 hover:border-indigo-500/50 hover:bg-surface-elevated transition-colors">
         <p class="text-text-muted text-xs">With Product Development</p>
         <p class="text-2xl font-bold mt-1 text-indigo-400">{kpi1.wfPD}</p>
       </a>
-      <a href="/workspace/rfqs/reviews" class="bg-surface-card border border-purple-500/30 rounded-lg p-3 hover:border-purple-500/50 hover:bg-surface-elevated transition-colors">
+      <a href="/workspace/rfqs/reviews/" class="bg-surface-card border border-purple-500/30 rounded-lg p-3 hover:border-purple-500/50 hover:bg-surface-elevated transition-colors">
         <p class="text-text-muted text-xs">With Parallel Reviews</p>
         <p class="text-2xl font-bold mt-1 text-purple-400">{kpi1.wfParallel}</p>
       </a>
-      <a href={`/workspace/rfqs?status_in=${ownerGroupCsv(WF.customer_pricing)}`} class="bg-surface-card border border-amber-500/30 rounded-lg p-3 hover:border-amber-500/50 hover:bg-surface-elevated transition-colors">
+      <a href={`/workspace/rfqs/?status_in=${ownerGroupCsv(WF.customer_pricing)}`} class="bg-surface-card border border-amber-500/30 rounded-lg p-3 hover:border-amber-500/50 hover:bg-surface-elevated transition-colors">
         <p class="text-text-muted text-xs">With Customer Pricing</p>
         <p class="text-2xl font-bold mt-1 text-amber-400">{kpi1.wfPricing}</p>
       </a>
-      <a href={`/workspace/rfqs?status_in=${ownerGroupCsv(WF.management)}`} class="bg-surface-card border border-orange-500/30 rounded-lg p-3 hover:border-orange-500/50 hover:bg-surface-elevated transition-colors">
+      <a href={`/workspace/rfqs/?status_in=${ownerGroupCsv(WF.management)}`} class="bg-surface-card border border-orange-500/30 rounded-lg p-3 hover:border-orange-500/50 hover:bg-surface-elevated transition-colors">
         <p class="text-text-muted text-xs">With Management</p>
         <p class="text-2xl font-bold mt-1 text-orange-400">{kpi1.wfMgmt}</p>
       </a>
-      <a href={`/workspace/rfqs?status_in=${ownerGroupCsv(WF.customer_decision)}`} class="bg-surface-card border border-teal-500/30 rounded-lg p-3 hover:border-teal-500/50 hover:bg-surface-elevated transition-colors">
+      <a href={`/workspace/rfqs/?status_in=${ownerGroupCsv(WF.customer_decision)}`} class="bg-surface-card border border-teal-500/30 rounded-lg p-3 hover:border-teal-500/50 hover:bg-surface-elevated transition-colors">
         <p class="text-text-muted text-xs">Awaiting Customer Decision</p>
         <p class="text-2xl font-bold mt-1 text-teal-400">{kpi1.wfDecision}</p>
       </a>
@@ -210,11 +210,11 @@ function formatKpiDays(val: number | null): string {
   <div>
     <h2 class="text-xs font-semibold uppercase tracking-wider text-text-muted mb-3">Performance</h2>
     <div class="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 gap-2">
-      <a href="/workspace/rfqs?status=won&rfq_date=this_month" class="bg-surface-card border border-border rounded-lg p-2.5 text-center hover:border-success/50 transition-colors">
+      <a href="/workspace/rfqs/?status=won&rfq_date=this_month" class="bg-surface-card border border-border rounded-lg p-2.5 text-center hover:border-success/50 transition-colors">
         <p class="text-lg font-bold text-success">{kpi2.wonMonth}</p>
         <p class="text-[10px] text-text-muted">Won (Mine)</p>
       </a>
-      <a href="/workspace/rfqs?status=lost&rfq_date=this_month" class="bg-surface-card border border-border rounded-lg p-2.5 text-center hover:border-danger/50 transition-colors">
+      <a href="/workspace/rfqs/?status=lost&rfq_date=this_month" class="bg-surface-card border border-border rounded-lg p-2.5 text-center hover:border-danger/50 transition-colors">
         <p class="text-lg font-bold text-danger">{kpi2.lostMonth}</p>
         <p class="text-[10px] text-text-muted">Lost (Mine)</p>
       </a>
@@ -222,7 +222,7 @@ function formatKpiDays(val: number | null): string {
         <p class="text-lg font-bold" title={cc(kpi2.avgVal).full}>{kpi2.avgVal > 0 ? cc(kpi2.avgVal).compact : '—'}</p>
         <p class="text-[10px] text-text-muted">Avg Value</p>
       </div>
-      <a href="/workspace/rfqs?status=open" class="bg-surface-card border border-border rounded-lg p-2.5 text-center hover:border-primary/50 transition-colors">
+      <a href="/workspace/rfqs/?status=open" class="bg-surface-card border border-border rounded-lg p-2.5 text-center hover:border-primary/50 transition-colors">
         <p class="text-lg font-bold">{formatKpiDays(avgAgeDays)}</p>
         <p class="text-[10px] text-text-muted">Avg Age</p>
       </a>
@@ -246,23 +246,23 @@ function formatKpiDays(val: number | null): string {
         </h2>
       </div>
       <div class="p-4 space-y-2">
-        <a href="/workspace/rfqs?due_date=overdue&status=open" class="flex items-center justify-between p-2 bg-danger/5 border border-danger/20 rounded-lg hover:bg-danger/10 transition-colors">
+        <a href="/workspace/rfqs/?due_date=overdue&status=open" class="flex items-center justify-between p-2 bg-danger/5 border border-danger/20 rounded-lg hover:bg-danger/10 transition-colors">
           <span class="text-xs font-medium text-danger">Overdue</span>
           <span class="text-xs font-bold text-danger">{kpi1.overdue}</span>
         </a>
-        <a href="/workspace/rfqs?due_date=due_today" class="flex items-center justify-between p-2 bg-warning/5 border border-warning/20 rounded-lg hover:bg-warning/10 transition-colors">
+        <a href="/workspace/rfqs/?due_date=due_today" class="flex items-center justify-between p-2 bg-warning/5 border border-warning/20 rounded-lg hover:bg-warning/10 transition-colors">
           <span class="text-xs font-medium text-warning">Due Today</span>
           <span class="text-xs font-bold text-warning">{kpi1.dueToday}</span>
         </a>
-        <a href="/workspace/rfqs?due_date=due_this_week&status=open" class="flex items-center justify-between p-2 bg-orange-500/5 border border-orange-500/20 rounded-lg hover:bg-orange-500/10 transition-colors">
+        <a href="/workspace/rfqs/?due_date=due_this_week&status=open" class="flex items-center justify-between p-2 bg-orange-500/5 border border-orange-500/20 rounded-lg hover:bg-orange-500/10 transition-colors">
           <span class="text-xs font-medium text-orange-400">Due This Week</span>
           <span class="text-xs font-bold text-orange-400">{kpi1.dueWeek}</span>
         </a>
-        <a href={`/workspace/rfqs?status_in=${ownerGroupCsv(WF.customer_pricing)}`} class="flex items-center justify-between p-2 bg-surface-elevated rounded-lg hover:bg-surface-card transition-colors">
+        <a href={`/workspace/rfqs/?status_in=${ownerGroupCsv(WF.customer_pricing)}`} class="flex items-center justify-between p-2 bg-surface-elevated rounded-lg hover:bg-surface-card transition-colors">
           <span class="text-xs font-medium">With Customer Pricing</span>
           <span class="text-xs font-bold text-amber-400">{kpi1.wfPricing}</span>
         </a>
-        <a href={`/workspace/rfqs?status_in=${ownerGroupCsv(WF.customer_decision)}`} class="flex items-center justify-between p-2 bg-surface-elevated rounded-lg hover:bg-surface-card transition-colors">
+        <a href={`/workspace/rfqs/?status_in=${ownerGroupCsv(WF.customer_decision)}`} class="flex items-center justify-between p-2 bg-surface-elevated rounded-lg hover:bg-surface-card transition-colors">
           <span class="text-xs font-medium">Awaiting Customer Response</span>
           <span class="text-xs font-bold text-teal-400">{kpi1.wfDecision}</span>
         </a>
@@ -316,7 +316,7 @@ function formatKpiDays(val: number | null): string {
               <h4 class="text-xs font-medium text-danger mb-2">🚨 Overdue ({overdueList.results.length})</h4>
               <div class="space-y-1.5 max-h-[160px] overflow-y-auto">
                 {overdueList.results.map((r: any) => (
-                  <a href={`/workspace/rfqs/${r.id}`} class="block p-2 bg-danger/5 border border-danger/20 rounded hover:bg-danger/10 transition-colors">
+                  <a href={`/workspace/rfqs/${r.id}/`} class="block p-2 bg-danger/5 border border-danger/20 rounded hover:bg-danger/10 transition-colors">
                     <p class="text-xs font-medium">{r.rfq_number}</p>
                     <p class="text-[10px] text-text-muted">{r.company_name || 'No customer'}</p>
                   </a>
@@ -329,7 +329,7 @@ function formatKpiDays(val: number | null): string {
               <h4 class="text-xs font-medium text-warning mb-2">⚠️ Due Today ({dueTodayList.results.length})</h4>
               <div class="space-y-1.5 max-h-[160px] overflow-y-auto">
                 {dueTodayList.results.map((r: any) => (
-                  <a href={`/workspace/rfqs/${r.id}`} class="block p-2 bg-warning/5 border border-warning/20 rounded hover:bg-warning/10 transition-colors">
+                  <a href={`/workspace/rfqs/${r.id}/`} class="block p-2 bg-warning/5 border border-warning/20 rounded hover:bg-warning/10 transition-colors">
                     <p class="text-xs font-medium">{r.rfq_number}</p>
                     <p class="text-[10px] text-text-muted">{r.company_name || 'No customer'}</p>
                   </a>
@@ -349,25 +349,25 @@ function formatKpiDays(val: number | null): string {
   <div>
     <h2 class="text-xs font-semibold uppercase tracking-wider text-text-muted mb-3">Quick Actions</h2>
     <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-      <a href="/workspace/rfqs/new" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors">
+      <a href="/workspace/rfqs/new/" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors">
         <div class="w-8 h-8 bg-primary/10 rounded-lg flex items-center justify-center shrink-0">
           <svg class="w-4 h-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
         </div>
         <span class="text-xs font-medium">Create RFQ</span>
       </a>
-      <a href="/workspace/customers" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors">
+      <a href="/workspace/customers/" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors">
         <div class="w-8 h-8 bg-primary/10 rounded-lg flex items-center justify-center shrink-0">
           <svg class="w-4 h-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
         </div>
         <span class="text-xs font-medium">Customers</span>
       </a>
-      <a href="/workspace/projects/new" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors">
+      <a href="/workspace/projects/new/" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors">
         <div class="w-8 h-8 bg-primary/10 rounded-lg flex items-center justify-center shrink-0">
           <svg class="w-4 h-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/></svg>
         </div>
         <span class="text-xs font-medium">New Project</span>
       </a>
-      <a href="/workspace/search" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors">
+      <a href="/workspace/search/" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors">
         <div class="w-8 h-8 bg-primary/10 rounded-lg flex items-center justify-center shrink-0">
           <svg class="w-4 h-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
         </div>

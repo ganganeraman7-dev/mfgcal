@@ -24,7 +24,7 @@ export const POST: APIRoute = async ({ locals }) => {
   if (!user) return new Response(JSON.stringify({ ok: false, error: 'Unauthorized' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
   if (user.role !== 'owner' && user.role !== 'super_admin') return new Response(JSON.stringify({ ok: false, error: 'Forbidden' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
 
-  const db = (locals as any).runtime.env.DB;
+  const db = env.DB;
   const companyId = user.company_id;
   const companyName = user.company || 'MfgCal Demo';
   const passwordHash = await hashPassword('demo@123');

@@ -43,9 +43,9 @@ if (Astro.request.method === 'POST') {
 
     <!-- Category Tabs -->
     <div class="flex gap-1 overflow-x-auto pb-2">
-      <a href="/workspace/reports" class:list={["px-3 py-1.5 text-xs rounded-lg", !activeCategory ? 'bg-primary text-white' : 'text-text-muted hover:text-text']}>All</a>
+      <a href="/workspace/reports/" class:list={["px-3 py-1.5 text-xs rounded-lg", !activeCategory ? 'bg-primary text-white' : 'text-text-muted hover:text-text']}>All</a>
       {categories.map(c => (
-        <a href={`/workspace/reports?category=${c}`} class:list={["px-3 py-1.5 text-xs rounded-lg capitalize", activeCategory === c ? 'bg-primary text-white' : 'text-text-muted hover:text-text']}>{c}</a>
+        <a href={`/workspace/reports/?category=${c}`} class:list={["px-3 py-1.5 text-xs rounded-lg capitalize", activeCategory === c ? 'bg-primary text-white' : 'text-text-muted hover:text-text']}>{c}</a>
       ))}
     </div>
 

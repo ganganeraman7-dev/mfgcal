@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 750" fill="none">
+<rect width="1200" height="750" fill="#0d1117"/>
+<!-- Sidebar -->
+<rect x="0" y="0" width="220" height="750" fill="#161b22"/>
+<rect x="0" y="0" width="220" height="56" fill="#1c2128"/>
+<text x="24" y="36" font-family="system-ui,sans-serif" font-size="16" font-weight="600" fill="#e6edf3">MfgCal Workspace</text>
+<text x="24" y="90" font-family="system-ui,sans-serif" font-size="13" fill="#1a73e8" font-weight="500">● Dashboard</text>
+<text x="24" y="120" font-family="system-ui,sans-serif" font-size="13" fill="#8b949e">  RFQs</text>
+<text x="24" y="150" font-family="system-ui,sans-serif" font-size="13" fill="#8b949e">  Customers</text>
+<text x="24" y="180" font-family="system-ui,sans-serif" font-size="13" fill="#8b949e">  Projects</text>
+<text x="24" y="210" font-family="system-ui,sans-serif" font-size="13" fill="#8b949e">  Calculations</text>
+<text x="24" y="240" font-family="system-ui,sans-serif" font-size="13" fill="#8b949e">  Settings</text>
+<!-- Top bar -->
+<line x1="220" y1="56" x2="1200" y2="56" stroke="#30363d"/>
+<text x="250" y="36" font-family="system-ui,sans-serif" font-size="18" font-weight="600" fill="#e6edf3">Activity &amp; Notifications</text>
+<!-- Notifications Panel -->
+<rect x="250" y="68" width="460" height="660" rx="10" fill="#1c2128" stroke="#30363d"/>
+<text x="274" y="96" font-family="system-ui,sans-serif" font-size="14" font-weight="600" fill="#e6edf3">Notifications</text>
+<rect x="380" y="82" width="22" height="18" rx="9" fill="#f44336"/>
+<text x="386" y="95" font-family="system-ui,sans-serif" font-size="10" fill="#fff">5</text>
+<!-- Notification 1 -->
+<rect x="266" y="114" width="428" height="64" rx="8" fill="#161b22" stroke="rgba(244,67,54,0.3)"/>
+<circle cx="284" cy="140" r="4" fill="#f44336"/>
+<text x="298" y="136" font-family="system-ui,sans-serif" font-size="12" font-weight="500" fill="#e6edf3">RFQ Overdue</text>
+<text x="298" y="156" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">RFQ-2026-1023 for JCB India is overdue by 2 days</text>
+<text x="640" y="136" font-family="system-ui,sans-serif" font-size="10" fill="#8b949e">2h ago</text>
+<!-- Notification 2 -->
+<rect x="266" y="186" width="428" height="64" rx="8" fill="#161b22" stroke="rgba(255,152,0,0.3)"/>
+<circle cx="284" cy="212" r="4" fill="#ff9800"/>
+<text x="298" y="208" font-family="system-ui,sans-serif" font-size="12" font-weight="500" fill="#e6edf3">RFQ Due Tomorrow</text>
+<text x="298" y="228" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">RFQ-2026-1085 for Tata Auto is due tomorrow</text>
+<text x="640" y="208" font-family="system-ui,sans-serif" font-size="10" fill="#8b949e">5h ago</text>
+<!-- Notification 3 -->
+<rect x="266" y="258" width="428" height="64" rx="8" fill="#161b22" stroke="rgba(0,200,83,0.3)"/>
+<circle cx="284" cy="284" r="4" fill="#00c853"/>
+<text x="298" y="280" font-family="system-ui,sans-serif" font-size="12" font-weight="500" fill="#e6edf3">RFQ Won!</text>
+<text x="298" y="300" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">RFQ-2026-1038 — Bharat Forge — ₹4.2L</text>
+<text x="640" y="280" font-family="system-ui,sans-serif" font-size="10" fill="#8b949e">8h ago</text>
+<!-- Notification 4 -->
+<rect x="266" y="330" width="428" height="64" rx="8" fill="#161b22" stroke="#30363d"/>
+<circle cx="284" cy="356" r="4" fill="#1a73e8"/>
+<text x="298" y="352" font-family="system-ui,sans-serif" font-size="12" font-weight="500" fill="#e6edf3">Quote Submitted</text>
+<text x="298" y="372" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">Quote sent to Atlas Copco — awaiting decision</text>
+<text x="640" y="352" font-family="system-ui,sans-serif" font-size="10" fill="#8b949e">1d ago</text>
+<!-- Notification 5 -->
+<rect x="266" y="402" width="428" height="64" rx="8" fill="#161b22" stroke="#30363d"/>
+<circle cx="284" cy="428" r="4" fill="#1a73e8"/>
+<text x="298" y="424" font-family="system-ui,sans-serif" font-size="12" font-weight="500" fill="#e6edf3">RFQ Due This Week</text>
+<text x="298" y="444" font-family="system-ui,sans-serif" font-size="11" fill="#8b949e">RFQ-2026-1092 for Schneider is due in 3 days</text>
+<text x="640" y="424" font-family="system-ui,sans-serif" font-size="10" fill="#8b949e">1d ago</text>
+<!-- Activity Feed -->
+<rect x="726" y="68" width="448" height="660" rx="10" fill="#1c2128" stroke="#30363d"/>
+<text x="750" y="96" font-family="system-ui,sans-serif" font-size="14" font-weight="600" fill="#e6edf3">Recent Activity</text>
+<!-- Activity Items -->
+<circle cx="758" cy="130" r="4" fill="#1a73e8"/>
+<text x="774" y="128" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">RFQ-2026-1085 created for Tata Auto Components</text>
+<text x="774" y="146" font-family="system-ui,sans-serif" font-size="10" fill="#8b949e">Battery Tray Assembly · 5,000 pcs · 2 hours ago</text>
+<line x1="758" y1="138" x2="758" y2="166" stroke="#30363d"/>
+<circle cx="758" cy="174" r="4" fill="#00c853"/>
+<text x="774" y="172" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">RFQ-2026-1038 marked as Won — Bharat Forge</text>
+<text x="774" y="190" font-family="system-ui,sans-serif" font-size="10" fill="#8b949e">Welded Chassis Bracket · ₹4,20,000 · 5 hours ago</text>
+<line x1="758" y1="182" x2="758" y2="210" stroke="#30363d"/>
+<circle cx="758" cy="218" r="4" fill="#6366f1"/>
+<text x="774" y="216" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Quote submitted for RFQ-2026-1079</text>
+<text x="774" y="234" font-family="system-ui,sans-serif" font-size="10" fill="#8b949e">Schneider Electric · PLC Cabinet · Yesterday</text>
+<line x1="758" y1="226" x2="758" y2="254" stroke="#30363d"/>
+<circle cx="758" cy="262" r="4" fill="#ff9800"/>
+<text x="774" y="260" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Reminder sent for RFQ-2026-1068</text>
+<text x="774" y="278" font-family="system-ui,sans-serif" font-size="10" fill="#8b949e">Atlas Copco · Compressor Frame · Yesterday</text>
+<line x1="758" y1="270" x2="758" y2="298" stroke="#30363d"/>
+<circle cx="758" cy="306" r="4" fill="#1a73e8"/>
+<text x="774" y="304" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Quote submitted to Atlas Copco</text>
+<text x="774" y="322" font-family="system-ui,sans-serif" font-size="10" fill="#8b949e">Awaiting decision · RFQ-2026-1061 · Yesterday</text>
+<line x1="758" y1="314" x2="758" y2="342" stroke="#30363d"/>
+<circle cx="758" cy="350" r="4" fill="#f44336"/>
+<text x="774" y="348" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">RFQ-2026-1021 marked as Lost</text>
+<text x="774" y="366" font-family="system-ui,sans-serif" font-size="10" fill="#8b949e">Competitor pricing · 2 days ago</text>
+<line x1="758" y1="358" x2="758" y2="386" stroke="#30363d"/>
+<circle cx="758" cy="394" r="4" fill="#1a73e8"/>
+<text x="774" y="392" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Material cost updated for RFQ-2026-1061</text>
+<text x="774" y="410" font-family="system-ui,sans-serif" font-size="10" fill="#8b949e">Atlas Copco · ₹8,20,000 · 3 days ago</text>
+<line x1="758" y1="402" x2="758" y2="430" stroke="#30363d"/>
+<circle cx="758" cy="438" r="4" fill="#00c853"/>
+<text x="774" y="436" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Engineering review completed for RFQ-2026-1044</text>
+<text x="774" y="454" font-family="system-ui,sans-serif" font-size="10" fill="#8b949e">Cummins India · 3 days ago</text>
+<line x1="758" y1="446" x2="758" y2="474" stroke="#30363d"/>
+<circle cx="758" cy="482" r="4" fill="#a855f7"/>
+<text x="774" y="480" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">Customer revision requested for RFQ-2026-1052</text>
+<text x="774" y="498" font-family="system-ui,sans-serif" font-size="10" fill="#8b949e">Cummins India · Control Panel · 4 days ago</text>
+<line x1="758" y1="490" x2="758" y2="518" stroke="#30363d"/>
+<circle cx="758" cy="526" r="4" fill="#1a73e8"/>
+<text x="774" y="524" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">RFQ-2026-1072 created for Endress+Hauser</text>
+<text x="774" y="542" font-family="system-ui,sans-serif" font-size="10" fill="#8b949e">Valve Body Housing · SS316 · 5 days ago</text>
+<line x1="758" y1="534" x2="758" y2="562" stroke="#30363d"/>
+<circle cx="758" cy="570" r="4" fill="#00c853"/>
+<text x="774" y="568" font-family="system-ui,sans-serif" font-size="12" fill="#e6edf3">RFQ-2026-1035 marked as Won — Schneider</text>
+<text x="774" y="586" font-family="system-ui,sans-serif" font-size="10" fill="#8b949e">Relay Panel Enclosure · ₹3,40,000 · 6 days ago</text>
+</svg>

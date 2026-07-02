@@ -334,7 +334,7 @@ const cc = (v: number) => formatCompactCurrency(v, defaultCurrency);
 </>}
 
 {kpiMode === 'default' && <>
-  <a href="/workspace/rfqs?status=open" class="bg-surface-card border border-border rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors">
+  <a href="/workspace/rfqs/?status=open" class="bg-surface-card border border-border rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors">
     <p class="text-text-muted text-xs">Total RFQs</p>
     <p class="text-xl font-semibold mt-1">{metrics.totalRfqs}</p>
   </a>
@@ -342,15 +342,15 @@ const cc = (v: number) => formatCompactCurrency(v, defaultCurrency);
     <p class="text-text-muted text-xs">Pipeline Value</p>
     <p class="text-xl font-semibold mt-1"><span title={cc(metrics.pipelineValue).full}>{cc(metrics.pipelineValue).compact}</span></p>
   </div>
-  <a href="/workspace/rfqs?status=open&due_date=due_this_week" class="bg-surface-card border border-border rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors">
+  <a href="/workspace/rfqs/?status=open&due_date=due_this_week" class="bg-surface-card border border-border rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors">
     <p class="text-text-muted text-xs">Due This Week</p>
     <p class="text-xl font-semibold mt-1">{metrics.dueThisWeekCount}</p>
   </a>
-  <a href="/workspace/rfqs?status=open&due_date=overdue" class="bg-surface-card border border-border rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors">
+  <a href="/workspace/rfqs/?status=open&due_date=overdue" class="bg-surface-card border border-border rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors">
     <p class="text-text-muted text-xs">Open Overdue RFQs</p>
     <p class:list={["text-xl font-semibold mt-1", metrics.overdueCount > 0 ? "text-danger" : ""]}>{metrics.overdueCount}</p>
   </a>
-  <a href={`/workspace/rfqs?status=won&year=${yearFilter || new Date(Date.now() + 5.5 * 3600_000).getFullYear()}`} class="bg-surface-card border border-success/30 rounded-lg p-3 sm:p-4 cursor-pointer hover:border-success/50 hover:bg-surface-elevated transition-colors">
+  <a href={`/workspace/rfqs/?status=won&year=${yearFilter || new Date(Date.now() + 5.5 * 3600_000).getFullYear()}`} class="bg-surface-card border border-success/30 rounded-lg p-3 sm:p-4 cursor-pointer hover:border-success/50 hover:bg-surface-elevated transition-colors">
     <p class="text-text-muted text-xs">Won This Year</p>
     <p class="text-xl font-semibold mt-1 text-success"><span title={cc(metrics.wonThisYearValue).full}>{cc(metrics.wonThisYearValue).compact}</span></p>
   </a>

@@ -13,15 +13,14 @@ import { resolveAccessType, canEditRfqHeader } from '../../../../lib/rbac';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
-if (!can('rfqs', 'view')) return Astro.redirect('/workspace/403');
+if (!can('rfqs', 'view')) return Astro.redirect('/workspace/403/');
 const db = env.DB;
 const resendKey = (env.BREVO_API_KEY || '').trim() || undefined;
 const rfqId = Astro.params.id!;
 
-// Validate rfqId is a plausible UUID to prevent unnecessary DB queries
-if (!rfqId || rfqId.length < 8) {
-  console.warn('[RFQ Detail] Invalid rfqId param:', rfqId, '- user:', user.id);
-  return Astro.redirect('/workspace/rfqs');
+// Validate rfqId is present (allow any non-empty string — IDs may be UUIDs or short slugs)
+if (!rfqId) {
+  return Astro.redirect('/workspace/rfqs/');
 }
 
 let rfq: any = null;
@@ -35,7 +34,7 @@ try {
 
 if (!rfq) {
   console.warn('[RFQ Detail] RFQ not found or not in company scope', JSON.stringify({ rfqId, companyId: user.company_id, userId: user.id }));
-  return Astro.redirect('/workspace/rfqs');
+  return Astro.redirect('/workspace/rfqs/');
 }
 
 let companyDepts: any[] = [];
@@ -54,7 +53,7 @@ if (Astro.request.method === 'POST') {
     }
 
     const isReadOnly = ['won', 'lost'].includes(rfq.status) && form.get('_reopen') !== '1';
-    if (isReadOnly) return Astro.redirect(`/workspace/rfqs/${rfqId}`);
+    if (isReadOnly) return Astro.redirect(`/workspace/rfqs/${rfqId}/`);
 
     const fields: Record<string, any> = {
       customer_id: form.get('customer_id')?.toString() || null,
@@ -140,9 +139,14 @@ if (Astro.request.method === 'POST') {
       }
     }
 
-    // Quote Ready → Quote Sent guard: redirect to commercial section to fill details
+    // Quote Ready → Quote Sent guard: only redirect to commercial section if fields are missing
     if (rfq.status === 'quote_ready' && fields.status === 'quote_sent') {
-      return Astro.redirect(`/workspace/rfqs/${rfqId}?fill_commercial=1#commercial-quotation`);
+      const missingFields: string[] = [];
+      if (!rfq.quoted_price) missingFields.push('Quoted Price Per Piece');
+      if (!rfq.total_quote_value) missingFields.push('Total Quote Value');
+      if (missingFields.length > 0) {
+        return Astro.redirect(`/workspace/rfqs/${rfqId}?fill_commercial=1&error=${encodeURIComponent('Please complete required fields: ' + missingFields.join(', '))}#commercial-quotation`);
+      }
     }
 
     // Perform update
@@ -205,7 +209,7 @@ if (Astro.request.method === 'POST') {
       await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'note_added', 'rfq', ?, ?)")
         .bind(crypto.randomUUID(), user.id, rfqId, `Note added to RFQ ${rfq.rfq_number}`).run();
     }
-    return Astro.redirect(`/workspace/rfqs/${rfqId}`);
+    return Astro.redirect(`/workspace/rfqs/${rfqId}/`);
   }
 
   if (action === 'advance_status') {
@@ -216,9 +220,16 @@ if (Astro.request.method === 'POST') {
         return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('You do not have permission to perform this action.')}`);
       }
       const { advanceWorkflow } = await import('../../../../lib/rfq-pipeline');
-      // Quote Ready → Quote Sent blocked here too
+      // Quote Ready → Quote Sent: validate commercial fields are filled.
+      // If incomplete, redirect to the commercial section so the user fills them.
+      // If already complete, proceed with the workflow transition.
       if (rfq.status === 'quote_ready' && newStatus === 'quote_sent') {
-        return Astro.redirect(`/workspace/rfqs/${rfqId}?fill_commercial=1#commercial-quotation`);
+        const missing: string[] = [];
+        if (!rfq.quoted_price) missing.push('Quoted Price Per Piece');
+        if (!rfq.total_quote_value) missing.push('Total Quote Value');
+        if (missing.length > 0) {
+          return Astro.redirect(`/workspace/rfqs/${rfqId}?fill_commercial=1&error=${encodeURIComponent('Please complete required fields: ' + missing.join(', '))}#commercial-quotation`);
+        }
       }
       const result = await advanceWorkflow(db, rfqId, rfq.status, newStatus, user.id, user.company_id!);
       if (!result.success) {
@@ -232,7 +243,7 @@ if (Astro.request.method === 'POST') {
       }
       return Astro.redirect(`/workspace/rfqs/${rfqId}?success=${encodeURIComponent('Workflow advanced successfully.')}`);
     }
-    return Astro.redirect(`/workspace/rfqs/${rfqId}`);
+    return Astro.redirect(`/workspace/rfqs/${rfqId}/`);
   }
 
   if (action === 'edit_note') {
@@ -242,7 +253,7 @@ if (Astro.request.method === 'POST') {
       await db.prepare("UPDATE notes SET content = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ? AND rfq_id = ?")
         .bind(content, noteId, user.id, rfqId).run();
     }
-    return Astro.redirect(`/workspace/rfqs/${rfqId}`);
+    return Astro.redirect(`/workspace/rfqs/${rfqId}/`);
   }
 
   if (action === 'delete_note') {
@@ -251,7 +262,7 @@ if (Astro.request.method === 'POST') {
       await db.prepare("DELETE FROM notes WHERE id = ? AND user_id = ? AND rfq_id = ?")
         .bind(noteId, user.id, rfqId).run();
     }
-    return Astro.redirect(`/workspace/rfqs/${rfqId}`);
+    return Astro.redirect(`/workspace/rfqs/${rfqId}/`);
   }
 
   if (action === 'upload_attachment') {
@@ -259,7 +270,7 @@ if (Astro.request.method === 'POST') {
     const allowedExts = ['.pdf','.xlsx','.docx','.step','.stp','.dxf','.dwg','.zip'];
     if (file && file.size > 0) {
       const ext = '.' + file.name.split('.').pop()!.toLowerCase();
-      if (!allowedExts.includes(ext)) return Astro.redirect(`/workspace/rfqs/${rfqId}`);
+      if (!allowedExts.includes(ext)) return Astro.redirect(`/workspace/rfqs/${rfqId}/`);
       const attachId = crypto.randomUUID();
       const storageKey = `rfq/${rfqId}/${attachId}-${file.name}`;
       const storage = env.STORAGE;
@@ -270,7 +281,7 @@ if (Astro.request.method === 'POST') {
         .bind(crypto.randomUUID(), user.id, rfqId, `Uploaded ${file.name}`).run();
       await logAudit(db, { userId: user.id, userEmail: user.email, action: 'file.uploaded', entityType: 'file', entityId: attachId, newValue: { file_name: file.name, rfq_id: rfqId }, ipAddress: getClientIp(Astro.request) });
     }
-    return Astro.redirect(`/workspace/rfqs/${rfqId}`);
+    return Astro.redirect(`/workspace/rfqs/${rfqId}/`);
   }
 
   if (action === 'delete_attachment') {
@@ -284,14 +295,14 @@ if (Astro.request.method === 'POST') {
           .bind(crypto.randomUUID(), user.id, rfqId, `Deleted ${att.file_name}`).run();
       }
     }
-    return Astro.redirect(`/workspace/rfqs/${rfqId}`);
+    return Astro.redirect(`/workspace/rfqs/${rfqId}/`);
   }
 
   if (action === 'send_quote') {
     if (!rfq.customer_email) return Astro.redirect(`/workspace/rfqs/${rfqId}?err=no_email`);
     if (!resendKey) return Astro.redirect(`/workspace/rfqs/${rfqId}?err=no_key`);
     // Validate commercial fields before sending
-    if (!rfq.quoted_price || !rfq.total_quote_value || !rfq.quotation_reference) {
+    if (!rfq.quoted_price || !rfq.total_quote_value) {
       return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('Cannot send quote email. Complete all required Commercial & Quotation fields first.')}`);
     }
 
@@ -370,7 +381,7 @@ if (Astro.request.method === 'POST') {
     if (categoryId && newStatus) {
       // Verify category belongs to this user's RFQ
       const catOwnership = await db.prepare("SELECT id FROM rfq_review_categories WHERE id = ? AND rfq_id = ?").bind(categoryId, rfqId).first<any>();
-      if (!catOwnership) return Astro.redirect(`/workspace/rfqs/${rfqId}`);
+      if (!catOwnership) return Astro.redirect(`/workspace/rfqs/${rfqId}/`);
       // Only allow direct edit for categories WITHOUT sub-activities
       const actCount = await db.prepare("SELECT COUNT(*) as c FROM rfq_review_activities WHERE review_category_id = ?").bind(categoryId).first<{c:number}>();
       if (actCount && actCount.c === 0) {
@@ -396,12 +407,12 @@ if (Astro.request.method === 'POST') {
             await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'status_changed', 'rfq', ?, ?)")
               .bind(crypto.randomUUID(), user.id, rfqId, 'RFQ automatically moved from Costing to Quote Ready after completion of all mandatory reviews and approvals.').run();
             await db.prepare("INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link) VALUES (?, ?, ?, 'quote_ready', 'RFQ Quote Ready', ?, ?)")
-              .bind(crypto.randomUUID(), user.id, rfqId, `${rfq.rfq_number} is now Quote Ready — all mandatory reviews completed.`, `/workspace/rfqs/${rfqId}`).run();
+              .bind(crypto.randomUUID(), user.id, rfqId, `${rfq.rfq_number} is now Quote Ready — all mandatory reviews completed.`, `/workspace/rfqs/${rfqId}/`).run();
           }
         }
       }
     }
-    return Astro.redirect(`/workspace/rfqs/${rfqId}`);
+    return Astro.redirect(`/workspace/rfqs/${rfqId}/`);
   }
 
   if (action === 'management_approval') {
@@ -411,7 +422,7 @@ if (Astro.request.method === 'POST') {
     if (categoryId && decision) {
       // Verify category belongs to this user's RFQ
       const catOwnership = await db.prepare("SELECT id FROM rfq_review_categories WHERE id = ? AND rfq_id = ?").bind(categoryId, rfqId).first<any>();
-      if (!catOwnership) return Astro.redirect(`/workspace/rfqs/${rfqId}`);
+      if (!catOwnership) return Astro.redirect(`/workspace/rfqs/${rfqId}/`);
       const statusMap: Record<string, string> = { approve: 'completed', reject: 'rejected', rework: 'rework_required' };
       const newStatus = statusMap[decision] || 'not_started';
       const completedDate = newStatus === 'completed' ? todayIST() : null;
@@ -437,11 +448,11 @@ if (Astro.request.method === 'POST') {
           await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'status_changed', 'rfq', ?, ?)")
             .bind(crypto.randomUUID(), user.id, rfqId, 'RFQ automatically moved from Costing to Quote Ready after completion of all mandatory reviews and approvals.').run();
           await db.prepare("INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link) VALUES (?, ?, ?, 'quote_ready', 'RFQ Quote Ready', ?, ?)")
-            .bind(crypto.randomUUID(), user.id, rfqId, `${rfq.rfq_number} is now Quote Ready — all mandatory reviews completed.`, `/workspace/rfqs/${rfqId}`).run();
+            .bind(crypto.randomUUID(), user.id, rfqId, `${rfq.rfq_number} is now Quote Ready — all mandatory reviews completed.`, `/workspace/rfqs/${rfqId}/`).run();
         }
       }
     }
-    return Astro.redirect(`/workspace/rfqs/${rfqId}`);
+    return Astro.redirect(`/workspace/rfqs/${rfqId}/`);
   }
 
   if (action === 'update_activity_status') {
@@ -452,7 +463,7 @@ if (Astro.request.method === 'POST') {
       const actOwnership = await db.prepare(
         "SELECT a.id, a.review_category_id FROM rfq_review_activities a JOIN rfq_review_categories c ON a.review_category_id = c.id WHERE a.id = ? AND c.rfq_id = ?"
       ).bind(activityId, rfqId).first<any>();
-      if (!actOwnership) return Astro.redirect(`/workspace/rfqs/${rfqId}`);
+      if (!actOwnership) return Astro.redirect(`/workspace/rfqs/${rfqId}/`);
       const completedDate = newStatus === 'completed' ? todayIST() : null;
       await db.prepare("UPDATE rfq_review_activities SET status = ?, completed_date = ?, updated_at = datetime('now') WHERE id = ?")
         .bind(newStatus, completedDate, activityId).run();
@@ -482,12 +493,12 @@ if (Astro.request.method === 'POST') {
             await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'status_changed', 'rfq', ?, ?)")
               .bind(crypto.randomUUID(), user.id, rfqId, 'RFQ automatically moved from Costing to Quote Ready after completion of all mandatory reviews and approvals.').run();
             await db.prepare("INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link) VALUES (?, ?, ?, 'quote_ready', 'RFQ Quote Ready', ?, ?)")
-              .bind(crypto.randomUUID(), user.id, rfqId, `${rfq.rfq_number} is now Quote Ready — all mandatory reviews completed.`, `/workspace/rfqs/${rfqId}`).run();
+              .bind(crypto.randomUUID(), user.id, rfqId, `${rfq.rfq_number} is now Quote Ready — all mandatory reviews completed.`, `/workspace/rfqs/${rfqId}/`).run();
           }
         }
       }
     }
-    return Astro.redirect(`/workspace/rfqs/${rfqId}`);
+    return Astro.redirect(`/workspace/rfqs/${rfqId}/`);
   }
 
   if (action === 'update_commercial') {
@@ -510,16 +521,16 @@ if (Astro.request.method === 'POST') {
     const jig_fixture_cost = parseFloat(form.get('jig_fixture_cost')?.toString() || '0') || null;
 
     try {
-      await db.prepare(`UPDATE rfqs SET quoted_price=?, total_quote_value=?, quotation_reference=?, customer_submission_date=?, win_probability=?, expected_award_date=?, commercial_remarks=?, press_tool_cost=?, prototype_cost=?, development_cost=?, mold_cost=?, hot_runner_cost=?, prototype_mold_cost=?, fixture_cost=?, cnc_programming_cost=?, jig_fixture_cost=?, updated_at=datetime('now') WHERE id=? AND user_id=?`)
-        .bind(quoted_price, total_quote_value, quotation_reference, customer_submission_date, win_probability, expected_award_date, commercial_remarks, press_tool_cost, prototype_cost, development_cost, mold_cost, hot_runner_cost, prototype_mold_cost, fixture_cost, cnc_programming_cost, jig_fixture_cost, rfqId, user.id).run();
+      await db.prepare(`UPDATE rfqs SET quoted_price=?, total_quote_value=?, quotation_reference=?, customer_submission_date=?, win_probability=?, expected_award_date=?, commercial_remarks=?, press_tool_cost=?, prototype_cost=?, development_cost=?, mold_cost=?, hot_runner_cost=?, prototype_mold_cost=?, fixture_cost=?, cnc_programming_cost=?, jig_fixture_cost=?, updated_at=datetime('now') WHERE id=? AND company_id=?`)
+        .bind(quoted_price, total_quote_value, quotation_reference, customer_submission_date, win_probability, expected_award_date, commercial_remarks, press_tool_cost, prototype_cost, development_cost, mold_cost, hot_runner_cost, prototype_mold_cost, fixture_cost, cnc_programming_cost, jig_fixture_cost, rfqId, user.company_id).run();
     } catch (_) {
       // Fallback: only update columns from earlier migrations
       try {
-        await db.prepare(`UPDATE rfqs SET quoted_price=?, win_probability=?, expected_award_date=?, commercial_remarks=?, updated_at=datetime('now') WHERE id=? AND user_id=?`)
-          .bind(quoted_price, win_probability, expected_award_date, commercial_remarks, rfqId, user.id).run();
+        await db.prepare(`UPDATE rfqs SET quoted_price=?, win_probability=?, expected_award_date=?, commercial_remarks=?, updated_at=datetime('now') WHERE id=? AND company_id=?`)
+          .bind(quoted_price, win_probability, expected_award_date, commercial_remarks, rfqId, user.company_id).run();
       } catch (_2) {
-        await db.prepare(`UPDATE rfqs SET win_probability=?, expected_award_date=?, updated_at=datetime('now') WHERE id=? AND user_id=?`)
-          .bind(win_probability, expected_award_date, rfqId, user.id).run();
+        await db.prepare(`UPDATE rfqs SET win_probability=?, expected_award_date=?, updated_at=datetime('now') WHERE id=? AND company_id=?`)
+          .bind(win_probability, expected_award_date, rfqId, user.company_id).run();
       }
     }
 
@@ -553,14 +564,13 @@ if (Astro.request.method === 'POST') {
     const missing: string[] = [];
     if (!rfq.quoted_price) missing.push('Quoted Price Per Piece');
     if (!rfq.total_quote_value) missing.push('Total Quote Value');
-    if (!rfq.quotation_reference) missing.push('Quotation Reference Number');
 
     if (missing.length > 0) {
       return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('Cannot send quotation. Missing: ' + missing.join(', '))}`);
     }
 
     // Transition to quote_sent
-    await db.prepare("UPDATE rfqs SET status = 'quote_sent', updated_at = datetime('now') WHERE id = ? AND user_id = ?").bind(rfqId, user.id).run();
+    await db.prepare("UPDATE rfqs SET status = 'quote_sent', updated_at = datetime('now') WHERE id = ? AND company_id = ?").bind(rfqId, user.company_id).run();
 
     // Activity log entries
     await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'quote_sent', 'rfq', ?, ?)")
@@ -651,11 +661,15 @@ if (Astro.request.method === 'POST') {
   }
 }
 
-// Fetch related data
-const customers = await db.prepare("SELECT id, company_name FROM customers WHERE user_id = ? ORDER BY company_name").bind(user.id).all<any>();
-const rfqNotes = await db.prepare("SELECT * FROM notes WHERE rfq_id = ? AND user_id = ? ORDER BY created_at DESC").bind(rfqId, user.id).all<any>();
-const rfqActivity = await db.prepare("SELECT * FROM activity WHERE entity_type = 'rfq' AND entity_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 30").bind(rfqId, user.id).all<any>();
-const attachments = await db.prepare("SELECT * FROM rfq_attachments WHERE rfq_id = ? AND user_id = ? ORDER BY created_at DESC").bind(rfqId, user.id).all<any>();
+// Fetch related data (wrapped in try/catch — a single missing table must not crash the page)
+let customers: { results: any[] } = { results: [] };
+let rfqNotes: { results: any[] } = { results: [] };
+let rfqActivity: { results: any[] } = { results: [] };
+let attachments: { results: any[] } = { results: [] };
+try { customers = await db.prepare("SELECT id, company_name FROM customers WHERE company_id = ? ORDER BY company_name").bind(user.company_id).all<any>(); } catch (_) {}
+try { rfqNotes = await db.prepare("SELECT * FROM notes WHERE rfq_id = ? AND user_id = ? ORDER BY created_at DESC").bind(rfqId, user.id).all<any>(); } catch (_) {}
+try { rfqActivity = await db.prepare("SELECT * FROM activity WHERE entity_type = 'rfq' AND entity_id = ? ORDER BY created_at DESC LIMIT 30").bind(rfqId).all<any>(); } catch (_) {}
+try { attachments = await db.prepare("SELECT * FROM rfq_attachments WHERE rfq_id = ? ORDER BY created_at DESC").bind(rfqId).all<any>(); } catch (_) {}
 const quotationAttachment = attachments.results.find((a: any) => a.category === 'quotation') || null;
 
 // Costing workflow data
@@ -855,7 +869,7 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
     <!-- Header -->
     <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
       <div>
-        <a id="rfq-back-link" href="/workspace/rfqs" data-rfq-id={rfqId} class="text-sm text-text-muted hover:text-primary transition-colors">← Back</a>
+        <a id="rfq-back-link" href="/workspace/rfqs/" data-rfq-id={rfqId} class="text-sm text-text-muted hover:text-primary transition-colors">← Back</a>
         <h1 class="heading-1-workspace mt-1">{rfq.rfq_number}</h1>
         {rfq.part_name && <p class="text-sm text-text-muted mt-0.5">{rfq.part_name}</p>}
         <div class="flex items-center gap-3 mt-2 flex-wrap">
@@ -950,9 +964,13 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
     <div class="grid lg:grid-cols-3 gap-6">
       <!-- Main Content -->
       <div class="lg:col-span-2 space-y-6">
-        <!-- RFQ Details Card - View Mode -->
-        <div id="view-details" class="bg-surface-card border border-border rounded-xl p-5 overflow-hidden">
-          <h2 class="heading-2-workspace mb-4">RFQ Details</h2>
+        <!-- RFQ Details Card - View Mode (collapsible) -->
+        <details id="view-details" class="bg-surface-card border border-border rounded-xl overflow-hidden group" open>
+          <summary class="p-5 pb-0 cursor-pointer list-none flex items-center justify-between">
+            <h2 class="heading-2-workspace">RFQ Details</h2>
+            <svg class="w-4 h-4 text-text-muted transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+          </summary>
+          <div class="p-5 pt-4">
           <dl class="grid sm:grid-cols-2 gap-4 text-sm min-w-0">
             <div class="min-w-0"><dt class="text-text-muted text-xs">Internal RFQ Number</dt><dd class="mt-0.5 font-mono">{rfq.rfq_number}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Internal RFQ Reference</dt><dd class="mt-0.5 break-words">{rfq.internal_rfq_reference || '—'}</dd></div>
@@ -977,7 +995,7 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
             <div class="min-w-0"><dt class="text-text-muted text-xs">Quote Submission Due</dt><dd class="mt-0.5 break-words">{rfq.quote_submission_due_date ? new Date(rfq.quote_submission_due_date).toLocaleDateString('en-IN') : '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">SOP Date</dt><dd class="mt-0.5 break-words">{rfq.sop_date ? new Date(rfq.sop_date).toLocaleDateString('en-IN') : '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Win Probability</dt><dd class="mt-0.5 break-words">{rfq.win_probability != null ? `${rfq.win_probability}%` : '—'}</dd></div>
-            <div class="min-w-0"><dt class="text-text-muted text-xs">Project</dt><dd class="mt-0.5 break-words">{rfq.project_name ? <a href={`/workspace/projects/${rfq.project_id}`} class="text-primary hover:underline">{rfq.project_name}</a> : '—'}</dd></div>
+            <div class="min-w-0"><dt class="text-text-muted text-xs">Project</dt><dd class="mt-0.5 break-words">{rfq.project_name ? <a href={`/workspace/projects/${rfq.project_id}/`} class="text-primary hover:underline">{rfq.project_name}</a> : '—'}</dd></div>
           </dl>
           {rfq.notes && (
             <div class="mt-4 pt-4 border-t border-border">
@@ -985,6 +1003,55 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
               <p class="text-sm whitespace-pre-wrap">{rfq.notes}</p>
             </div>
           )}
+          </div>
+        </details>
+
+        <!-- Commercial & Quotation Section (always visible for Customer Pricing on quote_ready) -->
+        <div id="commercial-quotation" class:list={["bg-surface-card border rounded-xl", fillCommercial ? 'border-primary ring-2 ring-primary/30' : 'border-border']}>
+          <div class="p-4 border-b border-border">
+            <h2 class="heading-2-workspace flex items-center gap-2">
+              📋 Commercial & Quotation
+              {fillCommercial && <span class="text-xs px-2 py-0.5 rounded-full bg-primary/10 text-primary font-medium animate-pulse">Required for Quote Submission</span>}
+            </h2>
+            <p class="text-xs text-text-muted mt-1">Fill mandatory fields marked with * before submitting the quote.</p>
+          </div>
+          <form method="POST" class="p-4 space-y-4">
+            <input type="hidden" name="action" value="update_commercial" />
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div>
+                <label class="block text-xs font-medium text-text-muted mb-1">Quoted Price Per Piece (₹) <span class="text-danger">*</span></label>
+                <input type="number" step="0.01" name="quoted_price" value={rfq.quoted_price || ''} placeholder="e.g. 450.00" required class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-text-muted mb-1">Total Quote Value (₹) <span class="text-danger">*</span></label>
+                <input type="number" step="0.01" name="total_quote_value" value={rfq.total_quote_value || ''} placeholder="e.g. 2000000" required class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-text-muted mb-1">Quotation Reference Number</label>
+                <input type="text" name="quotation_reference" value={rfq.quotation_reference || ''} placeholder="e.g. QT-2026-0045" class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-text-muted mb-1">Customer Submission Date</label>
+                <input type="date" name="customer_submission_date" value={rfq.customer_submission_date || ''} class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-text-muted mb-1">Win Probability (%)</label>
+                <input type="number" min="0" max="100" name="win_probability" value={rfq.win_probability || ''} placeholder="0-100" class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-text-muted mb-1">Expected Award Date</label>
+                <input type="date" name="expected_award_date" value={rfq.expected_award_date || ''} class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-text-muted mb-1">Commercial Remarks</label>
+              <textarea name="commercial_remarks" rows="2" placeholder="Any notes for the quotation..." class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors resize-none">{rfq.commercial_remarks || ''}</textarea>
+            </div>
+            <div class="flex items-center gap-3 pt-2">
+              <button type="submit" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Save Commercial Details</button>
+              <span class="text-xs text-text-muted">Save these details, then click "Submit Quote" to send.</span>
+            </div>
+          </form>
         </div>
 
         <!-- RFQ Details Card - Edit Mode (hidden by default, BD/Admin only) -->
@@ -1670,8 +1737,8 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
                       <p class="text-xs text-text-muted">{a.file_size < 1024 * 1024 ? `${(a.file_size / 1024).toFixed(1)} KB` : `${(a.file_size / (1024 * 1024)).toFixed(1)} MB`} · {new Date(a.created_at + 'Z').toLocaleDateString('en-IN')}</p>
                     </div>
                     <div class="flex items-center gap-2 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
-                      <a href={`/workspace/rfqs/${rfqId}/attachments/${a.id}?preview=1`} class="text-xs text-primary hover:underline">Preview</a>
-                      <a href={`/workspace/rfqs/${rfqId}/attachments/${a.id}?download=1`} class="text-xs text-primary hover:underline">Download</a>
+                      <a href={`/workspace/rfqs/${rfqId}/attachments/${a.id}/?preview=1`} class="text-xs text-primary hover:underline">Preview</a>
+                      <a href={`/workspace/rfqs/${rfqId}/attachments/${a.id}/?download=1`} class="text-xs text-primary hover:underline">Download</a>
                       <form method="POST" onsubmit="return confirm('Delete this attachment?')">
                         <input type="hidden" name="action" value="delete_attachment" />
                         <input type="hidden" name="attachment_id" value={a.id} />
@@ -1762,13 +1829,20 @@ const fillCommercial = Astro.url.searchParams.get('fill_commercial') === '1';
     </div>
   </div>
 
-  <script define:vars={{ isWonLost, isQuoteSent, rfqReceivedDate, costingBlocked, rfqId: rfq.id }}>
+  <script define:vars={{ isWonLost, isQuoteSent, rfqReceivedDate, costingBlocked, fillCommercial, rfqId: rfq.id }}>
     // Auto-scroll to costing dashboard when redirected from list
     if (costingBlocked) {
       setTimeout(() => {
         const el = document.getElementById('costing-dashboard');
         if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 200);
+    }
+    // Auto-scroll to commercial section when fields are missing
+    if (fillCommercial) {
+      setTimeout(() => {
+        const el = document.getElementById('commercial-quotation');
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 300);
     }
 
     // Edit Mode Toggle

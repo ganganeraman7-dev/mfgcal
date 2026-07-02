@@ -202,6 +202,9 @@ export async function advanceWorkflow(
     db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description, metadata) VALUES (?, ?, 'status_changed', 'rfq', ?, ?, ?)")
       .bind(crypto.randomUUID(), userId, rfqId, `Workflow: ${STAGE_LABELS[fromStatus as PipelineStage] || fromStatus} → ${STAGE_LABELS[toStatus as PipelineStage] || toStatus}`, JSON.stringify({ from: fromStatus, to: toStatus, owner: OWNER_MAP[toStatus] || 'Unknown' })),
   ];
+  // rfq_status_history is non-critical — log separately after the main batch succeeds
+  const statusHistoryStmt = db.prepare("INSERT INTO rfq_status_history (id, company_id, rfq_id, old_status, new_status, changed_by, change_reason, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(crypto.randomUUID(), companyId, rfqId, fromStatus, toStatus, userId, `Workflow advanced: ${fromStatus} → ${toStatus}`, ts);
 
   // Entering Department Review (parallel_review): require department assignments,
   // resolve an owner per department from PROJECT TEAM MAPPING, and create tasks.
@@ -353,7 +356,7 @@ export async function advanceWorkflow(
         reviewStmts.push(
           db.prepare(
             "INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link, is_read, created_at) VALUES (?, ?, ?, 'task_assigned', ?, ?, ?, 0, ?)"
-          ).bind(crypto.randomUUID(), assigneeId, rfqId, `Review Task Assigned: ${t.department_name}`, `You have been assigned a department review task for ${rfqNumber}.`, `/workspace/rfqs/${rfqId}`, ts)
+          ).bind(crypto.randomUUID(), assigneeId, rfqId, `Review Task Assigned: ${t.department_name}`, `You have been assigned a department review task for ${rfqNumber}.`, `/workspace/rfqs/${rfqId}/`, ts)
         );
         // Immediate email via email_queue (processed by cron or on next tick)
         if (assigneeInfo?.email) {
@@ -442,7 +445,7 @@ export async function advanceWorkflow(
     stmts.push(
       db.prepare(
         "INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link, is_read, created_at) VALUES (?, ?, ?, 'rfq_assigned', ?, ?, ?, 0, ?)"
-      ).bind(crypto.randomUUID(), notifyUserId, rfqId, `RFQ Assigned to ${ownerLabel}`, `${seqRfqNumber} — Workflow advanced to ${ownerLabel}. Action required.`, `/workspace/rfqs/${rfqId}`, ts)
+      ).bind(crypto.randomUUID(), notifyUserId, rfqId, `RFQ Assigned to ${ownerLabel}`, `${seqRfqNumber} — Workflow advanced to ${ownerLabel}. Action required.`, `/workspace/rfqs/${rfqId}/`, ts)
     );
 
     // Immediate email (only if we resolved a real owner with an email).
@@ -469,6 +472,8 @@ export async function advanceWorkflow(
     }));
     return { success: false, error: 'Failed to advance workflow. Please try again or contact support.' };
   }
+  // Non-critical: log to rfq_status_history (table may not exist in older DBs)
+  try { await statusHistoryStmt.run(); } catch (_) {}
   return { success: true };
 }
 

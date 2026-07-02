@@ -7,7 +7,7 @@ export const GET: APIRoute = async ({ locals, url }) => {
   const user = locals.user;
   if (!user) return new Response('Unauthorized', { status: 401 });
 
-  const db: D1Database = (locals as any).runtime.env.DB;
+  const db: D1Database = env.DB;
   const unread = await db.prepare("SELECT COUNT(*) as c FROM notifications WHERE user_id = ? AND is_read = 0").bind(user.id).first<{c:number}>();
   const notifications = await db.prepare("SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 20").bind(user.id).all<any>();
 
@@ -26,7 +26,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
   const user = locals.user;
   if (!user) return new Response('Unauthorized', { status: 401 });
 
-  const db = (locals as any).runtime.env.DB;
+  const db = env.DB;
   const body = await request.json() as { action: string; id?: string };
 
   if (body.action === 'mark_read' && body.id) {

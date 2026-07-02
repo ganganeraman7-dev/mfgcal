@@ -20,6 +20,7 @@
  */
 import { DATE_NOW_IST, todayIST } from '../lib/rfq-filters';
 import { getStageLabel } from '../lib/rfq-pipeline';
+import Pagination from './Pagination.astro';
 import {
   reviewsStatus as computeReviewsStatus,
   waitingOn as computeWaitingOn,
@@ -67,13 +68,13 @@ const [assigned, pendingReviews, awaitingAssignment, awaitingConsolidation, dueT
 ]);
 
 const kpis = [
-  { label: 'Assigned RFQs', value: assigned, href: '/workspace/rfqs?pd=all', tone: 'text-primary', border: 'border-primary/30', hint: 'All RFQs owned by Product Development' },
-  { label: 'Pending Reviews', value: pendingReviews, href: '/workspace/rfqs?pd=parallel_review', tone: 'text-purple-400', border: 'border-purple-500/30', hint: 'In department review' },
-  { label: 'Awaiting Dept Assignment', value: awaitingAssignment, href: '/workspace/rfqs?pd=reviewing', tone: 'text-indigo-400', border: 'border-indigo-500/30', hint: 'In preparation — assign departments' },
-  { label: 'Awaiting Consolidation', value: awaitingConsolidation, href: '/workspace/rfqs?pd=consolidation', tone: 'text-violet-400', border: 'border-violet-500/30', hint: 'Reviews done — consolidate & approve' },
-  { label: 'Due Today', value: dueToday, href: '/workspace/rfqs?pd=all&due=today', tone: dueToday > 0 ? 'text-warning' : '', border: 'border-warning/30', hint: 'Due for quote submission today' },
-  { label: 'Overdue', value: overdue, href: '/workspace/rfqs?pd=all&due=overdue', tone: overdue > 0 ? 'text-danger' : '', border: 'border-danger/30', hint: 'Past quote submission due date' },
-  { label: 'Clarifications', value: clarifications, href: '/workspace/rfqs?pd=clarifications', tone: clarifications > 0 ? 'text-warning' : '', border: 'border-warning/30', hint: 'Departments awaiting clarification from PD' },
+  { label: 'Assigned RFQs', value: assigned, href: '/workspace/rfqs/?pd=all', tone: 'text-primary', border: 'border-primary/30', hint: 'All RFQs owned by Product Development' },
+  { label: 'Pending Reviews', value: pendingReviews, href: '/workspace/rfqs/?pd=parallel_review', tone: 'text-purple-400', border: 'border-purple-500/30', hint: 'In department review' },
+  { label: 'Awaiting Dept Assignment', value: awaitingAssignment, href: '/workspace/rfqs/?pd=reviewing', tone: 'text-indigo-400', border: 'border-indigo-500/30', hint: 'In preparation — assign departments' },
+  { label: 'Awaiting Consolidation', value: awaitingConsolidation, href: '/workspace/rfqs/?pd=consolidation', tone: 'text-violet-400', border: 'border-violet-500/30', hint: 'Reviews done — consolidate & approve' },
+  { label: 'Due Today', value: dueToday, href: '/workspace/rfqs/?pd=all&due=today', tone: dueToday > 0 ? 'text-warning' : '', border: 'border-warning/30', hint: 'Due for quote submission today' },
+  { label: 'Overdue', value: overdue, href: '/workspace/rfqs/?pd=all&due=overdue', tone: overdue > 0 ? 'text-danger' : '', border: 'border-danger/30', hint: 'Past quote submission due date' },
+  { label: 'Clarifications', value: clarifications, href: '/workspace/rfqs/?pd=clarifications', tone: clarifications > 0 ? 'text-warning' : '', border: 'border-warning/30', hint: 'Departments awaiting clarification from PD' },
 ];
 
 // ---- Build the scoped work-queue query ----------------------------------
@@ -202,13 +203,13 @@ const waitingRows = rows
   });
 
 const filterChips: { label: string; active: boolean; href: string }[] = [
-  { label: 'All', active: pdFilter === 'all' && !dueFilter, href: '/workspace/rfqs' },
-  { label: 'In Preparation', active: pdFilter === 'reviewing', href: '/workspace/rfqs?pd=reviewing' },
-  { label: 'In Department Review', active: pdFilter === 'parallel_review', href: '/workspace/rfqs?pd=parallel_review' },
-  { label: 'In Consolidation', active: pdFilter === 'consolidation', href: '/workspace/rfqs?pd=consolidation' },
-  { label: 'Clarifications', active: pdFilter === 'clarifications', href: '/workspace/rfqs?pd=clarifications' },
-  { label: 'Overdue', active: dueFilter === 'overdue', href: '/workspace/rfqs?pd=all&due=overdue' },
-  { label: 'Due Today', active: dueFilter === 'today', href: '/workspace/rfqs?pd=all&due=today' },
+  { label: 'All', active: pdFilter === 'all' && !dueFilter, href: '/workspace/rfqs/' },
+  { label: 'In Preparation', active: pdFilter === 'reviewing', href: '/workspace/rfqs/?pd=reviewing' },
+  { label: 'In Department Review', active: pdFilter === 'parallel_review', href: '/workspace/rfqs/?pd=parallel_review' },
+  { label: 'In Consolidation', active: pdFilter === 'consolidation', href: '/workspace/rfqs/?pd=consolidation' },
+  { label: 'Clarifications', active: pdFilter === 'clarifications', href: '/workspace/rfqs/?pd=clarifications' },
+  { label: 'Overdue', active: dueFilter === 'overdue', href: '/workspace/rfqs/?pd=all&due=overdue' },
+  { label: 'Due Today', active: dueFilter === 'today', href: '/workspace/rfqs/?pd=all&due=today' },
 ];
 ---
 
@@ -219,7 +220,7 @@ const filterChips: { label: string; active: boolean; href: string }[] = [
       <h1 class="heading-1-workspace">Product Development — RFQ Monitor</h1>
       <p class="text-text-muted text-sm mt-1">{assigned} RFQ{assigned !== 1 ? 's' : ''} assigned to Product Development</p>
     </div>
-    <a href="/workspace/queue" class="inline-flex items-center gap-2 px-4 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-card transition-colors self-start">
+    <a href="/workspace/queue/" class="inline-flex items-center gap-2 px-4 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-card transition-colors self-start">
       <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
       My Queue
     </a>
@@ -294,7 +295,7 @@ const filterChips: { label: string; active: boolean; href: string }[] = [
                   <tr class:list={["hover:bg-surface-elevated/50 transition-colors", (s.label.includes('overdue')) && "bg-danger/5"]}>
                     <td class="px-2 py-2.5 text-center">{priorityIcon[r.priority] || '⚪'}</td>
                     <td class="px-2 py-2.5">
-                      <a href={`/workspace/rfqs/${r.id}`} class="text-primary hover:underline font-medium">{r.rfq_number}</a>
+                      <a href={`/workspace/rfqs/${r.id}/`} class="text-primary hover:underline font-medium">{r.rfq_number}</a>
                       <p class="text-[10px] text-text-muted truncate max-w-[140px]">{r.part_name || ''}</p>
                     </td>
                     <td class="px-2 py-2.5 text-text-muted truncate max-w-[130px]">{r.customer_name || '—'}</td>
@@ -328,7 +329,7 @@ const filterChips: { label: string; active: boolean; href: string }[] = [
             const action = nextAction(r.id, r.status);
             const s = sla(r.quote_submission_due_date);
             return (
-              <a href={`/workspace/rfqs/${r.id}`} class="block p-4 hover:bg-surface-elevated/50 transition-colors">
+              <a href={`/workspace/rfqs/${r.id}/`} class="block p-4 hover:bg-surface-elevated/50 transition-colors">
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
                     <p class="font-medium text-primary text-sm">{priorityIcon[r.priority] || '⚪'} {r.rfq_number}</p>
@@ -378,7 +379,7 @@ const filterChips: { label: string; active: boolean; href: string }[] = [
               const s = sla(r.quote_submission_due_date);
               return (
                 <tr class="hover:bg-surface-elevated/50 transition-colors">
-                  <td class="px-3 py-2"><a href={`/workspace/rfqs/${r.id}`} class="text-primary/80 hover:underline font-medium">{r.rfq_number}</a></td>
+                  <td class="px-3 py-2"><a href={`/workspace/rfqs/${r.id}/`} class="text-primary/80 hover:underline font-medium">{r.rfq_number}</a></td>
                   <td class="px-3 py-2 hidden sm:table-cell truncate max-w-[140px] text-text-muted">{r.customer_name || '—'}</td>
                   <td class="px-3 py-2"><span class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px]">{r.dept}</span></td>
                   <td class="px-3 py-2 text-center">{r.total > 0 ? <span class:list={[r.done >= r.total ? 'text-success' : 'text-warning', 'font-medium']}>{r.done}/{r.total}</span> : '—'}</td>

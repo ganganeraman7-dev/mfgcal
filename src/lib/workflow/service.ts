@@ -71,7 +71,7 @@ export async function transitionRfqStatus(
   const baseVars = {
     rfq_number: rfq.internal_rfq_number,
     customer_name: customer?.customer_name || '',
-    rfq_link: `https://mfgcal.com/workspace/rfqs/${rfqId}`,
+    rfq_link: `https://mfgcal.com/workspace/rfqs/${rfqId}/`,
   };
 
   try {
@@ -315,7 +315,7 @@ export async function transitionTaskStatus(
     rfq_number: task.internal_rfq_number,
     customer_name: task.customer_name || '',
     department: task.department_name,
-    rfq_link: `https://mfgcal.com/workspace/rfqs/${task.rfq_id}`,
+    rfq_link: `https://mfgcal.com/workspace/rfqs/${task.rfq_id}/`,
   };
 
   try {
@@ -424,7 +424,7 @@ export async function createRevision(
       customer_name: customer?.customer_name || '',
       revision_number: String(nextRev),
       remarks: data.revision_reason,
-      rfq_link: `https://mfgcal.com/workspace/rfqs/${rfqId}`,
+      rfq_link: `https://mfgcal.com/workspace/rfqs/${rfqId}/`,
     }, userId);
   } catch (_) { /* notification failure should not break workflow */ }
 

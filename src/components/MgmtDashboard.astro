@@ -60,35 +60,35 @@ function daysOverdue(due: string): number { return Math.max(0, Math.round((new D
 <div class="space-y-6">
   <!-- KPI Row 1 -->
   <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-    <a href="/workspace/rfqs" class="bg-surface-card border border-border rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors">
+    <a href="/workspace/rfqs/" class="bg-surface-card border border-border rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors">
       <p class="text-text-muted text-xs">Total RFQs</p><p class="text-2xl font-bold mt-1">{total?.c||0}</p>
     </a>
-    <a href="/workspace/rfqs?status=open" class="bg-surface-card border border-primary/30 rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors">
+    <a href="/workspace/rfqs/?status=open" class="bg-surface-card border border-primary/30 rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors">
       <p class="text-text-muted text-xs">Active</p><p class="text-2xl font-bold mt-1 text-primary">{active?.c||0}</p>
     </a>
-    <a href="/workspace/rfqs?due_date=overdue&status=open" class:list={["bg-surface-card border rounded-lg p-3 hover:bg-surface-elevated transition-colors", (overdueCount?.c||0)>0?"border-danger/50":"border-border"]}>
+    <a href="/workspace/rfqs/?due_date=overdue&status=open" class:list={["bg-surface-card border rounded-lg p-3 hover:bg-surface-elevated transition-colors", (overdueCount?.c||0)>0?"border-danger/50":"border-border"]}>
       <p class="text-text-muted text-xs">Overdue</p><p class:list={["text-2xl font-bold mt-1",(overdueCount?.c||0)>0?"text-danger":""]}>{overdueCount?.c||0}</p>
     </a>
-    <a href="/workspace/rfqs?status=won" class="bg-surface-card border border-success/30 rounded-lg p-3 hover:border-success/50 hover:bg-surface-elevated transition-colors">
+    <a href="/workspace/rfqs/?status=won" class="bg-surface-card border border-success/30 rounded-lg p-3 hover:border-success/50 hover:bg-surface-elevated transition-colors">
       <p class="text-text-muted text-xs">Won</p><p class="text-2xl font-bold mt-1 text-success">{wonN}</p>
     </a>
-    <a href="/workspace/rfqs?status=lost" class="bg-surface-card border border-danger/30 rounded-lg p-3 hover:border-danger/50 hover:bg-surface-elevated transition-colors">
+    <a href="/workspace/rfqs/?status=lost" class="bg-surface-card border border-danger/30 rounded-lg p-3 hover:border-danger/50 hover:bg-surface-elevated transition-colors">
       <p class="text-text-muted text-xs">Lost</p><p class="text-2xl font-bold mt-1 text-danger">{lostN}</p>
     </a>
-    <a href="/workspace/rfqs?status_in=won,lost" class="bg-surface-card border border-border rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors">
+    <a href="/workspace/rfqs/?status_in=won,lost" class="bg-surface-card border border-border rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors">
       <p class="text-text-muted text-xs">Win Rate</p><p class="text-2xl font-bold mt-1">{winRate}%</p>
     </a>
   </div>
 
   <!-- KPI Row 2 - Financial -->
   <div class="grid grid-cols-3 gap-3">
-    <a href="/workspace/rfqs?status=open" class="bg-surface-card border border-border rounded-lg p-3 hover:border-blue-500/50 hover:bg-surface-elevated transition-colors text-center">
+    <a href="/workspace/rfqs/?status=open" class="bg-surface-card border border-border rounded-lg p-3 hover:border-blue-500/50 hover:bg-surface-elevated transition-colors text-center">
       <p class="text-text-muted text-xs">Pipeline Value</p><p class="text-xl font-bold mt-1 text-blue-400" title={cc(pipelineVal?.v||0).full}>{cc(pipelineVal?.v||0).compact}</p>
     </a>
-    <a href="/workspace/rfqs?status=won" class="bg-surface-card border border-border rounded-lg p-3 hover:border-success/50 hover:bg-surface-elevated transition-colors text-center">
+    <a href="/workspace/rfqs/?status=won" class="bg-surface-card border border-border rounded-lg p-3 hover:border-success/50 hover:bg-surface-elevated transition-colors text-center">
       <p class="text-text-muted text-xs">Revenue Won</p><p class="text-xl font-bold mt-1 text-success" title={cc(revenueWon?.v||0).full}>{cc(revenueWon?.v||0).compact}</p>
     </a>
-    <a href="/workspace/rfqs?status=lost" class="bg-surface-card border border-border rounded-lg p-3 hover:border-danger/50 hover:bg-surface-elevated transition-colors text-center">
+    <a href="/workspace/rfqs/?status=lost" class="bg-surface-card border border-border rounded-lg p-3 hover:border-danger/50 hover:bg-surface-elevated transition-colors text-center">
       <p class="text-text-muted text-xs">Revenue Lost</p><p class="text-xl font-bold mt-1 text-danger" title={cc(revenueLost?.v||0).full}>{cc(revenueLost?.v||0).compact}</p>
     </a>
   </div>
@@ -100,19 +100,19 @@ function daysOverdue(due: string): number { return Math.max(0, Math.round((new D
   <div class="bg-surface-card border border-border rounded-xl p-4">
     <h3 class="text-sm font-semibold mb-3">Department Bottlenecks</h3>
     <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
-      <a href="/workspace/rfqs?status_in=new,rfq_received" class="p-3 bg-surface-elevated rounded-lg text-center hover:border-primary/30 border border-transparent transition-colors">
+      <a href="/workspace/rfqs/?status_in=new,rfq_received" class="p-3 bg-surface-elevated rounded-lg text-center hover:border-primary/30 border border-transparent transition-colors">
         <p class="text-xl font-bold">{bizDev?.c||0}</p><p class="text-[10px] text-text-muted">Business Dev</p>
       </a>
-      <a href="/workspace/rfqs?status_in=reviewing,parallel_review,consolidation" class="p-3 bg-surface-elevated rounded-lg text-center hover:border-primary/30 border border-transparent transition-colors">
+      <a href="/workspace/rfqs/?status_in=reviewing,parallel_review,consolidation" class="p-3 bg-surface-elevated rounded-lg text-center hover:border-primary/30 border border-transparent transition-colors">
         <p class="text-xl font-bold">{productDev?.c||0}</p><p class="text-[10px] text-text-muted">Product Dev</p>
       </a>
-      <a href="/workspace/rfqs?status_in=costing,quote_ready" class="p-3 bg-surface-elevated rounded-lg text-center hover:border-primary/30 border border-transparent transition-colors">
+      <a href="/workspace/rfqs/?status_in=costing,quote_ready" class="p-3 bg-surface-elevated rounded-lg text-center hover:border-primary/30 border border-transparent transition-colors">
         <p class="text-xl font-bold">{custPricing?.c||0}</p><p class="text-[10px] text-text-muted">Pricing</p>
       </a>
-      <a href="/workspace/rfqs?status=management_review" class="p-3 bg-surface-elevated rounded-lg text-center hover:border-primary/30 border border-transparent transition-colors">
+      <a href="/workspace/rfqs/?status=management_review" class="p-3 bg-surface-elevated rounded-lg text-center hover:border-primary/30 border border-transparent transition-colors">
         <p class="text-xl font-bold">{mgmtReview?.c||0}</p><p class="text-[10px] text-text-muted">Mgmt Review</p>
       </a>
-      <a href="/workspace/rfqs?status=quote_sent" class="p-3 bg-surface-elevated rounded-lg text-center hover:border-primary/30 border border-transparent transition-colors">
+      <a href="/workspace/rfqs/?status=quote_sent" class="p-3 bg-surface-elevated rounded-lg text-center hover:border-primary/30 border border-transparent transition-colors">
         <p class="text-xl font-bold">{quoteSent?.c||0}</p><p class="text-[10px] text-text-muted">Quote Sent</p>
       </a>
     </div>
@@ -125,7 +125,7 @@ function daysOverdue(due: string): number { return Math.max(0, Math.round((new D
       {(overdueList.results||[]).length === 0 ? <p class="text-xs text-text-muted">No overdue RFQs</p> : (
         <div class="space-y-1.5 max-h-[180px] overflow-y-auto">
           {(overdueList.results||[]).map((r: any) => (
-            <a href={`/workspace/rfqs/${r.id}`} class="block p-2 bg-danger/5 border border-danger/20 rounded hover:bg-danger/10 transition-colors">
+            <a href={`/workspace/rfqs/${r.id}/`} class="block p-2 bg-danger/5 border border-danger/20 rounded hover:bg-danger/10 transition-colors">
               <div class="flex justify-between"><span class="text-xs font-medium">{r.rfq_number}</span><span class="text-[10px] text-danger">{daysOverdue(r.quote_submission_due_date)}d</span></div>
               <p class="text-[10px] text-text-muted truncate">{r.customer_name||''}</p>
             </a>
@@ -138,7 +138,7 @@ function daysOverdue(due: string): number { return Math.max(0, Math.round((new D
       {(dueTodayList.results||[]).length === 0 ? <p class="text-xs text-text-muted">No RFQs due today</p> : (
         <div class="space-y-1.5 max-h-[180px] overflow-y-auto">
           {(dueTodayList.results||[]).map((r: any) => (
-            <a href={`/workspace/rfqs/${r.id}`} class="block p-2 bg-warning/5 border border-warning/20 rounded hover:bg-warning/10 transition-colors">
+            <a href={`/workspace/rfqs/${r.id}/`} class="block p-2 bg-warning/5 border border-warning/20 rounded hover:bg-warning/10 transition-colors">
               <p class="text-xs font-medium">{r.rfq_number}</p>
               <p class="text-[10px] text-text-muted truncate">{r.customer_name||''}</p>
             </a>
@@ -165,10 +165,10 @@ function daysOverdue(due: string): number { return Math.max(0, Math.round((new D
 
   <!-- Quick Actions -->
   <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
-    <a href="/workspace/analytics" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors"><span class="text-sm">📈</span><span class="text-xs font-medium">View Pipeline</span></a>
-    <a href="/workspace/analytics" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors"><span class="text-sm">📊</span><span class="text-xs font-medium">Analytics</span></a>
-    <a href="/workspace/reports" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors"><span class="text-sm">📋</span><span class="text-xs font-medium">Reports</span></a>
-    <a href="/workspace/queue" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors"><span class="text-sm">📦</span><span class="text-xs font-medium">Queue</span></a>
-    <a href="/workspace/settings" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors"><span class="text-sm">⚙️</span><span class="text-xs font-medium">Settings</span></a>
+    <a href="/workspace/analytics/" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors"><span class="text-sm">📈</span><span class="text-xs font-medium">View Pipeline</span></a>
+    <a href="/workspace/analytics/" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors"><span class="text-sm">📊</span><span class="text-xs font-medium">Analytics</span></a>
+    <a href="/workspace/reports/" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors"><span class="text-sm">📋</span><span class="text-xs font-medium">Reports</span></a>
+    <a href="/workspace/queue/" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors"><span class="text-sm">📦</span><span class="text-xs font-medium">Queue</span></a>
+    <a href="/workspace/settings/" class="flex items-center gap-2 p-3 bg-surface-card border border-border rounded-lg hover:border-primary/50 transition-colors"><span class="text-sm">⚙️</span><span class="text-xs font-medium">Settings</span></a>
   </div>
 </div>

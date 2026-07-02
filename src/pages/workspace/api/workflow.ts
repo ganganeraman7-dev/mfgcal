@@ -10,8 +10,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
   const user = locals.user;
   if (!user) return json({error:'Unauthorized'}, 401);
   if (!user.company_id) return json({error:'No workspace'}, 403);
-  const db = locals.runtime.env.DB;
-  const env = { BREVO_API_KEY: locals.runtime.env.BREVO_API_KEY || '' };
+  const db = env.DB;
   const body = await request.json() as any;
   const { action } = body;
   try {

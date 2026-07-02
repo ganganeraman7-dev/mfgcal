@@ -10,7 +10,7 @@ const user = Astro.locals.user!;
 const can = Astro.locals.can!;
 const db = env.DB;
 
-if (!canManageTeam(user.role)) return Astro.redirect('/workspace/403');
+if (!canManageTeam(user.role)) return Astro.redirect('/workspace/403/');
 if (!user.company_id) return Astro.redirect('/workspace');
 
 let success = '';

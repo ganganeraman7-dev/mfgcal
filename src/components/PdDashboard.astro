@@ -66,20 +66,20 @@ const activities = await db.prepare(`SELECT * FROM activity WHERE user_id=? ORDE
 const personalNotifs = await db.prepare("SELECT id, type, title, message, link, created_at FROM notifications WHERE user_id=? AND is_read=0 ORDER BY created_at DESC LIMIT 10").bind(user.id).all().catch(()=>({results:[]}));
 
 const kpis = [
-  { label: 'My Assigned RFQs', value: assigned?.c ?? 0, href: '/workspace/rfqs?status_in=reviewing,parallel_review,consolidation', color: 'text-primary' },
-  { label: 'In Preparation', value: inPrep?.c ?? 0, href: '/workspace/rfqs?status=reviewing', color: 'text-primary' },
-  { label: 'Parallel Review', value: parallelReview?.c ?? 0, href: '/workspace/rfqs?status=parallel_review', color: 'text-primary' },
-  { label: 'Consolidation', value: consolidation?.c ?? 0, href: '/workspace/rfqs?status=consolidation', color: 'text-primary' },
-  { label: 'Due Today', value: dueToday?.c ?? 0, href: '/workspace/rfqs?status_in=reviewing,parallel_review,consolidation&due_date=due_today', color: 'text-warning' },
-  { label: 'Overdue', value: overdue?.c ?? 0, href: '/workspace/rfqs?status_in=reviewing,parallel_review,consolidation&due_date=overdue', color: 'text-danger' },
-  { label: 'Completed Today', value: completedToday?.c ?? 0, href: '/workspace/rfqs?status_in=reviewing,parallel_review,consolidation', color: 'text-success' },
+  { label: 'My Assigned RFQs', value: assigned?.c ?? 0, href: '/workspace/rfqs/?status_in=reviewing,parallel_review,consolidation', color: 'text-primary' },
+  { label: 'In Preparation', value: inPrep?.c ?? 0, href: '/workspace/rfqs/?status=reviewing', color: 'text-primary' },
+  { label: 'Parallel Review', value: parallelReview?.c ?? 0, href: '/workspace/rfqs/?status=parallel_review', color: 'text-primary' },
+  { label: 'Consolidation', value: consolidation?.c ?? 0, href: '/workspace/rfqs/?status=consolidation', color: 'text-primary' },
+  { label: 'Due Today', value: dueToday?.c ?? 0, href: '/workspace/rfqs/?status_in=reviewing,parallel_review,consolidation&due_date=due_today', color: 'text-warning' },
+  { label: 'Overdue', value: overdue?.c ?? 0, href: '/workspace/rfqs/?status_in=reviewing,parallel_review,consolidation&due_date=overdue', color: 'text-danger' },
+  { label: 'Completed Today', value: completedToday?.c ?? 0, href: '/workspace/rfqs/?status_in=reviewing,parallel_review,consolidation', color: 'text-success' },
 ];
 
 const quickActions = [
-  { label: 'Approve RFQ', href: '/workspace/rfqs', icon: '✅' },
-  { label: 'Upload Documents', href: '/workspace/documents', icon: '📄' },
-  { label: 'View Queue', href: '/workspace/queue', icon: '📋' },
-  { label: 'Search', href: '/workspace/search', icon: '🔍' },
+  { label: 'Approve RFQ', href: '/workspace/rfqs/', icon: '✅' },
+  { label: 'Upload Documents', href: '/workspace/documents/', icon: '📄' },
+  { label: 'View Queue', href: '/workspace/queue/', icon: '📋' },
+  { label: 'Search', href: '/workspace/search/', icon: '🔍' },
 ];
 ---
 
@@ -114,13 +114,13 @@ const quickActions = [
     <div class="bg-surface-card border border-border rounded-lg p-4">
       <h3 class="font-semibold mb-4">Upcoming Deadlines</h3>
       <div class="space-y-3">
-        <a href="/workspace/rfqs?status_in=reviewing,parallel_review,consolidation&due_date=overdue" class="flex justify-between hover:bg-surface-elevated transition-colors rounded p-1">
+        <a href="/workspace/rfqs/?status_in=reviewing,parallel_review,consolidation&due_date=overdue" class="flex justify-between hover:bg-surface-elevated transition-colors rounded p-1">
           <span class="text-danger">Overdue</span><span class="font-medium text-danger">{overdue?.c ?? 0}</span>
         </a>
-        <a href="/workspace/rfqs?status_in=reviewing,parallel_review,consolidation&due_date=due_today" class="flex justify-between hover:bg-surface-elevated transition-colors rounded p-1">
+        <a href="/workspace/rfqs/?status_in=reviewing,parallel_review,consolidation&due_date=due_today" class="flex justify-between hover:bg-surface-elevated transition-colors rounded p-1">
           <span class="text-warning">Due Today</span><span class="font-medium text-warning">{dueToday?.c ?? 0}</span>
         </a>
-        <a href="/workspace/rfqs?status_in=reviewing,parallel_review,consolidation&due_date=due_this_week" class="flex justify-between hover:bg-surface-elevated transition-colors rounded p-1">
+        <a href="/workspace/rfqs/?status_in=reviewing,parallel_review,consolidation&due_date=due_this_week" class="flex justify-between hover:bg-surface-elevated transition-colors rounded p-1">
           <span class="text-text-muted">Due This Week</span><span class="font-medium">{dueThisWeek?.c ?? 0}</span>
         </a>
       </div>

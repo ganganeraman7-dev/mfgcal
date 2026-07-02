@@ -8,7 +8,7 @@ import { getStatusFromDays } from '../../../lib/customers/status';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
-if (!can('customers', 'export')) return Astro.redirect('/workspace/403');
+if (!can('customers', 'export')) return Astro.redirect('/workspace/403/');
 const db = env.DB;
 const settings = await db.prepare("SELECT default_currency FROM user_settings WHERE user_id = ?").bind(user.id).first<any>();
 const defaultCurrency = settings?.default_currency || 'INR';
@@ -17,7 +17,7 @@ const today = todayIST();
 // ─── Read Filter Params ──────────────────────────────────────────────────────
 const idsParam = Astro.url.searchParams.get('ids') || '';
 const customerIds = idsParam.split(',').filter(Boolean).slice(0, 10);
-if (customerIds.length < 2) return Astro.redirect('/workspace/customers');
+if (customerIds.length < 2) return Astro.redirect('/workspace/customers/');
 
 // Date range
 const datePreset = Astro.url.searchParams.get('preset') || '';
@@ -71,7 +71,7 @@ const placeholders = customerIds.map(() => '?').join(',');
 const customersResult = await db.prepare(`SELECT * FROM customers WHERE id IN (${placeholders}) AND company_id = ?`)
   .bind(...customerIds, user.company_id).all<any>();
 const customers = customersResult.results || [];
-if (customers.length < 2) return Astro.redirect('/workspace/customers');
+if (customers.length < 2) return Astro.redirect('/workspace/customers/');
 
 // ─── Fetch RFQs (with optional date + category filter in SQL) ────────────────
 let rfqSql = `SELECT * FROM rfqs WHERE customer_id IN (${placeholders}) AND company_id = ?`;
@@ -302,7 +302,7 @@ const baseUrl = '/workspace/customers/compare';
     <!-- Header -->
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
       <div>
-        <a href="/workspace/customers" class="inline-flex items-center gap-1.5 text-sm text-text-muted hover:text-primary transition-colors mb-2">
+        <a href="/workspace/customers/" class="inline-flex items-center gap-1.5 text-sm text-text-muted hover:text-primary transition-colors mb-2">
           <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M15 19l-7-7 7-7"/></svg>
           Back to Customers
         </a>

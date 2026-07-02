@@ -20,7 +20,7 @@ if (q) {
   ]);
 
   projects.results.forEach((p: any) => results.push({ type: 'Project', id: p.id, title: p.name, subtitle: p.status, href: `/workspace/projects/${p.id}` }));
-  rfqs.results.forEach((r: any) => results.push({ type: 'RFQ', id: r.id, title: r.rfq_number, subtitle: r.part_name || r.status, href: `/workspace/rfqs/${r.id}` }));
+  rfqs.results.forEach((r: any) => results.push({ type: 'RFQ', id: r.id, title: r.rfq_number, subtitle: r.part_name || r.status, href: `/workspace/rfqs/${r.id}/` }));
   customers.results.forEach((c: any) => results.push({ type: 'Customer', id: c.id, title: c.company_name, subtitle: c.contact_person || '', href: '/workspace/customers' }));
   calcs.results.forEach((c: any) => results.push({ type: 'Calculation', id: c.id, title: c.name || c.calculator_type, subtitle: c.calculator_type, href: '/workspace/calculations' }));
 }

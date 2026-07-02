@@ -6,7 +6,7 @@ import { MANDATORY_FOR_QUOTE_READY, getCategoryLabel } from '../../../lib/costin
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
-if (!can('reports', 'view')) return Astro.redirect('/workspace/403');
+if (!can('reports', 'view')) return Astro.redirect('/workspace/403/');
 const db = env.DB;
 
 // Find RFQs in Quote Ready or Quote Sent that lack initialized costing reviews
@@ -40,7 +40,7 @@ const statusLabel: Record<string, string> = { quote_ready: 'Quote Ready', quote_
 <WorkspaceLayout title="Costing Audit Report" user={user}>
   <div class="space-y-6">
     <div>
-      <a href="/workspace/rfqs" class="text-sm text-text-muted hover:text-primary transition-colors">← RFQs</a>
+      <a href="/workspace/rfqs/" class="text-sm text-text-muted hover:text-primary transition-colors">← RFQs</a>
       <h1 class="heading-1-workspace mt-1">Costing Audit Report</h1>
       <p class="text-text-muted text-sm mt-1">RFQs in Quote Ready or Quote Sent that may have bypassed costing workflow validation.</p>
     </div>
@@ -94,7 +94,7 @@ const statusLabel: Record<string, string> = { quote_ready: 'Quote Ready', quote_
                     <td class="px-4 py-3 text-text-muted">{r.company_name || '—'}</td>
                     <td class="px-4 py-3"><span class="text-xs px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400">{statusLabel[r.status]}</span></td>
                     <td class="px-4 py-3"><span class="text-xs px-2 py-0.5 rounded-full bg-danger/10 text-danger">{issue}</span></td>
-                    <td class="px-4 py-3"><a href={`/workspace/rfqs/${r.id}`} class="text-primary hover:underline text-xs">View →</a></td>
+                    <td class="px-4 py-3"><a href={`/workspace/rfqs/${r.id}/`} class="text-primary hover:underline text-xs">View →</a></td>
                   </tr>
                 );
               })}

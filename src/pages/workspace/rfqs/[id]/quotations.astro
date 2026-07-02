@@ -8,7 +8,7 @@ const user = Astro.locals.user!;
 const db = env.DB;
 
 const rfq = await db.prepare('SELECT internal_rfq_number, part_name FROM rfqs WHERE id = ? AND company_id = ?').bind(id, user.company_id).first();
-if (!rfq) return Astro.redirect('/workspace/rfqs');
+if (!rfq) return Astro.redirect('/workspace/rfqs/');
 
 const { results: quotations } = await db.prepare('SELECT * FROM quotations WHERE rfq_id = ? AND company_id = ? ORDER BY revision DESC').bind(id, user.company_id).all();
 
@@ -21,7 +21,7 @@ const statusColors: Record<string, string> = { draft: 'bg-gray-100 text-gray-800
         <h1 class="text-2xl font-bold text-gray-900">Quotations — {rfq.internal_rfq_number}</h1>
         <p class="text-sm text-gray-500">{rfq.part_name}</p>
       </div>
-      <a href={`/workspace/rfqs/${id}/quotations/new`} class="px-4 py-2 rounded-md text-sm font-medium bg-indigo-600 text-white hover:bg-indigo-700">Create Quotation</a>
+      <a href={`/workspace/rfqs/${id}/quotations/new/`} class="px-4 py-2 rounded-md text-sm font-medium bg-indigo-600 text-white hover:bg-indigo-700">Create Quotation</a>
     </div>
 
     <div class="bg-white rounded-lg shadow overflow-hidden">
@@ -45,7 +45,7 @@ const statusColors: Record<string, string> = { draft: 'bg-gray-100 text-gray-800
               <td class="px-6 py-4"><span class={`px-2 py-1 rounded-full text-xs font-medium ${statusColors[q.status] || 'bg-gray-100 text-gray-800'}`}>{q.status}</span></td>
               <td class="px-6 py-4 text-sm">{q.created_at?.split('T')[0]}</td>
               <td class="px-6 py-4 flex gap-2">
-                <a href={`/workspace/rfqs/${id}/quotations/${q.id}`} class="text-indigo-600 hover:underline text-sm">View</a>
+                <a href={`/workspace/rfqs/${id}/quotations/${q.id}/`} class="text-indigo-600 hover:underline text-sm">View</a>
                 {q.status === 'draft' && (
                   <form method="POST" action={`/workspace/api/quotations/${q.id}/submit`}><button class="text-blue-600 hover:underline text-sm">Submit</button></form>
                 )}

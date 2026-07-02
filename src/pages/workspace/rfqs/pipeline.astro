@@ -6,7 +6,7 @@ import { todayIST, formatRfqValue } from '../../../lib/rfq-filters';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
-if (!can('rfqs', 'view')) return Astro.redirect('/workspace/403');
+if (!can('rfqs', 'view')) return Astro.redirect('/workspace/403/');
 const db = env.DB;
 
 const rfqs = await db.prepare("SELECT r.*, c.company_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? ORDER BY r.updated_at DESC")
@@ -56,7 +56,7 @@ const priorityDots: Record<string, string> = { low: 'bg-text-muted', medium: 'bg
         <h1 class="heading-1-workspace">RFQ Pipeline</h1>
         <p class="text-text-muted text-sm mt-1">Workflow status monitor — stages advance automatically through workflow actions</p>
       </div>
-      <a href="/workspace/rfqs" class="inline-flex items-center gap-2 px-4 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-card transition-colors">
+      <a href="/workspace/rfqs/" class="inline-flex items-center gap-2 px-4 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-card transition-colors">
         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 10h16M4 14h16M4 18h16"/></svg>
         List View
       </a>
@@ -82,7 +82,7 @@ const priorityDots: Record<string, string> = { low: 'bg-text-muted', medium: 'bg
                 const progress = deptProgressByRfq[rfq.id];
                 const daysLeft = rfq.quote_submission_due_date ? Math.round((new Date(rfq.quote_submission_due_date + 'T00:00:00Z').getTime() - new Date(today + 'T00:00:00Z').getTime()) / 86400000) : null;
                 return (
-                  <a href={`/workspace/rfqs/${rfq.id}`} class="block bg-surface-card border border-border rounded-lg p-2.5 hover:border-primary/50 transition-colors">
+                  <a href={`/workspace/rfqs/${rfq.id}/`} class="block bg-surface-card border border-border rounded-lg p-2.5 hover:border-primary/50 transition-colors">
                     <div class="flex items-center gap-1.5 mb-1">
                       <div class:list={["w-1.5 h-1.5 rounded-full shrink-0", priorityDots[rfq.priority] || priorityDots.medium]}></div>
                       <span class="text-xs font-medium text-primary truncate">{rfq.rfq_number}</span>

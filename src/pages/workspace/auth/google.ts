@@ -3,10 +3,11 @@ import { getSupabaseClient } from '../../../lib/supabase';
 
 export const prerender = false;
 
-export const GET: APIRoute = async ({ locals, url }) => {
+export const GET: APIRoute = async ({ url }) => {
   try {
-    const supabase = getSupabaseClient((locals as any).runtime.env);
-    const redirectTo = `${url.origin}/workspace/auth/callback`;
+    const { env } = await import('cloudflare:workers');
+    const supabase = getSupabaseClient(env as any);
+    const redirectTo = `${url.origin}/workspace/auth/callback/`;
 
     const { data, error } = await supabase.auth.signInWithOAuth({
       provider: 'google',

@@ -6,7 +6,7 @@ import { todayIST, WORKFLOW_OWNER_GROUPS, ownerGroupInClause, formatRfqValue } f
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
-if (!can('rfqs', 'view')) return Astro.redirect('/workspace/403');
+if (!can('rfqs', 'view')) return Astro.redirect('/workspace/403/');
 const db = env.DB;
 
 const today = todayIST();
@@ -126,7 +126,7 @@ const priorityDot: Record<string, string> = { low: 'bg-text-muted', medium: 'bg-
         <h1 class="heading-1-workspace">Parallel Reviews Monitor</h1>
         <p class="text-text-muted text-sm mt-1">{rfqs.length} RFQ{rfqs.length !== 1 ? 's' : ''} in parallel department review — live progress, blocking department and waiting time.</p>
       </div>
-      <a href="/workspace/rfqs" class="inline-flex items-center gap-2 px-4 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-card transition-colors">
+      <a href="/workspace/rfqs/" class="inline-flex items-center gap-2 px-4 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-card transition-colors">
         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 10h16M4 14h16M4 18h16"/></svg>
         All RFQs
       </a>
@@ -162,7 +162,7 @@ const priorityDot: Record<string, string> = { low: 'bg-text-muted', medium: 'bg-
                   <td class="px-3 py-2.5">
                     <div class="flex items-center gap-1.5">
                       <span class:list={["w-1.5 h-1.5 rounded-full shrink-0", priorityDot[r.priority] || priorityDot.medium]}></span>
-                      <a href={`/workspace/rfqs/${r.id}`} class="font-medium text-primary hover:underline whitespace-nowrap">{r.rfq_number}</a>
+                      <a href={`/workspace/rfqs/${r.id}/`} class="font-medium text-primary hover:underline whitespace-nowrap">{r.rfq_number}</a>
                     </div>
                     <p class="text-[10px] text-text-muted truncate max-w-[140px] mt-0.5">{r.part_name || '—'}</p>
                   </td>
@@ -213,7 +213,7 @@ const priorityDot: Record<string, string> = { low: 'bg-text-muted', medium: 'bg-
             <div class="bg-surface-card border border-border rounded-lg p-4">
               <div class="flex items-start justify-between gap-2">
                 <div class="min-w-0">
-                  <a href={`/workspace/rfqs/${r.id}`} class="font-medium text-primary text-sm hover:underline">{r.rfq_number}</a>
+                  <a href={`/workspace/rfqs/${r.id}/`} class="font-medium text-primary text-sm hover:underline">{r.rfq_number}</a>
                   <p class="text-sm truncate mt-0.5">{r.part_name || '—'}</p>
                   {r.customer_name && <p class="text-xs text-text-muted mt-0.5">{r.customer_name}</p>}
                 </div>

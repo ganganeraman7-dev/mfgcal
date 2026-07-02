@@ -8,12 +8,12 @@ const db: D1Database = (Astro.locals as any).runtime?.env?.DB;
 const { id } = Astro.params;
 
 const allowedRoles = ['costing', 'management', 'admin', 'owner', 'super_admin', 'business_development', 'sales'];
-if (!allowedRoles.includes(user.role)) return Astro.redirect('/workspace/403');
+if (!allowedRoles.includes(user.role)) return Astro.redirect('/workspace/403/');
 
 if (!db) return Astro.redirect('/workspace');
 
 const rfq = await db.prepare(`SELECT r.id, r.internal_rfq_number, r.part_name, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.id = ? AND r.user_id = ?`).bind(id, user.id).first<any>();
-if (!rfq) return Astro.redirect('/workspace/rfqs');
+if (!rfq) return Astro.redirect('/workspace/rfqs/');
 
 let error = '';
 let success = '';
