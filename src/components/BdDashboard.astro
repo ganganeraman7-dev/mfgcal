@@ -310,7 +310,7 @@ function formatKpiDays(val: number | null): string {
           <p class="text-sm text-text-muted">All caught up! No urgent alerts.</p>
         </div>
       ) : (
-        <div class="grid sm:grid-cols-2 gap-4">
+        <div class:list={["grid gap-4", overdueList.results.length > 0 && dueTodayList.results.length > 0 ? "sm:grid-cols-2" : "grid-cols-1"]}>
           {overdueList.results.length > 0 && (
             <div>
               <h4 class="text-xs font-medium text-danger mb-2">🚨 Overdue ({overdueList.results.length})</h4>

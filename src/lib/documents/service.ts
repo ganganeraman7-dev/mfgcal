@@ -21,7 +21,7 @@ export type ApprovalStatus = 'none' | 'draft' | 'under_review' | 'approved' | 'o
 
 export const PREVIEWABLE_TYPES = ['application/pdf', 'image/png', 'image/jpeg', 'image/jpg', 'text/plain'];
 
-export const DOWNLOAD_ALLOWED_ROLES = ['management', 'admin', 'super_admin', 'owner'] as const;
+export const DOWNLOAD_ALLOWED_ROLES = ['management', 'admin', 'super_admin', 'owner', 'business_development', 'product_development', 'manufacturing_engineering', 'tool_engineering', 'material', 'sourcing', 'customer_pricing'] as const;
 
 export interface UploadInput {
   rfq_id?: string;

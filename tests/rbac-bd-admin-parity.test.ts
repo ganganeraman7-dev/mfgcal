@@ -7,25 +7,40 @@ import {
 import { getUserTier } from '../src/lib/workspaces';
 
 describe('Business Development === Admin (permission parity)', () => {
-  it('has identical permission lists to Admin for EVERY resource', () => {
+  it('has identical permission lists to Admin for every resource EXCEPT rfqs.create', () => {
     for (const r of ALL_RESOURCES as Resource[]) {
-      expect(permissions('business_development', r).sort())
-        .toEqual(permissions('admin', r).sort());
-    }
-  });
-
-  it('can() returns the same result as Admin for every resource × permission', () => {
-    for (const r of ALL_RESOURCES as Resource[]) {
-      for (const p of ALL_PERMISSIONS as Permission[]) {
-        expect(can('business_development', r, p)).toBe(can('admin', r, p));
+      if (r === 'rfqs') {
+        // BD has 'create' on rfqs; Admin does not (BD owns RFQ creation)
+        const bdPerms = permissions('business_development', r).sort();
+        const adminPerms = permissions('admin', r).sort();
+        expect(bdPerms).toContain('create');
+        expect(adminPerms).not.toContain('create');
+        // Everything else should match
+        expect(bdPerms.filter((p: string) => p !== 'create')).toEqual(adminPerms.filter((p: string) => p !== 'create'));
+      } else {
+        expect(permissions('business_development', r).sort())
+          .toEqual(permissions('admin', r).sort());
       }
     }
   });
 
-  it('resolves the legacy BD role (sales) to the same permissions as Admin', () => {
+  it('can() returns the same result as Admin for every resource × permission EXCEPT rfqs.create', () => {
     for (const r of ALL_RESOURCES as Resource[]) {
       for (const p of ALL_PERMISSIONS as Permission[]) {
-        expect(can('sales', r, p)).toBe(can('admin', r, p));
+        if (r === 'rfqs' && p === 'create') {
+          expect(can('business_development', r, p)).toBe(true);
+          expect(can('admin', r, p)).toBe(false);
+        } else {
+          expect(can('business_development', r, p)).toBe(can('admin', r, p));
+        }
+      }
+    }
+  });
+
+  it('resolves the legacy BD role (sales) to the same permissions as BD', () => {
+    for (const r of ALL_RESOURCES as Resource[]) {
+      for (const p of ALL_PERMISSIONS as Permission[]) {
+        expect(can('sales', r, p)).toBe(can('business_development', r, p));
       }
     }
   });
@@ -45,7 +60,7 @@ describe('Business Development === Admin (permission parity)', () => {
 
   it('lets BD create RFQs, advance any stage, and complete any review (like Admin)', () => {
     expect(canCreateRfqWorkflow('business_development')).toBe(true);
-    expect(canCreateRfqWorkflow('admin')).toBe(true);
+    expect(canCreateRfqWorkflow('admin')).toBe(false);
     // Any stage transition allowed for both
     expect(canAdvanceStage('business_development', 'costing', 'quote_ready')).toBe(true);
     expect(canAdvanceStage('business_development', 'management_review', 'quote_ready')).toBe(true);

@@ -1,0 +1,159 @@
+globalThis.process ??= {};
+globalThis.process.env ??= {};
+import { n as __exportAll } from "./rolldown-runtime_Upwk45wU.mjs";
+import { C as renderTemplate, E as maybeRenderHead, N as createAstro, O as addAttribute, P as createComponent, b as renderComponent } from "./render_DgW7WSxU.mjs";
+import { p as invalidateAllSessions } from "./auth_CSZvL5Bo.mjs";
+import { c as canManageTeam, f as resolveAccessType, n as ASSIGNABLE_ACCESS_TYPES, t as ACCESS_TYPE_LABELS } from "./rbac_CQSs_r3b.mjs";
+import "./compiler_-hQVi-IC.mjs";
+import { t as $$WorkspaceLayout } from "./WorkspaceLayout_B6k62f2a.mjs";
+import { n as logAudit, t as getClientIp } from "./audit_eI0ID59Q.mjs";
+import { env } from "cloudflare:workers";
+//#region src/pages/workspace/settings/team.astro
+var team_exports = /* @__PURE__ */ __exportAll({
+	default: () => $$Team,
+	file: () => $$file,
+	prerender: () => false,
+	url: () => $$url
+});
+createAstro("https://mfgcal.com");
+var $$Team = createComponent(async ($$result, $$props, $$slots) => {
+	const Astro = $$result.createAstro($$props, $$slots);
+	Astro.self = $$Team;
+	const user = Astro.locals.user;
+	Astro.locals.can;
+	const db = env.DB;
+	if (!canManageTeam(user.role)) return Astro.redirect("/workspace/403/");
+	if (!user.company_id) return Astro.redirect("/workspace");
+	let success = "";
+	if (Astro.request.method === "POST") {
+		const form = await Astro.request.formData();
+		const action = form.get("action")?.toString();
+		if (action === "update_access_type") {
+			const targetId = form.get("target_user_id")?.toString();
+			const newAccessType = form.get("access_type")?.toString();
+			if (targetId && newAccessType && ASSIGNABLE_ACCESS_TYPES.includes(newAccessType)) {
+				const target = await db.prepare("SELECT id, email, role, access_type FROM users WHERE id = ? AND company_id = ?").bind(targetId, user.company_id).first();
+				if (target && target.role !== "owner" && target.id !== user.id) {
+					await db.prepare("UPDATE users SET access_type = ?, updated_at = datetime('now') WHERE id = ?").bind(newAccessType, targetId).run();
+					await logAudit(db, {
+						userId: user.id,
+						userEmail: user.email,
+						action: "rfq.updated",
+						entityType: "user",
+						entityId: targetId,
+						oldValue: { access_type: target.access_type },
+						newValue: { access_type: newAccessType },
+						ipAddress: getClientIp(Astro.request)
+					});
+					success = `Access type updated for ${target.email}.`;
+				}
+			}
+		}
+		if (action === "disable_user" && (user.role === "owner" || user.role === "super_admin")) {
+			const targetId = form.get("target_user_id")?.toString();
+			if (targetId && targetId !== user.id) {
+				const target = await db.prepare("SELECT id, role, status FROM users WHERE id = ? AND company_id = ?").bind(targetId, user.company_id).first();
+				if (target && target.role !== "owner") {
+					const newStatus = target.status === "active" ? "disabled" : "active";
+					await db.prepare("UPDATE users SET status = ? WHERE id = ?").bind(newStatus, targetId).run();
+					if (newStatus === "disabled") await invalidateAllSessions(db, targetId);
+					success = newStatus === "disabled" ? "User disabled." : "User re-enabled.";
+				}
+			}
+		}
+		if (action === "remove_user" && (user.role === "owner" || user.role === "super_admin")) {
+			const targetId = form.get("target_user_id")?.toString();
+			if (targetId && targetId !== user.id) {
+				const target = await db.prepare("SELECT id, email, role FROM users WHERE id = ? AND company_id = ?").bind(targetId, user.company_id).first();
+				if (target && target.role !== "owner") {
+					await db.prepare("UPDATE users SET company_id = NULL, role = 'viewer' WHERE id = ?").bind(targetId).run();
+					await invalidateAllSessions(db, targetId);
+					await logAudit(db, {
+						userId: user.id,
+						userEmail: user.email,
+						action: "rfq.deleted",
+						entityType: "user",
+						entityId: targetId,
+						oldValue: { email: target.email },
+						ipAddress: getClientIp(Astro.request)
+					});
+					success = `${target.email} removed from workspace.`;
+				}
+			}
+		}
+		if (action === "revoke_invite") {
+			const invId = form.get("invitation_id")?.toString();
+			if (invId) await db.prepare("UPDATE invitations SET status = 'revoked' WHERE id = ? AND company_id = ?").bind(invId, user.company_id).run();
+			success = "Invitation revoked.";
+		}
+		if (action === "approve_request" && (user.role === "owner" || user.role === "super_admin" || user.role === "admin" || user.role === "sales")) {
+			const reqId = form.get("request_id")?.toString();
+			if (reqId) {
+				const req = await db.prepare("SELECT * FROM access_requests WHERE id = ? AND company_id = ? AND status = 'pending'").bind(reqId, user.company_id).first();
+				if (req) {
+					const invId = crypto.randomUUID();
+					const expires = new Date(Date.now() + 10080 * 60 * 1e3).toISOString();
+					await db.prepare("INSERT INTO invitations (id, company_id, email, role, invited_by, status, expires_at) VALUES (?, ?, ?, 'viewer', ?, 'pending', ?)").bind(invId, user.company_id, req.email, user.id, expires).run();
+					await db.prepare("UPDATE access_requests SET status = 'approved', reviewed_by = ?, reviewed_at = datetime('now') WHERE id = ?").bind(user.id, reqId).run();
+					success = `${req.email} approved. Invitation sent.`;
+				}
+			}
+		}
+		if (action === "reject_request" && (user.role === "owner" || user.role === "super_admin" || user.role === "admin" || user.role === "sales")) {
+			const reqId = form.get("request_id")?.toString();
+			if (reqId) {
+				await db.prepare("UPDATE access_requests SET status = 'rejected', reviewed_by = ?, reviewed_at = datetime('now') WHERE id = ? AND company_id = ?").bind(user.id, reqId, user.company_id).run();
+				success = "Access request rejected.";
+			}
+		}
+		if (success) return Astro.redirect("/workspace/settings/team?success=" + encodeURIComponent(success));
+	}
+	const successMsg = Astro.url.searchParams.get("success") || "";
+	const members = (await db.prepare("SELECT id, name, email, role, department, access_type, status, last_login_at, created_at FROM users WHERE company_id = ? ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, created_at").bind(user.company_id).all()).results || [];
+	const pendingInvites = (await db.prepare("SELECT id, email, role, access_type, expires_at, created_at FROM invitations WHERE company_id = ? AND status = 'pending' ORDER BY created_at DESC").bind(user.company_id).all()).results || [];
+	const accessRequests = (await db.prepare("SELECT id, email, name, created_at FROM access_requests WHERE company_id = ? AND status = 'pending' ORDER BY created_at DESC").bind(user.company_id).all()).results || [];
+	const company = await db.prepare("SELECT name, gst_number, industry, join_code, domain FROM companies WHERE id = ?").bind(user.company_id).first();
+	return renderTemplate`${renderComponent($$result, "WorkspaceLayout", $$WorkspaceLayout, {
+		"title": "Team Management",
+		"user": user
+	}, { "default": async ($$result) => renderTemplate`${maybeRenderHead($$result)}<div class="max-w-4xl space-y-6"><div class="flex items-center justify-between"><div><h1 class="heading-1-workspace">Team Management</h1><p class="text-sm text-text-muted">${company?.name} · ${members.length} member${members.length !== 1 ? "s" : ""}</p></div><div class="flex items-center gap-3">${company?.join_code && renderTemplate`<div class="text-right"><p class="text-[10px] text-text-muted uppercase tracking-wide">Company Code</p><p class="font-mono text-sm font-semibold text-primary tracking-wider">${company.join_code}</p></div>`}<button id="btn-invite" class="px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">+ Invite Member</button></div></div>${successMsg && renderTemplate`<div class="p-3 bg-success/10 border border-success/30 rounded-lg text-sm text-success">${successMsg}</div>`}<!-- Invite Modal (hidden) --><div id="invite-panel" class="hidden bg-surface-card border border-border rounded-xl p-5"><h3 class="text-sm font-semibold mb-3">Invite New Member</h3><form id="invite-form" class="grid sm:grid-cols-3 gap-3"><input type="email" name="email" placeholder="Email" required class="px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary"><select name="access_type" class="px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm">${ASSIGNABLE_ACCESS_TYPES.map((at) => renderTemplate`<option${addAttribute(at, "value")}>${ACCESS_TYPE_LABELS[at]}</option>`)}</select><button type="submit" class="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium">Send Invite</button></form><div id="invite-status" class="hidden mt-2 p-2 rounded text-xs"></div></div>${accessRequests.length > 0 && renderTemplate`<div class="bg-yellow-500/10 border border-yellow-500/30 rounded-xl p-4"><h3 class="text-sm font-semibold mb-2 text-yellow-300">Pending Access Requests (${accessRequests.length})</h3>${accessRequests.map((req) => renderTemplate`<div class="flex items-center justify-between py-2 border-b border-yellow-500/10 last:border-0"><div><span class="text-sm">${req.name}</span> <span class="text-xs text-text-muted">${req.email}</span></div><div class="flex gap-2"><form method="POST"><input type="hidden" name="action" value="approve_request"><input type="hidden" name="request_id"${addAttribute(req.id, "value")}><button class="px-3 py-1 text-xs bg-success/20 text-success rounded">Approve</button></form><form method="POST"><input type="hidden" name="action" value="reject_request"><input type="hidden" name="request_id"${addAttribute(req.id, "value")}><button class="px-3 py-1 text-xs bg-danger/20 text-danger rounded">Reject</button></form></div></div>`)}</div>`}${pendingInvites.length > 0 && renderTemplate`<div class="bg-surface-card border border-border rounded-xl p-4"><h3 class="text-xs font-medium text-text-muted uppercase tracking-wide mb-3">Pending Invitations</h3><div class="space-y-2">${pendingInvites.map((inv) => renderTemplate`<div class="flex items-center justify-between p-2 rounded border border-border/50 bg-surface-elevated"><div><span class="text-sm">${inv.email}</span> <span class="text-xs text-text-muted ml-2">${ACCESS_TYPE_LABELS[inv.access_type] || inv.access_type || inv.role}</span></div><form method="POST" class="flex items-center gap-2"><span class="text-xs text-text-muted">Expires ${(/* @__PURE__ */ new Date(inv.expires_at + "Z")).toLocaleDateString("en-IN", {
+		day: "numeric",
+		month: "short"
+	})}</span><input type="hidden" name="action" value="revoke_invite"><input type="hidden" name="invitation_id"${addAttribute(inv.id, "value")}><button class="px-2 py-1 text-xs border border-danger/40 text-danger hover:bg-danger/10 rounded">Revoke</button></form></div>`)}</div></div>`}<div class="bg-surface-card border border-border rounded-xl overflow-hidden"><div class="overflow-x-auto"><table class="w-full text-sm"><thead class="bg-surface-elevated border-b border-border"><tr><th class="text-left px-4 py-3 font-medium text-text-muted text-xs">User</th><th class="text-left px-4 py-3 font-medium text-text-muted text-xs">Department</th><th class="text-left px-4 py-3 font-medium text-text-muted text-xs">Access Type</th><th class="text-left px-4 py-3 font-medium text-text-muted text-xs">Status</th><th class="text-left px-4 py-3 font-medium text-text-muted text-xs">Last Login</th><th class="text-right px-4 py-3 font-medium text-text-muted text-xs">Actions</th></tr></thead><tbody class="divide-y divide-border">${members.map((m) => {
+		const isSelf = m.id === user.id;
+		const isOwner = m.role === "owner";
+		const canModify = !isSelf && !isOwner && (user.role === "owner" || user.role === "super_admin" || user.role === "admin" || user.role === "sales");
+		return renderTemplate`<tr class="hover:bg-surface-elevated/50"><td class="px-4 py-3"><p class="font-medium">${m.name || "—"}</p><p class="text-xs text-text-muted">${m.email}</p></td><td class="px-4 py-3 text-sm">${m.department || "—"}</td><td class="px-4 py-3">${canModify ? renderTemplate`<form method="POST" class="inline"><input type="hidden" name="action" value="update_access_type"><input type="hidden" name="target_user_id"${addAttribute(m.id, "value")}><select name="access_type" onchange="this.form.submit()" class="px-2 py-1 text-xs bg-surface border border-border rounded cursor-pointer">${ASSIGNABLE_ACCESS_TYPES.map((at) => renderTemplate`<option${addAttribute(at, "value")}${addAttribute(at === resolveAccessType(m), "selected")}>${ACCESS_TYPE_LABELS[at]}</option>`)}</select></form>` : renderTemplate`<span${addAttribute(`inline-block px-2 py-0.5 text-xs rounded ${isOwner ? "bg-primary/10 text-primary" : "bg-surface-elevated"}`, "class")}>${ACCESS_TYPE_LABELS[resolveAccessType(m)] || resolveAccessType(m)}</span>`}</td><td class="px-4 py-3"><span${addAttribute(`inline-block px-2 py-0.5 text-xs rounded ${m.status === "active" ? "bg-success/10 text-success" : "bg-danger/10 text-danger"}`, "class")}>${m.status || "active"}</span></td><td class="px-4 py-3 text-xs text-text-muted">${m.last_login_at ? (/* @__PURE__ */ new Date(m.last_login_at + "Z")).toLocaleDateString("en-IN", {
+			day: "numeric",
+			month: "short",
+			year: "numeric"
+		}) : "Never"}</td><td class="px-4 py-3 text-right">${canModify && (user.role === "owner" || user.role === "super_admin") && renderTemplate`<div class="flex items-center justify-end gap-1"><form method="POST"><input type="hidden" name="action" value="disable_user"><input type="hidden" name="target_user_id"${addAttribute(m.id, "value")}><button class="px-2 py-1 text-xs border border-border rounded hover:bg-surface-elevated">${m.status === "disabled" ? "Enable" : "Disable"}</button></form><form method="POST" onsubmit="return confirm('Remove this user from the workspace?')"><input type="hidden" name="action" value="remove_user"><input type="hidden" name="target_user_id"${addAttribute(m.id, "value")}><button class="px-2 py-1 text-xs border border-danger/40 text-danger rounded hover:bg-danger/10">Remove</button></form></div>`}${isSelf && renderTemplate`<span class="text-xs text-text-muted">You</span>`}</td></tr>`;
+	})}</tbody></table></div></div></div><script>
+  (function() {
+    document.getElementById('btn-invite')?.addEventListener('click', () => {
+      document.getElementById('invite-panel')?.classList.toggle('hidden');
+    });
+    const form = document.getElementById('invite-form');
+    if (!form) return;
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const status = document.getElementById('invite-status');
+      const fd = new FormData(form);
+      status.textContent = 'Sending...'; status.className = 'mt-2 p-2 rounded text-xs bg-surface border border-border'; status.classList.remove('hidden');
+      try {
+        const res = await fetch('/workspace/invitations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: fd.get('email'), access_type: fd.get('access_type') }) });
+        const data = await res.json();
+        if (data.success) { status.className = 'mt-2 p-2 rounded text-xs bg-success/10 border border-success/30 text-success'; status.textContent = 'Invitation sent! Share link: ' + data.invite_url; form.reset(); }
+        else { status.className = 'mt-2 p-2 rounded text-xs bg-danger/10 border border-danger/30 text-danger'; status.textContent = data.error; }
+      } catch { status.className = 'mt-2 p-2 rounded text-xs bg-danger/10 border border-danger/30 text-danger'; status.textContent = 'Network error'; }
+    });
+  })();
+  <\/script>` })}`;
+}, "C:/Sheet Metal Calculator/src/pages/workspace/settings/team.astro", void 0);
+var $$file = "C:/Sheet Metal Calculator/src/pages/workspace/settings/team.astro";
+var $$url = "/workspace/settings/team/";
+//#endregion
+//#region \0virtual:astro:page:src/pages/workspace/settings/team@_@astro
+var page = () => team_exports;
+//#endregion
+export { page };

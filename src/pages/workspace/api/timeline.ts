@@ -52,11 +52,22 @@ export const POST: APIRoute = async ({ locals, request }) => {
     }));
     const timeline = calculateTimeline(steps, submission_date);
 
+    // Resolve correct department IDs from the departments table (template may have stale IDs)
+    const { results: deptRows } = await db.prepare(
+      `SELECT id, department_name FROM departments WHERE company_id = ?`
+    ).bind(user.company_id).all<{ id: string; department_name: string }>();
+    const deptNameToId: Record<string, string> = {};
+    for (const d of deptRows || []) {
+      deptNameToId[d.department_name] = d.id;
+    }
+
     // Resolve owners from project_team_mappings
     const enriched = timeline.map((step) => {
-      const ptm = teamMap[step.department_id];
+      const resolvedDeptId = deptNameToId[step.department_name] || step.department_id;
+      const ptm = teamMap[resolvedDeptId] || teamMap[step.department_id];
       return {
         ...step,
+        department_id: resolvedDeptId,
         owner_id: ptm?.user_id || null,
         owner_name: ptm?.user_name || null,
         backup_owner_id: ptm?.backup_id || null,

@@ -1,4 +1,5 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 import { sendEmail } from '../../../lib/email';
@@ -23,8 +24,8 @@ try {
   if (!user?.id || !canFn) return Astro.redirect('/workspace/login/');
   // Only Business Development can create RFQs (enforced by RBAC matrix)
   if (!canFn('rfqs', 'create')) return Astro.redirect('/workspace/403/');
-  const db: D1Database = (Astro.locals as any).runtime?.env?.DB;
-  const resendKey = ((Astro.locals as any).runtime?.env?.BREVO_API_KEY || '').trim() || undefined;
+  const db = env.DB;
+  const resendKey = (env.BREVO_API_KEY || '').trim() || undefined;
 
   if (!db) { error = 'Database connection unavailable'; }
 
@@ -119,16 +120,73 @@ if (Astro.request.method === 'POST') {
     // Save child parts for assembly RFQs
     if (rfq_type === 'assembly') {
       const childNames = form.getAll('child_part_name[]');
+      const childPartNumbers = form.getAll('child_part_number[]');
+      const childDrawingNumbers = form.getAll('child_drawing_number[]');
+      const childRevisions = form.getAll('child_revision[]');
       const childMaterials = form.getAll('child_material[]');
       const childThicknesses = form.getAll('child_thickness[]');
       const childQuantities = form.getAll('child_quantity[]');
       const childUnits = form.getAll('child_quantity_unit[]');
       const childNotes = form.getAll('child_notes[]');
+      const childPartIds: string[] = [];
+
       for (let i = 0; i < childNames.length; i++) {
         const cpName = childNames[i]?.toString().trim();
-        if (!cpName) continue;
+        if (!cpName) { childPartIds.push(''); continue; }
+        const cpId = crypto.randomUUID();
+        childPartIds.push(cpId);
         await db.prepare(`INSERT INTO rfq_child_parts (id, rfq_id, part_name, material, thickness, quantity, quantity_unit, notes, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-          .bind(crypto.randomUUID(), id, cpName, childMaterials[i]?.toString().trim() || null, parseFloat(childThicknesses[i]?.toString() || '0') || null, parseInt(childQuantities[i]?.toString() || '0') || null, childUnits[i]?.toString() || 'pieces', childNotes[i]?.toString().trim() || null, i).run();
+          .bind(cpId, id, cpName, childMaterials[i]?.toString().trim() || null, parseFloat(childThicknesses[i]?.toString() || '0') || null, parseInt(childQuantities[i]?.toString() || '0') || null, childUnits[i]?.toString() || 'pieces', childNotes[i]?.toString().trim() || null, i).run();
+      }
+
+      // Save child part documents
+      const storage = env.STORAGE;
+      const cpIp = getClientIp(Astro.request);
+      const cpTs = new Date().toISOString().replace('T', ' ').slice(0, 19);
+
+      for (const [key, value] of form.entries()) {
+        if (!key.startsWith('cp_doc_file_') || !(value instanceof File) || value.size === 0) continue;
+        // key format: cp_doc_file_{partIdx}_{docIdx}
+        const parts = key.replace('cp_doc_file_', '').split('_');
+        const partIdx = parseInt(parts[0]) - 1; // partIdx is 1-based in form
+        const docIdx = parts[1];
+        const docNameKey = `cp_doc_name_${parts[0]}_${docIdx}`;
+        const docName = form.get(docNameKey)?.toString()?.trim() || value.name;
+
+        // Find the child_part_id for this part index
+        const childPartId = childPartIds[partIdx] || null;
+        if (!childPartId) continue;
+
+        const file = value as File;
+        const ext = file.name.split('.').pop()?.toLowerCase() || '';
+        const docId = crypto.randomUUID();
+        const versionId = crypto.randomUUID();
+        const storagePath = `docs/${user.company_id}/${id}/${docId}_v1.${ext}`;
+
+        try {
+          const arrayBuf = await file.arrayBuffer();
+          const hashBuf = await crypto.subtle.digest('SHA-256', arrayBuf);
+          const checksum = Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
+
+          await storage.put(storagePath, arrayBuf, { httpMetadata: { contentType: file.type || 'application/octet-stream' } });
+
+          await db.batch([
+            db.prepare(
+              `INSERT INTO documents (id, company_id, rfq_id, child_part_id, department_id, category, file_name, original_name, file_extension, mime_type, file_size, checksum, storage_path, current_version, source_type, uploaded_by, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, 'customer_rfq', ?, ?, ?, ?, ?, ?, ?, 1, 'customer', ?, ?, ?)`
+            ).bind(docId, user.company_id, id, childPartId, null, docName, file.name, ext, file.type || 'application/octet-stream', file.size, checksum, storagePath, user.id, cpTs, cpTs),
+            db.prepare(
+              `INSERT INTO document_versions (id, document_id, company_id, version_number, file_size, checksum, storage_path, uploaded_by, upload_reason, linked_rfq_revision_id, created_at)
+               VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`
+            ).bind(versionId, docId, user.company_id, file.size, checksum, storagePath, user.id, null, null, cpTs),
+            db.prepare(
+              `INSERT INTO document_activity_logs (id, company_id, document_id, action, details, performed_by, ip_address, performed_at)
+               VALUES (?, ?, ?, 'uploaded', ?, ?, ?, ?)`
+            ).bind(crypto.randomUUID(), user.company_id, docId, JSON.stringify({ document_name: docName, child_part_id: childPartId, source_type: 'customer', size: file.size, rfq_id: id }), user.id, cpIp, cpTs),
+          ]);
+        } catch (cpDocErr: any) {
+          console.error('[RFQ Create] Child part document upload failed:', cpDocErr?.message, { docName, childPartId, rfqId: id });
+        }
       }
     }
 
@@ -233,6 +291,52 @@ if (Astro.request.method === 'POST') {
       if (stmts.length > 0) { try { await db.batch(stmts); } catch {} }
     }
 
+    // --- Save Customer Documents to R2 ---
+    const storage = env.STORAGE;
+    const ip = getClientIp(Astro.request);
+    const uploadTs = new Date().toISOString().replace('T', ' ').slice(0, 19);
+
+    // Collect all doc_file_* entries from the form
+    for (const [key, value] of form.entries()) {
+      if (!key.startsWith('doc_file_') || !(value instanceof File) || value.size === 0) continue;
+      const idx = key.replace('doc_file_', '');
+      const docName = form.get(`doc_name_${idx}`)?.toString()?.trim() || value.name;
+      const remarks = form.get(`doc_remarks_${idx}`)?.toString()?.trim() || null;
+      const file = value as File;
+      const ext = file.name.split('.').pop()?.toLowerCase() || '';
+      const docId = crypto.randomUUID();
+      const versionId = crypto.randomUUID();
+      const storagePath = `docs/${user.company_id}/${id}/${docId}_v1.${ext}`;
+
+      try {
+        // Compute checksum
+        const arrayBuf = await file.arrayBuffer();
+        const hashBuf = await crypto.subtle.digest('SHA-256', arrayBuf);
+        const checksum = Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
+
+        // Store in R2
+        await storage.put(storagePath, arrayBuf, { httpMetadata: { contentType: file.type || 'application/octet-stream' } });
+
+        // Insert document record
+        await db.batch([
+          db.prepare(
+            `INSERT INTO documents (id, company_id, rfq_id, department_id, category, file_name, original_name, file_extension, mime_type, file_size, checksum, storage_path, current_version, source_type, uploaded_by, created_at, updated_at)
+             VALUES (?, ?, ?, ?, 'customer_rfq', ?, ?, ?, ?, ?, ?, ?, 1, 'customer', ?, ?, ?)`
+          ).bind(docId, user.company_id, id, null, docName, file.name, ext, file.type || 'application/octet-stream', file.size, checksum, storagePath, user.id, uploadTs, uploadTs),
+          db.prepare(
+            `INSERT INTO document_versions (id, document_id, company_id, version_number, file_size, checksum, storage_path, uploaded_by, upload_reason, linked_rfq_revision_id, created_at)
+             VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`
+          ).bind(versionId, docId, user.company_id, file.size, checksum, storagePath, user.id, remarks, null, uploadTs),
+          db.prepare(
+            `INSERT INTO document_activity_logs (id, company_id, document_id, action, details, performed_by, ip_address, performed_at)
+             VALUES (?, ?, ?, 'uploaded', ?, ?, ?, ?)`
+          ).bind(crypto.randomUUID(), user.company_id, docId, JSON.stringify({ document_name: docName, category: 'customer_rfq', source_type: 'customer', size: file.size, rfq_id: id }), user.id, ip, uploadTs),
+        ]);
+      } catch (docErr: any) {
+        console.error('[RFQ Create] Document upload failed:', docErr?.message, { docName, rfqId: id });
+      }
+    }
+
     return Astro.redirect(isDraft ? '/workspace/rfqs' : `/workspace/rfqs/${id}/`);
   }
  } catch (e: any) { error = `Save failed: ${e?.message || 'Unknown error'}`; }
@@ -260,9 +364,12 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
       <input type="hidden" name="currency_code" value={defaultCurrency} />
 
       <!-- 1. RFQ Information -->
-      <details class="group bg-surface-card border border-border rounded-xl" open>
+      <details class="group bg-surface-card border border-border rounded-xl" open data-section="1">
         <summary class="px-6 py-4 cursor-pointer select-none flex items-center justify-between font-medium">
-          <span>1. RFQ Information</span>
+          <div class="flex items-center gap-2">
+            <span>1. RFQ Information</span>
+            <span class="section-status hidden text-xs font-medium px-2 py-0.5 rounded-full"></span>
+          </div>
           <svg class="w-5 h-5 text-text-muted transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
         </summary>
         <div class="px-6 pb-6 space-y-4 border-t border-border pt-4">
@@ -345,9 +452,12 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
       </details>
 
       <!-- 2. Customer Information -->
-      <details class="group bg-surface-card border border-border rounded-xl" open>
+      <details class="group bg-surface-card border border-border rounded-xl" open data-section="2">
         <summary class="px-6 py-4 cursor-pointer select-none flex items-center justify-between font-medium">
-          <span>2. Customer Information</span>
+          <div class="flex items-center gap-2">
+            <span>2. Customer Information</span>
+            <span class="section-status hidden text-xs font-medium px-2 py-0.5 rounded-full"></span>
+          </div>
           <svg class="w-5 h-5 text-text-muted transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
         </summary>
         <div class="px-6 pb-6 space-y-4 border-t border-border pt-4">
@@ -400,9 +510,12 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
       </details>
 
       <!-- 3. Product Information -->
-      <details class="group bg-surface-card border border-border rounded-xl" open>
+      <details class="group bg-surface-card border border-border rounded-xl" open data-section="3">
         <summary class="px-6 py-4 cursor-pointer select-none flex items-center justify-between font-medium">
-          <span>3. Product Information</span>
+          <div class="flex items-center gap-2">
+            <span>3. Product Information</span>
+            <span class="section-status hidden text-xs font-medium px-2 py-0.5 rounded-full"></span>
+          </div>
           <svg class="w-5 h-5 text-text-muted transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
         </summary>
         <div class="px-6 pb-6 space-y-4 border-t border-border pt-4">
@@ -464,9 +577,12 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
       </details>
 
       <!-- 4. Program Information -->
-      <details class="group bg-surface-card border border-border rounded-xl">
+      <details class="group bg-surface-card border border-border rounded-xl" data-section="4">
         <summary class="px-6 py-4 cursor-pointer select-none flex items-center justify-between font-medium">
-          <span>4. Program Information</span>
+          <div class="flex items-center gap-2">
+            <span>4. Program Information</span>
+            <span class="section-status hidden text-xs font-medium px-2 py-0.5 rounded-full"></span>
+          </div>
           <svg class="w-5 h-5 text-text-muted transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
         </summary>
         <div class="px-6 pb-6 border-t border-border pt-4">
@@ -481,9 +597,12 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
       </details>
 
       <!-- 5. Timeline Information -->
-      <details class="group bg-surface-card border border-border rounded-xl">
+      <details class="group bg-surface-card border border-border rounded-xl" data-section="5">
         <summary class="px-6 py-4 cursor-pointer select-none flex items-center justify-between font-medium">
-          <span>5. Timeline Information</span>
+          <div class="flex items-center gap-2">
+            <span>5. Timeline Information</span>
+            <span class="section-status hidden text-xs font-medium px-2 py-0.5 rounded-full"></span>
+          </div>
           <svg class="w-5 h-5 text-text-muted transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
         </summary>
         <div class="px-6 pb-6 space-y-4 border-t border-border pt-4">
@@ -516,9 +635,12 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
       </details>
 
       <!-- 6. RFQ Timeline Planning -->
-      <details class="group bg-surface-card border border-border rounded-xl" id="timeline-section">
+      <details class="group bg-surface-card border border-border rounded-xl" id="timeline-section" data-section="6">
         <summary class="px-6 py-4 cursor-pointer select-none flex items-center justify-between font-medium">
-          <span>6. RFQ Time Planning</span>
+          <div class="flex items-center gap-2">
+            <span>6. RFQ Time Planning</span>
+            <span class="section-status hidden text-xs font-medium px-2 py-0.5 rounded-full"></span>
+          </div>
           <svg class="w-5 h-5 text-text-muted transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
         </summary>
         <div class="px-6 pb-6 space-y-4 border-t border-border pt-4">
@@ -586,9 +708,12 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
       </details>
 
       <!-- 8. Technical Information -->
-      <details class="group bg-surface-card border border-border rounded-xl">
+      <details class="group bg-surface-card border border-border rounded-xl" data-section="7">
         <summary class="px-6 py-4 cursor-pointer select-none flex items-center justify-between font-medium">
-          <span>6. Technical Information</span>
+          <div class="flex items-center gap-2">
+            <span>7. Technical Information</span>
+            <span class="section-status hidden text-xs font-medium px-2 py-0.5 rounded-full"></span>
+          </div>
           <svg class="w-5 h-5 text-text-muted transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
         </summary>
         <div class="px-6 pb-6 border-t border-border pt-4">
@@ -625,22 +750,25 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
         </div>
       </details>
 
-      <!-- 8. Attachments -->
-      <details class="group bg-surface-card border border-border rounded-xl">
+      <!-- 8. Customer Documents -->
+      <details class="group bg-surface-card border border-border rounded-xl" open data-section="8">
         <summary class="px-6 py-4 cursor-pointer select-none flex items-center justify-between font-medium">
-          <span>8. Attachments</span>
+          <div class="flex items-center gap-2">
+            <span>8. Customer Documents <span class="text-danger text-xs ml-1">*</span></span>
+            <span class="section-status hidden text-xs font-medium px-2 py-0.5 rounded-full"></span>
+          </div>
           <svg class="w-5 h-5 text-text-muted transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
         </summary>
-        <div class="px-6 pb-6 border-t border-border pt-4">
-          <div id="attachment-zone" class="border-2 border-dashed border-border rounded-lg p-4 text-center hover:border-primary/50 transition-colors cursor-pointer">
-            <input type="file" id="file-input" multiple accept=".pdf,.xlsx,.xls,.jpg,.jpeg,.png,.zip,.step,.stp,.dxf,.igs,.iges" class="hidden" />
-            <div class="text-text-muted text-sm">
-              <svg class="w-8 h-8 mx-auto mb-2 text-text-muted/60" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 16V4m0 0l-4 4m4-4l4 4M4 20h16" /></svg>
-              <p>Click or drag files here</p>
-              <p class="text-xs mt-1 text-text-muted/60">PDF, Excel, Images, ZIP, CAD files — Max 10 MB per file</p>
-            </div>
+        <div class="px-6 pb-6 border-t border-border pt-4 space-y-4">
+          <p class="text-xs text-text-muted">Upload all customer-provided documents. At least one document is required.</p>
+          <div id="doc-rows" class="space-y-3"></div>
+          <button type="button" id="add-doc-row" class="inline-flex items-center gap-1.5 px-3 py-1.5 border border-border hover:bg-surface-elevated rounded-lg text-xs font-medium transition-colors">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+            Add Another Document
+          </button>
+          <div id="doc-validation-msg" class="hidden p-3 bg-danger/10 border border-danger/30 rounded-lg text-sm text-danger">
+            Please upload at least one customer document before creating the RFQ.
           </div>
-          <ul id="file-list" class="mt-3 space-y-2"></ul>
         </div>
       </details>
 
@@ -702,44 +830,217 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
   // --- Child Parts ---
   const childPartsList = document.getElementById('child-parts-list')!;
   let childPartCount = 0;
+  const cpMaxFileSize = 25 * 1024 * 1024;
 
   document.getElementById('add-child-part-btn')!.addEventListener('click', addChildPart);
 
   function addChildPart() {
     childPartCount++;
+    const partIdx = childPartCount;
     const div = document.createElement('div');
-    div.className = 'p-4 bg-surface-elevated border border-border rounded-lg space-y-3';
+    div.className = 'child-part-card border border-border rounded-xl overflow-hidden';
+    div.dataset.partIdx = String(partIdx);
     div.innerHTML = `
-      <div class="flex items-center justify-between">
-        <span class="text-sm font-medium">Part #${childPartCount}</span>
-        <button type="button" class="remove-child text-xs text-danger hover:text-danger/80">Remove</button>
+      <div class="px-4 py-3 bg-surface-elevated flex items-center justify-between cursor-pointer" data-toggle-part>
+        <span class="text-sm font-medium child-part-label">Child Part #${childPartsList.querySelectorAll('.child-part-card').length + 1}</span>
+        <div class="flex items-center gap-2">
+          <span class="child-part-name-preview text-xs text-text-muted"></span>
+          <button type="button" class="remove-child text-xs text-danger hover:text-danger/80">Remove</button>
+          <svg class="w-4 h-4 text-text-muted transition-transform rotate-180 part-chevron" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        </div>
       </div>
-      <div class="grid sm:grid-cols-3 gap-3">
-        <input type="text" name="child_part_name[]" placeholder="Part Name *" required class="w-full px-3 py-2 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" />
-        <input type="text" name="child_material[]" placeholder="Material" class="w-full px-3 py-2 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" />
-        <input type="number" name="child_thickness[]" step="0.01" min="0" placeholder="Thickness (mm)" class="w-full px-3 py-2 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" />
-      </div>
-      <div class="grid sm:grid-cols-3 gap-3">
-        <input type="number" name="child_quantity[]" min="1" placeholder="Quantity" class="w-full px-3 py-2 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" />
-        <select name="child_quantity_unit[]" class="w-full px-3 py-2 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
-          <option value="pieces">Pieces</option>
-          <option value="sets">Sets</option>
-          <option value="pairs">Pairs</option>
-          <option value="kg">Kg</option>
-          <option value="tons">Tons</option>
-        </select>
-        <input type="text" name="child_notes[]" placeholder="Notes" class="w-full px-3 py-2 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" />
+      <div class="part-body px-4 pb-4 pt-3 space-y-3">
+        <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div>
+            <label class="block text-xs font-medium mb-1">Part Name <span class="text-danger">*</span></label>
+            <input type="text" name="child_part_name[]" placeholder="e.g. Battery Tray" required class="w-full px-3 py-2 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium mb-1">Part Number</label>
+            <input type="text" name="child_part_number[]" placeholder="Optional" class="w-full px-3 py-2 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium mb-1">Drawing Number</label>
+            <input type="text" name="child_drawing_number[]" placeholder="Optional" class="w-full px-3 py-2 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium mb-1">Revision</label>
+            <input type="text" name="child_revision[]" placeholder="Optional" class="w-full px-3 py-2 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" />
+          </div>
+        </div>
+        <div class="grid sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-medium mb-1">Material</label>
+            <input type="text" name="child_material[]" placeholder="Optional" class="w-full px-3 py-2 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium mb-1">Thickness (mm)</label>
+            <input type="number" name="child_thickness[]" step="0.01" min="0" placeholder="Optional" class="w-full px-3 py-2 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" />
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-xs font-medium mb-1">Quantity</label>
+              <input type="number" name="child_quantity[]" min="1" placeholder="Qty" class="w-full px-3 py-2 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium mb-1">Unit</label>
+              <select name="child_quantity_unit[]" class="w-full px-3 py-2 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+                <option value="pieces">Pieces</option><option value="sets">Sets</option><option value="pairs">Pairs</option><option value="kg">Kg</option><option value="tons">Tons</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <input type="hidden" name="child_notes[]" value="" />
+        <!-- Child Part Documents -->
+        <div class="mt-2 pt-3 border-t border-border/50">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-semibold text-text-primary">Documents <span class="text-danger">*</span></span>
+            <span class="cp-doc-count text-xs text-text-muted">0 files</span>
+          </div>
+          <div class="cp-doc-rows space-y-2"></div>
+          <button type="button" class="cp-add-doc mt-2 inline-flex items-center gap-1 px-2.5 py-1 border border-border hover:bg-surface-card rounded text-xs font-medium transition-colors">
+            <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+            Add Document
+          </button>
+          <div class="cp-doc-error hidden mt-2 text-xs text-danger">At least one document is required for this child part.</div>
+        </div>
       </div>
     `;
+
+    // Wire up collapse toggle
+    div.querySelector('[data-toggle-part]')!.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('.remove-child')) return;
+      const body = div.querySelector('.part-body') as HTMLElement;
+      const chevron = div.querySelector('.part-chevron') as HTMLElement;
+      body.classList.toggle('hidden');
+      chevron.classList.toggle('rotate-180');
+    });
+
+    // Wire up remove
     div.querySelector('.remove-child')!.addEventListener('click', () => { div.remove(); renumberChildParts(); });
+
+    // Wire up part name preview
+    const nameInput = div.querySelector('input[name="child_part_name[]"]') as HTMLInputElement;
+    const namePreview = div.querySelector('.child-part-name-preview') as HTMLElement;
+    nameInput.addEventListener('input', () => { namePreview.textContent = nameInput.value.trim(); });
+
+    // Wire up document add
+    const cpDocRows = div.querySelector('.cp-doc-rows') as HTMLElement;
+    const cpDocCount = div.querySelector('.cp-doc-count') as HTMLElement;
+    const cpDocError = div.querySelector('.cp-doc-error') as HTMLElement;
+    let cpDocCounter = 0;
+
+    div.querySelector('.cp-add-doc')!.addEventListener('click', () => addCpDoc());
+
+    function addCpDoc() {
+      cpDocCounter++;
+      const docIdx = cpDocCounter;
+      const row = document.createElement('div');
+      row.className = 'cp-doc-item grid grid-cols-[1fr_1fr_auto] gap-2 items-start p-2 bg-surface-card border border-border/50 rounded-lg';
+      row.innerHTML = `
+        <div>
+          <input type="text" name="cp_doc_name_${partIdx}_${docIdx}" placeholder="Document Name *" required class="w-full px-2.5 py-1.5 bg-surface-elevated border border-border rounded text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" />
+        </div>
+        <div>
+          <div class="cp-file-zone border border-dashed border-border rounded px-2.5 py-1.5 cursor-pointer hover:border-primary/50 transition-colors flex items-center gap-1">
+            <svg class="w-3 h-3 text-text-muted shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+            <span class="cp-file-label text-xs text-text-muted truncate">Choose file</span>
+            <input type="file" name="cp_doc_file_${partIdx}_${docIdx}" class="hidden" accept=".pdf,.xlsx,.xls,.docx,.doc,.step,.stp,.dxf,.dwg,.zip,.rar,.7z,.png,.jpg,.jpeg,.gif,.bmp,.tif,.tiff,.pptx,.csv,.igs,.iges" required />
+          </div>
+        </div>
+        <button type="button" class="cp-doc-remove w-6 h-6 flex items-center justify-center text-danger hover:bg-danger/10 rounded transition-colors text-sm">×</button>
+      `;
+
+      // Wire file input
+      const fileZone = row.querySelector('.cp-file-zone') as HTMLElement;
+      const fileInput = row.querySelector('input[type="file"]') as HTMLInputElement;
+      const fileLabel = row.querySelector('.cp-file-label') as HTMLElement;
+
+      fileZone.addEventListener('click', () => fileInput.click());
+      fileZone.addEventListener('dragover', (e) => { e.preventDefault(); fileZone.classList.add('border-primary'); });
+      fileZone.addEventListener('dragleave', () => fileZone.classList.remove('border-primary'));
+      fileZone.addEventListener('drop', (e) => {
+        e.preventDefault(); fileZone.classList.remove('border-primary');
+        if (e.dataTransfer?.files?.[0]) { const dt = new DataTransfer(); dt.items.add(e.dataTransfer.files[0]); fileInput.files = dt.files; updateCpFileLabel(fileInput, fileLabel); }
+      });
+      fileInput.addEventListener('change', () => updateCpFileLabel(fileInput, fileLabel));
+
+      // Remove
+      row.querySelector('.cp-doc-remove')!.addEventListener('click', () => { row.remove(); updateCpDocCount(); });
+
+      cpDocRows.appendChild(row);
+      updateCpDocCount();
+      cpDocError.classList.add('hidden');
+    }
+
+    function updateCpFileLabel(input: HTMLInputElement, label: HTMLElement) {
+      const file = input.files?.[0];
+      if (file) {
+        if (file.size > cpMaxFileSize) { alert(`File "${file.name}" exceeds 25 MB limit.`); input.value = ''; label.textContent = 'Choose file'; return; }
+        label.textContent = `${file.name} (${(file.size/1024).toFixed(0)} KB)`;
+        label.classList.remove('text-text-muted'); label.classList.add('text-text-primary');
+      } else {
+        label.textContent = 'Choose file';
+        label.classList.add('text-text-muted'); label.classList.remove('text-text-primary');
+      }
+    }
+
+    function updateCpDocCount() {
+      const count = cpDocRows.querySelectorAll('.cp-doc-item').length;
+      cpDocCount.textContent = `${count} file${count !== 1 ? 's' : ''}`;
+    }
+
+    // Start with one empty document row
+    addCpDoc();
+
     childPartsList.appendChild(div);
+    nameInput.focus();
   }
 
   function renumberChildParts() {
-    childPartsList.querySelectorAll(':scope > div').forEach((el, i) => {
-      el.querySelector('span')!.textContent = `Part #${i + 1}`;
+    childPartsList.querySelectorAll('.child-part-card').forEach((el, i) => {
+      const label = el.querySelector('.child-part-label');
+      if (label) label.textContent = `Child Part #${i + 1}`;
     });
     childPartCount = childPartsList.children.length;
+  }
+
+  // Validate child part documents
+  function validateChildPartDocs(): boolean {
+    const isAssembly = rfqType.value === 'assembly';
+    if (!isAssembly) return true;
+
+    const cards = childPartsList.querySelectorAll('.child-part-card');
+    if (cards.length === 0) return true; // No child parts added yet
+
+    let valid = true;
+    for (const card of cards) {
+      const docItems = card.querySelectorAll('.cp-doc-item');
+      const errorEl = card.querySelector('.cp-doc-error') as HTMLElement;
+
+      if (docItems.length === 0) {
+        errorEl.classList.remove('hidden');
+        valid = false;
+        continue;
+      }
+
+      // Check each doc has name and file
+      let cardValid = true;
+      for (const item of docItems) {
+        const nameInput = item.querySelector('input[type="text"]') as HTMLInputElement;
+        const fileInput = item.querySelector('input[type="file"]') as HTMLInputElement;
+        if (!nameInput.value.trim() || !fileInput.files?.length) { cardValid = false; break; }
+      }
+
+      if (!cardValid) {
+        errorEl.textContent = 'Each document must have a name and file selected.';
+        errorEl.classList.remove('hidden');
+        valid = false;
+      } else {
+        errorEl.classList.add('hidden');
+      }
+    }
+    return valid;
   }
 
   // --- Program Volumes ---
@@ -762,45 +1063,132 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
     volumesContainer.appendChild(div);
   }
 
-  // --- Attachments ---
-  const zone = document.getElementById('attachment-zone')!;
-  const fileInput = document.getElementById('file-input') as HTMLInputElement;
-  const fileList = document.getElementById('file-list')!;
-  const maxSize = 10 * 1024 * 1024;
-  let files: File[] = [];
+  // --- Customer Documents ---
+  const docRows = document.getElementById('doc-rows')!;
+  const addDocBtn = document.getElementById('add-doc-row')!;
+  const docValidationMsg = document.getElementById('doc-validation-msg')!;
+  const maxFileSize = 25 * 1024 * 1024; // 25 MB
+  let docCounter = 0;
 
-  zone.addEventListener('click', () => fileInput.click());
-  zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('border-primary'); });
-  zone.addEventListener('dragleave', () => zone.classList.remove('border-primary'));
-  zone.addEventListener('drop', (e) => {
-    e.preventDefault();
-    zone.classList.remove('border-primary');
-    if (e.dataTransfer?.files) addFiles(e.dataTransfer.files);
-  });
-  fileInput.addEventListener('change', () => { if (fileInput.files) addFiles(fileInput.files); });
+  function createDocRow(autoFocus = false) {
+    docCounter++;
+    const idx = docCounter;
+    const row = document.createElement('div');
+    row.className = 'doc-row p-4 bg-surface-elevated border border-border rounded-lg space-y-3';
+    row.dataset.idx = String(idx);
+    row.innerHTML = `
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-medium text-text-muted">Document #${docRows.querySelectorAll('.doc-row').length + 1}</span>
+        <button type="button" class="doc-remove text-xs text-danger hover:underline">Remove</button>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-medium mb-1">Document Name <span class="text-danger">*</span></label>
+          <input type="text" name="doc_name_${idx}" placeholder="e.g. Customer RFQ, Drawing, Specification..." class="w-full px-3 py-2 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" required />
+        </div>
+        <div>
+          <label class="block text-xs font-medium mb-1">File <span class="text-danger">*</span></label>
+          <div class="doc-file-zone border border-dashed border-border rounded-lg px-3 py-2 cursor-pointer hover:border-primary/50 transition-colors flex items-center gap-2">
+            <svg class="w-4 h-4 text-text-muted shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+            <span class="doc-file-label text-sm text-text-muted truncate">Choose file or drag here</span>
+            <input type="file" name="doc_file_${idx}" class="hidden" accept=".pdf,.xlsx,.xls,.docx,.doc,.step,.stp,.dxf,.dwg,.zip,.rar,.7z,.png,.jpg,.jpeg,.gif,.bmp,.tif,.tiff,.pptx,.csv,.igs,.iges" required />
+          </div>
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs font-medium mb-1">Remarks <span class="text-text-muted font-normal">(optional)</span></label>
+        <input type="text" name="doc_remarks_${idx}" placeholder="Any notes about this document..." class="w-full px-3 py-2 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+      </div>
+    `;
+    docRows.appendChild(row);
 
-  function addFiles(newFiles: FileList) {
-    for (const f of Array.from(newFiles)) {
-      if (f.size > maxSize) { alert(`${f.name} exceeds 10 MB limit`); continue; }
-      files.push(f);
+    // Wire up file input
+    const fileZone = row.querySelector('.doc-file-zone') as HTMLElement;
+    const fileInput = row.querySelector('input[type="file"]') as HTMLInputElement;
+    const fileLabel = row.querySelector('.doc-file-label') as HTMLElement;
+
+    fileZone.addEventListener('click', () => fileInput.click());
+    fileZone.addEventListener('dragover', (e) => { e.preventDefault(); fileZone.classList.add('border-primary'); });
+    fileZone.addEventListener('dragleave', () => fileZone.classList.remove('border-primary'));
+    fileZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      fileZone.classList.remove('border-primary');
+      if (e.dataTransfer?.files?.[0]) {
+        const dt = new DataTransfer();
+        dt.items.add(e.dataTransfer.files[0]);
+        fileInput.files = dt.files;
+        updateFileLabel(fileInput, fileLabel);
+      }
+    });
+    fileInput.addEventListener('change', () => updateFileLabel(fileInput, fileLabel));
+
+    // Remove button
+    row.querySelector('.doc-remove')!.addEventListener('click', () => {
+      row.remove();
+      renumberDocRows();
+      validateDocs();
+    });
+
+    if (autoFocus) {
+      const nameInput = row.querySelector('input[type="text"]') as HTMLInputElement;
+      nameInput.focus();
     }
-    renderFiles();
+
+    docValidationMsg.classList.add('hidden');
   }
 
-  function renderFiles() {
-    fileList.innerHTML = files.map((f, i) => `
-      <li class="flex items-center justify-between px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm">
-        <span class="truncate mr-2">${f.name} <span class="text-text-muted">(${(f.size / 1024).toFixed(0)} KB)</span></span>
-        <button type="button" data-idx="${i}" class="remove-file text-danger hover:text-danger/80 text-xs font-medium">Remove</button>
-      </li>
-    `).join('');
-    fileList.querySelectorAll('.remove-file').forEach(btn => {
-      btn.addEventListener('click', () => {
-        files.splice(Number((btn as HTMLElement).dataset.idx), 1);
-        renderFiles();
-      });
+  function updateFileLabel(input: HTMLInputElement, label: HTMLElement) {
+    const file = input.files?.[0];
+    if (file) {
+      if (file.size > maxFileSize) {
+        alert(`File "${file.name}" exceeds 25 MB limit.`);
+        input.value = '';
+        label.textContent = 'Choose file or drag here';
+        label.classList.add('text-text-muted');
+        label.classList.remove('text-text-primary');
+        return;
+      }
+      label.textContent = `${file.name} (${(file.size / 1024).toFixed(0)} KB)`;
+      label.classList.remove('text-text-muted');
+      label.classList.add('text-text-primary');
+    } else {
+      label.textContent = 'Choose file or drag here';
+      label.classList.add('text-text-muted');
+      label.classList.remove('text-text-primary');
+    }
+  }
+
+  function renumberDocRows() {
+    docRows.querySelectorAll('.doc-row').forEach((row, i) => {
+      const label = row.querySelector('.text-xs.font-medium.text-text-muted');
+      if (label) label.textContent = `Document #${i + 1}`;
     });
   }
+
+  function validateDocs(): boolean {
+    const rows = docRows.querySelectorAll('.doc-row');
+    if (rows.length === 0) {
+      docValidationMsg.classList.remove('hidden');
+      return false;
+    }
+    // Check each row has a name and file
+    for (const row of rows) {
+      const nameInput = row.querySelector('input[type="text"][name^="doc_name"]') as HTMLInputElement;
+      const fileInput = row.querySelector('input[type="file"]') as HTMLInputElement;
+      if (!nameInput.value.trim() || !fileInput.files?.length) {
+        docValidationMsg.textContent = 'Each document must have a name and file selected.';
+        docValidationMsg.classList.remove('hidden');
+        return false;
+      }
+    }
+    docValidationMsg.classList.add('hidden');
+    return true;
+  }
+
+  addDocBtn.addEventListener('click', () => createDocRow(true));
+
+  // Start with one empty row
+  createDocRow();
 
   // --- Timeline Validation & Auto-Suggestions ---
   const dateFields = ['rfq_received_date', 'customer_decision_date', 'sop_date'];
@@ -832,15 +1220,206 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
 
   dateFields.forEach(f => dateInputs[f].addEventListener('change', validateTimeline));
 
-  // Prevent form submission with invalid timeline
+  // --- Section Validation System ---
+  const MANDATORY_SECTIONS = [1, 2, 3, 4, 5, 6, 7, 8]; // Technical=7, CustomerDocs=8
+  const highlightClass = 'border-danger';
+  const normalClass = 'border-border';
+
+  function validateSection(sectionNum: number): { valid: boolean; message: string } {
+    switch (sectionNum) {
+      case 1: {
+        // RFQ Info: rfq_type and manufacturing_process both have defaults — always valid
+        return { valid: true, message: '' };
+      }
+      case 2: {
+        // Customer: customer_id required
+        const cust = (document.getElementById('customer_id') as HTMLSelectElement).value;
+        return cust ? { valid: true, message: '' } : { valid: false, message: 'Please select a customer.' };
+      }
+      case 3: {
+        // Product: part_name required
+        const pn = (document.getElementById('part_name') as HTMLInputElement).value.trim();
+        return pn ? { valid: true, message: '' } : { valid: false, message: 'Part Name is required.' };
+      }
+      case 4: {
+        // Program Info: at least 1 volume entry
+        const rows = document.querySelectorAll('#program-volumes .pv-row');
+        if (rows.length === 0) return { valid: false, message: 'At least one yearly volume is required.' };
+        // Check that at least one has a value
+        let hasVolume = false;
+        rows.forEach(row => {
+          const vol = (row.querySelector('input[name="pv_volume[]"]') as HTMLInputElement)?.value;
+          if (vol && parseInt(vol) > 0) hasVolume = true;
+        });
+        return hasVolume ? { valid: true, message: '' } : { valid: false, message: 'Please enter at least one volume.' };
+      }
+      case 5: {
+        // Timeline: rfq_received_date required
+        const rd = (document.getElementById('rfq_received_date') as HTMLInputElement).value;
+        return rd ? { valid: true, message: '' } : { valid: false, message: 'RFQ Received Date is required.' };
+      }
+      case 6: {
+        // Time Planning: quote_submission_due_date required
+        const qsd = (document.getElementById('timeline_submission_date') as HTMLInputElement).value;
+        return qsd ? { valid: true, message: '' } : { valid: false, message: 'Target Quote Submission Date is required.' };
+      }
+      case 7: {
+        // Technical Info: at least one checkbox checked
+        const checkboxes = document.querySelectorAll('[data-section="7"] input[type="checkbox"]');
+        let checked = false;
+        checkboxes.forEach(cb => { if ((cb as HTMLInputElement).checked) checked = true; });
+        return checked ? { valid: true, message: '' } : { valid: false, message: 'Please indicate at least one available technical document type.' };
+      }
+      case 8: {
+        // Customer Documents: handled by existing validateDocs()
+        return validateDocs() ? { valid: true, message: '' } : { valid: false, message: 'At least one customer document is required.' };
+      }
+      default:
+        return { valid: true, message: '' };
+    }
+  }
+
+  function updateSectionIndicator(sectionNum: number, valid: boolean, message: string) {
+    const section = document.querySelector(`[data-section="${sectionNum}"]`) as HTMLElement;
+    if (!section) return;
+    const status = section.querySelector('.section-status') as HTMLElement;
+    if (!status) return;
+    status.classList.remove('hidden');
+    if (valid) {
+      status.textContent = '✓';
+      status.className = 'section-status text-xs font-medium px-2 py-0.5 rounded-full bg-success/10 text-success';
+      section.classList.remove('border-danger/50');
+      section.classList.add('border-border');
+    } else {
+      status.textContent = 'Required';
+      status.className = 'section-status text-xs font-medium px-2 py-0.5 rounded-full bg-danger/10 text-danger';
+      section.classList.remove('border-border');
+      section.classList.add('border-danger/50');
+    }
+  }
+
+  function highlightMissingFields(sectionNum: number) {
+    const section = document.querySelector(`[data-section="${sectionNum}"]`) as HTMLElement;
+    if (!section) return;
+    // Highlight specific fields based on section
+    const fieldMap: Record<number, string[]> = {
+      2: ['customer_id'],
+      3: ['part_name'],
+      5: ['rfq_received_date'],
+      6: ['timeline_submission_date'],
+    };
+    const fields = fieldMap[sectionNum] || [];
+    for (const fieldId of fields) {
+      const el = document.getElementById(fieldId) as HTMLElement;
+      if (el) {
+        const isEmpty = (el as HTMLInputElement).value === '' || (el as HTMLSelectElement).value === '';
+        if (isEmpty) {
+          el.classList.remove(normalClass);
+          el.classList.add(highlightClass);
+        }
+      }
+    }
+  }
+
+  function clearFieldHighlights() {
+    document.querySelectorAll(`.${highlightClass}`).forEach(el => {
+      if (el.tagName === 'INPUT' || el.tagName === 'SELECT') {
+        el.classList.remove(highlightClass);
+        el.classList.add(normalClass);
+      }
+    });
+  }
+
+  function validateAllSections(): { allValid: boolean; firstFailure: number | null } {
+    clearFieldHighlights();
+    let allValid = true;
+    let firstFailure: number | null = null;
+
+    for (const num of MANDATORY_SECTIONS) {
+      const result = validateSection(num);
+      updateSectionIndicator(num, result.valid, result.message);
+      if (!result.valid) {
+        allValid = false;
+        if (firstFailure === null) firstFailure = num;
+        highlightMissingFields(num);
+      }
+    }
+
+    // Also validate child parts if assembly
+    if (rfqType.value === 'assembly' && childPartsList.querySelectorAll('.child-part-card').length > 0) {
+      if (!validateChildPartDocs()) {
+        allValid = false;
+        if (firstFailure === null) firstFailure = -1; // Special marker for child parts
+      }
+    }
+
+    return { allValid, firstFailure };
+  }
+
+  // Prevent form submission with invalid timeline or missing documents
   document.querySelector('form')?.addEventListener('submit', (e) => {
+    const submitter = (e as SubmitEvent).submitter as HTMLButtonElement | null;
+    const isDraft = submitter?.value === 'draft';
+
+    // Skip validation for drafts
+    if (isDraft) return;
+
+    // Run full section validation
+    const { allValid, firstFailure } = validateAllSections();
+
+    if (!allValid && firstFailure !== null) {
+      e.preventDefault();
+
+      if (firstFailure === -1) {
+        // Child parts failure
+        const cpSection = document.getElementById('child-parts-section');
+        if (cpSection && !cpSection.hasAttribute('open')) cpSection.setAttribute('open', '');
+        childPartsList.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } else {
+        // Open the failed section
+        const section = document.querySelector(`[data-section="${firstFailure}"]`) as HTMLDetailsElement;
+        if (section && !section.open) section.setAttribute('open', '');
+        setTimeout(() => section?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 100);
+      }
+      return;
+    }
+
+    // Also validate timeline consistency
     if (!validateTimeline()) {
       e.preventDefault();
-      // Open the timeline section if closed
       const details = dateInputs.rfq_received_date.closest('details');
       if (details && !details.open) details.setAttribute('open', '');
       dateInputs[Object.keys(dateErrors).find(f => !dateErrors[f].classList.contains('hidden')) || 'rfq_received_date'].focus();
     }
+  });
+
+  // Live validation: update indicators as user fills in fields
+  ['customer_id', 'part_name', 'rfq_received_date', 'timeline_submission_date'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('change', () => {
+      const sectionEl = el.closest('[data-section]') as HTMLElement;
+      if (sectionEl) {
+        const num = parseInt(sectionEl.dataset.section!);
+        const result = validateSection(num);
+        updateSectionIndicator(num, result.valid, result.message);
+        if (result.valid) { el.classList.remove(highlightClass); el.classList.add(normalClass); }
+      }
+    });
+  });
+
+  // Live: program volumes
+  const pvObserver = new MutationObserver(() => {
+    const result = validateSection(4);
+    updateSectionIndicator(4, result.valid, result.message);
+  });
+  pvObserver.observe(document.getElementById('program-volumes')!, { childList: true, subtree: true });
+
+  // Live: technical checkboxes
+  document.querySelectorAll('[data-section="7"] input[type="checkbox"]').forEach(cb => {
+    cb.addEventListener('change', () => {
+      const result = validateSection(7);
+      updateSectionIndicator(7, result.valid, result.message);
+    });
   });
 
   // Auto-suggestions when RFQ Received Date is set

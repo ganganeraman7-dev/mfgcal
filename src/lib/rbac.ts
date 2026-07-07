@@ -12,7 +12,7 @@ const ALL_PERMS: Permission[] = ['view','create','edit','delete','approve','expo
 
 const MATRIX: Record<Resource, Partial<Record<AccessType, Permission[]>>> = {
   rfqs: {
-    admin: ['view','create','edit','delete','approve','export','download'],
+    admin: ['view','edit','delete','approve','export','download'],
     management: ['view','approve','export','download'],
     business_development: ALL_PERMS,
     product_development: ['view','edit','download'],
@@ -133,6 +133,15 @@ for (const resource of Object.keys(MATRIX) as Resource[]) {
   MATRIX[resource].business_development = [...(MATRIX[resource].admin ?? [])];
 }
 
+// ============================================================
+// BD-SPECIFIC PERMISSION: RFQ Creation
+// ============================================================
+// Business Development OWNS the RFQ creation process. Admin is a system
+// administrator and should NOT create RFQs via the UI. The parity loop above
+// copies Admin's rfqs permissions (which exclude 'create') to BD, so we
+// explicitly grant 'create' to BD here.
+MATRIX.rfqs.business_development = [...(MATRIX.rfqs.business_development ?? []), 'create'];
+
 /** Resolve access_type from user object — prefers access_type, falls back to legacy role mapping */
 export function resolveAccessType(user: { access_type?: string | null; role?: string | null; department?: string | null }): AccessType {
   if (user.access_type && ACCESS_TYPES.includes(user.access_type as AccessType)) return user.access_type as AccessType;
@@ -237,7 +246,7 @@ export function getWorkflowRole(user: { access_type?: string | null; role?: stri
 }
 
 export function canCreateRfqWorkflow(at: AccessType): boolean {
-  return at === 'business_development' || at === 'admin';
+  return at === 'business_development';
 }
 
 /**

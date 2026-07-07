@@ -222,16 +222,43 @@ export async function advanceWorkflow(
       const projectId = rfqRow?.project_id || null;
       const rfqNumber = rfqRow?.rfq_number || rfqId;
 
-      // Load department targets (which departments should review this RFQ).
+      // Load department targets — only parallel review departments (MFG_ENG, TOOL_ENG, MATERIAL, SOURCING)
       const targets = await db.prepare(
-        `SELECT t.department_id, t.target_date, d.department_name
+        `SELECT t.department_id, t.target_date, d.department_name, d.department_code
          FROM rfq_department_targets t JOIN departments d ON t.department_id = d.id
-         WHERE t.rfq_id = ? AND t.company_id = ?`
-      ).bind(rfqId, companyId).all<{ department_id: string; target_date: string; department_name: string }>();
+         WHERE t.rfq_id = ? AND t.company_id = ? AND d.department_code IN ('MFG_ENG', 'TOOL_ENG', 'MATERIAL', 'SOURCING')`
+      ).bind(rfqId, companyId).all<{ department_id: string; target_date: string; department_name: string; department_code: string }>();
 
       const targetRows = targets.results || [];
       if (targetRows.length === 0) {
         return { success: false, error: 'Cannot start Department Review: select at least one department (with a target date) before sending for review.' };
+      }
+
+      // Validate: every assigned department (except Pricing/Management) must have at least 1 handoff document
+      const { results: handoffDocs } = await db.prepare(
+        `SELECT department_id, COUNT(*) as doc_count FROM documents
+         WHERE rfq_id = ? AND company_id = ? AND source_type = 'department_handoff'
+         GROUP BY department_id`
+      ).bind(rfqId, companyId).all<{ department_id: string; doc_count: number }>();
+
+      const docCountByDept: Record<string, number> = {};
+      for (const row of handoffDocs || []) {
+        docCountByDept[row.department_id] = row.doc_count;
+      }
+
+      // Only require documents for parallel review departments (exclude Pricing, Management, BD, PD)
+      const parallelDeptCodes = new Set(['MFG_ENG', 'TOOL_ENG', 'MATERIAL', 'SOURCING']);
+      const { results: deptCodeLookup } = await db.prepare(
+        `SELECT id, department_code FROM departments WHERE company_id = ?`
+      ).bind(companyId).all<{ id: string; department_code: string }>();
+      const deptIdToCode: Record<string, string> = {};
+      for (const d of deptCodeLookup || []) { deptIdToCode[d.id] = d.department_code; }
+
+      const parallelTargetRows = targetRows.filter(t => parallelDeptCodes.has(deptIdToCode[t.department_id] || ''));
+      const deptsWithoutDocs = parallelTargetRows.filter(t => !docCountByDept[t.department_id] || docCountByDept[t.department_id] < 1);
+      if (deptsWithoutDocs.length > 0) {
+        const deptNames = deptsWithoutDocs.map(t => t.department_name).join(', ');
+        return { success: false, error: `Please upload at least one document for every assigned department before submitting this RFQ for parallel review. Missing documents for: ${deptNames}` };
       }
 
       const unassigned: string[] = [];
