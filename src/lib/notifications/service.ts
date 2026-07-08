@@ -57,30 +57,38 @@ function buildMessage(p: NotificationPayload): string {
 // ============================================================
 
 export async function getRecipientsByDept(db: D1Database, companyId: string, deptCode: string): Promise<Recipient[]> {
-  const { results } = await db.prepare(
-    `SELECT u.id as user_id, u.email, u.first_name || ' ' || u.last_name as name FROM users u JOIN departments d ON u.department_id = d.id WHERE d.department_code = ? AND u.company_id = ? AND u.is_active = 1`
-  ).bind(deptCode, companyId).all<Recipient>();
-  return results || [];
+  try {
+    const { results } = await db.prepare(
+      `SELECT u.id as user_id, u.email, u.name FROM users u WHERE u.access_type = ? AND u.company_id = ?`
+    ).bind(deptCode === 'BD' ? 'business_development' : deptCode === 'PD' ? 'product_development' : deptCode === 'PRICING' ? 'customer_pricing' : deptCode === 'MGMT' ? 'management' : deptCode, companyId).all<Recipient>();
+    return results || [];
+  } catch { return []; }
 }
 
 export async function getRecipientById(db: D1Database, userId: string): Promise<Recipient | null> {
-  return db.prepare(
-    `SELECT id as user_id, email, first_name || ' ' || last_name as name FROM users WHERE id = ? AND is_active = 1`
-  ).bind(userId).first<Recipient>();
+  try {
+    return db.prepare(
+      `SELECT id as user_id, email, name FROM users WHERE id = ?`
+    ).bind(userId).first<Recipient>();
+  } catch { return null; }
 }
 
 export async function getDeptHead(db: D1Database, companyId: string, deptCode: string): Promise<Recipient | null> {
-  // First user in dept (in production: use a dept_head_id column)
-  return db.prepare(
-    `SELECT u.id as user_id, u.email, u.first_name || ' ' || u.last_name as name FROM users u JOIN departments d ON u.department_id = d.id WHERE d.department_code = ? AND u.company_id = ? AND u.is_active = 1 ORDER BY u.created_at LIMIT 1`
-  ).bind(deptCode, companyId).first<Recipient>();
+  try {
+    const accessType = deptCode === 'BD' ? 'business_development' : deptCode === 'PD' ? 'product_development' : deptCode === 'PRICING' ? 'customer_pricing' : deptCode === 'MGMT' ? 'management' : deptCode;
+    return db.prepare(
+      `SELECT id as user_id, email, name FROM users WHERE access_type = ? AND company_id = ? ORDER BY created_at LIMIT 1`
+    ).bind(accessType, companyId).first<Recipient>();
+  } catch { return null; }
 }
 
 export async function getParticipatingDepts(db: D1Database, companyId: string, rfqId: string): Promise<Recipient[]> {
-  const { results } = await db.prepare(
-    `SELECT DISTINCT u.id as user_id, u.email, u.first_name || ' ' || u.last_name as name FROM rfq_department_tasks dt JOIN users u ON dt.assigned_to = u.id WHERE dt.rfq_id = ? AND dt.company_id = ?`
-  ).bind(rfqId, companyId).all<Recipient>();
-  return results || [];
+  try {
+    const { results } = await db.prepare(
+      `SELECT DISTINCT u.id as user_id, u.email, u.name FROM rfq_department_tasks dt JOIN users u ON dt.assigned_to = u.id WHERE dt.rfq_id = ? AND dt.company_id = ?`
+    ).bind(rfqId, companyId).all<Recipient>();
+    return results || [];
+  } catch { return []; }
 }
 
 // ============================================================

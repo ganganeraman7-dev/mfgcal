@@ -1,6 +1,7 @@
 ---
 import { SQL, REMINDER_SQL, DATE_NOW_IST, todayIST } from '../lib/rfq-filters';
 import { formatCompactCurrency } from '../lib/currency';
+import { getPendingReminderCount } from '../lib/reminders/service';
 import WorkQueue from './WorkQueue.astro';
 import PersonalNotifications from './PersonalNotifications.astro';
 
@@ -53,6 +54,10 @@ const recentActivity = await db.prepare("SELECT type, description, created_at FR
 // Personal Notifications
 const personalNotifs = await db.prepare("SELECT id, type, title, message, link, created_at FROM notifications WHERE user_id=? AND is_read=0 ORDER BY created_at DESC LIMIT 10").bind(user.id).all().catch(()=>({results:[]}));
 
+// Pending Reminder Actions KPI
+let pendingReminderCount = 0;
+try { pendingReminderCount = await getPendingReminderCount(db, cid); } catch (_) {}
+
 function timeAgo(date: string) { const d = Date.now()-new Date(date).getTime(); const m=Math.floor(d/60000); if(m<60) return `${m}m ago`; const h=Math.floor(m/60); if(h<24) return `${h}h ago`; return `${Math.floor(h/24)}d ago`; }
 function daysOverdue(due: string): number { return Math.max(0, Math.round((new Date(today+'T00:00:00Z').getTime()-new Date(due+'T00:00:00Z').getTime())/86400000)); }
 ---
@@ -68,6 +73,9 @@ function daysOverdue(due: string): number { return Math.max(0, Math.round((new D
     </a>
     <a href="/workspace/rfqs/?due_date=overdue&status=open" class:list={["bg-surface-card border rounded-lg p-3 hover:bg-surface-elevated transition-colors", (overdueCount?.c||0)>0?"border-danger/50":"border-border"]}>
       <p class="text-text-muted text-xs">Overdue</p><p class:list={["text-2xl font-bold mt-1",(overdueCount?.c||0)>0?"text-danger":""]}>{overdueCount?.c||0}</p>
+    </a>
+    <a href="/workspace/rfqs/?due_date=due_today_overdue&status=open" class:list={["bg-surface-card border rounded-lg p-3 hover:bg-surface-elevated transition-colors", pendingReminderCount>0?"border-orange-500/50":"border-border"]}>
+      <p class="text-text-muted text-xs">Pending Reminders</p><p class:list={["text-2xl font-bold mt-1", pendingReminderCount>0?"text-orange-400":""]}>{pendingReminderCount}</p>
     </a>
     <a href="/workspace/rfqs/?status=won" class="bg-surface-card border border-success/30 rounded-lg p-3 hover:border-success/50 hover:bg-surface-elevated transition-colors">
       <p class="text-text-muted text-xs">Won</p><p class="text-2xl font-bold mt-1 text-success">{wonN}</p>
