@@ -16,13 +16,17 @@ const deptLabel = DEPT_LABELS[deptType] || deptType;
 // and queue items are always consistent between Dashboard and My Queue.
 const queueItems = await loadWorkQueue(db, { ...user, access_type: deptType });
 
-// KPIs — derived from the same rfq_department_tasks table that loadWorkQueue queries.
-// We still use lightweight COUNT queries for numeric KPIs (cheaper than loading full rows).
+// KPIs — must match exactly the same definitions used by the My Tasks page
+// to prevent any count discrepancies between Dashboard and My Tasks.
+// - Assigned: status = 'assigned' only (NOT including in_progress)
+// - In Progress: status = 'in_progress'
+// - Completed: status = 'completed'
+// - Overdue: target_date < today AND status NOT IN ('completed','rejected')
 const [assigned, inProgress, completed, overdue] = await Promise.all([
-  db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to=? AND status IN ('assigned','in_progress')`).bind(user.id).first().catch(()=>({c:0})),
+  db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to=? AND status='assigned'`).bind(user.id).first().catch(()=>({c:0})),
   db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to=? AND status='in_progress'`).bind(user.id).first().catch(()=>({c:0})),
   db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to=? AND status='completed'`).bind(user.id).first().catch(()=>({c:0})),
-  db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to=? AND status='assigned' AND created_at < date('now','-7 days')`).bind(user.id).first().catch(()=>({c:0})),
+  db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to=? AND target_date < date('now') AND status NOT IN ('completed','rejected')`).bind(user.id).first().catch(()=>({c:0})),
 ]);
 
 console.info('[DeptReviewerDashboard] Tasks loaded', JSON.stringify({
@@ -54,7 +58,7 @@ function timeAgo(date: string) {
   <!-- KPIs -->
   <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
     <a href="/workspace/tasks/?status=assigned" class="bg-surface-card border border-border rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors">
-      <p class="text-text-muted text-xs">My Assigned</p>
+      <p class="text-text-muted text-xs">Assigned</p>
       <p class="text-2xl font-bold mt-1 text-primary">{assigned?.c||0}</p>
     </a>
     <a href="/workspace/tasks/?status=in_progress" class="bg-surface-card border border-primary/30 rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors">
@@ -65,10 +69,10 @@ function timeAgo(date: string) {
       <p class="text-text-muted text-xs">Completed</p>
       <p class="text-2xl font-bold mt-1 text-success">{completed?.c||0}</p>
     </a>
-    <div class="bg-surface-card border border-danger/30 rounded-lg p-3">
+    <a href="/workspace/tasks/?status=overdue" class="bg-surface-card border border-danger/30 rounded-lg p-3 hover:border-danger/50 hover:bg-surface-elevated transition-colors">
       <p class="text-text-muted text-xs">Overdue</p>
       <p class="text-2xl font-bold mt-1 text-danger">{overdue?.c||0}</p>
-    </div>
+    </a>
   </div>
 
   <!-- Work Queue -->

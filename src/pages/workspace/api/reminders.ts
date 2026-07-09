@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 export const prerender = false;
 import type { APIRoute } from 'astro';
 import { resolveAccessType } from '../../../lib/rbac';
-import { sendReminder, sendEscalation, checkCooldown, canSendReminder, canEscalate, getReminderHistory } from '../../../lib/reminders/service';
+import { sendReminder, sendEscalation, checkCooldown, canSendReminder, canEscalate, getReminderHistory, resolveEscalationEmails } from '../../../lib/reminders/service';
 
 const json = (d: any, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json' } });
 
@@ -61,6 +61,18 @@ export const POST: APIRoute = async ({ locals, request }) => {
       }
       const history = await getReminderHistory(db, body.rfq_id, user.company_id);
       return json({ history });
+    }
+
+    if (action === 'resolve_escalation_emails') {
+      if (!canEscalate(accessType)) {
+        return json({ error: 'Forbidden' }, 403);
+      }
+      const emails = await resolveEscalationEmails(db, {
+        rfq_id: body.rfq_id,
+        company_id: user.company_id,
+        department_code: body.department_code,
+      });
+      return json({ emails });
     }
 
     return json({ error: 'Invalid action' }, 400);

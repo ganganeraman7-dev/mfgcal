@@ -270,6 +270,28 @@ if (Astro.request.method === 'POST') {
           return Astro.redirect(`/workspace/rfqs/${rfqId}?fill_commercial=1&error=${encodeURIComponent('Please complete required fields: ' + missing.join(', '))}#commercial-quotation`);
         }
       }
+      // PD Consolidation → Customer Pricing: validate all parallel reviews complete + min 1 consolidation document
+      if (rfq.status === 'consolidation' && newStatus === 'costing') {
+        // Check all parallel department reviews are completed
+        const pendingDepts = await db.prepare(
+          "SELECT d.department_name FROM rfq_department_tasks dt JOIN departments d ON dt.department_id = d.id WHERE dt.rfq_id = ? AND dt.company_id = ? AND dt.status != 'completed'"
+        ).bind(rfqId, user.company_id).all<{ department_name: string }>();
+        if (pendingDepts.results && pendingDepts.results.length > 0) {
+          const deptNames = pendingDepts.results.map(d => d.department_name).join(', ');
+          return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('All assigned parallel department reviews must be completed before Product Development can perform Consolidation. Pending: ' + deptNames)}`);
+        }
+        // Check minimum 1 PD consolidation document
+        const pdDocCount = await db.prepare(
+          "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = 'pd_consolidation'"
+        ).bind(rfqId, user.company_id).first<{ cnt: number }>();
+        if (!pdDocCount || pdDocCount.cnt < 1) {
+          return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('Please upload at least one Product Development Consolidation document before submitting this RFQ to Customer Pricing.')}`);
+        }
+        // Lock all PD consolidation documents upon submission
+        const lockTs = new Date().toISOString().replace('T', ' ').slice(0, 19);
+        await db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = 'pd_consolidation' AND is_locked = 0")
+          .bind(lockTs, rfqId, user.company_id).run();
+      }
       const result = await advanceWorkflow(db, rfqId, rfq.status, newStatus, user.id, user.company_id!);
       if (!result.success) {
         return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent(result.error || 'Transition failed.')}`);
@@ -702,6 +724,67 @@ if (Astro.request.method === 'POST') {
       if (!['assigned', 'in_progress'].includes(task.status)) {
         return Astro.redirect(`/workspace/rfqs/${rfqId}?error=Task cannot be completed from current status`);
       }
+
+      // Manufacturing Engineering: validate minimum 1 document before submission
+      if (resolveAccessType(user) === 'manufacturing_engineering') {
+        const mfgDocCount = await db.prepare(
+          "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = 'mfg_review'"
+        ).bind(rfqId, user.company_id).first<{ cnt: number }>();
+        if (!mfgDocCount || mfgDocCount.cnt < 1) {
+          return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('Please upload at least one Manufacturing Engineering document before submitting your review.')}`);
+        }
+        // Lock all MFG Engineering review documents upon submission
+        stmts.push(
+          db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = 'mfg_review' AND is_locked = 0")
+            .bind(ts, rfqId, user.company_id)
+        );
+      }
+
+      // Tool Engineering: validate minimum 1 document before submission
+      if (resolveAccessType(user) === 'tool_engineering') {
+        const toolEngDocCount = await db.prepare(
+          "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = 'tool_eng_review'"
+        ).bind(rfqId, user.company_id).first<{ cnt: number }>();
+        if (!toolEngDocCount || toolEngDocCount.cnt < 1) {
+          return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('Please upload at least one Tool Engineering document before submitting your review.')}`);
+        }
+        // Lock all Tool Engineering review documents upon submission
+        stmts.push(
+          db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = 'tool_eng_review' AND is_locked = 0")
+            .bind(ts, rfqId, user.company_id)
+        );
+      }
+
+      // Material: validate minimum 1 document before submission
+      if (resolveAccessType(user) === 'material') {
+        const materialDocCount = await db.prepare(
+          "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = 'material_review'"
+        ).bind(rfqId, user.company_id).first<{ cnt: number }>();
+        if (!materialDocCount || materialDocCount.cnt < 1) {
+          return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('Please upload at least one Material document before submitting your review.')}`);
+        }
+        // Lock all Material review documents upon submission
+        stmts.push(
+          db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = 'material_review' AND is_locked = 0")
+            .bind(ts, rfqId, user.company_id)
+        );
+      }
+
+      // Sourcing: validate minimum 1 document before submission
+      if (resolveAccessType(user) === 'sourcing') {
+        const sourcingDocCount = await db.prepare(
+          "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = 'sourcing_review'"
+        ).bind(rfqId, user.company_id).first<{ cnt: number }>();
+        if (!sourcingDocCount || sourcingDocCount.cnt < 1) {
+          return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('Please upload at least one Sourcing document before submitting your review.')}`);
+        }
+        // Lock all Sourcing review documents upon submission
+        stmts.push(
+          db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = 'sourcing_review' AND is_locked = 0")
+            .bind(ts, rfqId, user.company_id)
+        );
+      }
+
       stmts.push(
         db.prepare("UPDATE rfq_department_tasks SET status = 'completed', remarks = ?, actual_completion_date = ?, updated_at = ? WHERE id = ?")
           .bind(remarks, ts.slice(0, 10), ts, taskId)
@@ -1740,7 +1823,384 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         </div>
 
         <!-- Department Document Handoff Script -->
-        <script src="/handoff-ui.js" defer></script>
+        <script src="/handoff-ui.js?v=2" defer></script>
+
+        <!-- Parallel Review Readiness Checklist -->
+        <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="parallel-review-readiness" data-rfq-id={rfqId}>
+          <div class="px-4 py-3 border-b border-border">
+            <h3 class="text-sm font-semibold text-text-primary flex items-center gap-2">
+              <svg class="w-4 h-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+              Parallel Review Readiness
+            </h3>
+            <p class="text-[10px] text-text-muted mt-0.5">Complete all requirements before sending for department review</p>
+          </div>
+          <div class="px-4 py-3">
+            <div id="readiness-checklist" class="space-y-0.5">
+              <p class="text-xs text-text-muted">Loading...</p>
+            </div>
+            <div id="readiness-summary" class="hidden"></div>
+            <div id="readiness-status" class="hidden mt-3 pt-3 border-t border-border/50"></div>
+          </div>
+        </div>
+        <script src="/parallel-review-readiness.js" defer></script>
+        )}
+
+
+        <!-- Manufacturing Engineering Review Documents (shown to MFG ENG and all viewers during/after parallel review) -->
+        {isDeptReviewer && userAccessType === 'manufacturing_engineering' && myDeptTask && myDeptTask.status !== 'completed' && (
+        <div class="bg-surface-card border border-border rounded-xl mb-4 mt-4 overflow-hidden" id="mfg-review-docs-section" data-rfq-id={rfqId} data-can-edit="true">
+          <!-- Collapsible Header -->
+          <button type="button" id="mfg-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
+            <div class="flex items-center gap-2">
+              <svg id="mfg-review-chevron" class="w-4 h-4 text-text-muted transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+              <svg class="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+              <span class="text-sm font-semibold text-text-primary">Manufacturing Engineering Documents</span>
+            </div>
+            <div class="flex items-center gap-3">
+              <span id="mfg-review-header-stats" class="text-[11px] text-text-muted"></span>
+              <span id="mfg-review-header-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-semibold"></span>
+            </div>
+          </button>
+
+          <!-- Collapsed Summary (visible when collapsed) -->
+          <div id="mfg-review-collapsed-summary" class="hidden px-4 pb-3 border-t border-border/50">
+            <div class="flex items-center gap-4 pt-2 text-[11px]">
+              <span id="mfg-review-cs-status" class="flex items-center gap-1"></span>
+              <span id="mfg-review-cs-docs" class="text-text-muted"></span>
+            </div>
+          </div>
+
+          <!-- Expanded Content -->
+          <div id="mfg-review-expanded" class="hidden border-t border-border">
+            <!-- Add Document Button -->
+            <div class="px-4 pt-3 pb-2 flex items-center justify-between">
+              <p class="text-xs text-text-muted">Upload your review documents before submitting.</p>
+              <button type="button" id="mfg-review-add-btn" onclick="window._mfgReviewAddDoc()" class="px-3 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary rounded-lg text-xs font-medium transition-colors">+ Add Document</button>
+            </div>
+
+            <!-- Document List -->
+            <div id="mfg-review-doc-list" class="border-t border-border/30">
+              <div class="flex items-center justify-center py-6">
+                <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
+                <span class="ml-2 text-sm text-text-muted">Loading...</span>
+              </div>
+            </div>
+
+            <!-- Validation Message -->
+            <div id="mfg-review-validation-msg" class="hidden mx-4 mb-3 p-3 bg-warning/10 border border-warning/30 rounded-lg text-xs text-warning font-medium"></div>
+
+            <!-- Submission Summary -->
+            <div id="mfg-review-summary" class="hidden border-t border-border px-4 py-2.5">
+              <div class="flex items-center gap-2">
+                <span class="text-success text-xs">✓</span>
+                <span id="mfg-review-summary-text" class="text-xs font-medium text-text-primary"></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Upload Modal -->
+          <div id="mfg-review-upload-modal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+            <div class="bg-surface-card border border-border rounded-xl w-full max-w-md shadow-2xl">
+              <div class="p-4 border-b border-border flex items-center justify-between">
+                <h4 class="text-sm font-semibold" id="mfg-review-modal-title">Upload Document</h4>
+                <button type="button" id="mfg-review-modal-close" class="p-1.5 hover:bg-surface-elevated rounded-lg transition-colors text-text-muted">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+              </div>
+              <form id="mfg-review-upload-form" class="p-4 space-y-3">
+                <input type="hidden" id="mfg-review-doc-id" />
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">Document Name <span class="text-danger">*</span></label>
+                  <input type="text" id="mfg-review-doc-name" placeholder="e.g. Manufacturing Feasibility Report, Process Flow" required class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">File <span class="text-danger">*</span></label>
+                  <div id="mfg-review-drop-zone" class="border-2 border-dashed border-border rounded-lg p-4 text-center hover:border-primary/50 transition-colors cursor-pointer">
+                    <svg class="w-6 h-6 mx-auto text-text-muted mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+                    <p class="text-xs font-medium">Drag & drop or click to browse</p>
+                    <p class="text-[10px] text-text-muted mt-0.5">PDF, XLSX, DOCX, STEP, DXF, DWG, ZIP, PNG, JPG, CSV (max 50 MB)</p>
+                    <input type="file" id="mfg-review-file-input" class="hidden" accept=".pdf,.xlsx,.xls,.docx,.doc,.step,.stp,.dxf,.dwg,.zip,.rar,.7z,.png,.jpg,.jpeg,.gif,.bmp,.tif,.tiff,.pptx,.csv" />
+                  </div>
+                  <p id="mfg-review-file-selected" class="text-xs text-success mt-1 hidden"></p>
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">Remarks <span class="text-text-muted font-normal">(optional)</span></label>
+                  <textarea id="mfg-review-remarks" rows="2" placeholder="Any additional notes..." class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none"></textarea>
+                </div>
+                <div class="flex items-center gap-2 pt-2">
+                  <button type="submit" id="mfg-review-submit-upload-btn" class="flex-1 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed" disabled>Upload Document</button>
+                  <button type="button" id="mfg-review-cancel-btn" class="px-4 py-2 border border-border text-text-muted rounded-lg text-xs font-medium hover:bg-surface-elevated transition-colors">Cancel</button>
+                </div>
+                <div id="mfg-review-upload-error" class="hidden text-xs text-danger mt-1"></div>
+              </form>
+            </div>
+          </div>
+        </div>
+        <script src="/mfg-review-ui.js" defer></script>
+        )}
+
+
+        <!-- Tool Engineering Review Documents (shown to TOOL ENG during active review) -->
+        {isDeptReviewer && userAccessType === 'tool_engineering' && myDeptTask && myDeptTask.status !== 'completed' && (
+        <div class="bg-surface-card border border-border rounded-xl mb-4 mt-4 overflow-hidden" id="tool-eng-review-docs-section" data-rfq-id={rfqId} data-can-edit="true">
+          <!-- Collapsible Header -->
+          <button type="button" id="tool-eng-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
+            <div class="flex items-center gap-2">
+              <svg id="tool-eng-review-chevron" class="w-4 h-4 text-text-muted transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+              <svg class="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+              <span class="text-sm font-semibold text-text-primary">Tool Engineering Documents</span>
+            </div>
+            <div class="flex items-center gap-3">
+              <span id="tool-eng-review-header-stats" class="text-[11px] text-text-muted"></span>
+              <span id="tool-eng-review-header-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-semibold"></span>
+            </div>
+          </button>
+
+          <!-- Collapsed Summary (visible when collapsed) -->
+          <div id="tool-eng-review-collapsed-summary" class="hidden px-4 pb-3 border-t border-border/50">
+            <div class="flex items-center gap-4 pt-2 text-[11px]">
+              <span id="tool-eng-review-cs-status" class="flex items-center gap-1"></span>
+              <span id="tool-eng-review-cs-docs" class="text-text-muted"></span>
+            </div>
+          </div>
+
+          <!-- Expanded Content -->
+          <div id="tool-eng-review-expanded" class="hidden border-t border-border">
+            <!-- Add Document Button -->
+            <div class="px-4 pt-3 pb-2 flex items-center justify-between">
+              <p class="text-xs text-text-muted">Upload your review documents before submitting.</p>
+              <button type="button" id="tool-eng-review-add-btn" onclick="window._toolEngReviewAddDoc()" class="px-3 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary rounded-lg text-xs font-medium transition-colors">+ Add Document</button>
+            </div>
+
+            <!-- Document List -->
+            <div id="tool-eng-review-doc-list" class="border-t border-border/30">
+              <div class="flex items-center justify-center py-6">
+                <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
+                <span class="ml-2 text-sm text-text-muted">Loading...</span>
+              </div>
+            </div>
+
+            <!-- Validation Message -->
+            <div id="tool-eng-review-validation-msg" class="hidden mx-4 mb-3 p-3 bg-warning/10 border border-warning/30 rounded-lg text-xs text-warning font-medium"></div>
+
+            <!-- Submission Summary -->
+            <div id="tool-eng-review-summary" class="hidden border-t border-border px-4 py-2.5">
+              <div class="flex items-center gap-2">
+                <span class="text-success text-xs">✓</span>
+                <span id="tool-eng-review-summary-text" class="text-xs font-medium text-text-primary"></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Upload Modal -->
+          <div id="tool-eng-review-upload-modal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+            <div class="bg-surface-card border border-border rounded-xl w-full max-w-md shadow-2xl">
+              <div class="p-4 border-b border-border flex items-center justify-between">
+                <h4 class="text-sm font-semibold" id="tool-eng-review-modal-title">Upload Document</h4>
+                <button type="button" id="tool-eng-review-modal-close" class="p-1.5 hover:bg-surface-elevated rounded-lg transition-colors text-text-muted">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+              </div>
+              <form id="tool-eng-review-upload-form" class="p-4 space-y-3">
+                <input type="hidden" id="tool-eng-review-doc-id" />
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">Document Name <span class="text-danger">*</span></label>
+                  <input type="text" id="tool-eng-review-doc-name" placeholder="e.g. Tool Feasibility Report, Tool Concept, Tool Layout" required class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">File <span class="text-danger">*</span></label>
+                  <div id="tool-eng-review-drop-zone" class="border-2 border-dashed border-border rounded-lg p-4 text-center hover:border-primary/50 transition-colors cursor-pointer">
+                    <svg class="w-6 h-6 mx-auto text-text-muted mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+                    <p class="text-xs font-medium">Drag & drop or click to browse</p>
+                    <p class="text-[10px] text-text-muted mt-0.5">PDF, XLSX, DOCX, STEP, DXF, DWG, ZIP, PNG, JPG, CSV (max 50 MB)</p>
+                    <input type="file" id="tool-eng-review-file-input" class="hidden" accept=".pdf,.xlsx,.xls,.docx,.doc,.step,.stp,.dxf,.dwg,.zip,.rar,.7z,.png,.jpg,.jpeg,.gif,.bmp,.tif,.tiff,.pptx,.csv" />
+                  </div>
+                  <p id="tool-eng-review-file-selected" class="text-xs text-success mt-1 hidden"></p>
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">Remarks <span class="text-text-muted font-normal">(optional)</span></label>
+                  <textarea id="tool-eng-review-remarks" rows="2" placeholder="Any additional notes..." class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none"></textarea>
+                </div>
+                <div class="flex items-center gap-2 pt-2">
+                  <button type="submit" id="tool-eng-review-submit-upload-btn" class="flex-1 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed" disabled>Upload Document</button>
+                  <button type="button" id="tool-eng-review-cancel-btn" class="px-4 py-2 border border-border text-text-muted rounded-lg text-xs font-medium hover:bg-surface-elevated transition-colors">Cancel</button>
+                </div>
+                <div id="tool-eng-review-upload-error" class="hidden text-xs text-danger mt-1"></div>
+              </form>
+            </div>
+          </div>
+        </div>
+        <script src="/tool-eng-review-ui.js" defer></script>
+        )}
+
+
+        <!-- Material Review Documents (shown to Material during active review) -->
+        {isDeptReviewer && userAccessType === 'material' && myDeptTask && myDeptTask.status !== 'completed' && (
+        <div class="bg-surface-card border border-border rounded-xl mb-4 mt-4 overflow-hidden" id="material-review-docs-section" data-rfq-id={rfqId} data-can-edit="true">
+          <!-- Collapsible Header -->
+          <button type="button" id="material-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
+            <div class="flex items-center gap-2">
+              <svg id="material-review-chevron" class="w-4 h-4 text-text-muted transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+              <svg class="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+              <span class="text-sm font-semibold text-text-primary">Material Documents</span>
+            </div>
+            <div class="flex items-center gap-3">
+              <span id="material-review-header-stats" class="text-[11px] text-text-muted"></span>
+              <span id="material-review-header-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-semibold"></span>
+            </div>
+          </button>
+
+          <!-- Collapsed Summary -->
+          <div id="material-review-collapsed-summary" class="hidden px-4 pb-3 border-t border-border/50">
+            <div class="flex items-center gap-4 pt-2 text-[11px]">
+              <span id="material-review-cs-status" class="flex items-center gap-1"></span>
+              <span id="material-review-cs-docs" class="text-text-muted"></span>
+            </div>
+          </div>
+
+          <!-- Expanded Content -->
+          <div id="material-review-expanded" class="hidden border-t border-border">
+            <div class="px-4 pt-3 pb-2 flex items-center justify-between">
+              <p class="text-xs text-text-muted">Upload your review documents before submitting.</p>
+              <button type="button" id="material-review-add-btn" onclick="window._materialReviewAddDoc()" class="px-3 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary rounded-lg text-xs font-medium transition-colors">+ Add Document</button>
+            </div>
+
+            <div id="material-review-doc-list" class="border-t border-border/30">
+              <div class="flex items-center justify-center py-6">
+                <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
+                <span class="ml-2 text-sm text-text-muted">Loading...</span>
+              </div>
+            </div>
+
+            <div id="material-review-validation-msg" class="hidden mx-4 mb-3 p-3 bg-warning/10 border border-warning/30 rounded-lg text-xs text-warning font-medium"></div>
+
+            <div id="material-review-summary" class="hidden border-t border-border px-4 py-2.5">
+              <div class="flex items-center gap-2">
+                <span class="text-success text-xs">✓</span>
+                <span id="material-review-summary-text" class="text-xs font-medium text-text-primary"></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Upload Modal -->
+          <div id="material-review-upload-modal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+            <div class="bg-surface-card border border-border rounded-xl w-full max-w-md shadow-2xl">
+              <div class="p-4 border-b border-border flex items-center justify-between">
+                <h4 class="text-sm font-semibold" id="material-review-modal-title">Upload Document</h4>
+                <button type="button" id="material-review-modal-close" class="p-1.5 hover:bg-surface-elevated rounded-lg transition-colors text-text-muted">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+              </div>
+              <form id="material-review-upload-form" class="p-4 space-y-3">
+                <input type="hidden" id="material-review-doc-id" />
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">Document Name <span class="text-danger">*</span></label>
+                  <input type="text" id="material-review-doc-name" placeholder="e.g. Material Feasibility Report, Material Selection Report" required class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">File <span class="text-danger">*</span></label>
+                  <div id="material-review-drop-zone" class="border-2 border-dashed border-border rounded-lg p-4 text-center hover:border-primary/50 transition-colors cursor-pointer">
+                    <svg class="w-6 h-6 mx-auto text-text-muted mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+                    <p class="text-xs font-medium">Drag & drop or click to browse</p>
+                    <p class="text-[10px] text-text-muted mt-0.5">PDF, XLSX, DOCX, STEP, DXF, DWG, ZIP, PNG, JPG, CSV (max 50 MB)</p>
+                    <input type="file" id="material-review-file-input" class="hidden" accept=".pdf,.xlsx,.xls,.docx,.doc,.step,.stp,.dxf,.dwg,.zip,.rar,.7z,.png,.jpg,.jpeg,.gif,.bmp,.tif,.tiff,.pptx,.csv" />
+                  </div>
+                  <p id="material-review-file-selected" class="text-xs text-success mt-1 hidden"></p>
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">Remarks <span class="text-text-muted font-normal">(optional)</span></label>
+                  <textarea id="material-review-remarks" rows="2" placeholder="Any additional notes..." class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none"></textarea>
+                </div>
+                <div class="flex items-center gap-2 pt-2">
+                  <button type="submit" id="material-review-submit-upload-btn" class="flex-1 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed" disabled>Upload Document</button>
+                  <button type="button" id="material-review-cancel-btn" class="px-4 py-2 border border-border text-text-muted rounded-lg text-xs font-medium hover:bg-surface-elevated transition-colors">Cancel</button>
+                </div>
+                <div id="material-review-upload-error" class="hidden text-xs text-danger mt-1"></div>
+              </form>
+            </div>
+          </div>
+        </div>
+        <script src="/material-review-ui.js" defer></script>
+        )}
+
+
+        <!-- Sourcing Review Documents (shown to Sourcing during active review) -->
+        {isDeptReviewer && userAccessType === 'sourcing' && myDeptTask && myDeptTask.status !== 'completed' && (
+        <div class="bg-surface-card border border-border rounded-xl mb-4 mt-4 overflow-hidden" id="sourcing-review-docs-section" data-rfq-id={rfqId} data-can-edit="true">
+          <button type="button" id="sourcing-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
+            <div class="flex items-center gap-2">
+              <svg id="sourcing-review-chevron" class="w-4 h-4 text-text-muted transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+              <svg class="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+              <span class="text-sm font-semibold text-text-primary">Sourcing Documents</span>
+            </div>
+            <div class="flex items-center gap-3">
+              <span id="sourcing-review-header-stats" class="text-[11px] text-text-muted"></span>
+              <span id="sourcing-review-header-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-semibold"></span>
+            </div>
+          </button>
+          <div id="sourcing-review-collapsed-summary" class="hidden px-4 pb-3 border-t border-border/50">
+            <div class="flex items-center gap-4 pt-2 text-[11px]">
+              <span id="sourcing-review-cs-status" class="flex items-center gap-1"></span>
+              <span id="sourcing-review-cs-docs" class="text-text-muted"></span>
+            </div>
+          </div>
+          <div id="sourcing-review-expanded" class="hidden border-t border-border">
+            <div class="px-4 pt-3 pb-2 flex items-center justify-between">
+              <p class="text-xs text-text-muted">Upload your review documents before submitting.</p>
+              <button type="button" id="sourcing-review-add-btn" onclick="window._sourcingReviewAddDoc()" class="px-3 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary rounded-lg text-xs font-medium transition-colors">+ Add Document</button>
+            </div>
+            <div id="sourcing-review-doc-list" class="border-t border-border/30">
+              <div class="flex items-center justify-center py-6">
+                <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
+                <span class="ml-2 text-sm text-text-muted">Loading...</span>
+              </div>
+            </div>
+            <div id="sourcing-review-validation-msg" class="hidden mx-4 mb-3 p-3 bg-warning/10 border border-warning/30 rounded-lg text-xs text-warning font-medium"></div>
+            <div id="sourcing-review-summary" class="hidden border-t border-border px-4 py-2.5">
+              <div class="flex items-center gap-2">
+                <span class="text-success text-xs">✓</span>
+                <span id="sourcing-review-summary-text" class="text-xs font-medium text-text-primary"></span>
+              </div>
+            </div>
+          </div>
+          <div id="sourcing-review-upload-modal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+            <div class="bg-surface-card border border-border rounded-xl w-full max-w-md shadow-2xl">
+              <div class="p-4 border-b border-border flex items-center justify-between">
+                <h4 class="text-sm font-semibold" id="sourcing-review-modal-title">Upload Document</h4>
+                <button type="button" id="sourcing-review-modal-close" class="p-1.5 hover:bg-surface-elevated rounded-lg transition-colors text-text-muted">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+              </div>
+              <form id="sourcing-review-upload-form" class="p-4 space-y-3">
+                <input type="hidden" id="sourcing-review-doc-id" />
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">Document Name <span class="text-danger">*</span></label>
+                  <input type="text" id="sourcing-review-doc-name" placeholder="e.g. Supplier RFQ, Supplier Quotation, Vendor Comparison" required class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">File <span class="text-danger">*</span></label>
+                  <div id="sourcing-review-drop-zone" class="border-2 border-dashed border-border rounded-lg p-4 text-center hover:border-primary/50 transition-colors cursor-pointer">
+                    <svg class="w-6 h-6 mx-auto text-text-muted mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+                    <p class="text-xs font-medium">Drag & drop or click to browse</p>
+                    <p class="text-[10px] text-text-muted mt-0.5">PDF, XLSX, DOCX, STEP, DXF, DWG, ZIP, PNG, JPG, CSV (max 50 MB)</p>
+                    <input type="file" id="sourcing-review-file-input" class="hidden" accept=".pdf,.xlsx,.xls,.docx,.doc,.step,.stp,.dxf,.dwg,.zip,.rar,.7z,.png,.jpg,.jpeg,.gif,.bmp,.tif,.tiff,.pptx,.csv" />
+                  </div>
+                  <p id="sourcing-review-file-selected" class="text-xs text-success mt-1 hidden"></p>
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">Remarks <span class="text-text-muted font-normal">(optional)</span></label>
+                  <textarea id="sourcing-review-remarks" rows="2" placeholder="Any additional notes..." class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none"></textarea>
+                </div>
+                <div class="flex items-center gap-2 pt-2">
+                  <button type="submit" id="sourcing-review-submit-upload-btn" class="flex-1 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed" disabled>Upload Document</button>
+                  <button type="button" id="sourcing-review-cancel-btn" class="px-4 py-2 border border-border text-text-muted rounded-lg text-xs font-medium hover:bg-surface-elevated transition-colors">Cancel</button>
+                </div>
+                <div id="sourcing-review-upload-error" class="hidden text-xs text-danger mt-1"></div>
+              </form>
+            </div>
+          </div>
+        </div>
+        <script src="/sourcing-review-ui.js" defer></script>
         )}
 
 
@@ -1774,7 +2234,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
               </button>
             )}
             {['assigned', 'in_progress'].includes(myDeptTask.status) && (
-              <button type="submit" name="task_action" value="complete" class="px-4 py-2 bg-success hover:bg-success/90 text-white rounded-lg text-xs font-medium transition-colors">
+              <button type="submit" name="task_action" value="complete" id="mfg-review-submit-btn" class="px-4 py-2 bg-success hover:bg-success/90 text-white rounded-lg text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
                 ✓ Complete Review
               </button>
             )}
@@ -1821,6 +2281,245 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
             </div>
           </div>
         </div>
+        )}
+
+        <!-- Manufacturing Engineering Documents (read-only after submission, visible to MFG ENG) -->
+        {userAccessType === 'manufacturing_engineering' && myDeptTask && myDeptTask.status === 'completed' && (
+        <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="mfg-review-docs-section" data-rfq-id={rfqId} data-can-edit="false">
+          <button type="button" id="mfg-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
+            <div class="flex items-center gap-2">
+              <svg id="mfg-review-chevron" class="w-4 h-4 text-text-muted transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+              <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+              <span class="text-sm font-semibold text-text-primary">Manufacturing Engineering Documents</span>
+            </div>
+            <div class="flex items-center gap-3">
+              <span id="mfg-review-header-stats" class="text-[11px] text-text-muted"></span>
+              <span id="mfg-review-header-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-semibold"></span>
+            </div>
+          </button>
+          <div id="mfg-review-collapsed-summary" class="hidden px-4 pb-3 border-t border-border/50">
+            <div class="flex items-center gap-4 pt-2 text-[11px]">
+              <span id="mfg-review-cs-status" class="flex items-center gap-1"></span>
+              <span id="mfg-review-cs-docs" class="text-text-muted"></span>
+            </div>
+          </div>
+          <div id="mfg-review-expanded" class="hidden border-t border-border">
+            <div id="mfg-review-doc-list" class="">
+              <div class="flex items-center justify-center py-6">
+                <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
+                <span class="ml-2 text-sm text-text-muted">Loading...</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <script src="/mfg-review-ui.js" defer></script>
+        )}
+
+        <!-- Tool Engineering Documents (read-only after submission, visible to TOOL ENG) -->
+        {userAccessType === 'tool_engineering' && myDeptTask && myDeptTask.status === 'completed' && (
+        <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="tool-eng-review-docs-section" data-rfq-id={rfqId} data-can-edit="false">
+          <button type="button" id="tool-eng-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
+            <div class="flex items-center gap-2">
+              <svg id="tool-eng-review-chevron" class="w-4 h-4 text-text-muted transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+              <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+              <span class="text-sm font-semibold text-text-primary">Tool Engineering Documents</span>
+            </div>
+            <div class="flex items-center gap-3">
+              <span id="tool-eng-review-header-stats" class="text-[11px] text-text-muted"></span>
+              <span id="tool-eng-review-header-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-semibold"></span>
+            </div>
+          </button>
+          <div id="tool-eng-review-collapsed-summary" class="hidden px-4 pb-3 border-t border-border/50">
+            <div class="flex items-center gap-4 pt-2 text-[11px]">
+              <span id="tool-eng-review-cs-status" class="flex items-center gap-1"></span>
+              <span id="tool-eng-review-cs-docs" class="text-text-muted"></span>
+            </div>
+          </div>
+          <div id="tool-eng-review-expanded" class="hidden border-t border-border">
+            <div id="tool-eng-review-doc-list" class="">
+              <div class="flex items-center justify-center py-6">
+                <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
+                <span class="ml-2 text-sm text-text-muted">Loading...</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <script src="/tool-eng-review-ui.js" defer></script>
+        )}
+
+        <!-- Material Documents (read-only after submission, visible to Material) -->
+        {userAccessType === 'material' && myDeptTask && myDeptTask.status === 'completed' && (
+        <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="material-review-docs-section" data-rfq-id={rfqId} data-can-edit="false">
+          <button type="button" id="material-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
+            <div class="flex items-center gap-2">
+              <svg id="material-review-chevron" class="w-4 h-4 text-text-muted transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+              <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+              <span class="text-sm font-semibold text-text-primary">Material Documents</span>
+            </div>
+            <div class="flex items-center gap-3">
+              <span id="material-review-header-stats" class="text-[11px] text-text-muted"></span>
+              <span id="material-review-header-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-semibold"></span>
+            </div>
+          </button>
+          <div id="material-review-collapsed-summary" class="hidden px-4 pb-3 border-t border-border/50">
+            <div class="flex items-center gap-4 pt-2 text-[11px]">
+              <span id="material-review-cs-status" class="flex items-center gap-1"></span>
+              <span id="material-review-cs-docs" class="text-text-muted"></span>
+            </div>
+          </div>
+          <div id="material-review-expanded" class="hidden border-t border-border">
+            <div id="material-review-doc-list" class="">
+              <div class="flex items-center justify-center py-6">
+                <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
+                <span class="ml-2 text-sm text-text-muted">Loading...</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <script src="/material-review-ui.js" defer></script>
+        )}
+
+        <!-- Sourcing Documents (read-only after submission, visible to Sourcing) -->
+        {userAccessType === 'sourcing' && myDeptTask && myDeptTask.status === 'completed' && (
+        <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="sourcing-review-docs-section" data-rfq-id={rfqId} data-can-edit="false">
+          <button type="button" id="sourcing-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
+            <div class="flex items-center gap-2">
+              <svg id="sourcing-review-chevron" class="w-4 h-4 text-text-muted transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+              <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+              <span class="text-sm font-semibold text-text-primary">Sourcing Documents</span>
+            </div>
+            <div class="flex items-center gap-3">
+              <span id="sourcing-review-header-stats" class="text-[11px] text-text-muted"></span>
+              <span id="sourcing-review-header-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-semibold"></span>
+            </div>
+          </button>
+          <div id="sourcing-review-collapsed-summary" class="hidden px-4 pb-3 border-t border-border/50">
+            <div class="flex items-center gap-4 pt-2 text-[11px]">
+              <span id="sourcing-review-cs-status" class="flex items-center gap-1"></span>
+              <span id="sourcing-review-cs-docs" class="text-text-muted"></span>
+            </div>
+          </div>
+          <div id="sourcing-review-expanded" class="hidden border-t border-border">
+            <div id="sourcing-review-doc-list" class="">
+              <div class="flex items-center justify-center py-6">
+                <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
+                <span class="ml-2 text-sm text-text-muted">Loading...</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <script src="/sourcing-review-ui.js" defer></script>
+        )}
+
+        <!-- PD Consolidation Documents (shown to Product Development during consolidation stage) -->
+        {rfq.status === 'consolidation' && userAccessType === 'product_development' && (
+        <div class="bg-surface-card border border-border rounded-xl mb-4 mt-4 overflow-hidden" id="pd-consolidation-docs-section" data-rfq-id={rfqId} data-can-edit="true">
+          <button type="button" id="pd-consolidation-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
+            <div class="flex items-center gap-2">
+              <svg id="pd-consolidation-chevron" class="w-4 h-4 text-text-muted transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+              <svg class="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+              <span class="text-sm font-semibold text-text-primary">PD Consolidation Documents</span>
+            </div>
+            <div class="flex items-center gap-3">
+              <span id="pd-consolidation-header-stats" class="text-[11px] text-text-muted"></span>
+              <span id="pd-consolidation-header-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-semibold"></span>
+            </div>
+          </button>
+          <div id="pd-consolidation-collapsed-summary" class="hidden px-4 pb-3 border-t border-border/50">
+            <div class="flex items-center gap-4 pt-2 text-[11px]">
+              <span id="pd-consolidation-cs-status" class="flex items-center gap-1"></span>
+              <span id="pd-consolidation-cs-docs" class="text-text-muted"></span>
+            </div>
+          </div>
+          <div id="pd-consolidation-expanded" class="hidden border-t border-border">
+            <div class="px-4 pt-3 pb-2 flex items-center justify-between">
+              <p class="text-xs text-text-muted">Upload consolidation documents before sending to Customer Pricing.</p>
+              <button type="button" id="pd-consolidation-add-btn" onclick="window._pdConsolidationAddDoc()" class="px-3 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary rounded-lg text-xs font-medium transition-colors">+ Add Document</button>
+            </div>
+            <div id="pd-consolidation-doc-list" class="border-t border-border/30">
+              <div class="flex items-center justify-center py-6">
+                <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
+                <span class="ml-2 text-sm text-text-muted">Loading...</span>
+              </div>
+            </div>
+            <div id="pd-consolidation-validation-msg" class="hidden mx-4 mb-3 p-3 bg-warning/10 border border-warning/30 rounded-lg text-xs text-warning font-medium"></div>
+            <div id="pd-consolidation-summary" class="hidden border-t border-border px-4 py-2.5">
+              <div class="flex items-center gap-2">
+                <span class="text-success text-xs">✓</span>
+                <span id="pd-consolidation-summary-text" class="text-xs font-medium text-text-primary"></span>
+              </div>
+            </div>
+          </div>
+          <div id="pd-consolidation-upload-modal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+            <div class="bg-surface-card border border-border rounded-xl w-full max-w-md shadow-2xl">
+              <div class="p-4 border-b border-border flex items-center justify-between">
+                <h4 class="text-sm font-semibold" id="pd-consolidation-modal-title">Upload Document</h4>
+                <button type="button" id="pd-consolidation-modal-close" class="p-1.5 hover:bg-surface-elevated rounded-lg transition-colors text-text-muted">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+              </div>
+              <form id="pd-consolidation-upload-form" class="p-4 space-y-3">
+                <input type="hidden" id="pd-consolidation-doc-id" />
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">Document Name <span class="text-danger">*</span></label>
+                  <input type="text" id="pd-consolidation-doc-name" placeholder="e.g. Consolidated Technical Review, Final BOM, Engineering Summary" required class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">File <span class="text-danger">*</span></label>
+                  <div id="pd-consolidation-drop-zone" class="border-2 border-dashed border-border rounded-lg p-4 text-center hover:border-primary/50 transition-colors cursor-pointer">
+                    <svg class="w-6 h-6 mx-auto text-text-muted mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+                    <p class="text-xs font-medium">Drag & drop or click to browse</p>
+                    <p class="text-[10px] text-text-muted mt-0.5">PDF, XLSX, DOCX, STEP, DXF, DWG, ZIP, PNG, JPG, CSV (max 50 MB)</p>
+                    <input type="file" id="pd-consolidation-file-input" class="hidden" accept=".pdf,.xlsx,.xls,.docx,.doc,.step,.stp,.dxf,.dwg,.zip,.rar,.7z,.png,.jpg,.jpeg,.gif,.bmp,.tif,.tiff,.pptx,.csv" />
+                  </div>
+                  <p id="pd-consolidation-file-selected" class="text-xs text-success mt-1 hidden"></p>
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">Remarks <span class="text-text-muted font-normal">(optional)</span></label>
+                  <textarea id="pd-consolidation-remarks" rows="2" placeholder="Any additional notes..." class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none"></textarea>
+                </div>
+                <div class="flex items-center gap-2 pt-2">
+                  <button type="submit" id="pd-consolidation-submit-upload-btn" class="flex-1 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed" disabled>Upload Document</button>
+                  <button type="button" id="pd-consolidation-cancel-btn" class="px-4 py-2 border border-border text-text-muted rounded-lg text-xs font-medium hover:bg-surface-elevated transition-colors">Cancel</button>
+                </div>
+                <div id="pd-consolidation-upload-error" class="hidden text-xs text-danger mt-1"></div>
+              </form>
+            </div>
+          </div>
+        </div>
+        <script src="/pd-consolidation-ui.js" defer></script>
+        )}
+
+        <!-- PD Consolidation Documents (read-only after consolidation, visible to PD) -->
+        {rfq.status !== 'consolidation' && userAccessType === 'product_development' && ['costing','management_review','quote_ready','quote_sent','won'].includes(rfq.status) && (
+        <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="pd-consolidation-docs-section" data-rfq-id={rfqId} data-can-edit="false">
+          <button type="button" id="pd-consolidation-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
+            <div class="flex items-center gap-2">
+              <svg id="pd-consolidation-chevron" class="w-4 h-4 text-text-muted transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+              <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+              <span class="text-sm font-semibold text-text-primary">PD Consolidation Documents</span>
+            </div>
+            <div class="flex items-center gap-3">
+              <span id="pd-consolidation-header-stats" class="text-[11px] text-text-muted"></span>
+              <span id="pd-consolidation-header-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-semibold"></span>
+            </div>
+          </button>
+          <div id="pd-consolidation-collapsed-summary" class="hidden px-4 pb-3 border-t border-border/50">
+            <div class="flex items-center gap-4 pt-2 text-[11px]">
+              <span id="pd-consolidation-cs-status" class="flex items-center gap-1"></span>
+              <span id="pd-consolidation-cs-docs" class="text-text-muted"></span>
+            </div>
+          </div>
+          <div id="pd-consolidation-expanded" class="hidden border-t border-border">
+            <div id="pd-consolidation-doc-list" class="">
+              <div class="flex items-center justify-center py-6">
+                <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
+                <span class="ml-2 text-sm text-text-muted">Loading...</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <script src="/pd-consolidation-ui.js" defer></script>
         )}
 
         <!-- Workflow Progress (Dynamic with actual departments) -->
@@ -2689,28 +3388,28 @@ MfgCal RFQ Tracker</textarea>
           </div>
           <div>
             <label class="text-xs text-text-muted block mb-1.5">Escalate To</label>
-            <div class="space-y-2">
-              <label class="flex items-center gap-2 text-xs cursor-pointer">
-                <input type="checkbox" id="esc-backup" value="backup_user" class="esc-target rounded border-border text-primary focus:ring-primary" checked />
-                <span>Department Backup User</span>
-              </label>
-              <label class="flex items-center gap-2 text-xs cursor-pointer">
-                <input type="checkbox" id="esc-dept-mgr" value="department_manager" class="esc-target rounded border-border text-primary focus:ring-primary" checked />
-                <span>Department Manager</span>
-              </label>
-              <label class="flex items-center gap-2 text-xs cursor-pointer">
-                <input type="checkbox" id="esc-program-mgr" value="program_manager" class="esc-target rounded border-border text-primary focus:ring-primary" />
-                <span>Program Manager</span>
-              </label>
+            <div class="space-y-2.5">
+              <div class="flex items-center gap-2">
+                <input type="checkbox" id="esc-backup" value="backup_user" class="esc-target rounded border-border text-primary focus:ring-primary shrink-0" checked />
+                <span class="text-xs whitespace-nowrap w-28">Backup User</span>
+                <input type="email" id="esc-email-backup" placeholder="Loading..." class="flex-1 px-2 py-1.5 bg-surface-elevated border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors read-only:opacity-60 read-only:cursor-not-allowed" readonly />
+              </div>
+              <div class="flex items-center gap-2">
+                <input type="checkbox" id="esc-dept-mgr" value="department_manager" class="esc-target rounded border-border text-primary focus:ring-primary shrink-0" checked />
+                <span class="text-xs whitespace-nowrap w-28">Dept Manager</span>
+                <input type="email" id="esc-email-dept-mgr" placeholder="Loading..." class="flex-1 px-2 py-1.5 bg-surface-elevated border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors read-only:opacity-60 read-only:cursor-not-allowed" readonly />
+              </div>
+              <div class="flex items-center gap-2">
+                <input type="checkbox" id="esc-program-mgr" value="program_manager" class="esc-target rounded border-border text-primary focus:ring-primary shrink-0" />
+                <span class="text-xs whitespace-nowrap w-28">Program Mgr</span>
+                <input type="email" id="esc-email-program-mgr" placeholder="Loading..." class="flex-1 px-2 py-1.5 bg-surface-elevated border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors read-only:opacity-60 read-only:cursor-not-allowed" readonly />
+              </div>
             </div>
+            <p class="text-[10px] text-text-muted mt-1.5">✓ checked = auto from DB (read-only) · unchecked = enter email manually</p>
           </div>
           <div>
             <label class="text-xs text-text-muted block mb-1">Reason (optional)</label>
             <textarea id="escalation-reason" rows="2" placeholder="Reason for escalation..." class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none"></textarea>
-          </div>
-          <div>
-            <label class="text-xs text-text-muted block mb-1">Or send directly to email (optional)</label>
-            <input type="email" id="escalation-manual-email" placeholder="Enter email to escalate to" class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
           </div>
           <div id="escalation-error" class="hidden text-xs text-danger bg-danger/10 border border-danger/30 rounded-lg p-2"></div>
           <div id="escalation-success" class="hidden text-xs text-success bg-success/10 border border-success/30 rounded-lg p-2">✓ Escalation sent successfully.</div>
@@ -2917,9 +3616,67 @@ MfgCal RFQ Tracker</textarea>
         document.getElementById('escalation-error')?.classList.add('hidden');
         document.getElementById('escalation-success')?.classList.add('hidden');
         document.getElementById('btn-escalation-send')?.removeAttribute('disabled');
+        document.getElementById('btn-escalation-send').textContent = 'Send Escalation';
         escalationModal.classList.remove('hidden');
         document.body.style.overflow = 'hidden';
+        // Fetch resolved emails
+        fetchEscalationEmails();
       }
+
+      var resolvedEmails = { backup_user: null, department_manager: null, program_manager: null };
+
+      async function fetchEscalationEmails() {
+        var fields = { backup_user: 'esc-email-backup', department_manager: 'esc-email-dept-mgr', program_manager: 'esc-email-program-mgr' };
+        // Set loading state
+        Object.values(fields).forEach(function(fid) {
+          var el = document.getElementById(fid);
+          if (el) { el.value = ''; el.placeholder = 'Loading...'; el.readOnly = true; }
+        });
+        try {
+          var res = await fetch('/workspace/api/reminders', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'resolve_escalation_emails', rfq_id: rfqId, department_code: currentStageDeptCode }),
+          });
+          var data = await res.json();
+          if (data.emails) resolvedEmails = data.emails;
+        } catch (_) {}
+        // Populate fields based on checkbox state
+        Object.keys(fields).forEach(function(target) {
+          var cb = document.querySelector('.esc-target[value="' + target + '"]');
+          var el = document.getElementById(fields[target]);
+          if (!el) return;
+          if (cb && cb.checked) {
+            el.value = resolvedEmails[target] || '';
+            el.placeholder = resolvedEmails[target] ? '' : 'Not configured in DB';
+            el.readOnly = true;
+          } else {
+            el.value = '';
+            el.placeholder = 'Enter email manually';
+            el.readOnly = false;
+          }
+        });
+      }
+
+      // Toggle: checkbox change → switch between auto (readonly) and manual (editable)
+      var escFieldMap = { backup_user: 'esc-email-backup', department_manager: 'esc-email-dept-mgr', program_manager: 'esc-email-program-mgr' };
+      document.querySelectorAll('.esc-target').forEach(function(cb) {
+        cb.addEventListener('change', function() {
+          var emailEl = document.getElementById(escFieldMap[cb.value]);
+          if (!emailEl) return;
+          if (cb.checked) {
+            // Restore auto-resolved email (read-only)
+            emailEl.value = resolvedEmails[cb.value] || '';
+            emailEl.placeholder = resolvedEmails[cb.value] ? '' : 'Not configured in DB';
+            emailEl.readOnly = true;
+          } else {
+            // Allow manual entry
+            emailEl.value = '';
+            emailEl.placeholder = 'Enter email manually';
+            emailEl.readOnly = false;
+          }
+        });
+      });
       function closeEscalationModal() {
         escalationModal?.classList.add('hidden');
         document.body.style.overflow = '';
@@ -3013,15 +3770,27 @@ MfgCal RFQ Tracker</textarea>
           var errEl = document.getElementById('escalation-error');
           var successEl = document.getElementById('escalation-success');
           var reasonEl = document.getElementById('escalation-reason');
-          var manualEmailEl = document.getElementById('escalation-manual-email');
           var reason = reasonEl ? reasonEl.value : '';
-          var manualEmail = manualEmailEl ? manualEmailEl.value.replace(/^\s+|\s+$/g, '') : '';
 
+          // Collect targets and their emails from inline fields
           var targets = [];
-          document.querySelectorAll('.esc-target:checked').forEach(function(cb) { targets.push(cb.value); });
+          var manualEmails = [];
+          var fieldMap = { backup_user: 'esc-email-backup', department_manager: 'esc-email-dept-mgr', program_manager: 'esc-email-program-mgr' };
 
-          if (targets.length === 0 && !manualEmail) {
-            if (errEl) { errEl.textContent = 'Please select at least one escalation target or enter an email.'; errEl.classList.remove('hidden'); }
+          document.querySelectorAll('.esc-target').forEach(function(cb) {
+            var emailEl = document.getElementById(fieldMap[cb.value]);
+            var emailVal = emailEl ? emailEl.value.replace(/^\s+|\s+$/g, '') : '';
+            if (cb.checked && emailVal) {
+              // Auto-resolved target
+              targets.push(cb.value);
+            } else if (!cb.checked && emailVal) {
+              // Manual entry (unchecked but has email)
+              manualEmails.push(emailVal);
+            }
+          });
+
+          if (targets.length === 0 && manualEmails.length === 0) {
+            if (errEl) { errEl.textContent = 'Please select at least one target with a valid email, or enter an email manually.'; errEl.classList.remove('hidden'); }
             return;
           }
 
@@ -3040,7 +3809,7 @@ MfgCal RFQ Tracker</textarea>
                 reason: reason,
                 department_code: currentStageDeptCode,
                 rfq_number: rfqNumber,
-                manual_email: manualEmail,
+                manual_email: manualEmails.length > 0 ? manualEmails.join(',') : undefined,
               }),
             });
             var data = await res.json();

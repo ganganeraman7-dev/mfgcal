@@ -1,8 +1,8 @@
 ---
+/**
+ * DEPRECATED: Customer Team Mapping was superseded by Project Team Mapping,
+ * which has now moved to the Projects module (Team tab).
+ */
 export const prerender = false;
-// Customer Team Mapping has been replaced by Project Team Mapping (single
-// source of truth for RFQ ownership). Permanently redirect the old URL,
-// preserving any ?project= query string.
-const qs = Astro.url.search || '';
-return Astro.redirect(`/workspace/settings/project-team-mapping/${qs}`, 301);
+return Astro.redirect('/workspace/projects/', 301);
 ---

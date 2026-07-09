@@ -205,9 +205,10 @@ export async function sendEscalation(
     return { success: false, error: 'No escalation recipients found. Please enter an email manually.' };
   }
 
-  // Add manual email if provided
+  // Add manual email(s) if provided (comma-separated supported)
   if (req.manual_email) {
-    recipients.push(req.manual_email);
+    const manualList = req.manual_email.split(',').map(e => e.trim()).filter(e => e.length > 0);
+    recipients.push(...manualList);
   }
 
   // Deduplicate
@@ -221,7 +222,29 @@ export async function sendEscalation(
   ).bind(id, req.company_id, req.rfq_id, req.sent_by_user_id, uniqueRecipients.join(','), JSON.stringify(req.targets), subject, message, req.reason || null, ts).run();
 
   // Send emails immediately to all escalation recipients
-  const escalationHtml = buildEscalationHtml(req.rfq_number, req.reason, req.targets);
+  // Fetch RFQ details for a richer email
+  const rfqDetails = await db.prepare(
+    `SELECT r.due_date, r.rfq_received_date, c.company_name AS customer_name, r.part_name, r.priority
+     FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.id = ?`
+  ).bind(req.rfq_id).first<{ due_date: string | null; rfq_received_date: string | null; customer_name: string | null; part_name: string | null; priority: string | null }>();
+
+  let overdueDays = 0;
+  if (rfqDetails?.due_date) {
+    const due = new Date(rfqDetails.due_date);
+    const now = new Date();
+    overdueDays = Math.max(0, Math.floor((now.getTime() - due.getTime()) / 86400000));
+  }
+
+  const rfqLink = `https://mfgcal.com/workspace/rfqs/${req.rfq_id}/`;
+  const escalationHtml = buildEscalationHtml(req.rfq_number, req.reason, req.targets, {
+    customer_name: rfqDetails?.customer_name || undefined,
+    part_name: rfqDetails?.part_name || undefined,
+    due_date: rfqDetails?.due_date || undefined,
+    overdue_days: overdueDays,
+    priority: rfqDetails?.priority || undefined,
+    department: req.department_code,
+    rfq_link: rfqLink,
+  });
   for (const email of uniqueRecipients) {
     let emailResult = { success: false };
     if (env.BREVO_API_KEY) {
@@ -253,6 +276,49 @@ export async function sendEscalation(
   } catch (_) { /* activity table may not have company_id column in older schemas */ }
 
   return { success: true };
+}
+
+// ============================================================
+// RESOLVE ESCALATION EMAILS (for UI preview)
+// ============================================================
+
+export async function resolveEscalationEmails(
+  db: D1Database,
+  req: { rfq_id: string; company_id: string; department_code: string }
+): Promise<{ backup_user: string | null; department_manager: string | null; program_manager: string | null }> {
+  const result: { backup_user: string | null; department_manager: string | null; program_manager: string | null } = {
+    backup_user: null,
+    department_manager: null,
+    program_manager: null,
+  };
+
+  // Backup User
+  try {
+    const rfqProject = await db.prepare(`SELECT project_id FROM rfqs WHERE id = ?`).bind(req.rfq_id).first<{ project_id: string | null }>();
+    if (rfqProject?.project_id) {
+      const deptRow = await db.prepare(`SELECT id FROM departments WHERE department_code = ? AND company_id = ?`).bind(req.department_code, req.company_id).first<{ id: string }>();
+      if (deptRow) {
+        const backup = await db.prepare(
+          `SELECT u.email FROM project_team_mappings ptm JOIN users u ON ptm.backup_owner_id = u.id WHERE ptm.project_id = ? AND ptm.department_id = ? AND ptm.backup_owner_id IS NOT NULL`
+        ).bind(rfqProject.project_id, deptRow.id).first<{ email: string }>();
+        if (backup) result.backup_user = backup.email;
+      }
+    }
+  } catch (_) {}
+
+  // Department Manager
+  try {
+    const head = await getDeptHead(db, req.company_id, req.department_code);
+    if (head) result.department_manager = head.email;
+  } catch (_) {}
+
+  // Program Manager
+  try {
+    const mgmt = await getDeptHead(db, req.company_id, 'MGMT');
+    if (mgmt) result.program_manager = mgmt.email;
+  } catch (_) {}
+
+  return result;
 }
 
 // ============================================================
@@ -328,23 +394,46 @@ function buildReminderHtml(subject: string, message: string): string {
 </div></body></html>`;
 }
 
-function buildEscalationHtml(rfqNumber: string, reason?: string | null, targets?: EscalationTarget[]): string {
+function buildEscalationHtml(rfqNumber: string, reason?: string | null, targets?: EscalationTarget[], details?: {
+  customer_name?: string;
+  part_name?: string;
+  due_date?: string;
+  overdue_days?: number;
+  priority?: string;
+  department?: string;
+  rfq_link?: string;
+}): string {
   const targetLabels = (targets || []).map(t =>
     t === 'backup_user' ? 'Department Backup User' :
     t === 'department_manager' ? 'Department Manager' :
     'Program Manager'
   );
-  return `<!DOCTYPE html><html><body style="font-family:Inter,sans-serif;color:#1a1a2e;max-width:600px;margin:0 auto;padding:24px;">
-<div style="border:1px solid #e2e8f0;border-radius:12px;padding:24px;">
-  <div style="background:#fee2e2;border-radius:8px;padding:12px 16px;margin-bottom:16px;">
-    <h2 style="margin:0;font-size:16px;color:#dc2626;">🔴 Escalation Notice</h2>
+  const d = details || {};
+  const priorityColor = d.priority === 'high' ? '#dc2626' : d.priority === 'medium' ? '#f59e0b' : '#6b7280';
+  const dueFormatted = d.due_date ? new Date(d.due_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+
+  return `<!DOCTYPE html><html><body style="font-family:Inter,-apple-system,sans-serif;color:#1a1a2e;max-width:600px;margin:0 auto;padding:24px;background:#f8fafc;">
+<div style="border:1px solid #e2e8f0;border-radius:12px;padding:0;overflow:hidden;background:#ffffff;">
+  <div style="background:#dc2626;padding:16px 24px;">
+    <h2 style="margin:0;font-size:18px;color:#ffffff;">🚨 Escalation Notice</h2>
   </div>
-  <p style="margin:0 0 8px;font-size:14px;"><strong>RFQ:</strong> ${escapeHtml(rfqNumber)}</p>
-  <p style="margin:0 0 8px;font-size:14px;">This RFQ is overdue and has been escalated for immediate attention.</p>
-  ${reason ? `<p style="margin:0 0 8px;font-size:14px;"><strong>Reason:</strong> ${escapeHtml(reason)}</p>` : ''}
-  <p style="margin:0 0 8px;font-size:14px;"><strong>Escalated to:</strong> ${targetLabels.join(', ')}</p>
-  <hr style="border:none;border-top:1px solid #e2e8f0;margin:24px 0;">
-  <p style="margin:0;font-size:12px;color:#64748b;">Sent via MfgCal RFQ Tracker</p>
+  <div style="padding:24px;">
+    <p style="margin:0 0 16px;font-size:14px;color:#475569;">This RFQ is overdue and has been escalated for immediate attention.</p>
+    <table style="width:100%;border-collapse:collapse;font-size:14px;margin-bottom:16px;">
+      <tr><td style="padding:8px 12px;border-bottom:1px solid #f1f5f9;color:#64748b;width:140px;">RFQ Number</td><td style="padding:8px 12px;border-bottom:1px solid #f1f5f9;font-weight:600;">${escapeHtml(rfqNumber)}</td></tr>
+      ${d.customer_name ? `<tr><td style="padding:8px 12px;border-bottom:1px solid #f1f5f9;color:#64748b;">Customer</td><td style="padding:8px 12px;border-bottom:1px solid #f1f5f9;font-weight:600;">${escapeHtml(d.customer_name)}</td></tr>` : ''}
+      ${d.part_name ? `<tr><td style="padding:8px 12px;border-bottom:1px solid #f1f5f9;color:#64748b;">Part / Assembly</td><td style="padding:8px 12px;border-bottom:1px solid #f1f5f9;">${escapeHtml(d.part_name)}</td></tr>` : ''}
+      ${d.department ? `<tr><td style="padding:8px 12px;border-bottom:1px solid #f1f5f9;color:#64748b;">Department</td><td style="padding:8px 12px;border-bottom:1px solid #f1f5f9;">${escapeHtml(d.department)}</td></tr>` : ''}
+      ${d.priority ? `<tr><td style="padding:8px 12px;border-bottom:1px solid #f1f5f9;color:#64748b;">Priority</td><td style="padding:8px 12px;border-bottom:1px solid #f1f5f9;"><span style="color:${priorityColor};font-weight:600;text-transform:capitalize;">${escapeHtml(d.priority)}</span></td></tr>` : ''}
+      <tr><td style="padding:8px 12px;border-bottom:1px solid #f1f5f9;color:#64748b;">Quote Due Date</td><td style="padding:8px 12px;border-bottom:1px solid #f1f5f9;">${dueFormatted}</td></tr>
+      <tr><td style="padding:8px 12px;border-bottom:1px solid #f1f5f9;color:#64748b;">Overdue By</td><td style="padding:8px 12px;border-bottom:1px solid #f1f5f9;"><span style="color:#dc2626;font-weight:700;">${d.overdue_days || 0} days</span></td></tr>
+      <tr><td style="padding:8px 12px;border-bottom:1px solid #f1f5f9;color:#64748b;">Escalated To</td><td style="padding:8px 12px;border-bottom:1px solid #f1f5f9;">${targetLabels.join(', ')}</td></tr>
+    </table>
+    ${reason ? `<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:12px 16px;margin-bottom:16px;"><p style="margin:0;font-size:13px;color:#991b1b;"><strong>Reason:</strong> ${escapeHtml(reason)}</p></div>` : ''}
+    ${d.rfq_link ? `<div style="text-align:center;margin:20px 0 8px;"><a href="${d.rfq_link}" style="display:inline-block;background:#dc2626;color:#ffffff;text-decoration:none;padding:12px 32px;border-radius:8px;font-size:14px;font-weight:600;">View RFQ & Resolve →</a></div>` : ''}
+    <hr style="border:none;border-top:1px solid #e2e8f0;margin:24px 0 12px;">
+    <p style="margin:0;font-size:11px;color:#94a3b8;text-align:center;">Sent via MfgCal RFQ Tracker · Please do not reply to this email</p>
+  </div>
 </div></body></html>`;
 }
 

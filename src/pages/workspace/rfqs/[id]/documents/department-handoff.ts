@@ -120,9 +120,9 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
   const companyId = user.company_id;
   if (!companyId) return json({ error: 'No company context' }, 403);
 
-  // Only PD and Admin can upload department handoff documents
-  if (userAccessType !== 'product_development' && userAccessType !== 'admin') {
-    return json({ error: 'Only Product Development or Admin can upload department handoff documents' }, 403);
+  // Only PD can upload department handoff documents
+  if (userAccessType !== 'product_development') {
+    return json({ error: 'Only Product Development can upload department handoff documents' }, 403);
   }
 
   // Verify RFQ belongs to this company and is in a state that allows handoff uploads
@@ -130,8 +130,8 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
     .bind(rfqId, companyId).first<{ id: string; status: string }>();
   if (!rfq) return json({ error: 'RFQ not found' }, 404);
 
-  // Allow uploads during reviewing/rfq_preparation stages (before parallel_review is triggered)
-  const allowedStatuses = ['new', 'reviewing', 'rfq_preparation', 'parallel_review'];
+  // Allow uploads only during PD workflow stages before parallel review submission
+  const allowedStatuses = ['reviewing', 'rfq_preparation'];
   if (!allowedStatuses.includes(rfq.status)) {
     return json({ error: `Cannot upload handoff documents in current status: ${rfq.status}` }, 400);
   }
@@ -237,8 +237,8 @@ export const PUT: APIRoute = async ({ params, request, locals }) => {
   const companyId = user.company_id;
   if (!companyId) return json({ error: 'No company context' }, 403);
 
-  if (userAccessType !== 'product_development' && userAccessType !== 'admin') {
-    return json({ error: 'Only Product Development or Admin can replace department handoff documents' }, 403);
+  if (userAccessType !== 'product_development') {
+    return json({ error: 'Only Product Development can replace department handoff documents' }, 403);
   }
 
   // Parse FormData
@@ -361,8 +361,8 @@ export const DELETE: APIRoute = async ({ params, request, locals }) => {
   const companyId = user.company_id;
   if (!companyId) return json({ error: 'No company context' }, 403);
 
-  if (userAccessType !== 'product_development' && userAccessType !== 'admin') {
-    return json({ error: 'Only Product Development or Admin can delete department handoff documents' }, 403);
+  if (userAccessType !== 'product_development') {
+    return json({ error: 'Only Product Development can delete department handoff documents' }, 403);
   }
 
   let body: any;

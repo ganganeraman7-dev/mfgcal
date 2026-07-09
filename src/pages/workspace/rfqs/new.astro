@@ -96,6 +96,14 @@ if (Astro.request.method === 'POST') {
   if (customer_decision_date && sop_date && sop_date < customer_decision_date)
     errors.sop_date = 'SOP Date cannot be earlier than Customer Decision Date.';
 
+  // Department Planning validation (mandatory for non-draft)
+  if (!isDraft) {
+    const timelineDeptIds = form.getAll('timeline_dept_id[]');
+    if (timelineDeptIds.length === 0) {
+      errors.timeline_template_id = 'Department planning is required. Please select a Project with team mapping configured and set a Target Quote Submission Date.';
+    }
+  }
+
   if (Object.keys(errors).length === 0) {
     const id = crypto.randomUUID();
     const is_draft = isDraft ? 1 : 0;
@@ -649,14 +657,12 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
               <label for="timeline_submission_date" class={labelClass}>Target Quote Submission Date *</label>
               <input type="date" id="timeline_submission_date" name="quote_submission_due_date" class={inputClass} />
             </div>
-            <div>
-              <label for="timeline_template" class={labelClass}>Workflow Template</label>
-              <select id="timeline_template" name="timeline_template_id" class={inputClass}>
-                <option value="">Select template</option>
-                {workflowTemplates.map((t: any) => <option value={t.id}>{t.name}</option>)}
-              </select>
-            </div>
           </div>
+          <div class="flex items-start gap-2 mt-2">
+            <svg class="w-3.5 h-3.5 text-text-muted shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+            <p class="text-[11px] text-text-muted">Department owners and planning are automatically loaded from the selected Project Team Mapping. You can change owners if required.</p>
+          </div>
+          {errors.timeline_template_id && <p class="text-xs text-danger mt-2">{errors.timeline_template_id}</p>}
 
           <!-- Auto-generated time planning grid -->
           <div id="timeline-grid" class="hidden">
@@ -1465,7 +1471,6 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
 
   // --- Timeline Planning ---
   const tlSubmission = document.getElementById('timeline_submission_date') as HTMLInputElement;
-  const tlTemplate = document.getElementById('timeline_template') as HTMLSelectElement;
   const tlGrid = document.getElementById('timeline-grid')!;
   const tlTbody = document.getElementById('timeline-tbody')!;
   const tlWarning = document.getElementById('timeline-warning')!;
@@ -1474,26 +1479,34 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
   const projectSelectTl = document.getElementById('project_id') as HTMLSelectElement;
   let currentTimeline: any[] = [];
 
-  // Re-generate timeline when project changes (to re-resolve owners from project_team_mappings)
+  // Generate timeline when project or submission date changes
   if (projectSelectTl) {
-    projectSelectTl.addEventListener('change', () => { if (currentTimeline.length > 0) generateTimeline(); });
+    projectSelectTl.addEventListener('change', () => generateTimeline());
+  }
+  if (tlSubmission) {
+    tlSubmission.addEventListener('change', () => { if (projectSelectTl?.value) generateTimeline(); });
   }
 
   async function generateTimeline() {
     const submissionDate = tlSubmission.value;
-    const templateId = tlTemplate.value;
-    if (!submissionDate || !templateId) {
+    const projectId = projectSelectTl?.value || '';
+    if (!submissionDate || !projectId) {
       tlGrid.classList.add('hidden');
-      if (submissionDate && !templateId && tlTemplate.options.length <= 1) tlNoTemplate.classList.remove('hidden');
-      else tlNoTemplate.classList.add('hidden');
+      if (submissionDate && !projectId) {
+        tlNoTemplate.textContent = 'Please select a Project to load department planning.';
+        tlNoTemplate.classList.remove('hidden');
+      } else {
+        tlNoTemplate.classList.add('hidden');
+      }
       return;
     }
     tlNoTemplate.classList.add('hidden');
     try {
-      const projectId = projectSelectTl?.value || '';
-      const res = await fetch('/workspace/api/timeline', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'calculate', template_id: templateId, submission_date: submissionDate, project_id: projectId || undefined }) });
+      // Use the first available template for date calculation (or pass without template for project-based load)
+      const res = await fetch('/workspace/api/timeline', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'calculate_from_project', project_id: projectId, submission_date: submissionDate }) });
       const data = await res.json();
       if (data.timeline) { currentTimeline = data.timeline; renderTimeline(); }
+      else if (data.error) { tlNoTemplate.textContent = data.error; tlNoTemplate.classList.remove('hidden'); }
     } catch {}
   }
 
@@ -1580,7 +1593,8 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
     ownerModal.classList.add('flex');
 
     try {
-      const res = await fetch('/workspace/api/timeline', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'get_department_users', department_id: step.department_id }) });
+      const projectId = projectSelectTl?.value || '';
+      const res = await fetch('/workspace/api/timeline', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'get_department_users', department_id: step.department_id, project_id: projectId || undefined }) });
       const data = await res.json();
       const users = data.users || [];
       if (users.length === 0) {
@@ -1620,8 +1634,7 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
     closeOwnerModal();
   }
 
-  tlSubmission.addEventListener('change', generateTimeline);
-  tlTemplate.addEventListener('change', generateTimeline);
+  // Timeline events are handled above in the generateTimeline section
 
   // --- Project ↔ Customer Auto-Linking ---
   const projectSelect = document.getElementById('project_id') as HTMLSelectElement;

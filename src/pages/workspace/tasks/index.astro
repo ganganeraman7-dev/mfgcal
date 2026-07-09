@@ -19,9 +19,62 @@ if (Astro.request.method === 'POST') {
     const task = await db.prepare("SELECT * FROM rfq_department_tasks WHERE id = ? AND assigned_to = ? AND company_id = ?").bind(taskId, user.id, user.company_id).first<any>();
     if (task) {
       if (action === 'start' && task.status === 'assigned') {
-        await db.prepare("UPDATE rfq_department_tasks SET status = 'in_progress', started_at = datetime('now'), updated_at = datetime('now') WHERE id = ?").bind(taskId).run();
+        await db.prepare("UPDATE rfq_department_tasks SET status = 'in_progress', updated_at = datetime('now') WHERE id = ?").bind(taskId).run();
         await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'status_changed', 'task', ?, ?)").bind(crypto.randomUUID(), user.id, taskId, 'Task started').run();
       } else if (action === 'complete' && task.status === 'in_progress') {
+        // Manufacturing Engineering: validate minimum 1 document before submission
+        const { resolveAccessType } = await import('../../../lib/rbac');
+        if (resolveAccessType(user) === 'manufacturing_engineering') {
+          const mfgDocCount = await db.prepare(
+            "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = 'mfg_review'"
+          ).bind(task.rfq_id, user.company_id).first<{ cnt: number }>();
+          if (!mfgDocCount || mfgDocCount.cnt < 1) {
+            return Astro.redirect(`/workspace/rfqs/${task.rfq_id}?error=${encodeURIComponent('Please upload at least one Manufacturing Engineering document before submitting your review.')}`);
+          }
+          // Lock all MFG Engineering review documents upon submission
+          const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
+          await db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = 'mfg_review' AND is_locked = 0")
+            .bind(ts, task.rfq_id, user.company_id).run();
+        }
+        // Tool Engineering: validate minimum 1 document before submission
+        if (resolveAccessType(user) === 'tool_engineering') {
+          const toolEngDocCount = await db.prepare(
+            "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = 'tool_eng_review'"
+          ).bind(task.rfq_id, user.company_id).first<{ cnt: number }>();
+          if (!toolEngDocCount || toolEngDocCount.cnt < 1) {
+            return Astro.redirect(`/workspace/rfqs/${task.rfq_id}?error=${encodeURIComponent('Please upload at least one Tool Engineering document before submitting your review.')}`);
+          }
+          // Lock all Tool Engineering review documents upon submission
+          const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
+          await db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = 'tool_eng_review' AND is_locked = 0")
+            .bind(ts, task.rfq_id, user.company_id).run();
+        }
+        // Material: validate minimum 1 document before submission
+        if (resolveAccessType(user) === 'material') {
+          const materialDocCount = await db.prepare(
+            "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = 'material_review'"
+          ).bind(task.rfq_id, user.company_id).first<{ cnt: number }>();
+          if (!materialDocCount || materialDocCount.cnt < 1) {
+            return Astro.redirect(`/workspace/rfqs/${task.rfq_id}?error=${encodeURIComponent('Please upload at least one Material document before submitting your review.')}`);
+          }
+          // Lock all Material review documents upon submission
+          const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
+          await db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = 'material_review' AND is_locked = 0")
+            .bind(ts, task.rfq_id, user.company_id).run();
+        }
+        // Sourcing: validate minimum 1 document before submission
+        if (resolveAccessType(user) === 'sourcing') {
+          const sourcingDocCount = await db.prepare(
+            "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = 'sourcing_review'"
+          ).bind(task.rfq_id, user.company_id).first<{ cnt: number }>();
+          if (!sourcingDocCount || sourcingDocCount.cnt < 1) {
+            return Astro.redirect(`/workspace/rfqs/${task.rfq_id}?error=${encodeURIComponent('Please upload at least one Sourcing document before submitting your review.')}`);
+          }
+          // Lock all Sourcing review documents upon submission
+          const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
+          await db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = 'sourcing_review' AND is_locked = 0")
+            .bind(ts, task.rfq_id, user.company_id).run();
+        }
         await db.prepare("UPDATE rfq_department_tasks SET status = 'completed', actual_completion_date = datetime('now'), remarks = ?, updated_at = datetime('now') WHERE id = ?").bind(remarks, taskId).run();
         await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'status_changed', 'task', ?, ?)").bind(crypto.randomUUID(), user.id, taskId, 'Task completed').run();
         // Auto-advance RFQ if all parallel department tasks are now complete
@@ -44,7 +97,7 @@ const statusFilter = Astro.url.searchParams.get('status') || '';
 const today = new Date().toISOString().split('T')[0];
 
 // Fetch all tasks for counts
-const allTasksQuery = `SELECT t.*, r.rfq_number, r.internal_rfq_number, c.company_name as customer_name, d.department_name
+const allTasksQuery = `SELECT t.*, r.rfq_number, c.company_name as customer_name, d.department_name
   FROM rfq_department_tasks t
   JOIN rfqs r ON t.rfq_id = r.id
   LEFT JOIN customers c ON r.customer_id = c.id
@@ -63,8 +116,8 @@ for (const t of allTasks) {
   // Mark overdue
   if (t.target_date && t.target_date < today && t.status !== 'completed' && t.status !== 'rejected') counts.overdue++;
   // Avg completion
-  if (t.status === 'completed' && t.assigned_at && t.actual_completion_date) {
-    const days = Math.ceil((new Date(t.actual_completion_date).getTime() - new Date(t.assigned_at).getTime()) / 86400000);
+  if (t.status === 'completed' && t.assigned_date && t.actual_completion_date) {
+    const days = Math.ceil((new Date(t.actual_completion_date).getTime() - new Date(t.assigned_date).getTime()) / 86400000);
     totalCompletionDays += days;
     completedCount++;
   }
@@ -102,7 +155,7 @@ const statusBadge: Record<string, string> = {
   rejected: 'bg-red-500/10 text-red-300 border-red-500/20',
 };
 ---
-<WorkspaceLayout title="My Tasks">
+<WorkspaceLayout title="My Tasks" user={user}>
   <div class="space-y-6">
     <!-- Header -->
     <h1 class="text-2xl font-bold">My Tasks</h1>
@@ -141,7 +194,13 @@ const statusBadge: Record<string, string> = {
     <!-- Task List -->
     {tasks.length === 0 ? (
       <div class="bg-surface-card border border-border rounded-xl p-12 text-center">
-        <p class="text-text-muted">No tasks assigned to you.</p>
+        <p class="text-text-muted">{
+          statusFilter === 'assigned' ? 'You have no assigned RFQs.' :
+          statusFilter === 'in_progress' ? 'You have no RFQs currently in progress.' :
+          statusFilter === 'overdue' ? 'Great! You have no overdue RFQs.' :
+          statusFilter === 'completed' ? "You haven't completed any RFQs yet." :
+          'No tasks to display.'
+        }</p>
         <a href="/workspace" class="text-primary text-sm hover:underline mt-2 inline-block">← Back to Dashboard</a>
       </div>
     ) : (
@@ -168,7 +227,7 @@ const statusBadge: Record<string, string> = {
                 return (
                   <tr class="hover:bg-surface-elevated/50 transition-colors">
                     <td class="px-4 py-3">
-                      <a href={`/workspace/rfqs/${t.rfq_id}/`} class="text-primary hover:underline font-medium">{t.internal_rfq_number || t.rfq_number}</a>
+                      <a href={`/workspace/rfqs/${t.rfq_id}/`} class="text-primary hover:underline font-medium">{t.rfq_number}</a>
                     </td>
                     <td class="px-4 py-3 text-text-muted">{t.customer_name || '-'}</td>
                     <td class="px-4 py-3 text-text-muted">{t.department_name}</td>
@@ -177,9 +236,9 @@ const statusBadge: Record<string, string> = {
                         {displayStatus.replace('_', ' ')}
                       </span>
                     </td>
-                    <td class="px-4 py-3 text-text-muted">{t.assigned_at ? new Date(t.assigned_at).toLocaleDateString() : '-'}</td>
+                    <td class="px-4 py-3 text-text-muted">{t.assigned_date ? new Date(t.assigned_date).toLocaleDateString() : '-'}</td>
                     <td class:list={['px-4 py-3', isOverdue ? 'text-red-400 font-medium' : 'text-text-muted']}>{t.target_date || '-'}</td>
-                    <td class="px-4 py-3 text-text-muted">{ageDays(t.assigned_at)}</td>
+                    <td class="px-4 py-3 text-text-muted">{ageDays(t.assigned_date)}</td>
                     <td class="px-4 py-3">
                       <div class="flex items-center gap-2">
                         {t.status === 'assigned' && (
@@ -191,8 +250,12 @@ const statusBadge: Record<string, string> = {
                         {t.status === 'in_progress' && (
                           <button type="button" data-modal={`complete-${t.id}`} class="px-2 py-1 text-xs rounded bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 transition-colors">Complete</button>
                         )}
-                        <button type="button" data-modal={`clarify-${t.id}`} class="px-2 py-1 text-xs rounded bg-yellow-500/10 text-yellow-400 hover:bg-yellow-500/20 transition-colors">Clarify</button>
-                        <button type="button" data-modal={`reject-${t.id}`} class="px-2 py-1 text-xs rounded bg-red-500/10 text-red-400 hover:bg-red-500/20 transition-colors">Reject</button>
+                        {!['completed', 'rejected'].includes(t.status) && (
+                          <button type="button" data-modal={`clarify-${t.id}`} class="px-2 py-1 text-xs rounded bg-yellow-500/10 text-yellow-400 hover:bg-yellow-500/20 transition-colors">Clarify</button>
+                        )}
+                        {!['completed', 'rejected'].includes(t.status) && (
+                          <button type="button" data-modal={`reject-${t.id}`} class="px-2 py-1 text-xs rounded bg-red-500/10 text-red-400 hover:bg-red-500/20 transition-colors">Reject</button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -210,7 +273,7 @@ const statusBadge: Record<string, string> = {
             return (
               <div class="bg-surface-card border border-border rounded-xl p-4 space-y-3">
                 <div class="flex items-center justify-between">
-                  <a href={`/workspace/rfqs/${t.rfq_id}/`} class="text-primary hover:underline font-medium text-sm">{t.internal_rfq_number || t.rfq_number}</a>
+                  <a href={`/workspace/rfqs/${t.rfq_id}/`} class="text-primary hover:underline font-medium text-sm">{t.rfq_number}</a>
                   <span class={`px-2 py-0.5 rounded-full text-xs font-medium border ${statusBadge[displayStatus] || statusBadge.assigned}`}>
                     {displayStatus.replace('_', ' ')}
                   </span>
@@ -219,7 +282,7 @@ const statusBadge: Record<string, string> = {
                   <span>Customer: {t.customer_name || '-'}</span>
                   <span>Dept: {t.department_name}</span>
                   <span>Due: <span class={isOverdue ? 'text-red-400' : ''}>{t.target_date || '-'}</span></span>
-                  <span>Age: {ageDays(t.assigned_at)} days</span>
+                  <span>Age: {ageDays(t.assigned_date)} days</span>
                 </div>
                 <div class="flex flex-wrap gap-2">
                   {t.status === 'assigned' && (
@@ -231,8 +294,12 @@ const statusBadge: Record<string, string> = {
                   {t.status === 'in_progress' && (
                     <button type="button" data-modal={`complete-${t.id}`} class="px-2 py-1 text-xs rounded bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20">Complete</button>
                   )}
-                  <button type="button" data-modal={`clarify-${t.id}`} class="px-2 py-1 text-xs rounded bg-yellow-500/10 text-yellow-400 hover:bg-yellow-500/20">Clarify</button>
-                  <button type="button" data-modal={`reject-${t.id}`} class="px-2 py-1 text-xs rounded bg-red-500/10 text-red-400 hover:bg-red-500/20">Reject</button>
+                  {!['completed', 'rejected'].includes(t.status) && (
+                    <button type="button" data-modal={`clarify-${t.id}`} class="px-2 py-1 text-xs rounded bg-yellow-500/10 text-yellow-400 hover:bg-yellow-500/20">Clarify</button>
+                  )}
+                  {!['completed', 'rejected'].includes(t.status) && (
+                    <button type="button" data-modal={`reject-${t.id}`} class="px-2 py-1 text-xs rounded bg-red-500/10 text-red-400 hover:bg-red-500/20">Reject</button>
+                  )}
                 </div>
               </div>
             );

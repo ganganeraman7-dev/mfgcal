@@ -1,16 +1,71 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
+import { ensureDefaultDepartments } from '../../../lib/departments';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
 if (!can('projects', 'create')) return Astro.redirect('/workspace/403/');
-const db: D1Database = (Astro.locals as any).runtime?.env?.DB;
+const db = env.DB;
 let error = '';
 
 if (!db) { error = 'Database connection unavailable'; }
 
 const customers = db ? await db.prepare("SELECT id, company_name FROM customers WHERE company_id = ? ORDER BY company_name").bind(user.company_id).all<any>() : { results: [] };
+
+// Load departments and users for Step 2 (Team Configuration)
+let departments: any[] = [];
+let users: any[] = [];
+try { await ensureDefaultDepartments(db, user.company_id); } catch {}
+try {
+  const deptRes = await db.prepare("SELECT id, department_name, department_code FROM departments WHERE company_id = ? AND is_active = 1 AND department_code NOT IN ('ADMIN') ORDER BY sort_order, department_name").bind(user.company_id).all<any>();
+  departments = deptRes.results || [];
+} catch {}
+try {
+  const userRes = await db.prepare("SELECT id, name, email, department, access_type FROM users WHERE company_id = ? AND (status IS NULL OR status != 'disabled') ORDER BY name").bind(user.company_id).all<any>();
+  users = userRes.results || [];
+} catch {
+  try {
+    const userRes = await db.prepare("SELECT u.id, u.first_name || ' ' || u.last_name as name, u.email, d.department_name as department, u.access_type FROM users u LEFT JOIN departments d ON u.department_id = d.id WHERE u.company_id = ? AND u.is_active = 1 ORDER BY u.first_name").bind(user.company_id).all<any>();
+    users = userRes.results || [];
+  } catch {}
+}
+
+// Map department_code → access_type for filtering users by department
+const DEPT_CODE_TO_ACCESS_TYPE: Record<string, string> = {
+  'BD': 'business_development',
+  'PD': 'product_development',
+  'MFG_ENG': 'manufacturing_engineering',
+  'TOOL_ENG': 'tool_engineering',
+  'MATERIAL': 'material',
+  'SOURCING': 'sourcing',
+  'PRICING': 'customer_pricing',
+  'MGMT': 'management',
+};
+const DEPT_NAME_TO_ACCESS_TYPE: Record<string, string> = {
+  'Business Development': 'business_development',
+  'Product Development': 'product_development',
+  'Manufacturing Engineering': 'manufacturing_engineering',
+  'Tool Engineering': 'tool_engineering',
+  'Material': 'material',
+  'Sourcing': 'sourcing',
+  'Customer Pricing': 'customer_pricing',
+  'Management': 'management',
+};
+
+/** Get users eligible for a specific department */
+function usersForDepartment(dept: any): any[] {
+  const accessType = DEPT_CODE_TO_ACCESS_TYPE[dept.department_code] || DEPT_NAME_TO_ACCESS_TYPE[dept.department_name];
+  if (!accessType) return users;
+  const filtered = users.filter((u: any) => {
+    if (u.access_type === accessType) return true;
+    const ud = (u.department || '').toLowerCase();
+    const deptName = (dept.department_name || '').toLowerCase();
+    return ud === deptName || ud.includes(deptName) || deptName.includes(ud);
+  });
+  return filtered;
+}
 
 if (Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
@@ -27,22 +82,55 @@ if (Astro.request.method === 'POST') {
       .bind(id, user.id, user.company_id, customer_id, name, description || null, status).run();
     await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'created', 'project', ?, ?)")
       .bind(crypto.randomUUID(), user.id, id, `Created project "${name}"`).run();
+
+    // Save team mappings if provided
+    let teamSaved = false;
+    for (const dept of departments) {
+      const primaryId = form.get(`primary_${dept.id}`)?.toString();
+      const backupId = form.get(`backup_${dept.id}`)?.toString() || null;
+      if (primaryId) {
+        await db.prepare("INSERT INTO project_team_mappings (id, company_id, project_id, department_id, primary_owner_id, backup_owner_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, datetime('now'))")
+          .bind(crypto.randomUUID(), user.company_id, id, dept.id, primaryId, backupId || null).run();
+        teamSaved = true;
+      }
+    }
+    if (teamSaved) {
+      await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'team_updated', 'project', ?, ?)")
+        .bind(crypto.randomUUID(), user.id, id, `Configured team for "${name}"`).run();
+    }
+
     return Astro.redirect(`/workspace/projects/${id}`);
   }
 }
 ---
 
 <WorkspaceLayout title="New Project" user={user}>
-  <div class="max-w-2xl">
+  <div class="max-w-3xl">
     <div class="mb-6">
       <a href="/workspace/projects/" class="text-sm text-text-muted hover:text-primary transition-colors">← Back to Projects</a>
       <h1 class="heading-1-workspace mt-2">New Project</h1>
+      <p class="text-sm text-text-muted mt-1">Create a new project and configure the team responsible for department ownership.</p>
     </div>
 
-    <div class="bg-surface-card border border-border rounded-xl p-6">
-      {error && <div class="mb-4 p-3 bg-danger/10 border border-danger/30 rounded-lg text-sm text-danger">{error}</div>}
+    {error && <div class="mb-4 p-3 bg-danger/10 border border-danger/30 rounded-lg text-sm text-danger">{error}</div>}
 
-      <form method="POST" class="space-y-4">
+    <form method="POST" class="space-y-6">
+      {/* Step Indicators */}
+      <div class="flex items-center gap-3">
+        <div class="flex items-center gap-2" id="step-indicator-1">
+          <span class="w-7 h-7 flex items-center justify-center rounded-full bg-primary text-white text-xs font-bold">1</span>
+          <span class="text-sm font-medium text-text">Project Information</span>
+        </div>
+        <div class="w-8 h-px bg-border"></div>
+        <div class="flex items-center gap-2" id="step-indicator-2">
+          <span class="w-7 h-7 flex items-center justify-center rounded-full bg-surface-elevated border border-border text-text-muted text-xs font-bold" id="step-2-badge">2</span>
+          <span class="text-sm font-medium text-text-muted" id="step-2-label">Project Team</span>
+        </div>
+      </div>
+
+      {/* Step 1: Project Information */}
+      <div id="step-1" class="bg-surface-card border border-border rounded-xl p-6 space-y-4">
+        <h2 class="text-sm font-semibold mb-2">Step 1: Project Information</h2>
         <div>
           <label for="name" class="block text-sm font-medium mb-1.5">Project Name *</label>
           <input type="text" id="name" name="name" required class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" placeholder="e.g., Brake Housing Assembly" />
@@ -67,10 +155,129 @@ if (Astro.request.method === 'POST') {
           </select>
         </div>
         <div class="flex gap-3 pt-2">
-          <button type="submit" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Create Project</button>
+          <button type="button" id="next-step-btn" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">
+            Next: Configure Team →
+          </button>
           <a href="/workspace/projects/" class="px-5 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-elevated transition-colors">Cancel</a>
         </div>
-      </form>
-    </div>
+      </div>
+
+      {/* Step 2: Project Team */}
+      <div id="step-2" class="bg-surface-card border border-border rounded-xl p-6 hidden">
+        <h2 class="text-sm font-semibold mb-2">Step 2: Project Team</h2>
+        <p class="text-xs text-text-muted mb-4">Assign a Primary Owner (mandatory) and optional Backup Owner for each department. This team will be auto-loaded when creating RFQs for this project.</p>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead>
+              <tr class="border-b border-border">
+                <th class="text-left py-2 pr-3 text-xs font-medium text-text-muted w-[160px]">Department</th>
+                <th class="text-left py-2 pr-3 text-xs font-medium text-text-muted">Primary Owner *</th>
+                <th class="text-left py-2 text-xs font-medium text-text-muted">Backup Owner</th>
+              </tr>
+            </thead>
+            <tbody>
+              {departments.map((dept: any) => {
+                const deptUsers = usersForDepartment(dept);
+                return (
+                <tr class="border-b border-border/50">
+                  <td class="py-2.5 pr-3 font-medium text-sm">{dept.department_name}</td>
+                  <td class="py-2.5 pr-3">
+                    <select name={`primary_${dept.id}`} class="team-primary w-full min-w-[180px] px-2 py-1.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+                      <option value="">— Select —</option>
+                      {deptUsers.map((u: any) => (
+                        <option value={u.id}>{u.name}{u.email ? ` · ${u.email}` : ''}</option>
+                      ))}
+                    </select>
+                    {deptUsers.length === 0 && (
+                      <p class="text-xs text-text-muted mt-1">No users in {dept.department_name}. Add via Settings → Team.</p>
+                    )}
+                  </td>
+                  <td class="py-2.5">
+                    <select name={`backup_${dept.id}`} class="w-full min-w-[180px] px-2 py-1.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+                      <option value="">— None —</option>
+                      {deptUsers.map((u: any) => (
+                        <option value={u.id}>{u.name}{u.email ? ` · ${u.email}` : ''}</option>
+                      ))}
+                    </select>
+                  </td>
+                </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        <div id="team-validation-msg" class="hidden mt-3 p-3 bg-warning/10 border border-warning/30 rounded-lg text-xs text-warning">
+          Please assign a Primary Owner for every department before completing project setup.
+        </div>
+
+        <div class="flex gap-3 pt-4">
+          <button type="button" id="prev-step-btn" class="px-5 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-elevated transition-colors">
+            ← Back
+          </button>
+          <button type="submit" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">
+            Create Project
+          </button>
+          <button type="submit" formnovalidate id="skip-team-btn" class="px-5 py-2.5 border border-border text-text-muted rounded-lg text-sm hover:bg-surface-elevated transition-colors">
+            Skip Team (configure later)
+          </button>
+        </div>
+      </div>
+    </form>
   </div>
 </WorkspaceLayout>
+
+<script>
+  const step1 = document.getElementById('step-1')!;
+  const step2 = document.getElementById('step-2')!;
+  const nextBtn = document.getElementById('next-step-btn')!;
+  const prevBtn = document.getElementById('prev-step-btn')!;
+  const indicator1 = document.getElementById('step-indicator-1')!;
+  const indicator2 = document.getElementById('step-indicator-2')!;
+  const step2Badge = document.getElementById('step-2-badge')!;
+  const step2Label = document.getElementById('step-2-label')!;
+  const nameInput = document.getElementById('name') as HTMLInputElement;
+  const teamValidationMsg = document.getElementById('team-validation-msg')!;
+
+  nextBtn.addEventListener('click', () => {
+    // Validate Step 1
+    if (!nameInput.value.trim()) {
+      nameInput.focus();
+      nameInput.reportValidity();
+      return;
+    }
+    // Move to Step 2
+    step1.classList.add('hidden');
+    step2.classList.remove('hidden');
+    // Update indicators
+    step2Badge.classList.remove('bg-surface-elevated', 'border-border', 'text-text-muted');
+    step2Badge.classList.add('bg-primary', 'text-white');
+    step2Label.classList.remove('text-text-muted');
+    step2Label.classList.add('text-text');
+  });
+
+  prevBtn.addEventListener('click', () => {
+    step2.classList.add('hidden');
+    step1.classList.remove('hidden');
+    // Reset indicators
+    step2Badge.classList.add('bg-surface-elevated', 'border-border', 'text-text-muted');
+    step2Badge.classList.remove('bg-primary', 'text-white');
+    step2Label.classList.add('text-text-muted');
+    step2Label.classList.remove('text-text');
+  });
+
+  // Team validation: show/hide warning based on whether all departments have primary owners
+  const primarySelects = document.querySelectorAll('.team-primary') as NodeListOf<HTMLSelectElement>;
+  function checkTeamCompleteness() {
+    const total = primarySelects.length;
+    const assigned = Array.from(primarySelects).filter(s => s.value !== '').length;
+    if (assigned > 0 && assigned < total) {
+      teamValidationMsg.textContent = `Please assign a Primary Owner for every department before completing project setup. (${assigned} of ${total} assigned)`;
+      teamValidationMsg.classList.remove('hidden');
+    } else {
+      teamValidationMsg.classList.add('hidden');
+    }
+  }
+  primarySelects.forEach(s => s.addEventListener('change', checkTeamCompleteness));
+</script>

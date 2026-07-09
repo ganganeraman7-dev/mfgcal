@@ -1,0 +1,29 @@
+-- Migration 062: Project Team Mapping UI Refactor (No Schema Changes)
+--
+-- Context:
+-- Project Team Mapping management has been moved from Settings to the Projects module.
+-- Each project now manages its own team directly via the "Team" tab.
+--
+-- What changed:
+-- 1. Settings → Project Team Mapping page now redirects to /workspace/projects/
+-- 2. Each project detail page has a new "Team" tab
+-- 3. Project creation flow includes Team configuration as Step 2
+-- 4. The project_team_mappings table remains UNCHANGED
+--
+-- Data Migration:
+-- NO data migration is required. The project_team_mappings table (created in migration 047)
+-- is already keyed by (project_id, department_id). All existing records are automatically
+-- visible in the new Project → Team tab, as it reads from the same table.
+--
+-- Existing RFQ behavior is preserved:
+-- - rfq_department_targets stores per-RFQ owner assignments (snapshot at creation time)
+-- - The timeline API reads from project_team_mappings at RFQ creation time
+-- - Owner overrides during RFQ creation only affect timeline_assigned_user[], not the team table
+--
+-- Backwards Compatibility:
+-- - /workspace/settings/project-team-mapping/ → redirects to /workspace/projects/
+-- - /workspace/settings/customer-team-mapping/ → redirects to /workspace/projects/
+-- - All API endpoints (timeline.ts) continue reading from project_team_mappings unchanged
+
+-- Verify existing data is intact (informational query, no-op)
+-- SELECT project_id, COUNT(*) as dept_count FROM project_team_mappings GROUP BY project_id;

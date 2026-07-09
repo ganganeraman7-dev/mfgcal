@@ -2,6 +2,7 @@
 import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../../layouts/WorkspaceLayout.astro';
+import { ensureDefaultDepartments, DEFAULT_DEPARTMENTS } from '../../../../lib/departments';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
@@ -11,8 +12,8 @@ const projectId = Astro.params.id!;
 const tab = Astro.url.searchParams.get('tab') || 'overview';
 const rfqStatusFilter = Astro.url.searchParams.get('status') || 'all';
 
-const project = await db.prepare("SELECT p.*, c.company_name as customer_name FROM projects p LEFT JOIN customers c ON p.customer_id = c.id WHERE p.id = ? AND p.user_id = ?")
-  .bind(projectId, user.id).first<any>();
+const project = await db.prepare("SELECT p.*, c.company_name as customer_name FROM projects p LEFT JOIN customers c ON p.customer_id = c.id WHERE p.id = ? AND p.company_id = ?")
+  .bind(projectId, user.company_id).first<any>();
 
 if (!project) return Astro.redirect('/workspace/projects/');
 
@@ -42,6 +43,25 @@ if (Astro.request.method === 'POST') {
     await db.prepare("DELETE FROM projects WHERE id = ? AND user_id = ?").bind(projectId, user.id).run();
     return Astro.redirect('/workspace/projects/');
   }
+
+  if (action === 'save_team') {
+    // Ensure departments exist
+    try { await ensureDefaultDepartments(db, user.company_id); } catch {}
+    const departments = await db.prepare("SELECT id, department_name, department_code FROM departments WHERE company_id = ? AND is_active = 1 AND department_code NOT IN ('ADMIN') ORDER BY sort_order, department_name").bind(user.company_id).all<any>();
+    // Delete existing mappings for this project and re-insert
+    await db.prepare("DELETE FROM project_team_mappings WHERE company_id = ? AND project_id = ?").bind(user.company_id, projectId).run();
+    for (const dept of (departments.results || []) as any[]) {
+      const primaryId = form.get(`primary_${dept.id}`)?.toString();
+      const backupId = form.get(`backup_${dept.id}`)?.toString() || null;
+      if (primaryId) {
+        await db.prepare("INSERT INTO project_team_mappings (id, company_id, project_id, department_id, primary_owner_id, backup_owner_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, datetime('now'))")
+          .bind(crypto.randomUUID(), user.company_id, projectId, dept.id, primaryId, backupId || null).run();
+      }
+    }
+    await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'team_updated', 'project', ?, ?)")
+      .bind(crypto.randomUUID(), user.id, projectId, `Updated team configuration for "${project.name}"`).run();
+    return Astro.redirect(`/workspace/projects/${projectId}/?tab=team`);
+  }
 }
 
 // Load tab data
@@ -49,8 +69,92 @@ const rfqs = tab === 'overview' || tab === 'rfqs' || tab === 'activity' ? await 
 const calculations = tab === 'calculations' || tab === 'activity' ? await db.prepare("SELECT * FROM saved_calculations WHERE project_id = ? AND user_id = ? ORDER BY created_at DESC").bind(projectId, user.id).all<any>() : null;
 const notes = tab === 'notes' ? await db.prepare("SELECT * FROM notes WHERE project_id = ? AND user_id = ? ORDER BY created_at DESC").bind(projectId, user.id).all<any>() : null;
 
+// Team data (loaded for overview and team tabs)
+let teamMappings: any[] = [];
+let teamDepartments: any[] = [];
+let teamUsers: any[] = [];
+let teamLastUpdated: string | null = null;
+let teamConfiguredCount = 0;
+let teamBackupCount = 0;
+const isEditingTeam = Astro.url.searchParams.get('edit') === '1';
+
+if (tab === 'team' || tab === 'overview') {
+  try { await ensureDefaultDepartments(db, user.company_id); } catch {}
+  try {
+    const deptRes = await db.prepare("SELECT id, department_name, department_code FROM departments WHERE company_id = ? AND is_active = 1 AND department_code NOT IN ('ADMIN') ORDER BY sort_order, department_name").bind(user.company_id).all<any>();
+    teamDepartments = deptRes.results || [];
+  } catch {}
+  try {
+    const res = await db.prepare(
+      `SELECT ptm.department_id, d.department_name, ptm.primary_owner_id, u1.name as primary_name,
+              ptm.backup_owner_id, u2.name as backup_name, ptm.updated_at
+       FROM project_team_mappings ptm
+       JOIN departments d ON ptm.department_id = d.id
+       JOIN users u1 ON ptm.primary_owner_id = u1.id
+       LEFT JOIN users u2 ON ptm.backup_owner_id = u2.id
+       WHERE ptm.project_id = ? AND ptm.company_id = ?
+       ORDER BY d.sort_order, d.department_name`
+    ).bind(projectId, user.company_id).all<any>();
+    teamMappings = res.results || [];
+    teamConfiguredCount = teamMappings.length;
+    teamBackupCount = teamMappings.filter((m: any) => m.backup_owner_id).length;
+    if (teamMappings.length > 0) {
+      teamLastUpdated = teamMappings.reduce((latest: string, m: any) => m.updated_at > latest ? m.updated_at : latest, teamMappings[0].updated_at || '');
+    }
+  } catch {}
+  if (tab === 'team') {
+    try {
+      const userRes = await db.prepare("SELECT id, name, email, department, access_type FROM users WHERE company_id = ? AND (status IS NULL OR status != 'disabled') ORDER BY name").bind(user.company_id).all<any>();
+      teamUsers = userRes.results || [];
+    } catch {
+      try {
+        const userRes = await db.prepare("SELECT u.id, u.first_name || ' ' || u.last_name as name, u.email, d.department_name as department, u.access_type FROM users u LEFT JOIN departments d ON u.department_id = d.id WHERE u.company_id = ? AND u.is_active = 1 ORDER BY u.first_name").bind(user.company_id).all<any>();
+        teamUsers = userRes.results || [];
+      } catch {}
+    }
+  }
+}
+
+// Map department_code → access_type for filtering users by department
+const DEPT_CODE_TO_ACCESS_TYPE: Record<string, string> = {
+  'BD': 'business_development',
+  'PD': 'product_development',
+  'MFG_ENG': 'manufacturing_engineering',
+  'TOOL_ENG': 'tool_engineering',
+  'MATERIAL': 'material',
+  'SOURCING': 'sourcing',
+  'PRICING': 'customer_pricing',
+  'MGMT': 'management',
+};
+const DEPT_NAME_TO_ACCESS_TYPE: Record<string, string> = {
+  'Business Development': 'business_development',
+  'Product Development': 'product_development',
+  'Manufacturing Engineering': 'manufacturing_engineering',
+  'Tool Engineering': 'tool_engineering',
+  'Material': 'material',
+  'Sourcing': 'sourcing',
+  'Customer Pricing': 'customer_pricing',
+  'Management': 'management',
+};
+
+/** Get users eligible for a specific department */
+function usersForDepartment(dept: any): any[] {
+  const accessType = DEPT_CODE_TO_ACCESS_TYPE[dept.department_code] || DEPT_NAME_TO_ACCESS_TYPE[dept.department_name];
+  if (!accessType) return teamUsers;
+  const filtered = teamUsers.filter((u: any) => {
+    // Match by access_type (primary method)
+    if (u.access_type === accessType) return true;
+    // Fallback: match by department text field
+    const ud = (u.department || '').toLowerCase();
+    const deptName = (dept.department_name || '').toLowerCase();
+    return ud === deptName || ud.includes(deptName) || deptName.includes(ud);
+  });
+  // If no users found for this department, return empty (don't show all users)
+  return filtered;
+}
+
 // Overview dashboard data
-let overviewData = { totalRfqs: 0, activeRfqs: 0, wonRfqs: 0, lostRfqs: 0, totalValue: 0, activeValue: 0, wonValue: 0, lostValue: 0, winRate: 0, lossRate: 0, avgValue: 0, avgResponseDays: 0, statusCounts: {} as Record<string, number>, recentRfqs: [] as any[], recentActivity: [] as any[] };
+let overviewData = { totalRfqs: 0, activeRfqs: 0, wonRfqs: 0, lostRfqs: 0, totalValue: 0, activeValue: 0, wonValue: 0, lostValue: 0, winRate: 0, lossRate: 0, avgValue: 0, avgResponseDays: 0, recentRfqs: [] as any[], recentActivity: [] as any[] };
 if (tab === 'overview' && rfqs) {
   const allRfqs = rfqs.results;
   overviewData.totalRfqs = allRfqs.length;
@@ -72,10 +176,6 @@ if (tab === 'overview' && rfqs) {
     if (log) { totalDays += (new Date(log.created_at + 'Z').getTime() - new Date(r.created_at + 'Z').getTime()) / 86400000; responded++; }
   }
   overviewData.avgResponseDays = responded > 0 ? Math.round(totalDays / responded) : -1;
-  // Status counts
-  for (const s of ['new', 'reviewing', 'costing', 'quote_ready', 'quote_sent', 'won', 'lost']) {
-    overviewData.statusCounts[s] = allRfqs.filter((r: any) => r.status === s).length;
-  }
   overviewData.recentRfqs = allRfqs.slice(0, 5);
   // Recent activity - aggregated from project, rfqs, and calculations
   const projectActs = (await db.prepare("SELECT * FROM activity WHERE entity_type = 'project' AND entity_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 5").bind(projectId, user.id).all<any>()).results;
@@ -223,8 +323,9 @@ function statusLabel(s: string) {
 
 const tabs = [
   { id: 'overview', label: 'Overview' },
-  { id: 'calculations', label: 'Calculations' },
   { id: 'rfqs', label: 'RFQs' },
+  { id: 'team', label: 'Team' },
+  { id: 'calculations', label: 'Calculations' },
   { id: 'notes', label: 'Notes' },
   { id: 'activity', label: 'Activity' },
 ];
@@ -287,6 +388,68 @@ const statusColors: Record<string, string> = {
             <p class="text-sm text-text-muted">{project.description}</p>
           </div>
         )}
+
+        {/* Project Health Widget */}
+        <div class="bg-surface-card border border-border rounded-xl p-5">
+          <h3 class="text-sm font-semibold text-text mb-3">Project Health</h3>
+          <div class="space-y-2">
+            {teamConfiguredCount >= teamDepartments.length && teamDepartments.length > 0 ? (
+              <div class="flex items-center gap-2">
+                <span class="text-success">✓</span>
+                <span class="text-sm">Team Configured</span>
+              </div>
+            ) : (
+              <div class="flex items-center gap-2">
+                <span class="text-warning">⚠</span>
+                <span class="text-sm text-warning">Team Configuration Incomplete — {teamConfiguredCount} of {teamDepartments.length} Departments Assigned</span>
+                <a href={`/workspace/projects/${projectId}/?tab=team&edit=1`} class="text-xs text-primary hover:underline ml-auto">Complete Team</a>
+              </div>
+            )}
+            <div class="flex items-center gap-2">
+              <span class="text-success">✓</span>
+              <span class="text-sm">{statusLabel(project.status || 'active')}</span>
+            </div>
+            <div class="flex items-center gap-4 mt-2 pt-2 border-t border-border/50">
+              <div>
+                <span class="text-xs text-text-muted">RFQs</span>
+                <span class="text-sm font-semibold ml-1">{overviewData.totalRfqs}</span>
+              </div>
+              {overviewData.recentRfqs.length > 0 && (
+                <div>
+                  <span class="text-xs text-text-muted">Last RFQ Created</span>
+                  <span class="text-sm font-semibold ml-1">{(() => {
+                    const d = new Date(overviewData.recentRfqs[0].created_at + 'Z');
+                    const now = new Date();
+                    const diffDays = Math.round((now.getTime() - d.getTime()) / 86400000);
+                    return diffDays === 0 ? 'Today' : diffDays === 1 ? '1 Day Ago' : `${diffDays} Days Ago`;
+                  })()}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Team Summary Card (Compact) */}
+        <div class="bg-surface-card border border-border rounded-xl p-5">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-sm font-semibold text-text">Project Team</h3>
+            <a href={`/workspace/projects/${projectId}/?tab=team`} class="text-xs text-primary hover:underline">View Team →</a>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <p class="text-xs text-text-muted">Departments Configured</p>
+              <p class="text-lg font-bold mt-0.5">{teamConfiguredCount} / {teamDepartments.length}</p>
+            </div>
+            <div>
+              <p class="text-xs text-text-muted">Backup Owners</p>
+              <p class="text-lg font-bold mt-0.5">{teamBackupCount}</p>
+            </div>
+            <div>
+              <p class="text-xs text-text-muted">Last Updated</p>
+              <p class="text-lg font-bold mt-0.5">{teamLastUpdated ? new Date(teamLastUpdated + 'Z').toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</p>
+            </div>
+          </div>
+        </div>
 
         {/* Section 1: RFQ Summary */}
         <div>
@@ -359,22 +522,7 @@ const statusColors: Record<string, string> = {
           </div>
         </div>
 
-        {/* Section 4: Status Breakdown */}
-        <div>
-          <h3 class="text-sm font-semibold text-text mb-3">Status Breakdown</h3>
-          <div class="bg-surface-card border border-border rounded-xl p-4">
-            <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
-              {Object.entries(overviewData.statusCounts).map(([status, count]) => (
-                <div class="text-center">
-                  <p class="text-lg font-bold text-text">{count}</p>
-                  <p class="text-xs text-text-muted mt-0.5">{statusLabel(status)}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Section 5: Recent RFQs */}
+        {/* Section 4: Recent RFQs */}
         <div>
           <h3 class="text-sm font-semibold text-text mb-3">Recent RFQs</h3>
           {overviewData.recentRfqs.length === 0 ? (
@@ -525,6 +673,147 @@ const statusColors: Record<string, string> = {
                 <p class="text-xs text-text-muted mt-2">{new Date(n.created_at + 'Z').toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })} {new Date(n.created_at + 'Z').toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })}</p>
               </div>
             ))}
+          </div>
+        )}
+      </div>
+    )}
+
+    {tab === 'team' && (
+      <div class="space-y-6">
+        {/* Summary Card */}
+        <div class="bg-surface-card border border-border rounded-xl p-5">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-sm font-semibold">Project Team</h2>
+            {!isEditingTeam && teamMappings.length > 0 && (
+              <a href={`/workspace/projects/${projectId}/?tab=team&edit=1`} class="inline-flex items-center gap-1.5 px-3 py-1.5 border border-primary/30 text-primary rounded-lg text-xs hover:bg-primary/10 transition-colors">
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+                Edit Team
+              </a>
+            )}
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <p class="text-xs text-text-muted">Departments Configured</p>
+              <p class="text-lg font-bold mt-0.5">{teamConfiguredCount} / {teamDepartments.length}</p>
+            </div>
+            <div>
+              <p class="text-xs text-text-muted">Backup Owners</p>
+              <p class="text-lg font-bold mt-0.5">{teamBackupCount} Assigned</p>
+            </div>
+            <div>
+              <p class="text-xs text-text-muted">Last Updated</p>
+              <p class="text-lg font-bold mt-0.5">{teamLastUpdated ? new Date(teamLastUpdated + 'Z').toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</p>
+            </div>
+          </div>
+          {teamConfiguredCount < teamDepartments.length && (
+            <div class="mt-4 p-3 bg-warning/10 border border-warning/30 rounded-lg">
+              <p class="text-xs text-warning font-medium">⚠ Team Configuration Incomplete — {teamConfiguredCount} of {teamDepartments.length} Departments Assigned</p>
+              {!isEditingTeam && (
+                <a href={`/workspace/projects/${projectId}/?tab=team&edit=1`} class="inline-block mt-2 text-xs text-primary hover:underline">Complete Team →</a>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* View Team Table (when not editing) */}
+        {!isEditingTeam && teamMappings.length > 0 && (
+          <div class="bg-surface-card border border-border rounded-xl overflow-hidden">
+            <table class="w-full text-sm">
+              <thead>
+                <tr class="border-b border-border bg-surface-elevated/50">
+                  <th class="text-left py-3 px-4 text-xs font-medium text-text-muted">Department</th>
+                  <th class="text-left py-3 px-4 text-xs font-medium text-text-muted">Primary Owner</th>
+                  <th class="text-left py-3 px-4 text-xs font-medium text-text-muted">Backup Owner</th>
+                </tr>
+              </thead>
+              <tbody>
+                {teamMappings.map((m: any) => (
+                  <tr class="border-b border-border/50 hover:bg-surface-elevated/30 transition-colors">
+                    <td class="py-3 px-4 font-medium">{m.department_name}</td>
+                    <td class="py-3 px-4">{m.primary_name}</td>
+                    <td class="py-3 px-4 text-text-muted">{m.backup_name || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* Empty State (no team configured yet) */}
+        {!isEditingTeam && teamMappings.length === 0 && (
+          <div class="text-center py-12 bg-surface-card border border-border rounded-xl">
+            <svg class="w-12 h-12 mx-auto text-text-muted/40" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+              <path d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>
+            </svg>
+            <p class="text-text-muted text-sm mt-4">No team configured for this project yet.</p>
+            <p class="text-text-muted text-xs mt-1">Assign department owners to enable auto-loading during RFQ creation.</p>
+            <a href={`/workspace/projects/${projectId}/?tab=team&edit=1`} class="inline-flex items-center gap-2 mt-4 px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 6v6m0 0v6m0-6h6m-6 0H6"/></svg>
+              Configure Team
+            </a>
+          </div>
+        )}
+
+        {/* Edit Team Form */}
+        {isEditingTeam && (
+          <div class="bg-surface-card border border-primary/30 rounded-xl p-5">
+            <div class="flex items-center justify-between mb-4">
+              <h3 class="text-sm font-semibold">Edit Team Assignments</h3>
+              <a href={`/workspace/projects/${projectId}/?tab=team`} class="text-xs text-text-muted hover:text-text transition-colors">Cancel</a>
+            </div>
+            <p class="text-xs text-text-muted mb-4">Assign a Primary Owner (mandatory) and optional Backup Owner for each department. Changes only affect future RFQs.</p>
+            <form method="POST" class="space-y-4">
+              <input type="hidden" name="action" value="save_team" />
+              <div class="overflow-x-auto">
+                <table class="w-full text-sm">
+                  <thead>
+                    <tr class="border-b border-border">
+                      <th class="text-left py-2 pr-3 text-xs font-medium text-text-muted w-[160px]">Department</th>
+                      <th class="text-left py-2 pr-3 text-xs font-medium text-text-muted">Primary Owner *</th>
+                      <th class="text-left py-2 text-xs font-medium text-text-muted">Backup Owner</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {teamDepartments.map((dept: any) => {
+                      const existing = teamMappings.find((m: any) => m.department_id === dept.id);
+                      const deptUsers = usersForDepartment(dept);
+                      const primaryMismatch = existing && deptUsers.length > 0 && !deptUsers.find((u: any) => u.id === existing.primary_owner_id);
+                      return (
+                        <tr class="border-b border-border/50">
+                          <td class="py-2.5 pr-3 font-medium text-sm">{dept.department_name}</td>
+                          <td class="py-2.5 pr-3">
+                            {primaryMismatch && (
+                              <p class="text-xs text-warning mb-1">⚠ Current owner does not belong to {dept.department_name}.</p>
+                            )}
+                            <select name={`primary_${dept.id}`} required class="w-full min-w-[180px] px-2 py-1.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+                              <option value="">— Select —</option>
+                              {deptUsers.map((u: any) => (
+                                <option value={u.id} selected={existing?.primary_owner_id === u.id}>{u.name}{u.email ? ` · ${u.email}` : ''}</option>
+                              ))}
+                            </select>
+                            {deptUsers.length === 0 && (
+                              <p class="text-xs text-text-muted mt-1">No users assigned to {dept.department_name}. Add users via Settings → Team Management.</p>
+                            )}
+                          </td>
+                          <td class="py-2.5">
+                            <select name={`backup_${dept.id}`} class="w-full min-w-[180px] px-2 py-1.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+                              <option value="">— None —</option>
+                              {deptUsers.map((u: any) => (
+                                <option value={u.id} selected={existing?.backup_owner_id === u.id}>{u.name}{u.email ? ` · ${u.email}` : ''}</option>
+                              ))}
+                            </select>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <div class="flex gap-3 pt-2">
+                <button type="submit" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Save Team</button>
+                <a href={`/workspace/projects/${projectId}/?tab=team`} class="px-5 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-elevated transition-colors">Cancel</a>
+              </div>
+            </form>
           </div>
         )}
       </div>

@@ -26,16 +26,28 @@ export const POST: APIRoute = async ({ locals, request }) => {
 
     // Load owners from project_team_mappings
     let teamMap: Record<string, { user_id: string; user_name: string; backup_id: string | null; backup_name: string | null }> = {};
-    if (project_id) {
+    let resolvedProjectId = project_id || null;
+
+    // If no project specified, try to find the default/only project for this company
+    if (!resolvedProjectId) {
+      try {
+        const defaultProject = await db.prepare(
+          `SELECT id FROM projects WHERE company_id = ? LIMIT 1`
+        ).bind(user.company_id).first<{ id: string }>();
+        if (defaultProject) resolvedProjectId = defaultProject.id;
+      } catch {}
+    }
+
+    if (resolvedProjectId) {
       try {
         const team = await db.prepare(
-          `SELECT ptm.department_id, ptm.primary_owner_id, u1.first_name || ' ' || u1.last_name as primary_name,
-                  ptm.backup_owner_id, u2.first_name || ' ' || u2.last_name as backup_name
+          `SELECT ptm.department_id, ptm.primary_owner_id, u1.name as primary_name,
+                  ptm.backup_owner_id, u2.name as backup_name
            FROM project_team_mappings ptm
            JOIN users u1 ON ptm.primary_owner_id = u1.id
            LEFT JOIN users u2 ON ptm.backup_owner_id = u2.id
            WHERE ptm.project_id = ? AND ptm.company_id = ?`
-        ).bind(project_id, user.company_id).all<any>();
+        ).bind(resolvedProjectId, user.company_id).all<any>();
         for (const m of team.results || []) {
           teamMap[m.department_id] = {
             user_id: m.primary_owner_id, user_name: m.primary_name,
@@ -78,6 +90,80 @@ export const POST: APIRoute = async ({ locals, request }) => {
     return json({ timeline: enriched });
   }
 
+  if (action === 'calculate_from_project') {
+    const { project_id: projId, submission_date } = body;
+    if (!projId || !submission_date) return json({ error: 'project_id and submission_date required' }, 400);
+
+    // Load team from project_team_mappings
+    const { results: teamRows } = await db.prepare(
+      `SELECT ptm.department_id, d.department_name, d.department_code, ptm.primary_owner_id, u.name as owner_name
+       FROM project_team_mappings ptm
+       JOIN departments d ON ptm.department_id = d.id
+       JOIN users u ON ptm.primary_owner_id = u.id
+       WHERE ptm.project_id = ? AND ptm.company_id = ?
+       ORDER BY d.department_name`
+    ).bind(projId, user.company_id).all<any>();
+
+    if (!teamRows || teamRows.length === 0) {
+      return json({ error: 'No team mapping found for this project. Please configure the Team in the Project\'s Team tab.' }, 400);
+    }
+
+    // Use the first/default template for date calculation (duration_days per department)
+    const defaultTemplate = await db.prepare(
+      `SELECT id FROM workflow_templates WHERE company_id = ? AND is_active = 1 ORDER BY is_default DESC, name LIMIT 1`
+    ).bind(user.company_id).first<{ id: string }>();
+
+    // Build timeline steps from template if available, otherwise use 1-day defaults
+    let deptDurations: Record<string, { sequence: number; duration_days: number; is_parallel: boolean; parallel_group: number | null }> = {};
+    if (defaultTemplate) {
+      const { results: templateSteps } = await db.prepare(
+        `SELECT department_id, department_name, sequence, duration_days, is_parallel, parallel_group
+         FROM workflow_template_steps WHERE template_id = ? ORDER BY sequence`
+      ).bind(defaultTemplate.id).all<any>();
+      for (const s of templateSteps || []) {
+        deptDurations[s.department_id] = { sequence: s.sequence, duration_days: s.duration_days || 1, is_parallel: s.is_parallel === 1, parallel_group: s.parallel_group };
+        // Also map by name for fallback matching
+        deptDurations[s.department_name] = { sequence: s.sequence, duration_days: s.duration_days || 1, is_parallel: s.is_parallel === 1, parallel_group: s.parallel_group };
+      }
+    }
+
+    // Define department ordering
+    const DEPT_ORDER = ['Business Development', 'Product Development', 'Manufacturing Engineering', 'Tool Engineering', 'Material', 'Sourcing', 'Customer Pricing', 'Management'];
+    const PARALLEL_DEPTS = new Set(['Manufacturing Engineering', 'Tool Engineering', 'Material', 'Sourcing']);
+
+    // Build steps
+    const steps: TemplateStep[] = teamRows.map((row: any, idx: number) => {
+      const tmpl = deptDurations[row.department_id] || deptDurations[row.department_name];
+      const isParallel = PARALLEL_DEPTS.has(row.department_name);
+      return {
+        department_id: row.department_id,
+        department_name: row.department_name,
+        sequence: tmpl?.sequence ?? (DEPT_ORDER.indexOf(row.department_name) + 1) || (idx + 1),
+        duration_days: tmpl?.duration_days ?? 1,
+        is_parallel: tmpl?.is_parallel ?? isParallel,
+        parallel_group: tmpl?.parallel_group ?? (isParallel ? 1 : null),
+      };
+    });
+
+    // Sort by sequence
+    steps.sort((a, b) => a.sequence - b.sequence);
+
+    // Calculate dates
+    const timeline = calculateTimeline(steps, submission_date);
+
+    // Enrich with owners
+    const enriched = timeline.map((step) => {
+      const teamRow = teamRows.find((t: any) => t.department_id === step.department_id);
+      return {
+        ...step,
+        owner_id: teamRow?.primary_owner_id || null,
+        owner_name: teamRow?.owner_name || null,
+      };
+    });
+
+    return json({ timeline: enriched });
+  }
+
   if (action === 'recalculate') {
     const { steps, changed_index, new_date } = body;
     if (!steps || changed_index == null || !new_date) return json({ error: 'steps, changed_index, new_date required' }, 400);
@@ -90,8 +176,8 @@ export const POST: APIRoute = async ({ locals, request }) => {
     if (!project_id) return json({ error: 'project_id required' }, 400);
     try {
       const res = await db.prepare(
-        `SELECT ptm.department_id, d.department_name, ptm.primary_owner_id, u1.first_name || ' ' || u1.last_name as primary_name,
-                ptm.backup_owner_id, u2.first_name || ' ' || u2.last_name as backup_name
+        `SELECT ptm.department_id, d.department_name, ptm.primary_owner_id, u1.name as primary_name,
+                ptm.backup_owner_id, u2.name as backup_name
          FROM project_team_mappings ptm
          JOIN departments d ON ptm.department_id = d.id
          JOIN users u1 ON ptm.primary_owner_id = u1.id
@@ -105,30 +191,47 @@ export const POST: APIRoute = async ({ locals, request }) => {
   if (action === 'get_users') {
     try {
       const res = await db.prepare(
-        `SELECT id, first_name || ' ' || last_name as name FROM users WHERE company_id = ? AND is_active = 1 ORDER BY first_name`
+        `SELECT id, name FROM users WHERE company_id = ? AND status = 'active' ORDER BY name`
       ).bind(user.company_id).all<any>();
       return json({ users: res.results || [] });
     } catch { return json({ users: [] }); }
   }
 
   if (action === 'get_department_users') {
-    const { department_id } = body;
+    const { department_id, project_id: projId } = body;
     if (!department_id) return json({ error: 'department_id required' }, 400);
+
+    // First try: get users from project_team_mappings for this department
+    if (projId) {
+      try {
+        const ptmRes = await db.prepare(
+          `SELECT ptm.primary_owner_id as id, u.name,
+           (SELECT COUNT(*) FROM rfq_department_tasks rdt WHERE rdt.assigned_to = u.id AND rdt.status IN ('assigned','in_progress')) as active_rfqs
+           FROM project_team_mappings ptm
+           JOIN users u ON ptm.primary_owner_id = u.id
+           WHERE ptm.department_id = ? AND ptm.project_id = ? AND ptm.company_id = ?
+           UNION
+           SELECT ptm.backup_owner_id as id, u.name,
+           (SELECT COUNT(*) FROM rfq_department_tasks rdt WHERE rdt.assigned_to = u.id AND rdt.status IN ('assigned','in_progress')) as active_rfqs
+           FROM project_team_mappings ptm
+           JOIN users u ON ptm.backup_owner_id = u.id
+           WHERE ptm.department_id = ? AND ptm.project_id = ? AND ptm.company_id = ? AND ptm.backup_owner_id IS NOT NULL`
+        ).bind(department_id, projId, user.company_id, department_id, projId, user.company_id).all<any>();
+        if (ptmRes.results && ptmRes.results.length > 0) {
+          return json({ users: ptmRes.results });
+        }
+      } catch {}
+    }
+
+    // Fallback: get all active users in the company (since users.department is a text field and unreliable)
     try {
       const res = await db.prepare(
-        `SELECT u.id, u.first_name || ' ' || u.last_name as name,
+        `SELECT u.id, u.name,
          (SELECT COUNT(*) FROM rfq_department_tasks rdt WHERE rdt.assigned_to = u.id AND rdt.status IN ('assigned','in_progress')) as active_rfqs
-         FROM users u WHERE u.company_id = ? AND u.department_id = ? AND u.is_active = 1 ORDER BY u.first_name`
-      ).bind(user.company_id, department_id).all<any>();
+         FROM users u WHERE u.company_id = ? AND u.status = 'active' ORDER BY u.name`
+      ).bind(user.company_id).all<any>();
       return json({ users: res.results || [] });
-    } catch {
-      try {
-        const res = await db.prepare(
-          `SELECT id, first_name || ' ' || last_name as name FROM users WHERE company_id = ? AND department_id = ? AND is_active = 1 ORDER BY first_name`
-        ).bind(user.company_id, department_id).all<any>();
-        return json({ users: (res.results || []).map((u: any) => ({ ...u, active_rfqs: 0 })) });
-      } catch { return json({ users: [] }); }
-    }
+    } catch { return json({ users: [] }); }
   }
 
   if (action === 'override_owner') {
