@@ -5,6 +5,7 @@ import { resolveAccessType } from '../../../../lib/rbac';
 import { canPerformAction } from '../../../../lib/workflow/permissions';
 import { advanceWorkflow } from '../../../../lib/rfq-pipeline';
 import { logAudit, getClientIp } from '../../../../lib/audit';
+import { getRecipientsByDept, dispatch } from '../../../../lib/notifications/service';
 
 /**
  * RFQ Workflow Transition API (JSON)
@@ -195,6 +196,35 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
       ).run();
     } catch (e: any) {
       console.error('[workflow API] quote submitted activity insert failed', rfqId, e?.message);
+    }
+
+    // Notify BD + Management that quote has been submitted to customer
+    try {
+      let customerName = '';
+      if (rfq.customer_id) {
+        const cust = await db.prepare('SELECT company_name FROM customers WHERE id = ?').bind(rfq.customer_id).first<{ company_name: string }>();
+        customerName = cust?.company_name || '';
+      }
+      const recipients = [
+        ...await getRecipientsByDept(db, companyId, 'BD'),
+        ...await getRecipientsByDept(db, companyId, 'MGMT'),
+      ];
+      if (recipients.length > 0) {
+        await dispatch(db, env, {
+          type: 'quote_submitted',
+          company_id: companyId,
+          rfq_id: rfqId,
+          recipients,
+          vars: {
+            rfq_number: rfq.rfq_number || rfq.internal_rfq_number || '',
+            customer_name: customerName,
+            rfq_link: `/workspace/rfqs/${rfqId}/`,
+          },
+          triggered_by: user.id,
+        });
+      }
+    } catch (e: any) {
+      console.error('[workflow API] quote submitted notification failed', rfqId, e?.message);
     }
   }
 
