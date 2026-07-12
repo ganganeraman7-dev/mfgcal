@@ -54,6 +54,23 @@ const customerRfqs: Record<string, any[]> = {};
 const customerContacts: Record<string, any[]> = {};
 let activeCount = 0, coolingCount = 0, dormantCount = 0;
 
+// Batch fetch ALL rfqs and contacts for this company (avoids N+1 queries)
+const allRfqs = await db.prepare("SELECT id, rfq_number, part_name, status, estimated_value, currency_code, due_date, created_at, customer_id FROM rfqs WHERE company_id = ? ORDER BY created_at DESC").bind(user.company_id).all<any>();
+for (const r of allRfqs.results || []) {
+  if (!customerRfqs[r.customer_id]) customerRfqs[r.customer_id] = [];
+  customerRfqs[r.customer_id].push(r);
+}
+
+let allContacts: any[] = [];
+try {
+  const contactsRes = await db.prepare("SELECT * FROM customer_contacts WHERE company_id = ? ORDER BY contact_type, name").bind(user.company_id).all<any>();
+  allContacts = contactsRes.results || [];
+} catch (_) {}
+for (const ct of allContacts) {
+  if (!customerContacts[ct.customer_id]) customerContacts[ct.customer_id] = [];
+  customerContacts[ct.customer_id].push(ct);
+}
+
 const OWNER_LABELS: Record<string, string> = {
   new: 'Business Development', rfq_received: 'Business Development',
   reviewing: 'Product Development', rfq_preparation: 'Product Development',
@@ -67,12 +84,12 @@ const OWNER_LABELS: Record<string, string> = {
 };
 
 for (const c of customers.results) {
-  const rfqs = await db.prepare("SELECT id, rfq_number, part_name, status, estimated_value, currency_code, due_date, created_at FROM rfqs WHERE customer_id = ? AND company_id = ? ORDER BY created_at DESC").bind(c.id, user.company_id).all<any>();
-  customerRfqs[c.id] = rfqs.results || [];
+  // Pre-fetched below — no per-customer queries needed
+  const rfqList = customerRfqs[c.id] || [];
 
   let total = 0, won = 0, lost = 0, active = 0, totalValue = 0, wonValue = 0, pipelineValue = 0;
   let lastRfqDate: string | null = null;
-  for (const r of customerRfqs[c.id]) {
+  for (const r of rfqList) {
     total++;
     const val = Number(r.estimated_value) || 0;
     totalValue += val;
@@ -91,11 +108,6 @@ for (const c of customers.results) {
   else dormantCount++;
 
   customerStats[c.id] = { total, won, lost, active, winRate: (won + lost) > 0 ? Math.round((won / (won + lost)) * 100) : 0, totalValue, wonValue, pipelineValue, lastRfqDate: lastRfqDateStr, daysSince, healthStatus };
-
-  try {
-    const cResult = await db.prepare("SELECT * FROM customer_contacts WHERE customer_id = ? AND company_id = ? ORDER BY contact_type, name").bind(c.id, user.company_id).all<any>();
-    customerContacts[c.id] = cResult.results || [];
-  } catch (_) { customerContacts[c.id] = []; }
 }
 
 function formatDate(d: string | null | undefined) {
@@ -237,8 +249,8 @@ function fmtCr(v: number) { return formatCompactCurrency(v, defaultCurrency).com
       <div id="customerList" class="space-y-4">
         {customers.results.map((c: any) => {
           const stats = customerStats[c.id];
-          const rfqs = customerRfqs[c.id];
-          const contacts = customerContacts[c.id];
+          const rfqs = customerRfqs[c.id] || [];
+          const contacts = customerContacts[c.id] || [];
           const statusColor = stats.healthStatus === 'active' ? 'bg-success' : stats.healthStatus === 'cooling' ? 'bg-warning' : 'bg-danger';
           const statusTextColor = stats.healthStatus === 'active' ? 'text-success' : stats.healthStatus === 'cooling' ? 'text-warning' : 'text-danger';
           const statusLabel = stats.healthStatus.charAt(0).toUpperCase() + stats.healthStatus.slice(1);
