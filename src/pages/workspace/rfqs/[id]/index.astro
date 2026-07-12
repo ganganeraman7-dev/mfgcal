@@ -1487,33 +1487,13 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         )}
 
         <!-- Commercial & Quotation — Quote Sent/Submitted summary (Customer Pricing) -->
+        <!-- Commercial & Quotation — Hidden in quote_sent (replaced by RFQ Closure section) -->
         {rfq.status === 'quote_sent' && userAccessType === 'customer_pricing' && (
-        <div id="commercial-quotation" class="bg-surface-card border border-success/30 rounded-xl">
-          <div class="p-4 border-b border-border flex items-center justify-between">
-            <h2 class="heading-2-workspace flex items-center gap-2">
-              📋 Commercial & Quotation
-              <span class="text-xs px-2 py-0.5 rounded-full bg-success/10 text-success font-medium">✓ Quote Submitted</span>
-            </h2>
-          </div>
-          <div class="p-4">
-            <dl class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 text-sm">
-              {rfq.quotation_reference && <div><dt class="text-text-muted text-xs">Quotation Reference</dt><dd class="mt-0.5 font-mono font-medium">{rfq.quotation_reference}</dd></div>}
-              <div><dt class="text-text-muted text-xs">Quoted Price Per Piece</dt><dd class="mt-0.5 font-semibold">₹{rfq.quoted_price ? Number(rfq.quoted_price).toLocaleString('en-IN') : '—'}</dd></div>
-              <div><dt class="text-text-muted text-xs">Total Quote Value</dt><dd class="mt-0.5 font-semibold">₹{rfq.total_quote_value ? Number(rfq.total_quote_value).toLocaleString('en-IN') : '—'}</dd></div>
-              <div><dt class="text-text-muted text-xs">Customer Submission Date</dt><dd class="mt-0.5">{rfq.customer_submission_date ? new Date(rfq.customer_submission_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</dd></div>
-              <div><dt class="text-text-muted text-xs">Expected Award Date</dt><dd class="mt-0.5">{rfq.expected_award_date ? new Date(rfq.expected_award_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</dd></div>
-              <div><dt class="text-text-muted text-xs">Win Probability</dt><dd class="mt-0.5">{rfq.win_probability != null ? `${rfq.win_probability}%` : '—'}</dd></div>
-              {rfq.commercial_remarks && <div class="sm:col-span-2 lg:col-span-3"><dt class="text-text-muted text-xs">Commercial Remarks</dt><dd class="mt-0.5 text-xs whitespace-pre-wrap">{rfq.commercial_remarks}</dd></div>}
-            </dl>
-            <div class="mt-3 pt-3 border-t border-border text-xs text-text-muted">
-              Workflow Status: <span class="text-success font-medium">Quote Submitted</span>
-            </div>
-          </div>
-        </div>
+        <Fragment />
         )}
 
-        <!-- Commercial & Quotation Section — View-only for BD/Management/Admin on Quote Ready or Quote Sent -->
-        {(rfq.status === 'quote_ready' || rfq.status === 'quote_sent') && ['admin', 'management', 'business_development'].includes(userAccessType) && (
+        <!-- Commercial & Quotation Section — View-only for BD/Management/Admin on Quote Ready only -->
+        {rfq.status === 'quote_ready' && ['admin', 'management', 'business_development'].includes(userAccessType) ? (
         <div id="commercial-quotation" class="bg-surface-card border border-border rounded-xl">
           <div class="p-4 border-b border-border flex items-center justify-between">
             <h2 class="heading-2-workspace flex items-center gap-2">
@@ -1538,7 +1518,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
             </dl>
           </div>
         </div>
-        )}
+        ) : null}
 
         <!-- RFQ Details Card - Edit Mode (hidden by default, BD/Admin only) -->
         {userCanEditHeader && (
@@ -2673,8 +2653,8 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         <script src="/customer-pricing-ui.js" defer></script>
         )}
 
-        <!-- Customer Pricing Documents (read-only for customer_pricing after costing stage) -->
-        {userAccessType === 'customer_pricing' && rfq.status !== 'costing' && ['management_review','quote_sent','won'].includes(rfq.status) && (
+        <!-- Customer Pricing Documents (read-only for customer_pricing after costing stage, hidden in quote_sent — moved to archive) -->
+        {userAccessType === 'customer_pricing' && rfq.status !== 'costing' && ['management_review','won'].includes(rfq.status) && (
         <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="customer-pricing-docs-section" data-rfq-id={rfqId} data-can-edit="false">
           <button type="button" id="customer-pricing-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
             <div class="flex items-center gap-2">
@@ -2705,8 +2685,8 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         <script src="/customer-pricing-ui.js" defer></script>
         )}
 
-        {/* Management Review Section */}
-        {['management_review','quote_sent','won'].includes(rfq.status) && (
+        {/* Management Review Section (hidden in quote_sent — moved to archive) */}
+        {['management_review','won'].includes(rfq.status) && (
         <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="management-review-docs-section" 
              data-rfq-id={rfqId} 
              data-can-edit={(userAccessType === 'management' || userAccessType === 'admin') && rfq.status === 'management_review' ? 'true' : 'false'}
@@ -2740,8 +2720,8 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         <script src="/management-review-ui.js" defer></script>
         )}
 
-        {/* Quote Ready Section — Final verification before sending quote to customer */}
-        {['quote_ready','quote_sent','won'].includes(rfq.status) && (
+        {/* Quote Ready Section — Final verification before sending quote to customer (hidden in quote_sent — moved to archive) */}
+        {['quote_ready','won'].includes(rfq.status) && (
         <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="quote-ready-docs-section"
              data-rfq-id={rfqId}
              data-can-edit={(userAccessType === 'customer_pricing' || userAccessType === 'admin') && rfq.status === 'quote_ready' ? 'true' : 'false'}
@@ -3051,8 +3031,8 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
           </div>
         )}
 
-        <!-- Activity Timeline -->
-        {activityLog.length > 0 && (
+        <!-- Activity Timeline (hidden in quote_sent — replaced by quote-submitted-ui.js timeline) -->
+        {activityLog.length > 0 && rfq.status !== 'quote_sent' && (
           <div class="bg-surface-card border border-border rounded-xl mb-4">
             <div class="p-4 border-b border-border">
               <h2 class="text-sm font-semibold">RFQ Timeline</h2>
@@ -3131,7 +3111,8 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
           </div>
         )}
 
-        <!-- Notes & Updates Timeline -->
+        <!-- Notes & Updates Timeline (hidden in quote_sent — replaced by quote-submitted-ui.js) -->
+        {rfq.status !== 'quote_sent' && (
         <div class="bg-surface-card border border-border rounded-xl">
           <div class="p-4 border-b border-border flex items-center justify-between">
             <h2 class="heading-2-workspace">Notes & Updates</h2>
@@ -3182,8 +3163,62 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
             )}
           </div>
         </div>
+        )}
 
-        <!-- RFQ Documents -->
+        <!-- RFQ Closure (Won/Lost) — Business Development Commercial Follow-up -->
+        <!-- Visibility: BD=full, Admin=full, Management=read-only, all other departments=hidden -->
+        {rfq.status === 'quote_sent' && ['business_development', 'admin', 'management'].includes(resolveAccessType(user)) && (
+        <div id="quote-submitted-docs-section"
+             data-rfq-id={rfqId}
+             data-can-upload={String(resolveAccessType(user) === 'business_development' || resolveAccessType(user) === 'admin')}
+             data-access-level={resolveAccessType(user) === 'management' ? 'read_only' : 'full'}
+             data-rfq-number={rfq.rfq_number}
+             data-customer-name={rfq.company_name || ''}
+             data-project-name={rfq.project_name || ''}
+             data-part-name={rfq.part_name || ''}
+             data-rfq-status={rfq.status}
+             data-quote-value={rfq.estimated_value || ''}
+             data-currency={rfq.currency_code || 'INR'}
+             data-quote-submitted-at={rfq.quote_submitted_at || ''}
+             data-win-probability={rfq.win_probability || ''}
+             data-expected-award-date={rfq.expected_award_date || ''}
+             data-current-owner={currentOwner || ''}
+             data-user-name={user.name || user.email}
+             data-user-dept={resolveAccessType(user)}>
+          <!-- Entire UI rendered by quote-submitted-ui.js -->
+          <div class="flex items-center justify-center py-12">
+            <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
+            <span class="ml-2 text-sm text-text-muted">Loading RFQ Closure...</span>
+          </div>
+        </div>
+        <script src="/quote-submitted-ui.js" defer></script>
+        )}
+
+        <!-- Complete RFQ Archive — Visible to ALL departments when status is quote_sent -->
+        <!-- Read-only: view, preview, download only. No upload/edit/delete. -->
+        {rfq.status === 'quote_sent' && (
+        <div class="bg-surface-card border border-border rounded-xl overflow-hidden" id="rfq-archive-section"
+             data-rfq-id={rfqId}
+             data-can-upload="false">
+          <div class="px-4 py-3 flex items-center justify-between border-b border-border">
+            <div class="flex items-center gap-2">
+              <svg class="w-4 h-4 text-text-muted" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4"/></svg>
+              <span class="text-sm font-semibold text-text-primary">Complete RFQ Archive</span>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-surface-elevated text-text-muted">🔒 Read-Only</span>
+            </div>
+          </div>
+          <div id="rfq-archive-content">
+            <div class="flex items-center justify-center py-6">
+              <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
+              <span class="ml-2 text-sm text-text-muted">Loading archive...</span>
+            </div>
+          </div>
+        </div>
+        <script src="/rfq-archive-readonly.js" defer></script>
+        )}
+
+        <!-- RFQ Documents (shown for all statuses except quote_sent) -->
+        {rfq.status !== 'quote_sent' && (
         <div id="rfq-documents-section" data-rfq-id={rfqId} data-user-id={user.id} data-access-type={userAccessType}>
 
           <!-- Section Header with Download All -->
@@ -3534,6 +3569,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
           loadDocuments();
         })();
         </script>
+        )}
       </div>
 
       <!-- Sidebar -->
@@ -3553,7 +3589,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         </div>
 
         <!-- Activity Trail (Limited to 5 most recent) -->
-        <div class="bg-surface-card border border-border rounded-xl p-4">
+        <div class="bg-surface-card border border-border rounded-xl p-4" id="sidebar-activity-trail">
           <h2 class="text-xs font-semibold uppercase text-text-muted mb-2">Activity Trail</h2>
           {rfqActivity.results.length === 0 ? (
             <p class="text-xs text-text-muted">No activity yet.</p>
