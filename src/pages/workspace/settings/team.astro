@@ -26,7 +26,8 @@ if (Astro.request.method === 'POST') {
     if (targetId && newAccessType && ASSIGNABLE_ACCESS_TYPES.includes(newAccessType as AccessType)) {
       const target = await db.prepare("SELECT id, email, role, access_type FROM users WHERE id = ? AND company_id = ?").bind(targetId, user.company_id).first<any>();
       if (target && target.role !== 'owner' && target.id !== user.id) {
-        await db.prepare("UPDATE users SET access_type = ?, updated_at = datetime('now') WHERE id = ?").bind(newAccessType, targetId).run();
+        const roleFromAccess = ['admin', 'management'].includes(newAccessType as string) ? 'admin' : newAccessType === 'business_development' ? 'sales' : 'viewer';
+        await db.prepare("UPDATE users SET access_type = ?, role = ?, updated_at = datetime('now') WHERE id = ?").bind(newAccessType, roleFromAccess, targetId).run();
         await logAudit(db, { userId: user.id, userEmail: user.email, action: 'rfq.updated', entityType: 'user', entityId: targetId, oldValue: { access_type: target.access_type }, newValue: { access_type: newAccessType }, ipAddress: getClientIp(Astro.request) });
         success = `Access type updated for ${target.email}.`;
       }

@@ -3,6 +3,12 @@ function generateId(length?: number): string {
   return Array.from(bytes).map(b => b.toString(36)).join('').slice(0, length || 21);
 }
 
+function generateJoinCode(companyName: string): string {
+  const prefix = companyName.replace(/[^A-Za-z]/g, '').slice(0, 4).toUpperCase() || 'COMP';
+  const num = Math.floor(1000 + Math.random() * 9000);
+  return `${prefix}-${num}`;
+}
+
 export interface User {
   id: string;
   email: string;
@@ -76,8 +82,9 @@ export async function createUser(db: D1Database, email: string, password: string
   const companyId = generateId();
   const companyName = company || `${name}'s Workspace`;
   const password_hash = await hashPassword(password);
+  const joinCode = generateJoinCode(companyName);
   await db.batch([
-    db.prepare('INSERT INTO companies (id, name, owner_id) VALUES (?, ?, ?)').bind(companyId, companyName, id),
+    db.prepare('INSERT INTO companies (id, name, owner_id, join_code) VALUES (?, ?, ?, ?)').bind(companyId, companyName, id, joinCode),
     db.prepare('INSERT INTO users (id, email, password_hash, name, company, company_id, role, onboarding_completed) VALUES (?, ?, ?, ?, ?, ?, ?, 0)').bind(id, email.toLowerCase(), password_hash, name, company || null, companyId, 'owner'),
     db.prepare('INSERT INTO user_settings (user_id) VALUES (?)').bind(id),
   ]);
@@ -115,6 +122,8 @@ export async function createSession(db: D1Database, userId: string, request?: Re
     // Fallback if migration 016 not yet applied
     await db.prepare('INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)').bind(id, userId, expires_at).run();
   }
+  // Track last login time
+  await db.prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ?").bind(userId).run();
   return { id, user_id: userId, expires_at };
 }
 

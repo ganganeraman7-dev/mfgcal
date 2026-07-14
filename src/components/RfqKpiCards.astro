@@ -34,98 +34,6 @@ const cc = (v: number) => formatCompactCurrency(v, defaultCurrency);
   </div>
 </>}
 
-{kpiMode === 'status_reviewing' && <>
-  <div class="bg-surface-card border border-purple-500/30 rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">RFQs In Review</p>
-    <p class="text-xl font-semibold mt-1 text-purple-400">{metrics.totalRfqs}</p>
-  </div>
-  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Review Backlog</p>
-    <p class="text-xl font-semibold mt-1">{metrics.totalRfqs}</p>
-  </div>
-  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Average Review Age</p>
-    <p class="text-xl font-semibold mt-1">{metrics.avgAge} Days</p>
-  </div>
-  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Overdue Reviews</p>
-    <p class:list={["text-xl font-semibold mt-1", metrics.overdueCount > 0 ? "text-danger" : ""]}>{metrics.overdueCount}</p>
-  </div>
-  <div class="bg-surface-card border border-danger/30 rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Critical RFQs In Review</p>
-    <p class:list={["text-xl font-semibold mt-1", metrics.criticalCount > 0 ? "text-danger" : ""]}>{metrics.criticalCount}</p>
-  </div>
-</>}
-
-{kpiMode === 'status_costing' && <>
-  <div class="bg-surface-card border border-amber-500/30 rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">RFQs In Costing</p>
-    <p class="text-xl font-semibold mt-1 text-amber-400">{metrics.totalRfqs}</p>
-  </div>
-  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Costing Value</p>
-    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.costingValue).full}>{cc(metrics.costingValue).compact}</span></p>
-  </div>
-  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Pending Reviews</p>
-    <p class="text-xl font-semibold mt-1">{metrics.totalRfqs}</p>
-  </div>
-  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Overdue Costing RFQs</p>
-    <p class:list={["text-xl font-semibold mt-1", metrics.overdueCount > 0 ? "text-danger" : ""]}>{metrics.overdueCount}</p>
-  </div>
-  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Avg Costing Value</p>
-    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.totalRfqs > 0 ? Math.round(metrics.costingValue / metrics.totalRfqs) : 0).full}>{cc(metrics.totalRfqs > 0 ? Math.round(metrics.costingValue / metrics.totalRfqs) : 0).compact}</span></p>
-  </div>
-</>}
-
-{kpiMode === 'status_quote_ready' && <>
-  <div class="bg-surface-card border border-cyan-500/30 rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Quote Ready RFQs</p>
-    <p class="text-xl font-semibold mt-1 text-cyan-400">{metrics.totalRfqs}</p>
-  </div>
-  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Quote Ready Value</p>
-    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.quoteReadyValue).full}>{cc(metrics.quoteReadyValue).compact}</span></p>
-  </div>
-  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Average RFQ Value</p>
-    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.avgRfqValue).full}>{cc(metrics.avgRfqValue).compact}</span></p>
-  </div>
-  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Avg Days Waiting</p>
-    <p class="text-xl font-semibold mt-1">{metrics.avgDaysWaiting} Days</p>
-  </div>
-  <div class="bg-surface-card border border-orange-500/30 rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">High Priority Quote Ready</p>
-    <p class:list={["text-xl font-semibold mt-1", metrics.highPriorityCount > 0 ? "text-orange-400" : ""]}>{metrics.highPriorityCount}</p>
-  </div>
-</>}
-
-{kpiMode === 'status_quote_sent' && <>
-  <div class="bg-surface-card border border-indigo-500/30 rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Quote Sent RFQs</p>
-    <p class="text-xl font-semibold mt-1 text-indigo-400">{metrics.totalRfqs}</p>
-  </div>
-  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Quote Sent Value</p>
-    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.quoteSentValue).full}>{cc(metrics.quoteSentValue).compact}</span></p>
-  </div>
-  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Avg Days Since Quote</p>
-    <p class="text-xl font-semibold mt-1">{metrics.avgDaysSinceQuote} Days</p>
-  </div>
-  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Awaiting Response</p>
-    <p class="text-xl font-semibold mt-1">{metrics.awaitingResponse}</p>
-  </div>
-  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Expected Award Value</p>
-    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.expectedAwardValue).full}>{cc(metrics.expectedAwardValue).compact}</span></p>
-  </div>
-</>}
-
 {kpiMode === 'status_won' && <>
   <div class="bg-surface-card border border-success/30 rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Won RFQs</p>
@@ -136,7 +44,7 @@ const cc = (v: number) => formatCompactCurrency(v, defaultCurrency);
     <p class="text-xl font-semibold mt-1 text-success"><span title={cc(metrics.revenueWon).full}>{cc(metrics.revenueWon).compact}</span></p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Average RFQ Value</p>
+    <p class="text-text-muted text-xs">Average Won Value</p>
     <p class="text-xl font-semibold mt-1"><span title={cc(metrics.avgRfqValue).full}>{cc(metrics.avgRfqValue).compact}</span></p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
@@ -144,7 +52,7 @@ const cc = (v: number) => formatCompactCurrency(v, defaultCurrency);
     <p class="text-xl font-semibold mt-1">{metrics.winRate}%</p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Avg Turnaround</p>
+    <p class="text-text-muted text-xs">Avg Sales Cycle</p>
     <p class="text-xl font-semibold mt-1">{metrics.avgTurnaround} Days</p>
   </div>
 </>}
@@ -159,7 +67,7 @@ const cc = (v: number) => formatCompactCurrency(v, defaultCurrency);
     <p class="text-xl font-semibold mt-1 text-danger"><span title={cc(metrics.revenueLost).full}>{cc(metrics.revenueLost).compact}</span></p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Average RFQ Value</p>
+    <p class="text-text-muted text-xs">Average Lost Value</p>
     <p class="text-xl font-semibold mt-1"><span title={cc(metrics.avgRfqValue).full}>{cc(metrics.avgRfqValue).compact}</span></p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
@@ -167,7 +75,7 @@ const cc = (v: number) => formatCompactCurrency(v, defaultCurrency);
     <p class="text-xl font-semibold mt-1">{metrics.lossRate}%</p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Avg Days to Loss</p>
+    <p class="text-text-muted text-xs">Avg Sales Cycle</p>
     <p class="text-xl font-semibold mt-1">{metrics.avgDaysToLoss} Days</p>
   </div>
 </>}
@@ -250,10 +158,10 @@ const cc = (v: number) => formatCompactCurrency(v, defaultCurrency);
     <p class="text-text-muted text-xs">Active RFQs</p>
     <p class="text-xl font-semibold mt-1">{metrics.openCount}</p>
   </div>
-  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+  <a href="/workspace/rfqs/?filter=pipeline" class="bg-surface-card border border-border rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors">
     <p class="text-text-muted text-xs">Pipeline Value</p>
     <p class="text-xl font-semibold mt-1"><span title={cc(metrics.pipelineValue).full}>{cc(metrics.pipelineValue).compact}</span></p>
-  </div>
+  </a>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">Overdue RFQs</p>
     <p class:list={["text-xl font-semibold mt-1", metrics.overdueCount > 0 ? "text-danger" : ""]}>{metrics.overdueCount}</p>
@@ -310,7 +218,30 @@ const cc = (v: number) => formatCompactCurrency(v, defaultCurrency);
   </div>
 </>}
 
-{kpiMode === 'stage' && <>
+{kpiMode === 'stage_engineering' && <>
+  <div class="bg-surface-card border border-primary/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">RFQs In Stage</p>
+    <p class="text-xl font-semibold mt-1 text-primary">{metrics.totalRfqs}</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Average RFQ Age</p>
+    <p class="text-xl font-semibold mt-1">{metrics.avgRfqAge} Days</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Avg Days in Stage</p>
+    <p class="text-xl font-semibold mt-1">{metrics.avgDaysInStage} Days</p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Overdue</p>
+    <p class:list={["text-xl font-semibold mt-1", metrics.overdueCount > 0 ? "text-danger" : ""]}>{metrics.overdueCount}</p>
+  </div>
+  <div class="bg-surface-card border border-danger/30 rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Critical</p>
+    <p class:list={["text-xl font-semibold mt-1", metrics.criticalCount > 0 ? "text-danger" : ""]}>{metrics.criticalCount}</p>
+  </div>
+</>}
+
+{kpiMode === 'stage_commercial' && <>
   <div class="bg-surface-card border border-primary/30 rounded-lg p-3 sm:p-4">
     <p class="text-text-muted text-xs">RFQs In Stage</p>
     <p class="text-xl font-semibold mt-1 text-primary">{metrics.totalRfqs}</p>
@@ -320,16 +251,16 @@ const cc = (v: number) => formatCompactCurrency(v, defaultCurrency);
     <p class="text-xl font-semibold mt-1"><span title={cc(metrics.stageValue).full}>{cc(metrics.stageValue).compact}</span></p>
   </div>
   <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Overdue In Stage</p>
+    <p class="text-text-muted text-xs">Avg Quote Value</p>
+    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.avgQuoteValue).full}>{cc(metrics.avgQuoteValue).compact}</span></p>
+  </div>
+  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+    <p class="text-text-muted text-xs">Overdue</p>
     <p class:list={["text-xl font-semibold mt-1", metrics.overdueCount > 0 ? "text-danger" : ""]}>{metrics.overdueCount}</p>
   </div>
   <div class="bg-surface-card border border-danger/30 rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Critical RFQs</p>
+    <p class="text-text-muted text-xs">Critical</p>
     <p class:list={["text-xl font-semibold mt-1", metrics.criticalCount > 0 ? "text-danger" : ""]}>{metrics.criticalCount}</p>
-  </div>
-  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
-    <p class="text-text-muted text-xs">Avg Value</p>
-    <p class="text-xl font-semibold mt-1"><span title={cc(metrics.totalRfqs > 0 ? Math.round(metrics.stageValue / metrics.totalRfqs) : 0).full}>{cc(metrics.totalRfqs > 0 ? Math.round(metrics.stageValue / metrics.totalRfqs) : 0).compact}</span></p>
   </div>
 </>}
 
@@ -338,10 +269,10 @@ const cc = (v: number) => formatCompactCurrency(v, defaultCurrency);
     <p class="text-text-muted text-xs">Total RFQs</p>
     <p class="text-xl font-semibold mt-1">{metrics.totalRfqs}</p>
   </a>
-  <div class="bg-surface-card border border-border rounded-lg p-3 sm:p-4">
+  <a href="/workspace/rfqs/?filter=pipeline" class="bg-surface-card border border-border rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors">
     <p class="text-text-muted text-xs">Pipeline Value</p>
     <p class="text-xl font-semibold mt-1"><span title={cc(metrics.pipelineValue).full}>{cc(metrics.pipelineValue).compact}</span></p>
-  </div>
+  </a>
   <a href="/workspace/rfqs/?status=open&due_date=due_this_week" class="bg-surface-card border border-border rounded-lg p-3 sm:p-4 cursor-pointer hover:border-primary/50 hover:bg-surface-elevated transition-colors">
     <p class="text-text-muted text-xs">Due This Week</p>
     <p class="text-xl font-semibold mt-1">{metrics.dueThisWeekCount}</p>

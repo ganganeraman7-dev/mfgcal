@@ -71,9 +71,15 @@ const pipelineMap: Record<string, {c:number, v:number}> = { costing:{c:0,v:0}, q
 // Section 3 — Recent Activity
 const recentActivity = await db.prepare(`SELECT type, entity_type, description, created_at FROM activity WHERE user_id = ? ORDER BY created_at DESC LIMIT 10`).bind(user.id).all();
 
-// Avg Pricing Time (time in costing stage)
-const avgPricingTime = await db.prepare(`SELECT AVG(julianday(${DATE_NOW_IST}) - julianday(updated_at)) as d FROM rfqs WHERE company_id=? AND status='costing'`).bind(user.company_id).first().catch(()=>({d:0}));
-const avgPricingDays = Math.round(avgPricingTime?.d || 0);
+// Avg Pricing Time (days since RFQ entered costing — only past-dated RFQs)
+const avgPricingTime = await db.prepare(`
+  SELECT AVG(julianday(${DATE_NOW_IST}) - julianday(COALESCE(sl.created_at, r.created_at))) as d
+  FROM rfqs r
+  LEFT JOIN rfq_status_log sl ON sl.rfq_id = r.id AND sl.new_status = 'costing'
+  WHERE r.company_id = ? AND r.status = 'costing'
+    AND COALESCE(sl.created_at, r.created_at) <= ${DATE_NOW_IST}
+`).bind(user.company_id).first().catch(()=>({d:0}));
+const avgPricingDays = Math.max(0, Math.round(avgPricingTime?.d || 0));
 
 // Personal Notifications
 const personalNotifs = await db.prepare("SELECT id, type, title, message, link, created_at FROM notifications WHERE user_id=? AND is_read=0 ORDER BY created_at DESC LIMIT 10").bind(user.id).all().catch(()=>({results:[]}));

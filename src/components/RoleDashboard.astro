@@ -10,7 +10,7 @@ const { role, data, pipelineDisplay } = Astro.props;
   <a href="/workspace/rfqs/?status=won" class="bg-surface-card border border-success rounded-lg p-3 hover:border-success/50 hover:bg-surface-elevated transition-colors"><p class="text-text-muted text-xs">Won</p><p class="text-xl font-semibold mt-1 text-success">{data.won}</p></a>
   <a href="/workspace/rfqs/?status=lost" class="bg-surface-card border border-danger rounded-lg p-3 hover:border-danger/50 hover:bg-surface-elevated transition-colors"><p class="text-text-muted text-xs">Lost</p><p class="text-xl font-semibold mt-1 text-danger">{data.lost}</p></a>
   <a href="/workspace/rfqs/?status_in=won,lost" class="bg-surface-card border border-border rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors"><p class="text-text-muted text-xs">Win Rate</p><p class="text-xl font-semibold mt-1">{data.winRate}%</p></a>
-  <a href="/workspace/rfqs/?status=open" class="bg-surface-card border border-border rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors"><p class="text-text-muted text-xs">Pipeline</p><p class="text-xl font-semibold mt-1">{pipelineDisplay}</p></a>
+  <a href="/workspace/rfqs/?filter=pipeline" class="bg-surface-card border border-border rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors"><p class="text-text-muted text-xs">Pipeline</p><p class="text-xl font-semibold mt-1">{pipelineDisplay}</p></a>
 </div>}
 
 {role === 'product_development' && <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">

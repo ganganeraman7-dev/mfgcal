@@ -1,4 +1,4 @@
-// Department Document Handoff - Enhanced Collapsible UI
+// Department Document Handoff - Enterprise PDM-style UI
 (function() {
   const section = document.getElementById('dept-handoff-section');
   if (!section) return;
@@ -14,7 +14,7 @@
   let handoffData = null;
   let selectedFile = null;
   let isReplaceMode = false;
-  let expandedDept = null;
+  let expandedDepts = new Set();
 
   // DOM refs
   const toggle = document.getElementById('handoff-toggle');
@@ -80,6 +80,7 @@
       if (!res.ok) throw new Error('Failed to load');
       handoffData = await res.json();
       renderAll();
+      window.dispatchEvent(new CustomEvent('handoff-updated'));
     } catch (e) {
       deptList.innerHTML = '<p class="text-xs text-danger p-4">Failed to load department documents.</p>';
     }
@@ -92,7 +93,7 @@
     renderFooter();
   }
 
-  // --- Render Header/Collapsed Summary ---
+  // --- Render Header ---
   function renderHeader() {
     if (!handoffData) return;
     const v = handoffData.validation;
@@ -112,46 +113,57 @@
     csDocs.textContent = `${v.total_documents} Uploaded`;
   }
 
-  // --- Render Departments as Accordions ---
+  // --- Render Departments ---
   function renderDepartments() {
     if (!handoffData || !handoffData.departments || handoffData.departments.length === 0) {
-      deptList.innerHTML = '<p class="text-xs text-text-muted p-4">No departments assigned.</p>';
+      deptList.innerHTML = '<div class="px-4 py-6 text-center"><p class="text-xs text-text-muted">No departments assigned for this RFQ.</p></div>';
       return;
     }
 
-    let html = '';
+    let html = '<div class="divide-y divide-border/40">';
     for (const dept of handoffData.departments) {
       const s = dept.is_satisfied;
       const count = dept.document_count;
-      const isOpen = expandedDept === dept.department_id;
-      const badge = s ? 'bg-success/15 text-success' : count === 0 ? 'bg-danger/15 text-danger' : 'bg-warning/15 text-warning';
-      const dot = s ? '🟢' : count === 0 ? '🔴' : '🟡';
+      const isOpen = expandedDepts.has(dept.department_id);
+      const statusIcon = s ? '🟢' : count > 0 ? '🟡' : '🔴';
+      const statusText = s ? 'Ready' : count > 0 ? 'In Progress' : 'No Documents';
+      const statusColor = s ? 'text-success' : count > 0 ? 'text-warning' : 'text-danger';
 
-      html += `<div class="dept-accordion" data-dept-id="${dept.department_id}">`;
-      // Accordion header
-      html += `<button type="button" class="dept-acc-toggle w-full px-4 py-2.5 flex items-center justify-between hover:bg-surface-elevated/30 transition-colors" data-dept-id="${dept.department_id}">`;
-      html += `<div class="flex items-center gap-2">`;
-      html += `<span class="text-xs">${dot}</span>`;
-      html += `<span class="text-xs font-semibold text-text-primary">${esc(dept.department_name)}</span>`;
-      html += `<span class="text-[10px] px-1.5 py-0.5 rounded ${badge} font-medium">${count} doc${count !== 1 ? 's' : ''}</span>`;
+      html += `<div class="dept-block" data-dept-id="${dept.department_id}">`;
+
+      // Department Header Row - single line with all info
+      html += `<div class="dept-header flex items-center px-4 py-2.5 cursor-pointer hover:bg-surface-elevated/40 transition-colors" data-dept-id="${dept.department_id}">`;
+      // Chevron
+      html += `<svg class="w-3 h-3 text-text-muted shrink-0 mr-2 transition-transform ${isOpen ? 'rotate-90' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>`;
+      // Department name
+      html += `<span class="text-xs font-semibold text-text-primary mr-3">${esc(dept.department_name)}</span>`;
+      // Status badge
+      html += `<span class="text-[10px] ${statusColor} font-medium mr-3">${statusIcon} ${statusText}</span>`;
+      // Spacer
+      html += `<span class="flex-1"></span>`;
+      // Doc count
+      html += `<span class="text-[10px] text-text-muted mr-3">${count} Document${count !== 1 ? 's' : ''}</span>`;
+      // Add button
+      html += `<button type="button" onclick="event.stopPropagation();window._handoffAddDoc('${dept.department_id}','${esc(dept.department_name)}')" class="px-2.5 py-1 border border-border hover:border-primary/50 hover:bg-primary/5 text-primary rounded text-[10px] font-medium transition-colors">+ Add Document</button>`;
       html += `</div>`;
-      html += `<div class="flex items-center gap-2">`;
-      html += `<button type="button" onclick="event.stopPropagation();window._handoffAddDoc('${dept.department_id}','${esc(dept.department_name)}')" class="px-2 py-0.5 bg-primary/10 hover:bg-primary/20 text-primary rounded text-[10px] font-medium transition-colors">+ Add</button>`;
-      html += `<svg class="w-3 h-3 text-text-muted transition-transform ${isOpen ? 'rotate-90' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>`;
-      html += `</div></button>`;
 
-      // Accordion content
-      html += `<div class="dept-acc-content ${isOpen ? '' : 'hidden'} bg-surface-elevated/20">`;
-      if (dept.documents.length === 0) {
-        html += `<p class="px-4 py-3 text-[11px] text-text-muted italic">No documents uploaded yet.</p>`;
+      // Department Content (collapsible)
+      html += `<div class="dept-content ${isOpen ? '' : 'hidden'}">`;
+      if (count === 0) {
+        html += `<div class="px-4 py-4 bg-surface-elevated/20 text-center">`;
+        html += `<p class="text-[11px] text-text-muted mb-2">No documents uploaded yet.</p>`;
+        html += `<button type="button" onclick="window._handoffAddDoc('${dept.department_id}','${esc(dept.department_name)}')" class="px-3 py-1.5 border border-dashed border-primary/40 hover:border-primary hover:bg-primary/5 text-primary rounded-lg text-[11px] font-medium transition-colors">📤 Add Document</button>`;
+        html += `</div>`;
       } else {
-        html += '<div class="divide-y divide-border/20">';
+        html += '<div class="divide-y divide-border/20 bg-surface-elevated/10">';
         for (const doc of dept.documents) {
-          html += `<div class="px-4 py-2 flex items-center justify-between group">`;
-          html += `<div class="min-w-0 mr-2 flex-1">`;
-          html += `<p class="text-xs font-medium truncate">${esc(doc.document_name || doc.original_name)}</p>`;
-          html += `<p class="text-[10px] text-text-muted">${esc(doc.original_name)} · ${fmtSize(doc.file_size)} · ${esc(doc.uploader_name||'')} · ${fmtDate(doc.created_at)}${doc.remarks ? ' · '+esc(doc.remarks) : ''}</p>`;
-          html += `</div>`;
+          html += `<div class="px-4 py-2 flex items-center justify-between group hover:bg-surface-elevated/30 transition-colors">`;
+          html += `<div class="flex items-center gap-2.5 min-w-0 flex-1 mr-2">`;
+          html += `<svg class="w-3.5 h-3.5 text-text-muted shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>`;
+          html += `<div class="min-w-0">`;
+          html += `<p class="text-[11px] font-medium text-text-primary truncate">${esc(doc.document_name || doc.original_name)}</p>`;
+          html += `<p class="text-[10px] text-text-muted truncate">Uploaded by ${esc(doc.uploader_name||'—')} · ${fmtDate(doc.created_at)}${doc.remarks ? ' · '+esc(doc.remarks) : ''}</p>`;
+          html += `</div></div>`;
           html += `<div class="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">`;
           html += `<a href="${DOC_URL}/${doc.id}" target="_blank" class="px-1.5 py-0.5 text-[10px] text-primary hover:bg-primary/10 rounded">Preview</a>`;
           html += `<a href="${DOC_URL}/${doc.id}?download=1" class="px-1.5 py-0.5 text-[10px] text-primary hover:bg-primary/10 rounded">Download</a>`;
@@ -163,13 +175,14 @@
       }
       html += `</div></div>`;
     }
+    html += '</div>';
     deptList.innerHTML = html;
 
-    // Bind accordion toggles
-    deptList.querySelectorAll('.dept-acc-toggle').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.deptId;
-        expandedDept = expandedDept === id ? null : id;
+    // Bind header toggles
+    deptList.querySelectorAll('.dept-header').forEach(hdr => {
+      hdr.addEventListener('click', () => {
+        const id = hdr.dataset.deptId;
+        if (expandedDepts.has(id)) { expandedDepts.delete(id); } else { expandedDepts.add(id); }
         renderDepartments();
       });
     });
@@ -177,16 +190,16 @@
 
   // --- Render Summary ---
   function renderSummary() {
-    if (!handoffData || handoffData.validation.total_documents === 0) {
+    if (!handoffData || !handoffData.departments || handoffData.departments.length === 0) {
       summarySection.classList.add('hidden');
       return;
     }
     summarySection.classList.remove('hidden');
     let html = '';
     for (const dept of handoffData.departments) {
-      const icon = dept.is_satisfied ? '✓' : '✗';
-      const cls = dept.is_satisfied ? 'text-success' : 'text-danger';
-      html += `<div class="flex items-center justify-between text-xs py-0.5"><span class="${cls}">${icon} ${esc(dept.department_name)}</span><span class="font-medium ${cls}">${dept.document_count}</span></div>`;
+      const icon = dept.is_satisfied ? '✓' : '○';
+      const cls = dept.is_satisfied ? 'text-success' : 'text-text-muted';
+      html += `<div class="flex items-center justify-between text-[11px] py-0.5"><span class="${cls} font-medium">${icon} ${esc(dept.department_name)}</span><span class="${cls}">${dept.document_count} doc${dept.document_count !== 1 ? 's' : ''}</span></div>`;
     }
     summaryList.innerHTML = html;
   }
@@ -196,10 +209,17 @@
     if (!stickyFooter || !handoffData) return;
     const v = handoffData.validation;
     stickyFooter.classList.remove('hidden');
+    const waiting = handoffData.departments.filter(d => !d.is_satisfied).map(d => d.department_name);
     footerDepts.textContent = `${v.departments_with_docs}/${v.departments_total} Depts Ready`;
     footerDocs.textContent = `${v.total_documents} Docs`;
-    footerStatus.textContent = v.all_satisfied ? '✓ Ready' : '⚠ Incomplete';
-    footerStatus.className = `font-medium ${v.all_satisfied ? 'text-success' : 'text-warning'}`;
+    if (v.all_satisfied) {
+      footerStatus.textContent = '✓ All Ready';
+      footerStatus.className = 'font-medium text-success text-[11px]';
+    } else {
+      footerStatus.textContent = `⚠ Waiting: ${waiting.join(', ')}`;
+      footerStatus.className = 'font-medium text-warning text-[11px] truncate max-w-[200px]';
+      footerStatus.title = `Waiting: ${waiting.join(', ')}`;
+    }
   }
 
   // --- Modal Logic ---
@@ -271,6 +291,8 @@
         if (!r.ok) throw new Error((await r.json()).error||'Upload failed');
       }
       closeModal();
+      // Auto-expand the department we just uploaded to
+      expandedDepts.add(deptIdInput.value);
       await loadHandoffData();
     } catch(err) { errorEl.textContent=err.message||'Failed'; errorEl.classList.remove('hidden'); }
     finally { submitBtn.disabled=false; submitBtn.textContent=isReplaceMode?'Replace':'Upload'; }
@@ -290,7 +312,7 @@
 
   // Utilities
   function fmtSize(b) { return b<1024?b+' B':b<1048576?(b/1024).toFixed(1)+' KB':(b/1048576).toFixed(1)+' MB'; }
-  function fmtDate(dt) { if(!dt) return ''; const d=new Date(dt.includes('Z')?dt:dt+'Z'); return d.toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric',timeZone:'Asia/Kolkata'}); }
+  function fmtDate(dt) { if(!dt) return ''; const d=new Date(dt.includes('Z')?dt:dt+'Z'); return d.toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric',timeZone:'Asia/Kolkata'})+' '+d.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'}); }
   function esc(s) { const d=document.createElement('div'); d.textContent=s||''; return d.innerHTML; }
 
   // Init

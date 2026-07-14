@@ -85,7 +85,7 @@ function daysOverdue(due: string): number { return Math.max(0, Math.round((new D
 
   <!-- KPI Row 2 - Financial -->
   <div class="grid grid-cols-3 gap-3">
-    <a href="/workspace/rfqs/?status=open" class="bg-surface-card border border-border rounded-lg p-3 hover:border-blue-500/50 hover:bg-surface-elevated transition-colors text-center">
+    <a href="/workspace/rfqs/?filter=pipeline" class="bg-surface-card border border-border rounded-lg p-3 hover:border-blue-500/50 hover:bg-surface-elevated transition-colors text-center">
       <p class="text-text-muted text-xs">Pipeline Value</p><p class="text-xl font-bold mt-1 text-blue-400" title={cc(pipelineVal?.v||0).full}>{cc(pipelineVal?.v||0).compact}</p>
     </a>
     <a href="/workspace/rfqs/?status=won" class="bg-surface-card border border-border rounded-lg p-3 hover:border-success/50 hover:bg-surface-elevated transition-colors text-center">

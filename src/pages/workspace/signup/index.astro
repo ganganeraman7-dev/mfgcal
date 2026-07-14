@@ -1,12 +1,13 @@
 ---
+import { env } from 'cloudflare:workers';
 export const prerender = false;
 import '../../../styles/global.css';
 import { createUser, createSession, getSessionCookie } from '../../../lib/auth';
 
 let error = '';
-const db = (Astro.locals as any).runtime?.env?.DB;
+const db = env.DB;
 
-if (Astro.request.method === 'POST' && db) {
+if (Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
   const name = form.get('name')?.toString().trim() || '';
   const email = form.get('email')?.toString().trim() || '';

@@ -4,7 +4,7 @@ export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 import { logAudit, getClientIp } from '../../../lib/audit';
 import { invalidateAllSessions, listSessions, forceLogoutSession } from '../../../lib/auth';
-import { ALL_ROLES, ASSIGNABLE_ROLES, ROLE_LABELS, DEPARTMENTS, canManageTeam, type Role, ASSIGNABLE_ACCESS_TYPES, ACCESS_TYPE_LABELS, type AccessType, resolveAccessType } from '../../../lib/rbac';
+import { canManageTeam } from '../../../lib/rbac';
 import { INDUSTRIES, COMPANY_TYPES, MANUFACTURING_PROCESSES } from '../../../lib/company-profile';
 
 const user = Astro.locals.user!;
@@ -112,31 +112,7 @@ if (Astro.request.method === 'POST') {
     success = 'All other sessions have been terminated.';
   }
 
-  if (action === 'update_role' && canManageTeam(user.role)) {
-    const targetUserId = form.get('target_user_id')?.toString();
-    const newAccessType = form.get('new_role')?.toString() as AccessType;
-    if (targetUserId && targetUserId !== user.id && ASSIGNABLE_ACCESS_TYPES.includes(newAccessType)) {
-      const target = await db.prepare("SELECT id, email, role, access_type FROM users WHERE id = ? AND company_id = ?").bind(targetUserId, user.company_id).first<any>();
-      if (target && target.role !== 'owner') {
-        await db.prepare("UPDATE users SET access_type = ?, updated_at = datetime('now') WHERE id = ?").bind(newAccessType, targetUserId).run();
-        await logAudit(db, { userId: user.id, userEmail: user.email, action: 'rfq.updated', entityType: 'user', entityId: targetUserId, oldValue: { access_type: target.access_type }, newValue: { access_type: newAccessType }, ipAddress: getClientIp(Astro.request) });
-        success = `Access type updated to ${ACCESS_TYPE_LABELS[newAccessType]} for ${target.email}.`;
-      }
-    }
-  }
 
-  if (action === 'remove_member' && (user.role === 'owner' || user.role === 'super_admin')) {
-    const targetUserId = form.get('target_user_id')?.toString();
-    if (targetUserId && targetUserId !== user.id) {
-      const target = await db.prepare("SELECT id, email, role FROM users WHERE id = ? AND company_id = ?").bind(targetUserId, user.company_id).first<any>();
-      if (target && target.role !== 'owner') {
-        await db.prepare("UPDATE users SET company_id = NULL, role = 'viewer' WHERE id = ?").bind(targetUserId).run();
-        await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(targetUserId).run();
-        await logAudit(db, { userId: user.id, userEmail: user.email, action: 'rfq.deleted' as any, entityType: 'user', entityId: targetUserId, oldValue: { email: target.email, role: target.role }, ipAddress: getClientIp(Astro.request) });
-        success = `${target.email} has been removed from the workspace.`;
-      }
-    }
-  }
 
   if (action === 'update_company_profile' && (user.role === 'owner' || user.role === 'admin' || user.role === 'super_admin' || user.role === 'sales') && user.company_id) {
     const industry = form.get('industry')?.toString() || '';
@@ -155,13 +131,9 @@ if (Astro.request.method === 'POST') {
 const successMsg = Astro.url.searchParams.get('success') || success;
 const activeSessions = await listSessions(db, user.id);
 const currentSessionId = Astro.locals.session?.id;
-const companyProfile = user.company_id ? await db.prepare("SELECT industry, company_type, manufacturing_processes, gst_number FROM companies WHERE id = ?").bind(user.company_id).first<any>() : null;
+const companyProfile = user.company_id ? await db.prepare("SELECT industry, company_type, manufacturing_processes, gst_number, join_code FROM companies WHERE id = ?").bind(user.company_id).first<any>() : null;
 const companyProcesses: string[] = companyProfile?.manufacturing_processes ? JSON.parse(companyProfile.manufacturing_processes) : [];
-const teamMembers = canManageTeam(user.role) && user.company_id ? (await db.prepare("SELECT id, name, email, role, department, created_at FROM users WHERE company_id = ? ORDER BY created_at").bind(user.company_id).all<any>()).results : [];
-const pendingInvites = canManageTeam(user.role) && user.company_id ? (await db.prepare("SELECT id, email, role, department, expires_at, created_at FROM invitations WHERE company_id = ? AND status = 'pending' ORDER BY created_at DESC").bind(user.company_id).all<any>()).results : [];
-let customDepts: string[] = [];
-try { if (user.company_id) { const res = await db.prepare("SELECT department_name FROM departments WHERE company_id = ? AND is_active = 1 ORDER BY sort_order, department_name").bind(user.company_id).all<any>(); customDepts = (res.results || []).map((d: any) => d.department_name); } } catch {}
-const allDepartments = [...new Set([...DEPARTMENTS, ...customDepts])];
+
 ---
 
 <WorkspaceLayout title="Settings" user={user}>
@@ -241,6 +213,18 @@ const allDepartments = [...new Set([...DEPARTMENTS, ...customDepts])];
             <button type="button" id="btn-edit-company" class="px-4 py-2 text-sm font-medium text-primary border border-primary/30 rounded-lg hover:bg-primary/10 transition-colors">Edit Company Profile</button>
           )}
         </div>
+
+        <!-- Company Code -->
+        {companyProfile?.join_code && (
+          <div class="mb-4 p-3 bg-primary/5 border border-primary/20 rounded-lg flex items-center justify-between">
+            <div>
+              <p class="text-xs text-text-muted uppercase tracking-wide">Company Code</p>
+              <p class="font-mono text-lg font-semibold text-primary tracking-wider">{companyProfile.join_code}</p>
+              <p class="text-xs text-text-muted mt-0.5">Share this code with team members so they can join your workspace</p>
+            </div>
+            <button type="button" id="btn-copy-code" data-code={companyProfile.join_code} class="px-3 py-2 text-xs font-medium text-primary border border-primary/30 rounded-lg hover:bg-primary/10 transition-colors">Copy Code</button>
+          </div>
+        )}
 
         <!-- VIEW MODE -->
         <div id="company-view" class="space-y-4">
@@ -328,6 +312,17 @@ const allDepartments = [...new Set([...DEPARTMENTS, ...customDepts])];
 
       editBtn.addEventListener('click', () => { viewEl.classList.add('hidden'); editEl.classList.remove('hidden'); editBtn.classList.add('hidden'); });
       cancelBtn.addEventListener('click', () => { viewEl.classList.remove('hidden'); editEl.classList.add('hidden'); editBtn.classList.remove('hidden'); });
+
+      // Copy company code
+      const copyBtn = document.getElementById('btn-copy-code');
+      if (copyBtn) {
+        copyBtn.addEventListener('click', () => {
+          navigator.clipboard.writeText(copyBtn.dataset.code).then(() => {
+            copyBtn.textContent = 'Copied ✓';
+            setTimeout(() => { copyBtn.textContent = 'Copy Code'; }, 2000);
+          });
+        });
+      }
 
       // Process search filter
       if (searchInput) {
@@ -599,114 +594,17 @@ const allDepartments = [...new Set([...DEPARTMENTS, ...customDepts])];
       </div>
     </section>
 
-    <!-- Team Management (admin only) -->
-    {canManageTeam(user.role) && teamMembers.length > 0 && (
+    <!-- Team Management -->
+    {canManageTeam(user.role) && (
       <section class="bg-surface-card border border-border rounded-xl p-6">
         <h2 class="heading-2-workspace mb-2">Team Management</h2>
-        <p class="text-sm text-text-muted mb-4">Manage workspace members. Invite users, assign roles, and control access.</p>
-
-        <!-- Invite Form -->
-        <div class="mb-6 p-4 bg-surface-elevated rounded-lg border border-border">
-          <h3 class="text-sm font-medium mb-3">Invite New Member</h3>
-          <form id="invite-form" class="grid sm:grid-cols-4 gap-3">
-            <input type="email" name="email" placeholder="Email address" required class="px-3 py-2 bg-surface border border-border rounded-lg text-sm focus:outline-none focus:border-primary"/>
-            <select name="role" class="px-3 py-2 bg-surface border border-border rounded-lg text-sm focus:outline-none focus:border-primary">
-              {ASSIGNABLE_ROLES.map(r => <option value={r}>{ROLE_LABELS[r]}</option>)}
-            </select>
-            <select name="department" class="px-3 py-2 bg-surface border border-border rounded-lg text-sm focus:outline-none focus:border-primary">
-              <option value="">No Department</option>
-              {allDepartments.map(d => <option value={d}>{d}</option>)}
-            </select>
-            <button type="submit" class="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Send Invite</button>
-          </form>
-          <div id="invite-status" class="hidden mt-2 p-2 rounded text-xs"></div>
-        </div>
-
-        {/* Pending Invitations */}
-        {pendingInvites.length > 0 && (
-          <div class="mb-4">
-            <h3 class="text-xs font-medium text-text-muted uppercase tracking-wide mb-2">Pending Invitations</h3>
-            {pendingInvites.map((inv: any) => {
-              const expDate = inv.expires_at ? new Date(inv.expires_at.replace(' ', 'T') + 'Z') : null;
-              const expStr = expDate && !isNaN(expDate.getTime()) ? expDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '7 days';
-              return (
-                <div class="flex items-center justify-between p-2 rounded border border-border/50 mb-1.5">
-                  <span class="text-sm">{inv.email} <span class="text-xs text-text-muted">— {ROLE_LABELS[inv.role as Role] || inv.role}{inv.department ? `, ${inv.department}` : ''}</span></span>
-                  <div class="flex items-center gap-2">
-                    <span class="text-xs text-text-muted">Expires {expStr}</span>
-                    <button type="button" class="resend-btn px-2 py-1 text-xs text-primary border border-primary/30 rounded hover:bg-primary/10" data-id={inv.id} data-email={inv.email}>Resend</button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Team Members */}
-        <div class="space-y-2">
-          {teamMembers.map((m: any) => (
-            <div class="flex items-center justify-between gap-3 p-3 rounded-lg border border-border bg-surface-elevated">
-              <div class="min-w-0">
-                <p class="text-sm font-medium truncate">{m.name || m.email}</p>
-                <p class="text-xs text-text-muted truncate">{m.email} {m.department && `· ${m.department}`} {m.id === user.id && <span class="text-primary">(You)</span>}</p>
-              </div>
-              <div class="flex items-center gap-2 shrink-0">
-                {m.id === user.id || m.role === 'owner' ? (
-                  <span class="px-3 py-1.5 text-xs font-medium bg-primary/10 text-primary rounded-md">{ACCESS_TYPE_LABELS[resolveAccessType(m)] || m.role}</span>
-                ) : (
-                  <form method="POST" class="flex items-center gap-2">
-                    <input type="hidden" name="action" value="update_role" />
-                    <input type="hidden" name="target_user_id" value={m.id} />
-                    <select name="new_role" onchange="this.form.submit()" class="px-2 py-1 text-xs bg-surface border border-border rounded-md focus:outline-none focus:border-primary cursor-pointer">
-                      {ASSIGNABLE_ACCESS_TYPES.map(at => <option value={at} selected={at === resolveAccessType(m)}>{ACCESS_TYPE_LABELS[at]}</option>)}
-                    </select>
-                  </form>
-                )}
-                {(user.role === 'owner' || user.role === 'super_admin') && m.id !== user.id && m.role !== 'owner' && (
-                  <form method="POST" onsubmit="return confirm('Remove this member?')">
-                    <input type="hidden" name="action" value="remove_member" />
-                    <input type="hidden" name="target_user_id" value={m.id} />
-                    <button type="submit" class="px-2 py-1 text-xs border border-danger/40 text-danger hover:bg-danger/10 rounded-md">Remove</button>
-                  </form>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
+        <p class="text-sm text-text-muted mb-4">Invite members, manage roles, approve access requests, and control workspace access.</p>
+        <a href="/workspace/settings/team/" class="inline-flex items-center gap-2 px-4 py-2.5 bg-primary text-white rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>
+          Manage Team
+        </a>
       </section>
     )}
-
-    <script is:inline>
-    (function() {
-      const form = document.getElementById('invite-form');
-      if (!form) return;
-      form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const status = document.getElementById('invite-status');
-        const fd = new FormData(form);
-        status.className = 'mt-2 p-2 rounded text-xs bg-surface border border-border';
-        status.textContent = 'Sending...';
-        status.classList.remove('hidden');
-        try {
-          const res = await fetch('/workspace/invitations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: fd.get('email'), role: fd.get('role'), department: fd.get('department') }) });
-          const data = await res.json();
-          if (data.success) { status.className = 'mt-2 p-2 rounded text-xs bg-success/10 border border-success/30 text-success'; status.textContent = 'Invitation sent! Link: ' + data.invite_url; form.reset(); }
-          else { status.className = 'mt-2 p-2 rounded text-xs bg-danger/10 border border-danger/30 text-danger'; status.textContent = data.error || 'Failed to send'; }
-        } catch { status.className = 'mt-2 p-2 rounded text-xs bg-danger/10 border border-danger/30 text-danger'; status.textContent = 'Network error'; }
-      });
-
-      // Resend buttons
-      document.querySelectorAll('.resend-btn').forEach(btn => {
-        btn.addEventListener('click', async () => {
-          btn.textContent = '...';
-          const res = await fetch('/workspace/resend-invite', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ invitation_id: btn.dataset.id }) });
-          const data = await res.json();
-          btn.textContent = data.success ? 'Sent ✓' : 'Failed';
-          if (data.success) btn.disabled = true;
-        });
-      });
-    })();
-    </script>
 
     <!-- Workflow Templates -->
     {(user.role === 'owner' || user.role === 'admin' || user.role === 'super_admin' || user.role === 'sales') && (

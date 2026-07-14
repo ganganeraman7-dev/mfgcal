@@ -70,6 +70,7 @@ const OWNER_LABELS: Record<string, string> = {
 };
 
 // Read filter params
+const filterPreset = Astro.url.searchParams.get('filter') || '';
 const statusFilter = Astro.url.searchParams.get('status') || '';
 const statusInFilter = Astro.url.searchParams.get('status_in') || '';
 const customerFilter = Astro.url.searchParams.get('customer') || '';
@@ -100,6 +101,10 @@ if (!statusFilter && statusInFilter) {
     query += ` AND r.status IN (${statuses.map(() => '?').join(',')})`;
     params.push(...statuses);
   }
+}
+// Pipeline preset: only RFQs with quote_sent/quote_submitted AND estimated_value > 0
+if (filterPreset === 'pipeline') {
+  query += ` AND r.status IN ('quote_sent','quote_submitted') AND r.estimated_value > 0`;
 }
 if (customerFilter) {
   if (customerFilter.startsWith('cust-')) { query += " AND r.customer_id = ?"; params.push(customerFilter); }
@@ -279,20 +284,21 @@ function buildCounterStatusQuery(targetStatus: string): { q: string; p: any[] } 
 let kpiMode = 'default';
 let metrics: Record<string, any> = { totalRfqs };
 
-// Determine kpiMode from filters (priority: status > customer > due_date > priority > value > year)
-if (statusFilter === 'open') kpiMode = 'status_open';
-else if (statusFilter === 'reviewing' || statusFilter === 'parallel_review' || statusFilter === 'consolidation') kpiMode = 'stage';
-else if (statusFilter === 'costing') kpiMode = 'status_costing';
-else if (statusFilter === 'management_review') kpiMode = 'stage';
-else if (statusFilter === 'quote_ready') kpiMode = 'status_quote_ready';
-else if (statusFilter === 'quote_sent') kpiMode = 'status_quote_sent';
+// Determine kpiMode from filters (priority: preset > status > customer > due_date > priority > value > year)
+if (filterPreset === 'pipeline') kpiMode = 'stage_commercial';
+else if (statusFilter === 'open') kpiMode = 'status_open';
+else if (statusFilter === 'reviewing' || statusFilter === 'parallel_review' || statusFilter === 'consolidation') kpiMode = 'stage_engineering';
+else if (statusFilter === 'costing') kpiMode = 'stage_engineering';
+else if (statusFilter === 'management_review') kpiMode = 'stage_engineering';
+else if (statusFilter === 'quote_ready') kpiMode = 'stage_commercial';
+else if (statusFilter === 'quote_sent') kpiMode = 'stage_commercial';
 else if (statusFilter === 'won') kpiMode = 'status_won';
 else if (statusFilter === 'lost') kpiMode = 'status_lost';
-else if (statusFilter === 'new') kpiMode = 'stage';
+else if (statusFilter === 'new') kpiMode = 'stage_engineering';
 else if (statusInFilter) {
   const sins = statusInFilter.split(',').map(s => s.trim());
   if (sins.includes('won') && sins.includes('lost') && sins.length === 2) kpiMode = 'status_won';
-  else kpiMode = 'stage';
+  else kpiMode = 'stage_engineering';
 }
 else if (customerFilter) kpiMode = 'customer';
 else if (dueDateFilter === 'overdue') kpiMode = 'due_overdue';
@@ -312,25 +318,32 @@ if (kpiMode === 'status_open') {
   ]);
   const pipeVal = Number(pv?.v) || 0;
   metrics = { totalRfqs, pipelineValue: pipeVal, dueThisWeekCount: dw?.cnt || 0, overdueCount: ov?.cnt || 0, avgRfqValue: totalRfqs > 0 ? Math.round(pipeVal / totalRfqs) : 0 };
-} else if (kpiMode === 'status_costing') {
-  const [cv, ov] = await Promise.all([
+} else if (kpiMode === 'stage_engineering') {
+  // Engineering stages: operational KPIs (no financial metrics before quotation exists)
+  // Compute: RFQs In Stage, Avg RFQ Age, Avg Days in Stage, Overdue, Critical
+  // Use julianday('now') directly for accurate day difference (avoids date-only truncation issues)
+  const avgAgeQ = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT AVG(MAX(0, julianday('now','+5 hours','+30 minutes') - julianday(r.created_at))) as avg_age");
+  const avgStageQ = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT AVG(MAX(0, julianday('now','+5 hours','+30 minutes') - julianday(r.updated_at))) as avg_stage");
+  const [ov, crit, ageResult, stageResult] = await Promise.all([
+    db.prepare(kpiBase + ` AND r.quote_submission_due_date < ${DATE_NOW_IST}`).bind(...params).first<{cnt:number}>(),
+    db.prepare(kpiBase + " AND r.priority IN ('high','critical')").bind(...params).first<{cnt:number}>(),
+    db.prepare(avgAgeQ).bind(...params).first<{avg_age:number}>(),
+    db.prepare(avgStageQ).bind(...params).first<{avg_stage:number}>(),
+  ]);
+  const avgRfqAge = Math.max(0, Math.round((Number(ageResult?.avg_age) || 0) * 10) / 10);
+  const avgDaysInStage = Math.max(0, Math.round((Number(stageResult?.avg_stage) || 0) * 10) / 10);
+  metrics = { totalRfqs, avgRfqAge, avgDaysInStage, overdueCount: ov?.cnt || 0, criticalCount: crit?.cnt || 0 };
+} else if (kpiMode === 'stage_commercial') {
+  // Commercial stages: financial KPIs (quotation values exist)
+  // Compute: RFQs In Stage, Stage Value, Avg Quote Value, Overdue, Critical
+  const [sv, ov, crit] = await Promise.all([
     db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
     db.prepare(kpiBase + ` AND r.quote_submission_due_date < ${DATE_NOW_IST}`).bind(...params).first<{cnt:number}>(),
-  ]);
-  metrics = { totalRfqs, costingValue: Number(cv?.v) || 0, overdueCount: ov?.cnt || 0 };
-} else if (kpiMode === 'status_quote_ready') {
-  const [qv, hp] = await Promise.all([
-    db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
     db.prepare(kpiBase + " AND r.priority IN ('high','critical')").bind(...params).first<{cnt:number}>(),
   ]);
-  const avgVal = totalRfqs > 0 ? Math.round((Number(qv?.v) || 0) / totalRfqs) : 0;
-  metrics = { totalRfqs, quoteReadyValue: Number(qv?.v) || 0, avgRfqValue: avgVal, avgDaysWaiting: 0, highPriorityCount: hp?.cnt || 0 };
-} else if (kpiMode === 'status_quote_sent') {
-  const [sv, hp] = await Promise.all([
-    db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
-    db.prepare(kpiBase + " AND r.priority IN ('high','critical')").bind(...params).first<{cnt:number}>(),
-  ]);
-  metrics = { totalRfqs, quoteSentValue: Number(sv?.v) || 0, avgDaysSinceQuote: 0, awaitingResponse: totalRfqs, expectedAwardValue: Number(sv?.v) || 0 };
+  const stageValue = Number(sv?.v) || 0;
+  const avgQuoteValue = totalRfqs > 0 ? Math.round(stageValue / totalRfqs) : 0;
+  metrics = { totalRfqs, stageValue, avgQuoteValue, overdueCount: ov?.cnt || 0, criticalCount: crit?.cnt || 0 };
 } else if (kpiMode === 'status_won') {
   const [rv, lc, lt] = await Promise.all([
     db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
@@ -414,14 +427,6 @@ if (kpiMode === 'status_open') {
   const winRate = (wonCount + lostCount) > 0 ? Math.round((wonCount / (wonCount + lostCount)) * 100) : 0;
   const totalVal = (Number(wv?.v) || 0) + (Number(lv?.v) || 0);
   metrics = { totalRfqs, revenueWon: Number(wv?.v) || 0, revenueLost: Number(lv?.v) || 0, winRate, avgRfqValue: totalRfqs > 0 ? Math.round(totalVal / totalRfqs) : 0 };
-} else if (kpiMode === 'stage') {
-  const [sv, ov, crit] = await Promise.all([
-    db.prepare(kpiValQ).bind(...params).first<{v:number}>(),
-    db.prepare(kpiBase + ` AND r.quote_submission_due_date < ${DATE_NOW_IST}`).bind(...params).first<{cnt:number}>(),
-    db.prepare(kpiBase + " AND r.priority IN ('high','critical')").bind(...params).first<{cnt:number}>(),
-  ]);
-  const stageLabel = STAGE_LABELS[statusFilter] || statusFilter;
-  metrics = { totalRfqs, stageValue: Number(sv?.v) || 0, overdueCount: ov?.cnt || 0, criticalCount: crit?.cnt || 0, stageLabel };
 } else {
   // Default mode — no filters active
   const wonYearStr = new Date(Date.now() + 5.5 * 3600_000).getFullYear().toString();
@@ -447,9 +452,10 @@ if (customerFilter.startsWith('cust-')) {
 const yearsResult = await db.prepare("SELECT DISTINCT strftime('%Y', created_at) as yr FROM rfqs WHERE company_id = ? ORDER BY yr DESC").bind(user.company_id).all<any>();
 const years: string[] = yearsResult.results.map((y: any) => y.yr).filter(Boolean);
 
-const hasFilters = !!(statusFilter || statusInFilter || customerFilter || rfqDateFilter || dueDateFilter || priorityFilter || valueFilter || yearFilter || fromDate || toDate);
+const hasFilters = !!(filterPreset || statusFilter || statusInFilter || customerFilter || rfqDateFilter || dueDateFilter || priorityFilter || valueFilter || yearFilter || fromDate || toDate);
 
 const activeChips: { label: string; key: string; value: string }[] = [];
+if (filterPreset === 'pipeline') activeChips.push({ label: 'Pipeline Value (Quoted RFQs with Value > 0)', key: 'filter', value: 'pipeline' });
 if (statusFilter) activeChips.push({ label: `Stage: ${STAGE_LABELS[statusFilter] || statusFilter}`, key: 'status', value: statusFilter });
 if (statusInFilter) activeChips.push({ label: `Stages: ${statusInFilter.split(',').map(s => STAGE_LABELS[s.trim()] || s.trim()).join(', ')}`, key: 'status_in', value: statusInFilter });
 if (customerFilter) activeChips.push({ label: `Customer: ${customerDisplayName}`, key: 'customer', value: customerFilter });

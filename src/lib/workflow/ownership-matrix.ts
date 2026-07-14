@@ -67,7 +67,7 @@ export const WORKFLOW_MATRIX: Record<string, WorkflowStage> = {
     ownerAccessType: 'product_development',
     ownerLabel: 'Product Development',
     actions: [{ id: 'advance_parallel', label: 'Send to Department Review', targetStatus: 'parallel_review', style: 'primary' }],
-    next: ['parallel_review'],
+    next: ['parallel_review', 'management_review'],
   },
   parallel_review: {
     stage: 'parallel_review',
@@ -103,9 +103,10 @@ export const WORKFLOW_MATRIX: Record<string, WorkflowStage> = {
     ownerLabel: 'Management',
     actions: [
       { id: 'approve', label: '✓ Approve', targetStatus: 'quote_ready', style: 'success' },
-      { id: 'reject', label: '↩ Request Revision', targetStatus: 'costing', style: 'warning' },
+      { id: 'reject', label: '↩ Send Back to Pricing', targetStatus: 'costing', style: 'warning' },
+      { id: 'send_back_pd', label: '↩ Send Back to Product Dev', targetStatus: 'reviewing', style: 'warning' },
     ],
-    next: ['quote_ready', 'costing'],
+    next: ['quote_ready', 'costing', 'reviewing'],
   },
   quote_ready: {
     stage: 'quote_ready',

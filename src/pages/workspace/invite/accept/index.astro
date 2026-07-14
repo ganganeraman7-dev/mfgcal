@@ -60,7 +60,7 @@ if (Astro.request.method === 'POST') {
       if (!comp) error = 'Invalid company code. Check with your workspace owner.';
       else {
         const existing = await db.prepare("SELECT id FROM users WHERE email = ?").bind(email).first();
-        if (existing) error = 'An account with this email already exists. Please sign in.';
+        if (existing) error = 'An account with this email already exists. Please sign in and use the "Join Workspace" option from your profile menu.';
         else {
           // Create access request (owner must approve)
           const reqId = crypto.randomUUID();
