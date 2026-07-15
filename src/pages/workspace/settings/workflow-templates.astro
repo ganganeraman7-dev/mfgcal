@@ -21,27 +21,32 @@ if (Astro.request.method === 'POST') {
     const isDefault = form.get('is_default') ? 1 : 0;
     if (!name) { error = 'Template name is required.'; }
     else {
-      const id = crypto.randomUUID();
-      if (isDefault) await db.prepare("UPDATE workflow_templates SET is_default = 0 WHERE company_id = ?").bind(user.company_id).run();
-      await db.prepare("INSERT INTO workflow_templates (id, company_id, name, description, manufacturing_process, is_default) VALUES (?, ?, ?, ?, ?, ?)")
-        .bind(id, user.company_id, name, description, process, isDefault).run();
+      try {
+        const id = crypto.randomUUID();
+        if (isDefault) await db.prepare("UPDATE workflow_templates SET is_default = 0 WHERE company_id = ?").bind(user.company_id).run();
+        await db.prepare("INSERT INTO workflow_templates (id, company_id, name, description, manufacturing_process, is_default) VALUES (?, ?, ?, ?, ?, ?)")
+          .bind(id, user.company_id, name, description, process, isDefault).run();
 
-      const deptNames = form.getAll('step_dept_name[]');
-      const sequences = form.getAll('step_sequence[]');
-      const parallels = form.getAll('step_parallel[]');
-      const pGroups = form.getAll('step_pgroup[]');
-      for (let i = 0; i < deptNames.length; i++) {
-        const dName = deptNames[i]?.toString().trim();
-        if (!dName) continue;
-        await db.prepare("INSERT INTO workflow_template_steps (id, template_id, department_id, department_name, sequence, duration_days, is_parallel, parallel_group) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-          .bind(crypto.randomUUID(), id, crypto.randomUUID(), dName,
-            parseInt(sequences[i]?.toString() || String(i + 1)),
-            0, // duration_days = 0 (no longer used)
-            parallels[i]?.toString() === '1' ? 1 : 0,
-            pGroups[i]?.toString() ? parseInt(pGroups[i]?.toString()) : null
-          ).run();
+        const deptNames = form.getAll('step_dept_name[]');
+        const sequences = form.getAll('step_sequence[]');
+        const parallels = form.getAll('step_parallel[]');
+        const pGroups = form.getAll('step_pgroup[]');
+        for (let i = 0; i < deptNames.length; i++) {
+          const dName = deptNames[i]?.toString().trim();
+          if (!dName) continue;
+          const pgVal = pGroups[i]?.toString();
+          await db.prepare("INSERT INTO workflow_template_steps (id, template_id, department_id, department_name, sequence, duration_days, is_parallel, parallel_group) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+            .bind(crypto.randomUUID(), id, crypto.randomUUID(), dName,
+              parseInt(sequences[i]?.toString() || String(i + 1)),
+              0,
+              parallels[i]?.toString() === '1' ? 1 : 0,
+              (pgVal && pgVal !== '' && pgVal !== '—') ? parseInt(pgVal) : null
+            ).run();
+        }
+        success = `Template "${name}" created.`;
+      } catch (e: any) {
+        error = `Failed to create template: ${e?.message || 'Unknown error'}`;
       }
-      success = `Template "${name}" created.`;
     }
   }
 
@@ -62,6 +67,9 @@ if (Astro.request.method === 'POST') {
       success = 'Default template updated.';
     }
   }
+
+  if (success) return Astro.redirect('/workspace/settings/workflow-templates/?msg=' + encodeURIComponent(success));
+  if (error) return Astro.redirect('/workspace/settings/workflow-templates/?err=' + encodeURIComponent(error));
 }
 
 const templates = await db.prepare("SELECT * FROM workflow_templates WHERE company_id = ? ORDER BY is_default DESC, name").bind(user.company_id).all<any>();
@@ -70,6 +78,10 @@ for (const t of templates.results) {
   const steps = await db.prepare("SELECT * FROM workflow_template_steps WHERE template_id = ? ORDER BY sequence, department_name").bind(t.id).all<any>();
   templateSteps[t.id] = steps.results;
 }
+
+// Read messages from redirect
+success = success || Astro.url.searchParams.get('msg') || '';
+error = error || Astro.url.searchParams.get('err') || '';
 
 // Load company departments for dropdown
 let departments: string[] = [];
@@ -86,7 +98,7 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
     <div>
       <a href="/workspace/settings/" class="text-sm text-text-muted hover:text-primary transition-colors">← Back to Settings</a>
       <h1 class="heading-1-workspace mt-2">Workflow Templates</h1>
-      <p class="text-text-muted text-sm mt-1">Define department sequence and parallel review groups. No dates or durations — those are set per-RFQ during creation.</p>
+      <p class="text-text-muted text-sm mt-1">Define department sequence and parallel review groups. <a href="/workspace/settings/departments" class="text-primary hover:underline">Manage departments →</a></p>
     </div>
 
     {success && <div class="p-3 bg-success/10 border border-success/30 rounded-lg text-sm text-success">{success}</div>}
@@ -214,7 +226,7 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
     const div = document.createElement('div');
     div.className = 'step-row grid grid-cols-[50px_1fr_60px_60px_30px] gap-2 items-center';
     const options = depts.length > 0
-      ? `<option value="">(type or select)</option>` + depts.map(d => `<option value="${d}" ${d === (name||'') ? 'selected' : ''}>${d}</option>`).join('')
+      ? `<option value="">(select department)</option>` + depts.map(d => `<option value="${d}" ${d === (name||'') ? 'selected' : ''}>${d}</option>`).join('')
       : '';
     div.innerHTML = `
       <input type="number" name="step_sequence[]" value="${s}" min="1" class="px-2 py-1.5 bg-surface-elevated border border-border rounded text-xs text-center focus:outline-none focus:border-primary" />
@@ -222,28 +234,42 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
         ? `<select name="step_dept_name[]" required class="px-2 py-1.5 bg-surface-elevated border border-border rounded text-xs focus:outline-none focus:border-primary">${options}</select>`
         : `<input type="text" name="step_dept_name[]" value="${name || ''}" required placeholder="Department Name" class="px-2 py-1.5 bg-surface-elevated border border-border rounded text-xs focus:outline-none focus:border-primary" />`
       }
-      <select name="step_parallel[]" class="px-1 py-1.5 bg-surface-elevated border border-border rounded text-xs focus:outline-none focus:border-primary">
+      <select name="step_parallel[]" class="px-1 py-1.5 bg-surface-elevated border border-border rounded text-xs focus:outline-none focus:border-primary" onchange="window._recalc && window._recalc()">
         <option value="0"${!parallel ? ' selected' : ''}>No</option>
         <option value="1"${parallel ? ' selected' : ''}>Yes</option>
       </select>
       <input type="number" name="step_pgroup[]" value="${group ?? ''}" min="1" placeholder="—" class="px-2 py-1.5 bg-surface-elevated border border-border rounded text-xs text-center focus:outline-none focus:border-primary" />
-      <button type="button" class="remove-step text-danger hover:text-danger/70 text-lg leading-none">×</button>
+      <button type="button" onclick="this.closest('.step-row').remove(); window._recalc && window._recalc()" class="remove-step text-danger hover:text-danger/70 text-lg leading-none">×</button>
     `;
-    div.querySelector('.remove-step').addEventListener('click', () => div.remove());
     container.appendChild(div);
   }
 
-  document.getElementById('add-step-btn').addEventListener('click', () => addStep());
+  window._recalc = function() {
+    const rows = container.querySelectorAll('.step-row');
+    let seq = 1;
+    let inParallel = false;
+    let pSeq = null;
+    rows.forEach(function(row) {
+      const p = row.querySelector('[name="step_parallel[]"]');
+      const seqI = row.querySelector('[name="step_sequence[]"]');
+      const grpI = row.querySelector('[name="step_pgroup[]"]');
+      if (p.value === '1') {
+        if (!inParallel) { pSeq = seq; inParallel = true; }
+        seqI.value = pSeq;
+        grpI.value = 1;
+      } else {
+        if (inParallel) { seq = pSeq + 1; inParallel = false; }
+        seqI.value = seq;
+        grpI.value = '';
+        seq++;
+      }
+    });
+  };
 
-  // Pre-populate default template
+  document.getElementById('add-step-btn').addEventListener('click', function() { addStep(); window._recalc(); });
+
+  // Start with one empty row
   if (container.querySelectorAll('.step-row').length === 0) {
-    addStep(1, 'Business Development', false, null);
-    addStep(2, 'Product Development', false, null);
-    addStep(3, 'Manufacturing Engineering', true, 1);
-    addStep(3, 'Tool Engineering', true, 1);
-    addStep(3, 'Material', true, 1);
-    addStep(3, 'Sourcing', true, 1);
-    addStep(4, 'Customer Pricing', false, null);
-    addStep(5, 'Management', false, null);
+    addStep(1, '', false, null);
   }
 </script>

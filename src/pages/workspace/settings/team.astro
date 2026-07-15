@@ -2,9 +2,10 @@
 import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
-import { canManageTeam, ASSIGNABLE_ACCESS_TYPES, ACCESS_TYPE_LABELS, resolveAccessType, type AccessType } from '../../../lib/rbac';
+import { canManageTeam, resolveAccessType, type AccessType } from '../../../lib/rbac';
 import { logAudit, getClientIp } from '../../../lib/audit';
 import { invalidateAllSessions } from '../../../lib/auth';
+import { getTeamAssignableRoles, validateTeamAccessType, getAccessTypeLabelsMap } from '../../../lib/team-departments';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
@@ -12,6 +13,10 @@ const db = env.DB;
 
 if (!canManageTeam(user.role)) return Astro.redirect('/workspace/403/');
 if (!user.company_id) return Astro.redirect('/workspace');
+
+// Load assignable roles dynamically (feature-flag aware)
+const assignableRoles = await getTeamAssignableRoles(db, user.company_id);
+const labelsMap = await getAccessTypeLabelsMap(db, user.company_id);
 
 let success = '';
 let error = '';
@@ -23,7 +28,7 @@ if (Astro.request.method === 'POST') {
   if (action === 'update_access_type') {
     const targetId = form.get('target_user_id')?.toString();
     const newAccessType = form.get('access_type')?.toString();
-    if (targetId && newAccessType && ASSIGNABLE_ACCESS_TYPES.includes(newAccessType as AccessType)) {
+    if (targetId && newAccessType && await validateTeamAccessType(db, user.company_id, newAccessType)) {
       const target = await db.prepare("SELECT id, email, role, access_type FROM users WHERE id = ? AND company_id = ?").bind(targetId, user.company_id).first<any>();
       if (target && target.role !== 'owner' && target.id !== user.id) {
         const roleFromAccess = ['admin', 'management'].includes(newAccessType as string) ? 'admin' : newAccessType === 'business_development' ? 'sales' : 'viewer';
@@ -125,7 +130,7 @@ const company = await db.prepare("SELECT name, gst_number, industry, join_code, 
       <form id="invite-form" class="grid sm:grid-cols-3 gap-3">
         <input type="email" name="email" placeholder="Email" required class="px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary"/>
         <select name="access_type" class="px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm">
-          {ASSIGNABLE_ACCESS_TYPES.map(at => <option value={at}>{ACCESS_TYPE_LABELS[at]}</option>)}
+          {assignableRoles.map(role => <option value={role.code}>{role.label}</option>)}
         </select>
         <button type="submit" class="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium">Send Invite</button>
       </form>
@@ -155,7 +160,7 @@ const company = await db.prepare("SELECT name, gst_number, industry, join_code, 
         <div class="space-y-2">
           {pendingInvites.map((inv: any) => (
             <div class="flex items-center justify-between p-2 rounded border border-border/50 bg-surface-elevated">
-              <div><span class="text-sm">{inv.email}</span> <span class="text-xs text-text-muted ml-2">{ACCESS_TYPE_LABELS[inv.access_type as AccessType] || inv.access_type || inv.role}</span></div>
+              <div><span class="text-sm">{inv.email}</span> <span class="text-xs text-text-muted ml-2">{labelsMap[inv.access_type as string] || inv.access_type || inv.role}</span></div>
               <form method="POST" class="flex items-center gap-2">
                 <span class="text-xs text-text-muted">Expires {new Date(inv.expires_at + 'Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>
                 <input type="hidden" name="action" value="revoke_invite"/><input type="hidden" name="invitation_id" value={inv.id}/>
@@ -197,10 +202,10 @@ const company = await db.prepare("SELECT name, gst_number, industry, join_code, 
                     {canModify ? (
                       <form method="POST" class="inline"><input type="hidden" name="action" value="update_access_type"/><input type="hidden" name="target_user_id" value={m.id}/>
                         <select name="access_type" onchange="this.form.submit()" class="px-2 py-1 text-xs bg-surface border border-border rounded cursor-pointer">
-                          {ASSIGNABLE_ACCESS_TYPES.map(at => <option value={at} selected={at === resolveAccessType(m)}>{ACCESS_TYPE_LABELS[at]}</option>)}
+                          {assignableRoles.map(role => <option value={role.code} selected={role.code === resolveAccessType(m)}>{role.label}</option>)}
                         </select>
                       </form>
-                    ) : <span class={`inline-block px-2 py-0.5 text-xs rounded ${isOwner ? 'bg-primary/10 text-primary' : 'bg-surface-elevated'}`}>{ACCESS_TYPE_LABELS[resolveAccessType(m)] || resolveAccessType(m)}</span>}
+                    ) : <span class={`inline-block px-2 py-0.5 text-xs rounded ${isOwner ? 'bg-primary/10 text-primary' : 'bg-surface-elevated'}`}>{labelsMap[resolveAccessType(m)] || resolveAccessType(m)}</span>}
                   </td>
                   <td class="px-4 py-3">
                     <span class={`inline-block px-2 py-0.5 text-xs rounded ${m.status === 'active' ? 'bg-success/10 text-success' : 'bg-danger/10 text-danger'}`}>{m.status || 'active'}</span>

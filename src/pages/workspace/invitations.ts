@@ -1,9 +1,10 @@
 import { env } from 'cloudflare:workers';
 export const prerender = false;
 import type { APIRoute } from 'astro';
-import { canManageTeam, ASSIGNABLE_ACCESS_TYPES, ACCESS_TYPE_LABELS, type AccessType } from '../../lib/rbac';
+import { canManageTeam, type AccessType } from '../../lib/rbac';
 import { logAudit, getClientIp } from '../../lib/audit';
 import { sendEmail } from '../../lib/email';
+import { validateTeamAccessType, getAccessTypeLabel } from '../../lib/team-departments';
 
 function generateId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -23,7 +24,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
   const access_type = (body.access_type || 'read_only') as AccessType;
 
   if (!email || !email.includes('@')) return new Response(JSON.stringify({ error: 'Valid email required' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
-  if (!ASSIGNABLE_ACCESS_TYPES.includes(access_type)) return new Response(JSON.stringify({ error: 'Invalid access type' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+  if (!await validateTeamAccessType(db, user.company_id, access_type)) return new Response(JSON.stringify({ error: 'Invalid access type' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
 
   // Check if already a member
   const existing = await db.prepare('SELECT id FROM users WHERE email = ? AND company_id = ?').bind(email, user.company_id).first();
@@ -45,6 +46,9 @@ export const POST: APIRoute = async ({ locals, request }) => {
   const inviteUrl = new URL('/workspace/invite/accept', request.url);
   inviteUrl.searchParams.set('token', id);
 
+  // Get display label for access type (dynamic)
+  const accessTypeLabel = await getAccessTypeLabel(db, user.company_id, access_type);
+
   // Send invitation email
   const brevoKey = env.BREVO_API_KEY;
   const companyName = user.company || 'a manufacturing workspace';
@@ -54,7 +58,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
       subject: `You're invited to join ${companyName} on MfgCal`,
       html: `<div style="font-family:system-ui,sans-serif;max-width:480px;margin:0 auto;padding:24px">
         <h2 style="margin:0 0 8px">You've been invited!</h2>
-        <p style="color:#666;margin:0 0 20px">${user.name} has invited you to join <strong>${companyName}</strong> as <strong>${ACCESS_TYPE_LABELS[access_type] || access_type}</strong>.</p>
+        <p style="color:#666;margin:0 0 20px">${user.name} has invited you to join <strong>${companyName}</strong> as <strong>${accessTypeLabel}</strong>.</p>
         <a href="${inviteUrl.toString()}" style="display:inline-block;padding:12px 24px;background:#6366f1;color:white;text-decoration:none;border-radius:8px;font-weight:600">Accept Invitation</a>
         <p style="color:#999;font-size:13px;margin-top:20px">This invitation expires in 7 days.</p>
       </div>`,
