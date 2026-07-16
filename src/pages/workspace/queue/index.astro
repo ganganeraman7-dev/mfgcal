@@ -3,14 +3,14 @@ import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 import Pagination from '../../../components/Pagination.astro';
-import { resolveAccessType, ACCESS_TYPE_LABELS } from '../../../lib/rbac';
-import { loadWorkQueue, getQuickActions, formatRemainingDays, computeSla, PRIORITY_BADGES, type QueueItem } from '../../../lib/work-queue';
+import { resolveAccessType } from '../../../lib/rbac';
+import { loadWorkQueue, getQuickActions, getDepartmentDisplayLabel, formatRemainingDays, computeSla, PRIORITY_BADGES, type QueueItem } from '../../../lib/work-queue';
 
 const user = Astro.locals.user!;
 if (!user.company_id) return Astro.redirect('/workspace/');
 const db = env.DB;
 const accessType = resolveAccessType(user);
-const deptLabel = ACCESS_TYPE_LABELS[accessType] || 'My Department';
+const deptLabel = await getDepartmentDisplayLabel(db, user.company_id, accessType);
 
 const items = await loadWorkQueue(db, user);
 const overdueCount = items.filter(i => i.sla === 'Overdue' || i.sla === 'Critical').length;

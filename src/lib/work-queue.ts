@@ -4,7 +4,7 @@
  */
 
 import type { AccessType } from './rbac';
-import { resolveAccessType } from './rbac';
+import { resolveAccessType, ACCESS_TYPE_LABELS } from './rbac';
 import { todayIST } from './rfq-filters';
 
 // ============================================================
@@ -44,7 +44,12 @@ export interface QuickAction {
   href: string;
 }
 
-const ACCESS_ACTIONS: Record<AccessType, (rfqId: string) => QuickAction[]> = {
+/**
+ * Quick actions for system/sequential roles that have role-specific behaviour.
+ * Parallel review departments get dynamic actions generated from their
+ * department name (see getQuickActionsForDepartment below).
+ */
+const SYSTEM_ROLE_ACTIONS: Record<string, (rfqId: string) => QuickAction[]> = {
   business_development: (id) => [
     { label: 'Open', href: `/workspace/rfqs/${id}/` },
     { label: 'Record Decision', href: `/workspace/rfqs/${id}/` },
@@ -53,22 +58,6 @@ const ACCESS_ACTIONS: Record<AccessType, (rfqId: string) => QuickAction[]> = {
     { label: 'Open', href: `/workspace/rfqs/${id}/` },
     { label: 'Review', href: `/workspace/rfqs/${id}/#costing-dashboard` },
     { label: 'Approve', href: `/workspace/rfqs/${id}/` },
-  ],
-  manufacturing_engineering: (id) => [
-    { label: 'Open', href: `/workspace/rfqs/${id}/` },
-    { label: 'Approve Feasibility', href: `/workspace/rfqs/${id}/` },
-  ],
-  tool_engineering: (id) => [
-    { label: 'Open', href: `/workspace/rfqs/${id}/` },
-    { label: 'Approve Tool Cost', href: `/workspace/rfqs/${id}/` },
-  ],
-  material: (id) => [
-    { label: 'Open', href: `/workspace/rfqs/${id}/` },
-    { label: 'Estimate Material', href: `/workspace/rfqs/${id}/` },
-  ],
-  sourcing: (id) => [
-    { label: 'Open', href: `/workspace/rfqs/${id}/` },
-    { label: 'Supplier Quotes', href: `/workspace/rfqs/${id}/` },
   ],
   customer_pricing: (id) => [
     { label: 'Open', href: `/workspace/rfqs/${id}/` },
@@ -83,8 +72,36 @@ const ACCESS_ACTIONS: Record<AccessType, (rfqId: string) => QuickAction[]> = {
   read_only: (id) => [{ label: 'View', href: `/workspace/rfqs/${id}/` }],
 };
 
-export function getQuickActions(accessType: AccessType, rfqId: string): QuickAction[] {
-  return (ACCESS_ACTIONS[accessType] || ACCESS_ACTIONS.read_only)(rfqId);
+/**
+ * Generate quick actions for a parallel review department dynamically.
+ * Uses the department's display name to create a "Review {Department}" action.
+ * Works for any department configured in the workflow template.
+ */
+function getQuickActionsForDepartment(rfqId: string, departmentLabel: string): QuickAction[] {
+  return [
+    { label: 'Open', href: `/workspace/rfqs/${rfqId}/` },
+    { label: `Review ${departmentLabel}`, href: `/workspace/rfqs/${rfqId}/` },
+  ];
+}
+
+/**
+ * Get quick actions for a given access type and RFQ.
+ *
+ * Accepts any string access_type (not just the fixed AccessType union) to
+ * support dynamically configured departments from the workflow template.
+ *
+ * @param accessType - User's access_type (may be a dynamic department code)
+ * @param rfqId - RFQ ID for building hrefs
+ * @param departmentLabel - Optional display name for dynamic departments
+ */
+export function getQuickActions(accessType: string, rfqId: string, departmentLabel?: string): QuickAction[] {
+  // Check system/sequential roles first
+  const systemAction = SYSTEM_ROLE_ACTIONS[accessType];
+  if (systemAction) return systemAction(rfqId);
+
+  // Dynamic department: generate actions from department label
+  const label = departmentLabel || accessType.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+  return getQuickActionsForDepartment(rfqId, label);
 }
 
 // ============================================================
@@ -140,12 +157,39 @@ const STAGE_ACTION_LABEL: Record<string, string> = {
 
 // ============================================================
 // PARALLEL REVIEW DEPARTMENTS
-// These access types have their work tracked in rfq_department_tasks, not rfqs.status.
+// Dynamic: any department that has tasks tracked in rfq_department_tasks is a
+// parallel reviewer. We check by querying whether the user's access_type matches
+// a department_name (lowercased, underscored) that exists in the departments table
+// with is_parallel workflow template steps.
+// Legacy fallback set retained for companies without the dynamic workflow flag.
 // ============================================================
 
-const PARALLEL_REVIEW_ACCESS_TYPES = new Set([
+const LEGACY_PARALLEL_REVIEW_ACCESS_TYPES = new Set([
   'manufacturing_engineering', 'tool_engineering', 'material', 'sourcing',
 ]);
+
+/**
+ * Check if a given access_type corresponds to a parallel review department.
+ * Queries the workflow template to determine this dynamically.
+ * Falls back to legacy set if template query fails.
+ */
+async function isParallelReviewAccessType(db: D1Database, companyId: string, accessType: string): Promise<boolean> {
+  try {
+    // Check if this access_type matches any department that is configured as parallel in the template
+    const result = await db.prepare(
+      `SELECT COUNT(*) as cnt FROM workflow_template_steps wts
+       JOIN workflow_templates wt ON wts.template_id = wt.id
+       JOIN departments d ON wts.department_id = d.id
+       WHERE wt.company_id = ? AND wt.is_active = 1 AND wts.is_parallel = 1
+         AND LOWER(REPLACE(d.department_name, ' ', '_')) = ?`
+    ).bind(companyId, accessType).first<{ cnt: number }>();
+    if (result && result.cnt > 0) return true;
+    // Also check legacy set in case template is not fully configured
+    return LEGACY_PARALLEL_REVIEW_ACCESS_TYPES.has(accessType);
+  } catch {
+    return LEGACY_PARALLEL_REVIEW_ACCESS_TYPES.has(accessType);
+  }
+}
 
 // ============================================================
 // QUERY + SORT
@@ -161,7 +205,7 @@ export async function loadWorkQueue(db: D1Database, user: { id: string; company_
   // This is the SAME table the Dashboard KPIs and Work Queue widget query,
   // ensuring Dashboard and My Queue can never disagree.
   // ──────────────────────────────────────────────────────────────────────────
-  if (PARALLEL_REVIEW_ACCESS_TYPES.has(accessType)) {
+  if (await isParallelReviewAccessType(db, user.company_id, accessType)) {
     return loadParallelReviewQueue(db, user, accessType, today);
   }
 
@@ -177,7 +221,7 @@ export async function loadWorkQueue(db: D1Database, user: { id: string; company_
   let sql: string;
   let binds: any[];
   if (accessType === 'admin') {
-    sql = `SELECT r.id, r.rfq_number, r.part_name, r.priority, r.status, r.estimated_value, r.currency_code,
+    sql = `SELECT r.id, r.rfq_number, r.part_name, r.priority, r.status, COALESCE(r.total_quote_value, r.estimated_value) as estimated_value, r.currency_code,
               r.quote_submission_due_date, r.updated_at, r.created_at,
               c.company_name as customer_name, p.name as project_name
             FROM rfqs r
@@ -188,7 +232,7 @@ export async function loadWorkQueue(db: D1Database, user: { id: string; company_
     binds = [user.company_id];
   } else {
     const placeholders = ownedStatuses.map(() => '?').join(',');
-    sql = `SELECT r.id, r.rfq_number, r.part_name, r.priority, r.status, r.estimated_value, r.currency_code,
+    sql = `SELECT r.id, r.rfq_number, r.part_name, r.priority, r.status, COALESCE(r.total_quote_value, r.estimated_value) as estimated_value, r.currency_code,
               r.quote_submission_due_date, r.updated_at, r.created_at,
               c.company_name as customer_name, p.name as project_name
             FROM rfqs r
@@ -294,12 +338,51 @@ const DEPT_TASK_ACTION_LABEL: Record<string, Record<string, string>> = {
   sourcing: { assigned: 'Collect Supplier Quotes', in_progress: 'Complete Sourcing Review' },
 };
 
+/**
+ * Generate action labels dynamically from department name and task status.
+ * Works for ANY department configured in the workflow template.
+ *
+ * The legacy DEPT_TASK_ACTION_LABEL above is kept for backward compatibility
+ * (manufacturing companies see identical labels). For any department NOT in
+ * the legacy map, labels are generated dynamically.
+ */
+function getDeptTaskActionLabel(accessType: string, taskStatus: string, departmentLabel?: string): string {
+  // Legacy departments get their existing labels (backward compatibility)
+  const legacyLabels = DEPT_TASK_ACTION_LABEL[accessType];
+  if (legacyLabels && legacyLabels[taskStatus]) {
+    return legacyLabels[taskStatus];
+  }
+
+  // Dynamic label generation from department name
+  const deptName = departmentLabel || accessType.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+
+  switch (taskStatus) {
+    case 'assigned':
+      return `Review ${deptName}`;
+    case 'in_progress':
+      return `Complete ${deptName} Review`;
+    default:
+      return `Review ${deptName}`;
+  }
+}
+
 async function loadParallelReviewQueue(
   db: D1Database,
   user: { id: string; company_id: string | null },
   accessType: string,
   today: string
 ): Promise<QueueItem[]> {
+  // Resolve the department display name for dynamic label generation
+  let departmentLabel: string | undefined;
+  try {
+    if (user.company_id) {
+      const { getDepartmentLabel } = await import('./workflow/template-service');
+      departmentLabel = await getDepartmentLabel(db, user.company_id, accessType);
+    }
+  } catch {
+    // Template service unavailable — labels will be generated from accessType
+  }
+
   // Query rfq_department_tasks assigned to this user with active statuses.
   // This matches EXACTLY what the Dashboard KPIs count:
   //   SELECT COUNT(*) FROM rfq_department_tasks WHERE assigned_to=? AND status IN ('assigned','in_progress')
@@ -327,8 +410,6 @@ async function loadParallelReviewQueue(
   const { results } = await db.prepare(sql).bind(user.id, today, today).all<any>();
   if (!results || results.length === 0) return [];
 
-  const actionLabels = DEPT_TASK_ACTION_LABEL[accessType] || {};
-
   const items: QueueItem[] = results.map((r: any) => {
     const targetDate = r.target_date || r.quote_submission_due_date || null;
     const enteredAt = r.assigned_date || r.task_created_at || r.created_at;
@@ -355,7 +436,7 @@ async function loadParallelReviewQueue(
       part_name: r.part_name,
       priority: r.priority || 'medium',
       status: r.task_status,
-      action_required: actionLabels[r.task_status] || 'Review',
+      action_required: getDeptTaskActionLabel(accessType, r.task_status, departmentLabel),
       days_in_department: daysInDept,
       remaining_days: remainingDays,
       target_date: targetDate ? targetDate.slice(0, 10) : null,
@@ -417,3 +498,30 @@ export const PRIORITY_BADGES: Record<string, string> = {
   medium: 'bg-yellow-500/15 text-yellow-400',
   low: 'bg-gray-500/15 text-gray-400',
 };
+
+// ============================================================
+// DEPARTMENT LABEL RESOLUTION
+// ============================================================
+
+/**
+ * Resolve the display label for a user's department.
+ * Queries the workflow template first; falls back to ACCESS_TYPE_LABELS
+ * for system roles, and finally formats the raw code as title case.
+ *
+ * This replaces the queue page's direct ACCESS_TYPE_LABELS[accessType] lookup
+ * with a template-aware resolution that works for dynamic departments.
+ */
+export async function getDepartmentDisplayLabel(db: D1Database, companyId: string, accessType: string): Promise<string> {
+  // System roles from the static map
+  const staticLabel = ACCESS_TYPE_LABELS[accessType as keyof typeof ACCESS_TYPE_LABELS];
+  if (staticLabel) return staticLabel;
+
+  // Dynamic department: query template
+  try {
+    const { getDepartmentLabel } = await import('./workflow/template-service');
+    return await getDepartmentLabel(db, companyId, accessType);
+  } catch {
+    // Fallback: format code as title case
+    return accessType.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+  }
+}
