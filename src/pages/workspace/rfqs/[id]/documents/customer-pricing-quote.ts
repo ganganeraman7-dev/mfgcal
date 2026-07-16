@@ -25,13 +25,13 @@ export const GET: APIRoute = async ({ params, locals }) => {
   if (!companyId) return json({ error: 'No company context' }, 403);
 
   const rfq = await db.prepare(
-    'SELECT id, status, estimated_value, currency_code, quote_valid_until, customer_submission_date, payment_terms, delivery_terms, commercial_remarks FROM rfqs WHERE id = ? AND company_id = ?'
+    'SELECT id, status, estimated_value, total_quote_value, currency_code, quote_valid_until, customer_submission_date, payment_terms, delivery_terms, commercial_remarks FROM rfqs WHERE id = ? AND company_id = ?'
   ).bind(rfqId, companyId).first<any>();
   if (!rfq) return json({ error: 'RFQ not found' }, 404);
 
   return json({
     quote_info: {
-      estimated_value: rfq.estimated_value,
+      estimated_value: rfq.total_quote_value || rfq.estimated_value,
       currency_code: rfq.currency_code,
       quote_valid_until: rfq.quote_valid_until,
       customer_submission_date: rfq.customer_submission_date,

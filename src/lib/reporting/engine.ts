@@ -137,7 +137,7 @@ async function executeReportQuery(db: D1Database, reportId: string, f: ReportFil
       return { columns: ['RFQ Number','Customer','Part Name','Category','Owner','Status','Created','Due Date','Age','Outcome'], rows: rows.results || [] };
     }
     case 'rfq_status': {
-      const rows = await db.prepare(`SELECT r.status, COUNT(*) as count, COALESCE(SUM(r.estimated_value),0) as value FROM rfqs r WHERE r.company_id=? ${dateFilter} GROUP BY r.status ORDER BY count DESC`).bind(c).all<any>();
+      const rows = await db.prepare(`SELECT r.status, COUNT(*) as count, COALESCE(SUM(COALESCE(r.total_quote_value, r.estimated_value)),0) as value FROM rfqs r WHERE r.company_id=? ${dateFilter} GROUP BY r.status ORDER BY count DESC`).bind(c).all<any>();
       return { columns: ['Status','Count','Value'], rows: rows.results || [] };
     }
     case 'rfq_ageing': {
@@ -145,7 +145,7 @@ async function executeReportQuery(db: D1Database, reportId: string, f: ReportFil
       const rows: any[] = [];
       const total = (await db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE r.company_id=? AND r.status NOT IN ${CLOSED_STATUSES} ${dateFilter}`).bind(c).first<{c:number}>())?.c || 1;
       for (const b of buckets) {
-        const r = await db.prepare(`SELECT COUNT(*) as count, COALESCE(SUM(estimated_value),0) as value FROM rfqs WHERE company_id=? AND ROUND(julianday('now') - julianday(COALESCE(rfq_received_date, created_at))) >= ? AND ROUND(julianday('now') - julianday(COALESCE(rfq_received_date, created_at))) <= ? AND status NOT IN ${CLOSED_STATUSES}`).bind(c, b.min, b.max).first<any>();
+        const r = await db.prepare(`SELECT COUNT(*) as count, COALESCE(SUM(COALESCE(total_quote_value, estimated_value)),0) as value FROM rfqs WHERE company_id=? AND ROUND(julianday('now') - julianday(COALESCE(rfq_received_date, created_at))) >= ? AND ROUND(julianday('now') - julianday(COALESCE(rfq_received_date, created_at))) <= ? AND status NOT IN ${CLOSED_STATUSES}`).bind(c, b.min, b.max).first<any>();
         rows.push({ bucket: b.l, count: r?.count || 0, value: r?.value || 0, percentage: Math.round(((r?.count || 0) / total) * 100) });
       }
       return { columns: ['Bucket','Count','Value','%'], rows };
@@ -158,7 +158,7 @@ async function executeReportQuery(db: D1Database, reportId: string, f: ReportFil
     case 'customer_master':
     case 'customer_performance':
     case 'customer_activity': {
-      const rows = await db.prepare(`SELECT cu.company_name as customer, cu.contact_person, COUNT(r.id) as total_rfqs, SUM(CASE WHEN r.status='won' THEN 1 ELSE 0 END) as won, SUM(CASE WHEN r.status='lost' THEN 1 ELSE 0 END) as lost, COALESCE(SUM(CASE WHEN r.status IN ${QUOTED_STATUSES} THEN r.estimated_value ELSE 0 END),0) as pipeline FROM customers cu LEFT JOIN rfqs r ON r.customer_id=cu.id WHERE cu.company_id=? GROUP BY cu.id ORDER BY pipeline DESC`).bind(c).all<any>();
+      const rows = await db.prepare(`SELECT cu.company_name as customer, cu.contact_person, COUNT(r.id) as total_rfqs, SUM(CASE WHEN r.status='won' THEN 1 ELSE 0 END) as won, SUM(CASE WHEN r.status='lost' THEN 1 ELSE 0 END) as lost, COALESCE(SUM(CASE WHEN r.status IN ${QUOTED_STATUSES} THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END),0) as pipeline FROM customers cu LEFT JOIN rfqs r ON r.customer_id=cu.id WHERE cu.company_id=? GROUP BY cu.id ORDER BY pipeline DESC`).bind(c).all<any>();
       return { columns: ['Customer','Contact','Total RFQs','Won','Lost','Pipeline'], rows: rows.results || [] };
     }
     case 'dept_performance':
@@ -184,7 +184,7 @@ async function executeReportQuery(db: D1Database, reportId: string, f: ReportFil
     }
     default: {
       // Generic fallback for other reports
-      const rows = await db.prepare(`SELECT r.rfq_number, r.status, ${ageExpr} as age, COALESCE(r.estimated_value,0) as value FROM rfqs r WHERE r.company_id=? ${dateFilter} ORDER BY r.created_at DESC LIMIT 200`).bind(c).all<any>();
+      const rows = await db.prepare(`SELECT r.rfq_number, r.status, ${ageExpr} as age, COALESCE(COALESCE(r.total_quote_value, r.estimated_value),0) as value FROM rfqs r WHERE r.company_id=? ${dateFilter} ORDER BY r.created_at DESC LIMIT 200`).bind(c).all<any>();
       return { columns: ['RFQ Number','Status','Age','Value'], rows: rows.results || [] };
     }
   }
@@ -200,7 +200,7 @@ async function getExecKpis(db: D1Database, c: string, _f: ReportFilters) {
     db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id=? AND status NOT IN ('won','lost','cancelled','archived','hold')`).bind(c).first<{v:number}>(),
     db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id=? AND status='won'`).bind(c).first<{v:number}>(),
     db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id=? AND status='lost'`).bind(c).first<{v:number}>(),
-    db.prepare(`SELECT COALESCE(SUM(estimated_value),0) as v FROM rfqs WHERE company_id=? AND status IN ('quote_ready','quote_sent','quote_submitted')`).bind(c).first<{v:number}>(),
+    db.prepare(`SELECT COALESCE(SUM(COALESCE(total_quote_value, estimated_value)),0) as v FROM rfqs WHERE company_id=? AND status IN ('quote_ready','quote_sent','quote_submitted')`).bind(c).first<{v:number}>(),
     db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id=? AND quote_submission_due_date<date('now') AND status NOT IN ('won','lost','cancelled','archived','hold')`).bind(c).first<{v:number}>(),
     db.prepare(`SELECT COALESCE(AVG(ROUND(julianday('now') - julianday(COALESCE(rfq_received_date, created_at)))),0) as v FROM rfqs WHERE company_id=? AND status NOT IN ('won','lost','cancelled','archived','hold')`).bind(c).first<{v:number}>(),
     db.prepare(`SELECT COALESCE(AVG(julianday(won_at) - julianday(COALESCE(rfq_received_date, created_at))),0) as v FROM rfqs WHERE company_id=? AND status='won' AND won_at IS NOT NULL`).bind(c).first<{v:number}>(),

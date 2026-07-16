@@ -58,12 +58,25 @@ export const GET: APIRoute = async ({ params, url, locals, request }) => {
   // All RFQ workflow participants (any AccessType except read_only) can preview/download
   // any document belonging to this RFQ. Permission is based on workflow participation,
   // not document ownership.
-  const WORKFLOW_PARTICIPANT_TYPES = [
-    'admin', 'management', 'business_development', 'product_development',
-    'manufacturing_engineering', 'tool_engineering', 'material', 'sourcing', 'customer_pricing',
-  ];
+  const SYSTEM_PARTICIPANT_TYPES = ['admin', 'management', 'business_development', 'product_development', 'customer_pricing'];
+  let isWorkflowParticipant = SYSTEM_PARTICIPANT_TYPES.includes(userAccessType);
+  if (!isWorkflowParticipant) {
+    const DEPT_REVIEWER_ROLES = ['manufacturing_engineering', 'tool_engineering', 'material', 'sourcing'];
+    try {
+      const r = await db.prepare(
+        `SELECT COUNT(*) as cnt FROM workflow_template_steps wts
+         JOIN workflow_templates wt ON wts.template_id = wt.id
+         JOIN departments d ON wts.department_id = d.id
+         WHERE wt.company_id = ? AND wt.is_active = 1
+           AND LOWER(REPLACE(d.department_name, ' ', '_')) = ?`
+      ).bind(companyId, userAccessType).first<{ cnt: number }>();
+      isWorkflowParticipant = (r?.cnt || 0) > 0 || DEPT_REVIEWER_ROLES.includes(userAccessType);
+    } catch {
+      isWorkflowParticipant = DEPT_REVIEWER_ROLES.includes(userAccessType);
+    }
+  }
 
-  if (!WORKFLOW_PARTICIPANT_TYPES.includes(userAccessType)) {
+  if (!isWorkflowParticipant) {
     return new Response('Forbidden: You do not have access to this document', { status: 403 });
   }
 

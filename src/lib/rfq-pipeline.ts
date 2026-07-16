@@ -222,12 +222,22 @@ export async function advanceWorkflow(
       const projectId = rfqRow?.project_id || null;
       const rfqNumber = rfqRow?.rfq_number || rfqId;
 
-      // Load department targets — only parallel review departments (MFG_ENG, TOOL_ENG, MATERIAL, SOURCING)
+      // Load department targets that are PARALLEL REVIEW departments in the template.
+      // Dynamic: checks workflow_template_steps.is_parallel to filter only parallel departments.
+      // Matches by department_name (case-insensitive) since department IDs in template steps
+      // may differ from department IDs in the departments table (seeded at different times).
       const targets = await db.prepare(
         `SELECT t.department_id, t.target_date, d.department_name, d.department_code
-         FROM rfq_department_targets t JOIN departments d ON t.department_id = d.id
-         WHERE t.rfq_id = ? AND t.company_id = ? AND d.department_code IN ('MFG_ENG', 'TOOL_ENG', 'MATERIAL', 'SOURCING')`
-      ).bind(rfqId, companyId).all<{ department_id: string; target_date: string; department_name: string; department_code: string }>();
+         FROM rfq_department_targets t
+         JOIN departments d ON t.department_id = d.id
+         WHERE t.rfq_id = ? AND t.company_id = ?
+           AND EXISTS (
+             SELECT 1 FROM workflow_template_steps wts
+             JOIN workflow_templates wt ON wts.template_id = wt.id
+             WHERE wt.company_id = ? AND wt.is_active = 1 AND wts.is_parallel = 1
+               AND (wts.department_id = d.id OR LOWER(wts.department_name) = LOWER(d.department_name))
+           )`
+      ).bind(rfqId, companyId, companyId).all<{ department_id: string; target_date: string; department_name: string; department_code: string }>();
 
       const targetRows = targets.results || [];
       if (targetRows.length === 0) {
@@ -246,16 +256,16 @@ export async function advanceWorkflow(
         docCountByDept[row.department_id] = row.doc_count;
       }
 
-      // Only require documents for parallel review departments (exclude Pricing, Management, BD, PD)
-      const parallelDeptCodes = new Set(['MFG_ENG', 'TOOL_ENG', 'MATERIAL', 'SOURCING']);
+      // Require documents for parallel review departments only.
+      // The targets query above already filters to is_parallel=1, so all targetRows are parallel depts.
       const { results: deptCodeLookup } = await db.prepare(
         `SELECT id, department_code FROM departments WHERE company_id = ?`
       ).bind(companyId).all<{ id: string; department_code: string }>();
       const deptIdToCode: Record<string, string> = {};
       for (const d of deptCodeLookup || []) { deptIdToCode[d.id] = d.department_code; }
 
-      const parallelTargetRows = targetRows.filter(t => parallelDeptCodes.has(deptIdToCode[t.department_id] || ''));
-      const deptsWithoutDocs = parallelTargetRows.filter(t => !docCountByDept[t.department_id] || docCountByDept[t.department_id] < 1);
+      // All target rows ARE the parallel departments — no further filtering needed.
+      const deptsWithoutDocs = targetRows.filter(t => !docCountByDept[t.department_id] || docCountByDept[t.department_id] < 1);
       if (deptsWithoutDocs.length > 0) {
         const deptNames = deptsWithoutDocs.map(t => t.department_name).join(', ');
         return { success: false, error: `Please upload at least one document for every assigned department before submitting this RFQ for parallel review. Missing documents for: ${deptNames}` };
@@ -314,32 +324,21 @@ export async function advanceWorkflow(
           }
         }
 
-        // FALLBACK 2: Match by access_type (most reliable) using the department_code → access_type map.
+        // FALLBACK 2: Match by access_type using the department_name → access_type convention.
+        // Dynamic: derives access_type from department_name (lowercase, spaces→underscores).
         if (!assigneeId) {
-          // Resolve the department_code for this department_id.
+          // Resolve the department info for this department_id.
           const deptInfo = await db.prepare(
-            "SELECT department_code FROM departments WHERE id = ? AND company_id = ?"
-          ).bind(t.department_id, companyId).first<{ department_code: string }>();
-          if (deptInfo?.department_code) {
-            // Map department_code → access_type for matching.
-            const CODE_TO_ACCESS_TYPE: Record<string, string> = {
-              MFG_ENG: 'manufacturing_engineering',
-              TOOL_ENG: 'tool_engineering',
-              MATERIAL: 'material',
-              SOURCING: 'sourcing',
-              PD: 'product_development',
-              BD: 'business_development',
-              PRICING: 'customer_pricing',
-              MGMT: 'management',
-            };
-            const targetAccessType = CODE_TO_ACCESS_TYPE[deptInfo.department_code];
-            if (targetAccessType) {
-              const fallback = await db.prepare(
-                "SELECT id FROM users WHERE access_type = ? AND company_id = ? AND (status IS NULL OR status = 'active') ORDER BY created_at LIMIT 1"
-              ).bind(targetAccessType, companyId).first<{ id: string }>();
-              if (fallback) { assigneeId = fallback.id; resolutionMethod = 'access_type_fallback'; }
-            }
-            // Additional fallback: match user.department against department_code (handles 'MFG_ENG' stored in user.department).
+            "SELECT department_code, department_name FROM departments WHERE id = ? AND company_id = ?"
+          ).bind(t.department_id, companyId).first<{ department_code: string; department_name: string }>();
+          if (deptInfo) {
+            // Derive access_type from department_name: "Manufacturing Engineering" → "manufacturing_engineering"
+            const targetAccessType = deptInfo.department_name.toLowerCase().replace(/\s+/g, '_');
+            const fallback = await db.prepare(
+              "SELECT id FROM users WHERE access_type = ? AND company_id = ? AND (status IS NULL OR status = 'active') ORDER BY created_at LIMIT 1"
+            ).bind(targetAccessType, companyId).first<{ id: string }>();
+            if (fallback) { assigneeId = fallback.id; resolutionMethod = 'access_type_fallback'; }
+            // Additional fallback: match user.department against department_code or name.
             if (!assigneeId) {
               const fallback2 = await db.prepare(
                 "SELECT id FROM users WHERE (department = ? OR department = ?) AND company_id = ? AND (status IS NULL OR status = 'active') ORDER BY created_at LIMIT 1"

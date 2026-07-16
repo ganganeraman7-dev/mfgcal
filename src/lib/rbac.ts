@@ -143,8 +143,13 @@ for (const resource of Object.keys(MATRIX) as Resource[]) {
 MATRIX.rfqs.business_development = [...(MATRIX.rfqs.business_development ?? []), 'create'];
 
 /** Resolve access_type from user object — prefers access_type, falls back to legacy role mapping */
-export function resolveAccessType(user: { access_type?: string | null; role?: string | null; department?: string | null }): AccessType {
-  if (user.access_type && ACCESS_TYPES.includes(user.access_type as AccessType)) return user.access_type as AccessType;
+export function resolveAccessType(user: { access_type?: string | null; role?: string | null; department?: string | null }): string {
+  // If user has an access_type set, use it directly (supports dynamic departments from template)
+  if (user.access_type) {
+    if (ACCESS_TYPES.includes(user.access_type as AccessType)) return user.access_type as AccessType;
+    // Dynamic department access_type (e.g. 'quality', 'compound_development') — pass through
+    return user.access_type;
+  }
   // Legacy fallback
   const r = (user.role || '').toLowerCase();
   const d = (user.department || '').toLowerCase();
@@ -239,7 +244,7 @@ export type Department = typeof DEPARTMENTS[number];
 
 // --- Workflow Role (simplified - access_type IS the workflow role) ---
 
-export type WorkflowRole = AccessType;
+export type WorkflowRole = string;
 
 export function getWorkflowRole(user: { access_type?: string | null; role?: string | null; department?: string | null }): WorkflowRole {
   return resolveAccessType(user);

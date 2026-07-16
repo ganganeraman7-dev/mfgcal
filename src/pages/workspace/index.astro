@@ -30,7 +30,7 @@ if (wfRole === 'business_development') {
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'quote_ready'`).bind(user.company_id).first<{c:number}>(),
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'won'`).bind(user.company_id).first<{c:number}>(),
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'lost'`).bind(user.company_id).first<{c:number}>(),
-    db.prepare(`SELECT COALESCE(SUM(estimated_value),0) as v FROM rfqs WHERE company_id = ? AND status IN ('quote_sent','quote_submitted')`).bind(user.company_id).first<{v:number}>(),
+    db.prepare(`SELECT COALESCE(SUM(COALESCE(total_quote_value, estimated_value)),0) as v FROM rfqs WHERE company_id = ? AND status IN ('quote_sent','quote_submitted')`).bind(user.company_id).first<{v:number}>(),
   ]);
   const wonN = won?.c||0; const lostN = lost?.c||0;
   roleData = { created: created?.c||0, awaitingPD: awaitingPD?.c||0, awaitingQuote: awaitingQuote?.c||0, won: wonN, lost: lostN, winRate: (wonN+lostN)>0?Math.round((wonN/(wonN+lostN))*100):0, pipeline: pipeline?.v||0 };
@@ -44,12 +44,26 @@ if (wfRole === 'business_development') {
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status IN ('reviewing','parallel_review','consolidation') AND quote_submission_due_date < date('now')`).bind(user.company_id).first<{c:number}>(),
   ]);
   roleData = { assigned: assigned?.c||0, preparation: preparation?.c||0, consolidation: consolidation?.c||0, clarifications: clarifications?.c||0, rejections: rejections?.c||0, overdue: overdue?.c||0 };
-} else if (['manufacturing_engineering','tool_engineering','material','sourcing'].includes(wfRole)) {
+} else if (await (async () => {
+  const DEPT_REVIEWER_ROLES = ['manufacturing_engineering','tool_engineering','material','sourcing'];
+  try {
+    const r = await db.prepare(
+      `SELECT COUNT(*) as cnt FROM workflow_template_steps wts
+       JOIN workflow_templates wt ON wts.template_id = wt.id
+       JOIN departments d ON wts.department_id = d.id
+       WHERE wt.company_id = ? AND wt.is_active = 1 AND wts.is_parallel = 1
+         AND LOWER(REPLACE(d.department_name, ' ', '_')) = ?`
+    ).bind(user.company_id, wfRole).first<{ cnt: number }>();
+    if ((r?.cnt || 0) > 0) return true;
+    // No active template found — fall back to hardcoded department list
+    return DEPT_REVIEWER_ROLES.includes(wfRole);
+  } catch { return DEPT_REVIEWER_ROLES.includes(wfRole); }
+})()) {
   const [myAssigned, myProgress, myCompleted, myOverdue] = await Promise.all([
-    db.prepare(`SELECT COUNT(*) as c FROM rfq_parallel_reviews WHERE assigned_to = ? AND status = 'pending'`).bind(user.id).first<{c:number}>().catch(()=>({c:0})),
-    db.prepare(`SELECT COUNT(*) as c FROM rfq_parallel_reviews WHERE assigned_to = ? AND status = 'in_progress'`).bind(user.id).first<{c:number}>().catch(()=>({c:0})),
-    db.prepare(`SELECT COUNT(*) as c FROM rfq_parallel_reviews WHERE assigned_to = ? AND status = 'completed'`).bind(user.id).first<{c:number}>().catch(()=>({c:0})),
-    db.prepare(`SELECT COUNT(*) as c FROM rfq_parallel_reviews WHERE assigned_to = ? AND status = 'pending' AND created_at < date('now','-7 days')`).bind(user.id).first<{c:number}>().catch(()=>({c:0})),
+    db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to = ? AND company_id = ? AND status = 'assigned'`).bind(user.id, user.company_id).first<{c:number}>().catch(()=>({c:0})),
+    db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to = ? AND company_id = ? AND status = 'in_progress'`).bind(user.id, user.company_id).first<{c:number}>().catch(()=>({c:0})),
+    db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to = ? AND company_id = ? AND status = 'completed'`).bind(user.id, user.company_id).first<{c:number}>().catch(()=>({c:0})),
+    db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to = ? AND company_id = ? AND status IN ('assigned','in_progress') AND target_date < date('now')`).bind(user.id, user.company_id).first<{c:number}>().catch(()=>({c:0})),
   ]);
   roleData = { assigned: myAssigned?.c||0, inProgress: myProgress?.c||0, completed: myCompleted?.c||0, overdue: myOverdue?.c||0 };
 } else if (wfRole === 'customer_pricing') {
@@ -60,6 +74,9 @@ if (wfRole === 'business_development') {
   ]);
   roleData = { awaitingCost: awaitingCost?.c||0, awaitingQuote: awaitingQuote?.c||0, submitted: submitted?.c||0 };
 }
+
+// Determine if this user is a department reviewer (for dashboard component routing)
+const isDeptReviewerRole = roleData.assigned !== undefined && roleData.inProgress !== undefined && wfRole !== 'business_development' && wfRole !== 'product_development' && wfRole !== 'customer_pricing' && wfRole !== 'management' && wfRole !== 'admin' && wfRole !== 'read_only';
 
 // KPI queries — only for admin/management (department users see only their own work)
 let totalRfqs: {c:number}|null = null, activeRfqs: {c:number}|null = null, dueThisWeek: {c:number}|null = null, overdueRfqs: {c:number}|null = null, wonRfqs: {c:number}|null = null, lostRfqs: {c:number}|null = null;
@@ -96,9 +113,9 @@ if (isDeptUser) {
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE ${myWorkFilter} AND ${SQL.active}`).bind(...myWorkBinds).first<{c:number}>().catch(()=>({c:0})),
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE ${myWorkFilter} AND ${SQL.overdue}`).bind(...myWorkBinds).first<{c:number}>().catch(()=>({c:0})),
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE ${myWorkFilter} AND ${SQL.active} AND quote_submission_due_date <= date('now','+5 hours','+30 minutes')`).bind(...myWorkBinds).first<{c:number}>().catch(()=>({c:0})),
-    db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.pipeline} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>(),
-    db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.won} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>(),
-    db.prepare(`SELECT currency_code, SUM(estimated_value) as total FROM rfqs WHERE company_id = ? AND estimated_value IS NOT NULL AND ${SQL.lost} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>(),
+    db.prepare(`SELECT currency_code, SUM(COALESCE(total_quote_value, estimated_value)) as total FROM rfqs WHERE company_id = ? AND COALESCE(total_quote_value, estimated_value) IS NOT NULL AND ${SQL.pipeline} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>(),
+    db.prepare(`SELECT currency_code, SUM(COALESCE(total_quote_value, estimated_value)) as total FROM rfqs WHERE company_id = ? AND COALESCE(total_quote_value, estimated_value) IS NOT NULL AND ${SQL.won} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>(),
+    db.prepare(`SELECT currency_code, SUM(COALESCE(total_quote_value, estimated_value)) as total FROM rfqs WHERE company_id = ? AND COALESCE(total_quote_value, estimated_value) IS NOT NULL AND ${SQL.lost} GROUP BY currency_code ORDER BY total DESC`).bind(user.company_id).all<{currency_code:string,total:number}>(),
     db.prepare(`SELECT r.id, r.rfq_number, r.part_name, r.quote_submission_due_date, r.status, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND ${REMINDER_SQL.overdue} ORDER BY r.quote_submission_due_date ASC`).bind(user.company_id).all<any>(),
     db.prepare(`SELECT r.id, r.rfq_number, r.part_name, r.quote_submission_due_date, r.status, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND ${REMINDER_SQL.dueToday} ORDER BY r.rfq_number`).bind(user.company_id).all<any>(),
   ]);
@@ -182,7 +199,7 @@ function humanizeActivity(desc: string): string {
     <!-- ROLE-BASED KPIs -->
     {wfRole === 'business_development' && <BdDashboard user={user} db={db} />}
     {wfRole === 'product_development' && <PdDashboard user={user} db={db} />}
-    {['manufacturing_engineering','tool_engineering','material','sourcing'].includes(wfRole) && <DeptReviewerDashboard user={user} db={db} deptType={wfRole} />}
+    {isDeptReviewerRole && <DeptReviewerDashboard user={user} db={db} deptType={wfRole} />}
     {wfRole === 'customer_pricing' && <PricingDashboard user={user} db={db} />}
     {(wfRole === 'management' || wfRole === 'admin' || wfRole === 'read_only') && <MgmtDashboard user={user} db={db} />}
 

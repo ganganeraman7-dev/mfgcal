@@ -9,7 +9,7 @@ const { user, db, deptType } = Astro.props;
 const today = todayIST();
 
 const DEPT_LABELS: Record<string,string> = { manufacturing_engineering:'Manufacturing Engineering', tool_engineering:'Tool Engineering', material:'Material', sourcing:'Sourcing' };
-const deptLabel = DEPT_LABELS[deptType] || deptType;
+const deptLabel = DEPT_LABELS[deptType] || deptType.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 
 // Load queue items via the shared loadWorkQueue service — the SAME function
 // that the My Queue page (/workspace/queue/) uses. This guarantees KPI counts

@@ -31,7 +31,7 @@ const [costing, quoteReady, quoteSent, dueToday, overdue, pipelineVal] = await P
   db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'quote_sent'`).bind(user.company_id).first(),
   db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND quote_submission_due_date = ${DATE_NOW_IST} AND status IN ('costing','quote_ready')`).bind(user.company_id).first(),
   db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND quote_submission_due_date < ${DATE_NOW_IST} AND status IN ('costing','quote_ready')`).bind(user.company_id).first(),
-  db.prepare(`SELECT COALESCE(SUM(estimated_value),0) as v FROM rfqs WHERE company_id = ? AND status IN ('quote_sent','quote_submitted')`).bind(user.company_id).first(),
+  db.prepare(`SELECT COALESCE(SUM(COALESCE(total_quote_value, estimated_value)),0) as v FROM rfqs WHERE company_id = ? AND status IN ('quote_sent','quote_submitted')`).bind(user.company_id).first(),
 ]);
 
 const kpis = {
@@ -60,7 +60,7 @@ const workQueue = await db.prepare(`
 
 // Section 3 — Pipeline summary by stage
 const pipeline = await db.prepare(`
-  SELECT status, COUNT(*) as c, COALESCE(SUM(estimated_value),0) as v
+  SELECT status, COUNT(*) as c, COALESCE(SUM(COALESCE(total_quote_value, estimated_value)),0) as v
   FROM rfqs WHERE company_id = ? AND status IN ('costing','quote_ready','quote_sent')
   GROUP BY status
 `).bind(user.company_id).all();

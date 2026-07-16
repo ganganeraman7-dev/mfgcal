@@ -139,7 +139,7 @@ export async function getCustomerHeader(db: D1Database, companyId: string, custo
       COUNT(r.id) as total_rfqs,
       SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won,
       SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost,
-      COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') THEN COALESCE(r.annual_business_potential, r.estimated_value) ELSE 0 END),0) as pipeline
+      COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') THEN COALESCE(r.annual_business_potential, r.total_quote_value, r.estimated_value) ELSE 0 END),0) as pipeline
     FROM customers c
     LEFT JOIN rfqs r ON r.customer_id = c.id
     LEFT JOIN rfq_outcomes o ON o.rfq_id = r.id
@@ -202,10 +202,10 @@ export async function getDashboardKpis(db: D1Database, companyId: string, custom
         SUM(CASE WHEN r.status NOT IN ('won','lost','cancelled','hold') THEN 1 ELSE 0 END) as active,
         SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won,
         SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost,
-        COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') THEN COALESCE(r.annual_business_potential, r.estimated_value) ELSE 0 END),0) as pipeline,
+        COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') THEN COALESCE(r.annual_business_potential, r.total_quote_value, r.estimated_value) ELSE 0 END),0) as pipeline,
         COALESCE(SUM(CASE WHEN o.outcome='won' THEN o.business_value ELSE 0 END),0) as lifetime_rev,
-        COALESCE(AVG(COALESCE(r.annual_business_potential, r.estimated_value)),0) as avg_val,
-        COALESCE(MAX(COALESCE(r.annual_business_potential, r.estimated_value)),0) as largest,
+        COALESCE(AVG(COALESCE(r.annual_business_potential, r.total_quote_value, r.estimated_value)),0) as avg_val,
+        COALESCE(MAX(COALESCE(r.annual_business_potential, r.total_quote_value, r.estimated_value)),0) as largest,
         COALESCE(MAX(CASE WHEN o.outcome='won' THEN o.business_value ELSE 0 END),0) as largest_won,
         SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as programs
       FROM rfqs r LEFT JOIN rfq_outcomes o ON o.rfq_id = r.id
@@ -258,8 +258,8 @@ export async function getYearPerformance(db: D1Database, companyId: string, cust
       SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won,
       SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost,
       COALESCE(SUM(CASE WHEN o.outcome='won' THEN o.business_value ELSE 0 END),0) as revenue,
-      COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') THEN COALESCE(r.annual_business_potential, r.estimated_value) ELSE 0 END),0) as pipeline,
-      COALESCE(AVG(COALESCE(r.annual_business_potential, r.estimated_value)),0) as avg_val
+      COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') THEN COALESCE(r.annual_business_potential, r.total_quote_value, r.estimated_value) ELSE 0 END),0) as pipeline,
+      COALESCE(AVG(COALESCE(r.annual_business_potential, r.total_quote_value, r.estimated_value)),0) as avg_val
     FROM rfqs r LEFT JOIN rfq_outcomes o ON o.rfq_id = r.id
     WHERE r.customer_id = ?
     GROUP BY yr ORDER BY yr
@@ -369,7 +369,7 @@ export async function getTopParts(db: D1Database, companyId: string, customerId:
     SELECT COALESCE(r.part_name, 'Unnamed') as part_name,
       COUNT(r.id) as rfq_count,
       COALESCE(SUM(CASE WHEN o.outcome='won' THEN o.business_value ELSE 0 END),0) as revenue,
-      COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') THEN COALESCE(r.annual_business_potential, r.estimated_value) ELSE 0 END),0) as pipeline,
+      COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') THEN COALESCE(r.annual_business_potential, r.total_quote_value, r.estimated_value) ELSE 0 END),0) as pipeline,
       SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won,
       SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost,
       MAX(r.rfq_received_date) as last_rfq
@@ -440,7 +440,7 @@ export async function getRelationship(db: D1Database, companyId: string, custome
   const row = await db.prepare(`
     SELECT COUNT(r.id) as total,
       MIN(r.rfq_received_date) as first_rfq, MAX(r.rfq_received_date) as last_rfq,
-      COALESCE(AVG(COALESCE(r.annual_business_potential, r.estimated_value)),0) as avg_val,
+      COALESCE(AVG(COALESCE(r.annual_business_potential, r.total_quote_value, r.estimated_value)),0) as avg_val,
       COALESCE(AVG(CASE WHEN o.outcome IN ('won','lost') THEN julianday(o.outcome_date)-julianday(r.rfq_received_date) END),0) as avg_resp,
       COALESCE(SUM(r.revision_number),0) as revisions
     FROM rfqs r LEFT JOIN rfq_outcomes o ON o.rfq_id = r.id
@@ -491,7 +491,7 @@ export async function getDormancy(db: D1Database, companyId: string, customerId:
 
 export async function getPipeline(db: D1Database, companyId: string, customerId: string): Promise<PipelineData> {
   const rows = await db.prepare(`
-    SELECT r.id as rfq_id, r.part_name, COALESCE(r.annual_business_potential, r.estimated_value) as value, r.status
+    SELECT r.id as rfq_id, r.part_name, COALESCE(r.annual_business_potential, r.total_quote_value, r.estimated_value) as value, r.status
     FROM rfqs r
     WHERE r.customer_id = ? AND r.status NOT IN ('won','lost','cancelled','hold')
     ORDER BY value DESC

@@ -102,9 +102,9 @@ if (!statusFilter && statusInFilter) {
     params.push(...statuses);
   }
 }
-// Pipeline preset: only RFQs with quote_sent/quote_submitted AND estimated_value > 0
+// Pipeline preset: only RFQs with quote_sent/quote_submitted AND a quote value > 0
 if (filterPreset === 'pipeline') {
-  query += ` AND r.status IN ('quote_sent','quote_submitted') AND r.estimated_value > 0`;
+  query += ` AND r.status IN ('quote_sent','quote_submitted') AND COALESCE(r.total_quote_value, r.estimated_value) > 0`;
 }
 if (customerFilter) {
   if (customerFilter.startsWith('cust-')) { query += " AND r.customer_id = ?"; params.push(customerFilter); }
@@ -268,7 +268,7 @@ function getDelay(dueDate: string | null, status: string): number {
 
 // KPI metrics (same as before)
 const kpiBase = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT COUNT(*) as cnt");
-const kpiSum = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT SUM(r.estimated_value) as v");
+const kpiSum = filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT SUM(COALESCE(r.total_quote_value, r.estimated_value)) as v");
 
 function buildCounterStatusQuery(targetStatus: string): { q: string; p: any[] } {
   let q = "SELECT COUNT(*) as cnt FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? AND r.status = ?";
@@ -418,8 +418,8 @@ if (kpiMode === 'status_open') {
   metrics = { totalRfqs, totalValue: totalVal, avgValue: totalRfqs > 0 ? Math.round(totalVal / totalRfqs) : 0, winRate, largestRfq: Number(mx?.v) || 0 };
 } else if (kpiMode === 'year') {
   const [wv, lv, wc, lc] = await Promise.all([
-    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT SUM(r.estimated_value) as v") + " AND r.status = 'won'").bind(...params).first<{v:number}>(),
-    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT SUM(r.estimated_value) as v") + " AND r.status = 'lost'").bind(...params).first<{v:number}>(),
+    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT SUM(COALESCE(r.total_quote_value, r.estimated_value)) as v") + " AND r.status = 'won'").bind(...params).first<{v:number}>(),
+    db.prepare(filteredBase.replace(/SELECT r\.\*, c\.company_name as customer_name/, "SELECT SUM(COALESCE(r.total_quote_value, r.estimated_value)) as v") + " AND r.status = 'lost'").bind(...params).first<{v:number}>(),
     db.prepare(kpiBase + " AND r.status = 'won'").bind(...params).first<{cnt:number}>(),
     db.prepare(kpiBase + " AND r.status = 'lost'").bind(...params).first<{cnt:number}>(),
   ]);
@@ -434,7 +434,7 @@ if (kpiMode === 'status_open') {
     db.prepare(kpiBase + ` AND r.quote_submission_due_date < ${DATE_NOW_IST} AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
     db.prepare(kpiBase + ` AND r.quote_submission_due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days') AND ${SQL.active}`).bind(...params).first<{cnt:number}>(),
     db.prepare(kpiValQ + ` AND ${SQL.pipeline}`).bind(...params).first<{v:number}>(),
-    db.prepare("SELECT SUM(estimated_value) as v FROM rfqs WHERE company_id = ? AND status = 'won' AND strftime('%Y', updated_at) = ?").bind(user.company_id, wonYearStr).first<{v:number}>(),
+    db.prepare("SELECT SUM(COALESCE(total_quote_value, estimated_value)) as v FROM rfqs WHERE company_id = ? AND status = 'won' AND strftime('%Y', updated_at) = ?").bind(user.company_id, wonYearStr).first<{v:number}>(),
   ]);
   metrics = { totalRfqs, overdueCount: ov?.cnt || 0, dueThisWeekCount: dw?.cnt || 0, pipelineValue: Number(pv?.v) || 0, wonThisYearValue: Number(wy?.v) || 0 };
 }
@@ -682,7 +682,7 @@ const priorityColors: Record<string, string> = {
                     </span>
                   )}
                   {r.priority && <span class:list={["capitalize font-medium", r.priority === 'critical' ? 'text-danger' : r.priority === 'high' ? 'text-orange-400' : '']}>{r.priority}</span>}
-                  {(() => { const v = formatRfqValue(r.status, r.estimated_value, r.currency_code); return v.visible
+                  {(() => { const v = formatRfqValue(r.status, r.total_quote_value || r.estimated_value, r.currency_code); return v.visible
                     ? <span class="font-medium" title={v.full}>{v.compact}</span>
                     : <span class="text-text-muted" title="RFQ Value is hidden until the quotation is Quote Ready">—</span>; })()}
                 </div>
@@ -732,7 +732,7 @@ const priorityColors: Record<string, string> = {
                       ) : <span class="text-text-muted">—</span>}
                     </td>
                     <td class="py-3 pr-4"><span class:list={["text-xs font-medium capitalize px-2 py-0.5 rounded-full", r.priority === 'critical' ? 'bg-red-500/15 text-red-400' : r.priority === 'high' ? 'bg-orange-500/15 text-orange-400' : r.priority === 'medium' ? 'bg-yellow-500/15 text-yellow-400' : 'bg-gray-500/10 text-text-muted']}>{r.priority || 'normal'}</span></td>
-                    <td class="py-3 pr-2 text-xs text-right font-medium">{(() => { const v = formatRfqValue(r.status, r.estimated_value, r.currency_code); return v.visible ? <span title={v.full}>{v.compact}</span> : <span class="text-text-muted" title="RFQ Value is hidden until the quotation is Quote Ready">—</span>; })()}</td>
+                    <td class="py-3 pr-2 text-xs text-right font-medium">{(() => { const v = formatRfqValue(r.status, r.total_quote_value || r.estimated_value, r.currency_code); return v.visible ? <span title={v.full}>{v.compact}</span> : <span class="text-text-muted" title="RFQ Value is hidden until the quotation is Quote Ready">—</span>; })()}</td>
                   </tr>
                 );
               })}

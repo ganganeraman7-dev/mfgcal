@@ -246,7 +246,7 @@ export const SQL = {
 } as const;
 
 /** SQL fragment that sums Pipeline Value (only quoted RFQs contribute). */
-export const SQL_PIPELINE_VALUE = `COALESCE(SUM(CASE WHEN status IN ('quote_sent','quote_submitted') THEN estimated_value ELSE 0 END), 0)`;
+export const SQL_PIPELINE_VALUE = `COALESCE(SUM(CASE WHEN status IN ('quote_sent','quote_submitted') THEN COALESCE(total_quote_value, estimated_value) ELSE 0 END), 0)`;
 
 /** SQL fragment that sums Revenue Won (only won RFQs contribute). */
 export const SQL_WON_VALUE = `COALESCE(SUM(CASE WHEN status = 'won' THEN estimated_value ELSE 0 END), 0)`;

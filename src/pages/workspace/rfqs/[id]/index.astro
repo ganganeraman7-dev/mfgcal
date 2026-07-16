@@ -11,6 +11,7 @@ import { getVisibleActions, canPerformAction } from '../../../../lib/workflow/pe
 import { getStageLabel } from '../../../../lib/rfq-pipeline';
 import { resolveAccessType, canEditRfqHeader } from '../../../../lib/rbac';
 import { calculateReminderStatus, canSendReminder, canEscalate, getReminderHistory, type ReminderStatus, type ReminderHistoryEntry } from '../../../../lib/reminders/service';
+import { useDynamicWorkflow, getDepartmentLabelsMap, getParallelDepartments, buildOwnerMapFromTemplate, toDepartmentSlug, toDepartmentDomId, buildDeptCodeMapFromTemplate, getTemplateSteps, toAccessType } from '../../../../lib/workflow/template-service';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
@@ -77,6 +78,19 @@ if (deptTargetRows.some(r => r.assigned_to)) {
       ownerNames[u.id] = u.name || u.email;
     }
   } catch {}
+}
+
+// Feature flag + department labels (used by POST handlers and template rendering)
+let isDynamic = false;
+let deptLabelsMap: Record<string, string> = { manufacturing_engineering: 'Manufacturing Engineering', tool_engineering: 'Tool Engineering', material: 'Material', sourcing: 'Sourcing' };
+try {
+  isDynamic = await useDynamicWorkflow(db, user.company_id!);
+  if (isDynamic) {
+    deptLabelsMap = await getDepartmentLabelsMap(db, user.company_id!);
+  }
+} catch (e) {
+  // Template tables may not exist yet — fall back to legacy mode
+  isDynamic = false;
 }
 
 // Handle POST actions
@@ -738,63 +752,48 @@ if (Astro.request.method === 'POST') {
         return Astro.redirect(`/workspace/rfqs/${rfqId}?error=Task cannot be completed from current status`);
       }
 
-      // Manufacturing Engineering: validate minimum 1 document before submission
-      if (resolveAccessType(user) === 'manufacturing_engineering') {
-        const mfgDocCount = await db.prepare(
-          "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = 'mfg_review'"
-        ).bind(rfqId, user.company_id).first<{ cnt: number }>();
-        if (!mfgDocCount || mfgDocCount.cnt < 1) {
-          return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('Please upload at least one Manufacturing Engineering document before submitting your review.')}`);
+      // Generic department document validation (dynamic when flag ON, hardcoded fallback when OFF)
+      const userAt = resolveAccessType(user);
+      const DEPT_SOURCE_TYPE_MAP: Record<string, { source_type: string; label: string }> = {
+        manufacturing_engineering: { source_type: 'mfg_review', label: 'Manufacturing Engineering' },
+        tool_engineering: { source_type: 'tool_eng_review', label: 'Tool Engineering' },
+        material: { source_type: 'material_review', label: 'Material' },
+        sourcing: { source_type: 'sourcing_review', label: 'Sourcing' },
+      };
+
+      // Determine the source_type for document validation
+      let deptSourceType: string | null = null;
+      let deptLabel: string = '';
+      if (DEPT_SOURCE_TYPE_MAP[userAt]) {
+        // Known legacy department
+        deptSourceType = DEPT_SOURCE_TYPE_MAP[userAt].source_type;
+        deptLabel = DEPT_SOURCE_TYPE_MAP[userAt].label;
+      } else if (isDynamic) {
+        // Dynamic department: source_type = access_type + '_review'
+        const isParallel = await (async () => {
+          try {
+            const pDepts = await getParallelDepartments(db, user.company_id!);
+            return pDepts.some(d => toAccessType(d.department_name) === userAt);
+          } catch { return false; }
+        })();
+        if (isParallel) {
+          deptSourceType = userAt + '_review';
+          deptLabel = deptLabelsMap[userAt] || userAt.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
         }
-        // Lock all MFG Engineering review documents upon submission
-        stmts.push(
-          db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = 'mfg_review' AND is_locked = 0")
-            .bind(ts, rfqId, user.company_id)
-        );
       }
 
-      // Tool Engineering: validate minimum 1 document before submission
-      if (resolveAccessType(user) === 'tool_engineering') {
-        const toolEngDocCount = await db.prepare(
-          "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = 'tool_eng_review'"
-        ).bind(rfqId, user.company_id).first<{ cnt: number }>();
-        if (!toolEngDocCount || toolEngDocCount.cnt < 1) {
-          return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('Please upload at least one Tool Engineering document before submitting your review.')}`);
+      // Validate minimum 1 document and lock on submission
+      if (deptSourceType) {
+        const deptDocCount = await db.prepare(
+          "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = ?"
+        ).bind(rfqId, user.company_id, deptSourceType).first<{ cnt: number }>();
+        if (!deptDocCount || deptDocCount.cnt < 1) {
+          return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent(`Please upload at least one ${deptLabel} document before submitting your review.`)}`);
         }
-        // Lock all Tool Engineering review documents upon submission
+        // Lock all department review documents upon submission
         stmts.push(
-          db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = 'tool_eng_review' AND is_locked = 0")
-            .bind(ts, rfqId, user.company_id)
-        );
-      }
-
-      // Material: validate minimum 1 document before submission
-      if (resolveAccessType(user) === 'material') {
-        const materialDocCount = await db.prepare(
-          "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = 'material_review'"
-        ).bind(rfqId, user.company_id).first<{ cnt: number }>();
-        if (!materialDocCount || materialDocCount.cnt < 1) {
-          return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('Please upload at least one Material document before submitting your review.')}`);
-        }
-        // Lock all Material review documents upon submission
-        stmts.push(
-          db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = 'material_review' AND is_locked = 0")
-            .bind(ts, rfqId, user.company_id)
-        );
-      }
-
-      // Sourcing: validate minimum 1 document before submission
-      if (resolveAccessType(user) === 'sourcing') {
-        const sourcingDocCount = await db.prepare(
-          "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = 'sourcing_review'"
-        ).bind(rfqId, user.company_id).first<{ cnt: number }>();
-        if (!sourcingDocCount || sourcingDocCount.cnt < 1) {
-          return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('Please upload at least one Sourcing document before submitting your review.')}`);
-        }
-        // Lock all Sourcing review documents upon submission
-        stmts.push(
-          db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = 'sourcing_review' AND is_locked = 0")
-            .bind(ts, rfqId, user.company_id)
+          db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = ? AND is_locked = 0")
+            .bind(ts, rfqId, user.company_id, deptSourceType)
         );
       }
 
@@ -932,6 +931,22 @@ const deptCompleted = deptTasks.filter((t: any) => t.status === 'completed').len
 const deptTotal = deptTasks.length || parallelReviews.length || 0;
 const deptProgress = deptTotal > 0 ? Math.round((deptCompleted / deptTotal) * 100) : 0;
 
+// Current owner logic — dynamic resolution from template when feature flag is ON
+const FALLBACK_OWNER_MAP: Record<string, string> = {
+  new: 'Business Development', rfq_received: 'Business Development', reviewing: 'Product Development',
+  rfq_preparation: 'Product Development', parallel_review: 'Product Development', department_reviews: 'Product Development',
+  consolidation: 'Product Development', development_consolidation: 'Product Development',
+  costing: 'Customer Pricing', pricing_review: 'Customer Pricing',
+  management_review: 'Management', quote_ready: 'Customer Pricing',
+  quote_sent: 'Business Development', quote_submitted: 'Business Development',
+  won: 'Business Development', lost: 'Business Development', hold: 'Management', cancelled: 'Management',
+};
+let OWNER_MAP: Record<string, string> = FALLBACK_OWNER_MAP;
+if (isDynamic) {
+  try { OWNER_MAP = await buildOwnerMapFromTemplate(db, user.company_id!); } catch { OWNER_MAP = FALLBACK_OWNER_MAP; }
+}
+const currentOwner = OWNER_MAP[rfq.status] || 'Unknown';
+
 // Find bottleneck (most overdue incomplete task)
 let bottleneck: any = null;
 let maxOverdue = 0;
@@ -944,20 +959,8 @@ for (const t of deptTasks) {
 // Fallback to parallel reviews for bottleneck
 if (!bottleneck && parallelReviews.length > 0) {
   const pending = parallelReviews.find((r: any) => r.status !== 'completed');
-  if (pending) bottleneck = { department_name: ({ manufacturing_engineering: 'Manufacturing Engineering', tool_engineering: 'Tool Engineering', material: 'Material', sourcing: 'Sourcing' } as Record<string, string>)[pending.review_type] || pending.review_type, assigned_user_name: pending.reviewer_name, overdue_days: 0, status: pending.status };
+  if (pending) bottleneck = { department_name: (deptLabelsMap[pending.review_type] || pending.review_type.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase())), assigned_user_name: pending.reviewer_name, overdue_days: 0, status: pending.status };
 }
-
-// Current owner logic
-const OWNER_MAP: Record<string, string> = {
-  new: 'Business Development', rfq_received: 'Business Development', reviewing: 'Product Development',
-  rfq_preparation: 'Product Development', parallel_review: 'Product Development', department_reviews: 'Product Development',
-  consolidation: 'Product Development', development_consolidation: 'Product Development',
-  costing: 'Customer Pricing', pricing_review: 'Customer Pricing',
-  management_review: 'Management', quote_ready: 'Customer Pricing',
-  quote_sent: 'Business Development', quote_submitted: 'Business Development',
-  won: 'Business Development', lost: 'Business Development', hold: 'Management', cancelled: 'Management',
-};
-const currentOwner = OWNER_MAP[rfq.status] || 'Unknown';
 
 // Workflow action permissions — dynamic engine
 const userAccessType = resolveAccessType(user);
@@ -965,7 +968,44 @@ const userCanEditHeader = canEditRfqHeader(userAccessType);
 
 // Department task assigned to the current user (for action buttons)
 const myDeptTask = deptTasks.find((t: any) => t.assigned_to === user.id);
-const isDeptReviewer = ['manufacturing_engineering', 'tool_engineering', 'material', 'sourcing'].includes(userAccessType);
+const isDeptReviewer = !!myDeptTask || await (async () => {
+  if (isDynamic) {
+    // Dynamic path: check if user's access_type is a parallel department in the template
+    try {
+      const parallelDepts = await getParallelDepartments(db, user.company_id!);
+      return parallelDepts.some(d => toAccessType(d.department_name) === userAccessType);
+    } catch { /* fall through to legacy check */ }
+  }
+  // Legacy path: hardcoded check
+  const DEPT_REVIEWER_ROLES = ['manufacturing_engineering', 'tool_engineering', 'material', 'sourcing'];
+  try {
+    const result = await db.prepare(
+      `SELECT COUNT(*) as cnt FROM workflow_template_steps wts
+       JOIN workflow_templates wt ON wts.template_id = wt.id
+       JOIN departments d ON wts.department_id = d.id
+       WHERE wt.company_id = ? AND wt.is_active = 1 AND wts.is_parallel = 1
+         AND LOWER(REPLACE(d.department_name, ' ', '_')) = ?`
+    ).bind(user.company_id, userAccessType).first<{ cnt: number }>();
+    if ((result?.cnt || 0) > 0) return true;
+    return DEPT_REVIEWER_ROLES.includes(userAccessType);
+  } catch { return DEPT_REVIEWER_ROLES.includes(userAccessType); }
+})();
+
+// Resolve the user's department info from template (used for dynamic document sections)
+let userDeptStep: { department_name: string; slug: string; domId: string } | null = null;
+if (isDynamic && isDeptReviewer) {
+  try {
+    const parallelDepts = await getParallelDepartments(db, user.company_id!);
+    const myDept = parallelDepts.find(d => toAccessType(d.department_name) === userAccessType);
+    if (myDept) {
+      userDeptStep = {
+        department_name: myDept.department_name,
+        slug: toDepartmentSlug(myDept.department_name),
+        domId: toDepartmentDomId(myDept.department_name),
+      };
+    }
+  } catch { /* template tables missing — skip dynamic section */ }
+}
 
 const workflowActions = getVisibleActions({
   currentStatus: rfq.status,
@@ -1004,7 +1044,10 @@ if (['parallel_review', 'department_reviews'].includes(rfq.status)) {
   if (pendingTask) waitingOn = pendingTask.department_name;
   else {
     const pendingReview = parallelReviews.find((r: any) => r.status !== 'completed');
-    if (pendingReview) waitingOn = ({ manufacturing_engineering: 'Manufacturing Engineering', tool_engineering: 'Tool Engineering', material: 'Material', sourcing: 'Sourcing' } as Record<string, string>)[pendingReview.review_type] || pendingReview.review_type;
+    if (pendingReview) {
+      // Use top-level deptLabelsMap for label resolution (already template-driven when isDynamic=true)
+      waitingOn = deptLabelsMap[pendingReview.review_type] || pendingReview.review_type.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase());
+    }
   }
 }
 
@@ -1177,7 +1220,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
             {getStageLabel(rfq.status)}
           </span>
           <span class:list={["text-xs px-2 py-0.5 rounded-full capitalize", priorityColors[rfq.priority] || '']}>{rfq.priority}</span>
-          {(() => { const v = formatRfqValue(rfq.status, rfq.estimated_value, rfq.currency_code); return v.visible ? <span class="text-xs font-medium" title={v.full}>{v.compact}</span> : null; })()}
+          {(() => { const v = formatRfqValue(rfq.status, rfq.total_quote_value || rfq.estimated_value, rfq.currency_code); return v.visible ? <span class="text-xs font-medium" title={v.full}>{v.compact}</span> : null; })()}
         </div>
         <!-- Workflow Summary Bar -->
         <div class="flex items-center gap-4 mt-3 text-xs text-text-muted flex-wrap">
@@ -1885,8 +1928,137 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         )}
 
 
+        <!-- Dynamic Department Review Documents (replaces 4 hardcoded per-dept sections) -->
+        {isDynamic && isDeptReviewer && userDeptStep && myDeptTask && myDeptTask.status !== 'completed' && (
+        <div class="bg-surface-card border border-border rounded-xl mb-4 mt-4 overflow-hidden"
+             data-dept-review-section
+             data-rfq-id={rfqId}
+             data-can-edit="true"
+             data-dept-slug={userDeptStep.slug}
+             data-dept-name={userDeptStep.department_name}
+             data-dept-id={userDeptStep.domId}>
+          <!-- Collapsible Header -->
+          <button type="button" id={`dept-${userDeptStep.domId}-toggle`} class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
+            <div class="flex items-center gap-2">
+              <svg id={`dept-${userDeptStep.domId}-chevron`} class="w-4 h-4 text-text-muted transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+              <svg class="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+              <span class="text-sm font-semibold text-text-primary">{userDeptStep.department_name} Documents</span>
+            </div>
+            <div class="flex items-center gap-3">
+              <span id={`dept-${userDeptStep.domId}-header-stats`} class="text-[11px] text-text-muted"></span>
+              <span id={`dept-${userDeptStep.domId}-header-badge`} class="hidden px-2 py-0.5 rounded-full text-[10px] font-semibold"></span>
+            </div>
+          </button>
+          <!-- Collapsed Summary -->
+          <div id={`dept-${userDeptStep.domId}-collapsed-summary`} class="hidden px-4 pb-3 border-t border-border/50">
+            <div class="flex items-center gap-4 pt-2 text-[11px]">
+              <span id={`dept-${userDeptStep.domId}-cs-status`} class="flex items-center gap-1"></span>
+              <span id={`dept-${userDeptStep.domId}-cs-docs`} class="text-text-muted"></span>
+            </div>
+          </div>
+          <!-- Expanded Content -->
+          <div id={`dept-${userDeptStep.domId}-expanded`} class="hidden border-t border-border">
+            <div class="px-4 pt-3 pb-2 flex items-center justify-between">
+              <p class="text-xs text-text-muted">Upload your review documents before submitting.</p>
+              <button type="button" id={`dept-${userDeptStep.domId}-add-btn`} onclick={`window._deptReviewAddDoc_${userDeptStep.domId}()`} class="px-3 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary rounded-lg text-xs font-medium transition-colors">+ Add Document</button>
+            </div>
+            <div id={`dept-${userDeptStep.domId}-doc-list`} class="border-t border-border/30">
+              <div class="flex items-center justify-center py-6">
+                <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
+                <span class="ml-2 text-sm text-text-muted">Loading...</span>
+              </div>
+            </div>
+            <div id={`dept-${userDeptStep.domId}-validation-msg`} class="hidden mx-4 mb-3 p-3 bg-warning/10 border border-warning/30 rounded-lg text-xs text-warning font-medium"></div>
+            <div id={`dept-${userDeptStep.domId}-summary`} class="hidden border-t border-border px-4 py-2.5">
+              <div class="flex items-center gap-2">
+                <span class="text-success text-xs">✓</span>
+                <span id={`dept-${userDeptStep.domId}-summary-text`} class="text-xs font-medium text-text-primary"></span>
+              </div>
+            </div>
+          </div>
+          <!-- Upload Modal -->
+          <div id={`dept-${userDeptStep.domId}-upload-modal`} class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+            <div class="bg-surface-card border border-border rounded-xl w-full max-w-md shadow-2xl">
+              <div class="p-4 border-b border-border flex items-center justify-between">
+                <h4 class="text-sm font-semibold" id={`dept-${userDeptStep.domId}-modal-title`}>Upload Document</h4>
+                <button type="button" id={`dept-${userDeptStep.domId}-modal-close`} class="p-1.5 hover:bg-surface-elevated rounded-lg transition-colors text-text-muted">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+              </div>
+              <form id={`dept-${userDeptStep.domId}-upload-form`} class="p-4 space-y-3">
+                <input type="hidden" id={`dept-${userDeptStep.domId}-doc-id`} />
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">Document Name <span class="text-danger">*</span></label>
+                  <input type="text" id={`dept-${userDeptStep.domId}-doc-name`} placeholder="e.g. Feasibility Report, Review Summary" required class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">File <span class="text-danger">*</span></label>
+                  <div id={`dept-${userDeptStep.domId}-drop-zone`} class="border-2 border-dashed border-border rounded-lg p-4 text-center hover:border-primary/50 transition-colors cursor-pointer">
+                    <svg class="w-6 h-6 mx-auto text-text-muted mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+                    <p class="text-xs font-medium">Drag & drop or click to browse</p>
+                    <p class="text-[10px] text-text-muted mt-0.5">PDF, XLSX, DOCX, STEP, DXF, DWG, ZIP, PNG, JPG, CSV (max 50 MB)</p>
+                    <input type="file" id={`dept-${userDeptStep.domId}-file-input`} class="hidden" accept=".pdf,.xlsx,.xls,.docx,.doc,.step,.stp,.dxf,.dwg,.zip,.rar,.7z,.png,.jpg,.jpeg,.gif,.bmp,.tif,.tiff,.pptx,.csv" />
+                  </div>
+                  <p id={`dept-${userDeptStep.domId}-file-selected`} class="text-xs text-success mt-1 hidden"></p>
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">Remarks <span class="text-text-muted font-normal">(optional)</span></label>
+                  <textarea id={`dept-${userDeptStep.domId}-remarks`} rows="2" placeholder="Any additional notes..." class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none"></textarea>
+                </div>
+                <div class="flex items-center gap-2 pt-2">
+                  <button type="submit" id={`dept-${userDeptStep.domId}-submit-upload-btn`} class="flex-1 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed" disabled>Upload Document</button>
+                  <button type="button" id={`dept-${userDeptStep.domId}-cancel-btn`} class="px-4 py-2 border border-border text-text-muted rounded-lg text-xs font-medium hover:bg-surface-elevated transition-colors">Cancel</button>
+                </div>
+                <div id={`dept-${userDeptStep.domId}-upload-error`} class="hidden text-xs text-danger mt-1"></div>
+              </form>
+            </div>
+          </div>
+        </div>
+        <script src="/dept-review-ui.js" defer></script>
+        )}
+
+        <!-- Dynamic Department Review Documents (read-only after submission) -->
+        {isDynamic && isDeptReviewer && userDeptStep && myDeptTask && myDeptTask.status === 'completed' && (
+        <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden"
+             data-dept-review-section
+             data-rfq-id={rfqId}
+             data-can-edit="false"
+             data-dept-slug={userDeptStep.slug}
+             data-dept-name={userDeptStep.department_name}
+             data-dept-id={userDeptStep.domId}>
+          <button type="button" id={`dept-${userDeptStep.domId}-toggle`} class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
+            <div class="flex items-center gap-2">
+              <svg id={`dept-${userDeptStep.domId}-chevron`} class="w-4 h-4 text-text-muted transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+              <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+              <span class="text-sm font-semibold text-text-primary">{userDeptStep.department_name} Documents</span>
+            </div>
+            <div class="flex items-center gap-3">
+              <span id={`dept-${userDeptStep.domId}-header-stats`} class="text-[11px] text-text-muted"></span>
+              <span id={`dept-${userDeptStep.domId}-header-badge`} class="hidden px-2 py-0.5 rounded-full text-[10px] font-semibold"></span>
+            </div>
+          </button>
+          <div id={`dept-${userDeptStep.domId}-collapsed-summary`} class="hidden px-4 pb-3 border-t border-border/50">
+            <div class="flex items-center gap-4 pt-2 text-[11px]">
+              <span id={`dept-${userDeptStep.domId}-cs-status`} class="flex items-center gap-1"></span>
+              <span id={`dept-${userDeptStep.domId}-cs-docs`} class="text-text-muted"></span>
+            </div>
+          </div>
+          <div id={`dept-${userDeptStep.domId}-expanded`} class="hidden border-t border-border">
+            <div id={`dept-${userDeptStep.domId}-doc-list`} class="">
+              <div class="flex items-center justify-center py-6">
+                <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
+                <span class="ml-2 text-sm text-text-muted">Loading...</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <script src="/dept-review-ui.js" defer></script>
+        )}
+
+        <!-- Legacy per-department sections (feature flag OFF) -->
+
         <!-- Manufacturing Engineering Review Documents (shown to MFG ENG and all viewers during/after parallel review) -->
-        {isDeptReviewer && userAccessType === 'manufacturing_engineering' && myDeptTask && myDeptTask.status !== 'completed' && (
+        {!isDynamic && isDeptReviewer && userAccessType === 'manufacturing_engineering' && myDeptTask && myDeptTask.status !== 'completed' && (
         <div class="bg-surface-card border border-border rounded-xl mb-4 mt-4 overflow-hidden" id="mfg-review-docs-section" data-rfq-id={rfqId} data-can-edit="true">
           <!-- Collapsible Header -->
           <button type="button" id="mfg-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
@@ -1980,7 +2152,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
 
 
         <!-- Tool Engineering Review Documents (shown to TOOL ENG during active review) -->
-        {isDeptReviewer && userAccessType === 'tool_engineering' && myDeptTask && myDeptTask.status !== 'completed' && (
+        {!isDynamic && isDeptReviewer && userAccessType === 'tool_engineering' && myDeptTask && myDeptTask.status !== 'completed' && (
         <div class="bg-surface-card border border-border rounded-xl mb-4 mt-4 overflow-hidden" id="tool-eng-review-docs-section" data-rfq-id={rfqId} data-can-edit="true">
           <!-- Collapsible Header -->
           <button type="button" id="tool-eng-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
@@ -2074,7 +2246,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
 
 
         <!-- Material Review Documents (shown to Material during active review) -->
-        {isDeptReviewer && userAccessType === 'material' && myDeptTask && myDeptTask.status !== 'completed' && (
+        {!isDynamic && isDeptReviewer && userAccessType === 'material' && myDeptTask && myDeptTask.status !== 'completed' && (
         <div class="bg-surface-card border border-border rounded-xl mb-4 mt-4 overflow-hidden" id="material-review-docs-section" data-rfq-id={rfqId} data-can-edit="true">
           <!-- Collapsible Header -->
           <button type="button" id="material-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
@@ -2164,7 +2336,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
 
 
         <!-- Sourcing Review Documents (shown to Sourcing during active review) -->
-        {isDeptReviewer && userAccessType === 'sourcing' && myDeptTask && myDeptTask.status !== 'completed' && (
+        {!isDynamic && isDeptReviewer && userAccessType === 'sourcing' && myDeptTask && myDeptTask.status !== 'completed' && (
         <div class="bg-surface-card border border-border rounded-xl mb-4 mt-4 overflow-hidden" id="sourcing-review-docs-section" data-rfq-id={rfqId} data-can-edit="true">
           <button type="button" id="sourcing-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
             <div class="flex items-center gap-2">
@@ -2273,7 +2445,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
               </button>
             )}
             {['assigned', 'in_progress'].includes(myDeptTask.status) && (
-              <button type="submit" name="task_action" value="complete" id="mfg-review-submit-btn" class="px-4 py-2 bg-success hover:bg-success/90 text-white rounded-lg text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+              <button type="submit" name="task_action" value="complete" id={isDynamic && userDeptStep ? `dept-${userDeptStep.domId}-submit-btn` : 'mfg-review-submit-btn'} class="px-4 py-2 bg-success hover:bg-success/90 text-white rounded-lg text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
                 ✓ Complete Review
               </button>
             )}
@@ -2323,7 +2495,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         )}
 
         <!-- Manufacturing Engineering Documents (read-only after submission, visible to MFG ENG) -->
-        {userAccessType === 'manufacturing_engineering' && myDeptTask && myDeptTask.status === 'completed' && (
+        {!isDynamic && userAccessType === 'manufacturing_engineering' && myDeptTask && myDeptTask.status === 'completed' && (
         <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="mfg-review-docs-section" data-rfq-id={rfqId} data-can-edit="false">
           <button type="button" id="mfg-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
             <div class="flex items-center gap-2">
@@ -2355,7 +2527,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         )}
 
         <!-- Tool Engineering Documents (read-only after submission, visible to TOOL ENG) -->
-        {userAccessType === 'tool_engineering' && myDeptTask && myDeptTask.status === 'completed' && (
+        {!isDynamic && userAccessType === 'tool_engineering' && myDeptTask && myDeptTask.status === 'completed' && (
         <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="tool-eng-review-docs-section" data-rfq-id={rfqId} data-can-edit="false">
           <button type="button" id="tool-eng-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
             <div class="flex items-center gap-2">
@@ -2387,7 +2559,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         )}
 
         <!-- Material Documents (read-only after submission, visible to Material) -->
-        {userAccessType === 'material' && myDeptTask && myDeptTask.status === 'completed' && (
+        {!isDynamic && userAccessType === 'material' && myDeptTask && myDeptTask.status === 'completed' && (
         <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="material-review-docs-section" data-rfq-id={rfqId} data-can-edit="false">
           <button type="button" id="material-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
             <div class="flex items-center gap-2">
@@ -2419,7 +2591,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         )}
 
         <!-- Sourcing Documents (read-only after submission, visible to Sourcing) -->
-        {userAccessType === 'sourcing' && myDeptTask && myDeptTask.status === 'completed' && (
+        {!isDynamic && userAccessType === 'sourcing' && myDeptTask && myDeptTask.status === 'completed' && (
         <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="sourcing-review-docs-section" data-rfq-id={rfqId} data-can-edit="false">
           <button type="button" id="sourcing-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
             <div class="flex items-center gap-2">
@@ -2800,16 +2972,16 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
               const stageOrder = ['new','reviewing','parallel_review','consolidation','costing','management_review','quote_ready','quote_sent','won'];
               const currentIdx = stageOrder.indexOf(rfq.status);
               const seqStages = [
-                { key: 'new', label: 'Business Development', owner: 'Business Development' },
-                { key: 'reviewing', label: 'Product Development', owner: 'Product Development' },
+                { key: 'new', label: OWNER_MAP['new'] || 'Business Development', owner: OWNER_MAP['new'] || 'Business Development' },
+                { key: 'reviewing', label: OWNER_MAP['reviewing'] || 'Product Development', owner: OWNER_MAP['reviewing'] || 'Product Development' },
               ];
               const postParallel = [
-                { key: 'consolidation', label: 'PD Consolidation', owner: 'Product Development' },
-                { key: 'costing', label: 'Customer Pricing', owner: 'Customer Pricing' },
-                { key: 'management_review', label: 'Management Review', owner: 'Management' },
-                { key: 'quote_ready', label: 'Quote Ready', owner: 'Customer Pricing' },
-                { key: 'quote_sent', label: 'Quote Submitted', owner: 'Customer Pricing' },
-                { key: 'won', label: rfq.status === 'lost' ? 'Lost' : 'Won', owner: 'Business Development' },
+                { key: 'consolidation', label: (OWNER_MAP['reviewing'] || 'PD') + ' Consolidation', owner: OWNER_MAP['consolidation'] || 'Product Development' },
+                { key: 'costing', label: OWNER_MAP['costing'] || 'Customer Pricing', owner: OWNER_MAP['costing'] || 'Customer Pricing' },
+                { key: 'management_review', label: (OWNER_MAP['management_review'] || 'Management') + ' Review', owner: OWNER_MAP['management_review'] || 'Management' },
+                { key: 'quote_ready', label: 'Quote Ready', owner: OWNER_MAP['quote_ready'] || 'Customer Pricing' },
+                { key: 'quote_sent', label: 'Quote Submitted', owner: OWNER_MAP['quote_sent'] || 'Customer Pricing' },
+                { key: 'won', label: rfq.status === 'lost' ? 'Lost' : 'Won', owner: OWNER_MAP['won'] || 'Business Development' },
               ];
               const getStatus = (key: string) => {
                 const idx = stageOrder.indexOf(key);
@@ -2876,11 +3048,10 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
                         <span class:list={["flex-1", t.status === 'completed' ? 'text-green-400' : t.status === 'in_progress' ? 'text-text' : 'text-text-muted']}>{t.department_name}</span>
                       </div>
                     )) : parallelReviews.length > 0 ? parallelReviews.map((r: any) => {
-                      const lbl = {manufacturing_engineering:'Manufacturing Engineering',tool_engineering:'Tool Engineering',material:'Material',sourcing:'Sourcing'};
                       return (
                         <div class="flex items-center gap-1.5 py-0.5 text-[11px]">
                           <span class:list={[r.status === 'completed' ? 'text-green-400' : 'text-text-muted']}>{r.status === 'completed' ? '✓' : '○'}</span>
-                          <span class:list={["flex-1", r.status === 'completed' ? 'text-green-400' : 'text-text-muted']}>{lbl[r.review_type as keyof typeof lbl] || r.review_type}</span>
+                          <span class:list={["flex-1", r.status === 'completed' ? 'text-green-400' : 'text-text-muted']}>{deptLabelsMap[r.review_type] || r.review_type.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase())}</span>
                         </div>
                       );
                     }) : <p class="text-[10px] text-text-muted italic">No departments assigned yet</p>}
@@ -2995,10 +3166,9 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
                     </tr>
                   );
                 }) : parallelReviews.map((r: any) => {
-                  const lbl = {manufacturing_engineering:'Manufacturing Engineering',tool_engineering:'Tool Engineering',material:'Material',sourcing:'Sourcing'};
                   return (
                     <tr class="hover:bg-surface/50">
-                      <td class="px-4 py-2 font-medium flex items-center gap-2"><span class:list={["w-2 h-2 rounded-full shrink-0", r.status === 'completed' ? 'bg-green-500' : 'bg-yellow-500']}></span>{lbl[r.review_type as keyof typeof lbl] || r.review_type}</td>
+                      <td class="px-4 py-2 font-medium flex items-center gap-2"><span class:list={["w-2 h-2 rounded-full shrink-0", r.status === 'completed' ? 'bg-green-500' : 'bg-yellow-500']}></span>{deptLabelsMap[r.review_type] || r.review_type.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase())}</td>
                       <td class="px-4 py-2 text-text-muted">{r.created_at ? new Date(r.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—'}</td>
                       <td class="px-4 py-2 text-text-muted">—</td>
                       <td class="px-4 py-2 text-text-muted">{r.completed_at ? new Date(r.completed_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—'}</td>
@@ -3072,12 +3242,11 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
             </div>
             <div class="grid sm:grid-cols-2 gap-3 p-4">
               {parallelReviews.map((review: any) => {
-                const reviewLabels: { [k: string]: string } = { manufacturing_engineering: 'Manufacturing Engineering', tool_engineering: 'Tool Engineering', material: 'Material', sourcing: 'Sourcing' };
                 const reviewColors: { [k: string]: string } = { pending: 'bg-gray-500/10 text-gray-400', in_progress: 'bg-blue-500/10 text-blue-400', completed: 'bg-success/10 text-success', rejected: 'bg-danger/10 text-danger' };
                 return (
                   <div class="border border-border rounded-lg p-3">
                     <div class="flex items-center justify-between mb-2">
-                      <span class="text-sm font-medium">{reviewLabels[review.review_type] || review.review_type}</span>
+                      <span class="text-sm font-medium">{deptLabelsMap[review.review_type] || review.review_type.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase())}</span>
                       <span class:list={["text-[11px] px-2 py-0.5 rounded-full font-medium capitalize", reviewColors[review.status] || 'bg-gray-500/10 text-gray-400']}>{review.status.replace('_', ' ')}</span>
                     </div>
                     <p class="text-xs text-text-muted">{review.reviewer_name ? `Assigned: ${review.reviewer_name}` : 'Unassigned'}</p>
@@ -3177,7 +3346,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
              data-project-name={rfq.project_name || ''}
              data-part-name={rfq.part_name || ''}
              data-rfq-status={rfq.status}
-             data-quote-value={rfq.estimated_value || ''}
+             data-quote-value={rfq.total_quote_value || rfq.estimated_value || ''}
              data-currency={rfq.currency_code || 'INR'}
              data-quote-submitted-at={rfq.quote_submitted_at || ''}
              data-win-probability={rfq.win_probability || ''}

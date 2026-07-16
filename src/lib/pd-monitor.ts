@@ -65,8 +65,13 @@ export function reviewsStatus(status: string, tasks: DeptTask[] = [], reviews: P
 /**
  * The department currently holding the RFQ (the one PD is waiting on).
  * For reviewing / consolidation the RFQ is owned by PD itself.
+ *
+ * @param labelsMap — Optional dynamic labels map (access_type_code → display name).
+ *   When provided (via getDepartmentLabelsMap from template-service), used instead of
+ *   the hardcoded REVIEW_TYPE_LABELS for the legacy parallel-reviews fallback path.
+ *   Pass undefined to use the hardcoded fallback (backward-compatible default).
  */
-export function waitingOn(status: string, tasks: DeptTask[] = [], reviews: ParallelReview[] = []): string {
+export function waitingOn(status: string, tasks: DeptTask[] = [], reviews: ParallelReview[] = [], labelsMap?: Record<string, string>): string {
   if (status === 'parallel_review') {
     if (tasks.length > 0) {
       const active = tasks.find(t => t.status === 'in_progress')
@@ -76,7 +81,9 @@ export function waitingOn(status: string, tasks: DeptTask[] = [], reviews: Paral
     }
     if (reviews.length > 0) {
       const pending = reviews.find(r => r.status !== 'completed');
-      return pending ? (REVIEW_TYPE_LABELS[pending.review_type] || pending.review_type) : 'All depts complete';
+      if (!pending) return 'All depts complete';
+      const labels = labelsMap || REVIEW_TYPE_LABELS;
+      return labels[pending.review_type] || pending.review_type.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
     }
     return 'Unassigned';
   }

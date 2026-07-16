@@ -2,6 +2,7 @@
 import { SQL, REMINDER_SQL, DATE_NOW_IST, todayIST } from '../lib/rfq-filters';
 import { formatCompactCurrency } from '../lib/currency';
 import { waitingOn as computeWaitingOn } from '../lib/pd-monitor';
+import { useDynamicWorkflow, getDepartmentLabelsMap } from '../lib/workflow/template-service';
 import WorkQueue from './WorkQueue.astro';
 import PersonalNotifications from './PersonalNotifications.astro';
 
@@ -10,6 +11,12 @@ const { user, db } = Astro.props;
 
 const today = todayIST();
 const companyId = user.company_id;
+
+// Dynamic labels: resolve department display names from template when feature flag is ON
+const isDynamic = await useDynamicWorkflow(db, companyId);
+const deptLabelsMap: Record<string, string> | undefined = isDynamic
+  ? await getDepartmentLabelsMap(db, companyId)
+  : undefined;
 
 const stageLabels: Record<string, string> = { reviewing: 'Preparation', parallel_review: 'Dept Review', consolidation: 'Consolidation' };
 const priorityIcons: Record<string, string> = { high: '🔴', medium: '🟡', low: '🟢' };
@@ -48,7 +55,7 @@ if (waitingIds.length > 0) {
     for (const row of (t?.results || []) as any[]) (waitingTasksByRfq[row.rfq_id] ||= []).push(row);
   } catch {}
 }
-const waitingWithLabels = waitingRows.map((r: any) => ({ ...r, owner_label: computeWaitingOn(r.status, waitingTasksByRfq[r.id] || []) }));
+const waitingWithLabels = waitingRows.map((r: any) => ({ ...r, owner_label: computeWaitingOn(r.status, waitingTasksByRfq[r.id] || [], [], deptLabelsMap) }));
 
 // Department Review Status
 const mfgEng = await db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks dt JOIN departments d ON dt.department_id=d.id WHERE dt.company_id=? AND d.department_name LIKE '%Manufacturing%' AND dt.status='assigned'`).bind(companyId).first().catch(() => ({ c: 0 }));

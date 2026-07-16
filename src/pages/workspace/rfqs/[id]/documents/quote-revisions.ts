@@ -27,7 +27,7 @@ export const GET: APIRoute = async ({ params, locals }) => {
 
   // Verify RFQ exists and belongs to company
   const rfq = await db.prepare(
-    `SELECT id, status, estimated_value, currency_code FROM rfqs WHERE id = ? AND company_id = ?`
+    `SELECT id, status, estimated_value, total_quote_value, currency_code FROM rfqs WHERE id = ? AND company_id = ?`
   ).bind(rfqId, companyId).first<any>();
 
   if (!rfq) return json({ error: 'RFQ not found' }, 404);
@@ -46,7 +46,7 @@ export const GET: APIRoute = async ({ params, locals }) => {
   return json({
     revisions: revisions || [],
     total_revisions: (revisions || []).length,
-    current_quote_value: rfq.estimated_value,
+    current_quote_value: rfq.total_quote_value || rfq.estimated_value,
     currency: rfq.currency_code || 'INR',
     rfq_status: rfq.status,
   });
@@ -71,7 +71,7 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
 
   // Verify RFQ is in quote_sent status
   const rfq = await db.prepare(
-    `SELECT id, status, estimated_value, currency_code FROM rfqs WHERE id = ? AND company_id = ?`
+    `SELECT id, status, estimated_value, total_quote_value, currency_code FROM rfqs WHERE id = ? AND company_id = ?`
   ).bind(rfqId, companyId).first<any>();
 
   if (!rfq) return json({ error: 'RFQ not found' }, 404);
@@ -108,7 +108,7 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
   ).bind(rfqId, companyId).first<{ max_rev: number | null }>();
 
   const revisionNumber = (lastRevision?.max_rev || 0) + 1;
-  const previousValue = rfq.estimated_value || null;
+  const previousValue = rfq.total_quote_value || rfq.estimated_value || null;
 
   const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
   const revisionId = crypto.randomUUID();
@@ -123,10 +123,10 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
     documentId, user.id, ts
   ).run();
 
-  // Update the RFQ estimated_value to the new revised value
+  // Update the RFQ total_quote_value and estimated_value to the new revised value
   await db.prepare(
-    `UPDATE rfqs SET estimated_value = ?, currency_code = ?, updated_at = ? WHERE id = ? AND company_id = ?`
-  ).bind(quoteValue, currency, ts, rfqId, companyId).run();
+    `UPDATE rfqs SET total_quote_value = ?, estimated_value = ?, currency_code = ?, updated_at = ? WHERE id = ? AND company_id = ?`
+  ).bind(quoteValue, quoteValue, currency, ts, rfqId, companyId).run();
 
   // Add a timeline activity entry
   const activityDesc = `Quote Revision R${revisionNumber}: ${currency} ${quoteValue.toLocaleString()} (was ${currency} ${previousValue ? previousValue.toLocaleString() : '—'})`;

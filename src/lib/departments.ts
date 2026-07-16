@@ -2,7 +2,14 @@
  * Department Management Module (SaaS-Ready)
  * CRUD for company-specific departments. No hardcoded department names.
  * Each company configures their own review departments.
+ *
+ * Department seeding is template-aware:
+ * - Feature flag OFF → seeds from DEFAULT_DEPARTMENTS (legacy manufacturing set)
+ * - Feature flag ON  → seeds from the company's active workflow template
  */
+
+import { useDynamicWorkflow, getActiveTemplate, getStepsByTemplateId } from './workflow/template-service';
+import type { TemplateStep } from './workflow/template-service';
 
 function id() { return crypto.randomUUID(); }
 function now() { return new Date().toISOString().replace('T', ' ').slice(0, 19); }
@@ -58,13 +65,50 @@ export const DEFAULT_DEPARTMENTS: { code: string; name: string; sort: number }[]
   { code: 'MGMT', name: 'Management', sort: 8 },
 ];
 
+// ─── Department Code Generation ───────────────────────────────────────────────
+
 /**
- * Self-healing department provisioning.
+ * Convert a department display name to a short uppercase department_code.
  *
- * Ensures the `departments` table exists and that the company has the standard
+ * Strategy:
+ * 1. Check KNOWN_CODE_MAP for legacy codes (backward compat with existing data).
+ * 2. Otherwise generate: uppercase, spaces→underscores, remove non-alphanumeric.
+ *
+ * Examples:
+ *   "Manufacturing Engineering" → "MFG_ENG" (legacy map)
+ *   "Compound Development"      → "COMPOUND_DEVELOPMENT" (generated)
+ *   "Quality"                   → "QUALITY" (generated)
+ */
+const KNOWN_CODE_MAP: Record<string, string> = {
+  'business development': 'BD',
+  'product development': 'PD',
+  'manufacturing engineering': 'MFG_ENG',
+  'tool engineering': 'TOOL_ENG',
+  'material': 'MATERIAL',
+  'sourcing': 'SOURCING',
+  'customer pricing': 'PRICING',
+  'management': 'MGMT',
+};
+
+export function toDepartmentCode(deptName: string): string {
+  const normalized = deptName.trim().toLowerCase();
+  if (KNOWN_CODE_MAP[normalized]) return KNOWN_CODE_MAP[normalized];
+  // Generate: uppercase, collapse whitespace, replace spaces with underscore
+  return deptName.trim().toUpperCase().replace(/\s+/g, '_').replace(/[^A-Z0-9_]/g, '');
+}
+
+// ─── Department Seeding ───────────────────────────────────────────────────────
+
+/**
+ * Self-healing department provisioning (template-aware).
+ *
+ * Ensures the `departments` table exists and that the company has the required
  * department set. Idempotent: if any active departments already exist, it does
- * nothing. This unblocks Project Team Mapping / workflow screens on workspaces
- * whose departments were never seeded (no department-config UI exists yet).
+ * nothing — existing companies are never modified.
+ *
+ * Behavior depends on the `use_dynamic_workflow` feature flag:
+ * - Flag OFF (default): Seeds from DEFAULT_DEPARTMENTS (legacy manufacturing set).
+ * - Flag ON: Seeds from the company's active workflow template.
  *
  * Returns the active department count after the operation.
  */
@@ -97,8 +141,65 @@ export async function ensureDefaultDepartments(db: D1Database, companyId: string
   } catch { count = 0; }
   if (count > 0) return count;
 
-  // 3. Seed the standard set (idempotent via UNIQUE(company_id, department_code)).
-  for (const d of DEFAULT_DEPARTMENTS) {
+  // 3. Determine department source: template (dynamic) or hardcoded (legacy).
+  const dynamic = await useDynamicWorkflow(db, companyId);
+
+  if (dynamic) {
+    return seedDepartmentsFromTemplate(db, companyId);
+  }
+
+  // Legacy path: seed from DEFAULT_DEPARTMENTS
+  return seedDepartmentsFromList(db, companyId, DEFAULT_DEPARTMENTS);
+}
+
+/**
+ * Seed departments from the company's active workflow template.
+ * Each template step becomes a department row.
+ * Falls back to DEFAULT_DEPARTMENTS if no active template exists.
+ */
+async function seedDepartmentsFromTemplate(db: D1Database, companyId: string): Promise<number> {
+  const template = await getActiveTemplate(db, companyId);
+
+  if (!template) {
+    // No template configured yet — fall back to legacy set so the company isn't empty
+    return seedDepartmentsFromList(db, companyId, DEFAULT_DEPARTMENTS);
+  }
+
+  const steps = await getStepsByTemplateId(db, template.id);
+
+  if (steps.length === 0) {
+    // Template exists but has no steps — fall back to legacy set
+    return seedDepartmentsFromList(db, companyId, DEFAULT_DEPARTMENTS);
+  }
+
+  // Deduplicate steps by department_name (parallel steps may share names)
+  const seen = new Set<string>();
+  const departments: { code: string; name: string; sort: number }[] = [];
+
+  for (const step of steps) {
+    const code = toDepartmentCode(step.department_name);
+    if (seen.has(code)) continue;
+    seen.add(code);
+    departments.push({
+      code,
+      name: step.department_name,
+      sort: step.sequence,
+    });
+  }
+
+  return seedDepartmentsFromList(db, companyId, departments);
+}
+
+/**
+ * Insert department rows from a list. Idempotent via UNIQUE(company_id, department_code).
+ * Used by both the legacy and template-driven paths.
+ */
+async function seedDepartmentsFromList(
+  db: D1Database,
+  companyId: string,
+  departments: { code: string; name: string; sort: number }[]
+): Promise<number> {
+  for (const d of departments) {
     try {
       await db.prepare(
         `INSERT OR IGNORE INTO departments (id, company_id, department_code, department_name, default_sla_days, is_active, sort_order) VALUES (?, ?, ?, ?, 5, 1, ?)`
