@@ -16,5 +16,6 @@ export const PD_CONSOLIDATION_CONFIG: StageDocumentConfig = {
   category: 'pd_consolidation',
   write_access: ['product_development'],
   allowed_statuses: ['consolidation'],
+  allowed_screen_keys: ['consolidation'],
   lock_mode: 'field',
 };

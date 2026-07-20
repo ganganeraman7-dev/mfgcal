@@ -1,7 +1,24 @@
 /**
  * RFQ Pipeline stage progression rules (SaaS-Ready).
  * No hardcoded review departments. Parallel reviews are dynamic from DB.
+ *
+ * When `use_dynamic_workflow` flag is ON, the engine in `./workflow/engine.ts`
+ * drives all transitions from the template. The legacy hardcoded path is preserved
+ * behind the flag for backward compatibility.
  */
+
+import { useDynamicWorkflow, getTemplateSteps, getActiveTemplate, resolveCanonicalAccessType } from './workflow/template-service';
+import {
+  initializeWorkflow,
+  getWorkflowState,
+  advanceWorkflowStep,
+  completeParallelTask,
+  isParallelGroupComplete,
+  setTerminalState,
+  resolveNextSteps,
+  resolvePreviousStep,
+  type WorkflowStep,
+} from './workflow/engine';
 
 export const PIPELINE_STAGES = [
   'new',
@@ -183,6 +200,14 @@ export async function advanceWorkflow(
   userId: string,
   companyId: string
 ): Promise<TransitionResult> {
+  // ─── Dynamic Workflow Engine Path ────────────────────────────────────────
+  // When feature flag is ON, delegate entirely to the template-driven engine.
+  // The legacy hardcoded path below is preserved for companies with flag OFF.
+  if (await useDynamicWorkflow(db, companyId)) {
+    return advanceWorkflowDynamic(db, rfqId, fromStatus, toStatus, userId, companyId);
+  }
+
+  // ─── Legacy Hardcoded Path (flag OFF) ───────────────────────────────────
   if (!canTransition(fromStatus, toStatus)) {
     return { success: false, error: 'Invalid status transition.' };
   }
@@ -332,8 +357,8 @@ export async function advanceWorkflow(
             "SELECT department_code, department_name FROM departments WHERE id = ? AND company_id = ?"
           ).bind(t.department_id, companyId).first<{ department_code: string; department_name: string }>();
           if (deptInfo) {
-            // Derive access_type from department_name: "Manufacturing Engineering" → "manufacturing_engineering"
-            const targetAccessType = deptInfo.department_name.toLowerCase().replace(/\s+/g, '_');
+            // Derive canonical access_type from department_name: "Commercial" → "customer_pricing"
+            const targetAccessType = resolveCanonicalAccessType(deptInfo.department_name);
             const fallback = await db.prepare(
               "SELECT id FROM users WHERE access_type = ? AND company_id = ? AND (status IS NULL OR status = 'active') ORDER BY created_at LIMIT 1"
             ).bind(targetAccessType, companyId).first<{ id: string }>();
@@ -503,6 +528,528 @@ export async function advanceWorkflow(
   return { success: true };
 }
 
+// ============================================================
+// DYNAMIC WORKFLOW ENGINE PATH (feature flag ON)
+// ============================================================
+
+/**
+ * Template-driven workflow advancement.
+ * Executes entirely from workflow_template_steps — no hardcoded stage names.
+ *
+ * This function translates the legacy `fromStatus`/`toStatus` API into
+ * engine-driven step transitions. When the RFQ has no workflow_instance yet
+ * (i.e., it's a new RFQ entering the engine for the first time), one is created.
+ *
+ * Parallel handling:
+ * - When entering a parallel group, the engine stays at that group's sequence
+ *   and individual department_tasks track per-department completion.
+ * - When all parallel tasks complete, the engine advances past the group.
+ *
+ * Terminal states (won/lost/cancelled) bypass step progression entirely.
+ */
+async function advanceWorkflowDynamic(
+  db: D1Database,
+  rfqId: string,
+  fromStatus: string,
+  toStatus: string,
+  userId: string,
+  companyId: string
+): Promise<TransitionResult> {
+  const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
+
+  // Terminal outcomes can happen from any step
+  const TERMINAL = ['won', 'lost', 'cancelled'];
+  if (TERMINAL.includes(toStatus)) {
+    try {
+      await setTerminalState(db, rfqId, companyId, toStatus as 'won' | 'lost' | 'cancelled');
+      await db.prepare(
+        "INSERT INTO activity (id, user_id, type, entity_type, entity_id, description, metadata) VALUES (?, ?, 'status_changed', 'rfq', ?, ?, ?)"
+      ).bind(crypto.randomUUID(), userId, rfqId, `Workflow outcome: ${toStatus}`, JSON.stringify({ from: fromStatus, to: toStatus })).run();
+      try {
+        await db.prepare("INSERT INTO rfq_status_history (id, company_id, rfq_id, old_status, new_status, changed_by, change_reason, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+          .bind(crypto.randomUUID(), companyId, rfqId, fromStatus, toStatus, userId, `Outcome: ${toStatus}`, ts).run();
+      } catch (_) {}
+    } catch (e: any) {
+      return { success: false, error: e?.message || 'Failed to set terminal state.' };
+    }
+    return { success: true };
+  }
+
+  // Ensure workflow instance exists
+  let state = await getWorkflowState(db, rfqId, companyId);
+  if (!state) {
+    // First time entering the dynamic engine — initialize from the company's template
+    try {
+      await initializeWorkflow(db, rfqId, companyId);
+      state = await getWorkflowState(db, rfqId, companyId);
+    } catch (e: any) {
+      return { success: false, error: `Failed to initialize workflow: ${e?.message}` };
+    }
+  }
+  if (!state) return { success: false, error: 'Failed to load workflow state.' };
+
+  const { instance, allSteps, currentStep } = state;
+
+  // If the workflow is already terminal, block further transitions
+  if (state.isTerminal) {
+    return { success: false, error: 'Workflow is already in a terminal state.' };
+  }
+
+  // Determine the target step from template
+  // ─── ENGINE-FIRST ARCHITECTURE ─────────────────────────────────────────────
+  // The dynamic engine uses ONLY these inputs to determine the next step:
+  //   1. workflow_instances.current_step_id
+  //   2. workflow_instances.current_sequence
+  //   3. resolveNextSteps(allSteps, current_sequence)
+  //
+  // Special signals from the caller:
+  //   '__advance_next__' → natural forward progression (resolveNextSteps)
+  //   '__go_back_one__'  → move to previous step (management reject → pricing)
+  //   '__go_back_two__'  → move back two steps (management reject → PD)
+  //   UUID step_id       → explicit jump to a specific step
+  //   'won'/'lost'/etc.  → terminal state (handled above)
+  //
+  // Legacy status codes (management_review, costing, quote_ready) are NEVER used
+  // to determine the next step. resolveLegacyStatusToStep() is NOT called.
+  // ───────────────────────────────────────────────────────────────────────────
+
+  let targetStep: WorkflowStep | undefined;
+
+  if (toStatus === '__advance_next__' || toStatus === '') {
+    // ─── FORWARD PROGRESSION ─────────────────────────────────────────────
+    // Use resolveNextSteps() which selects by sequence > current_sequence.
+    const nextSteps = resolveNextSteps(allSteps, instance.current_sequence);
+    if (nextSteps.length === 0) {
+      // No more steps: complete workflow
+      try {
+        await setTerminalState(db, rfqId, companyId, 'completed');
+        await logTransition(db, companyId, rfqId, userId, fromStatus, 'completed', ts);
+      } catch (e: any) {
+        return { success: false, error: e?.message || 'Failed to complete workflow.' };
+      }
+      return { success: true };
+    }
+    targetStep = nextSteps[0];
+
+  } else if (toStatus === '__go_back_one__') {
+    // ─── BACKWARD: ONE STEP ──────────────────────────────────────────────
+    // Used by management reject → goes back to the immediately previous step.
+    const prevStep = resolvePreviousStep(allSteps, instance.current_sequence);
+    if (!prevStep) {
+      return { success: false, error: 'Cannot go back: already at the first step.' };
+    }
+    targetStep = prevStep;
+
+  } else if (toStatus === '__go_back_two__') {
+    // ─── BACKWARD: TWO STEPS ─────────────────────────────────────────────
+    // Used by management send_back_pd → goes back two sequential steps.
+    const prevStep = resolvePreviousStep(allSteps, instance.current_sequence);
+    if (!prevStep) {
+      return { success: false, error: 'Cannot go back: already at the first step.' };
+    }
+    const prevPrevStep = resolvePreviousStep(allSteps, prevStep.sequence);
+    targetStep = prevPrevStep || prevStep; // If can't go back two, go back one
+
+  } else if (toStatus === 'completed') {
+    // ─── EXPLICIT COMPLETION ─────────────────────────────────────────────
+    try {
+      await setTerminalState(db, rfqId, companyId, 'completed');
+      await logTransition(db, companyId, rfqId, userId, fromStatus, 'completed', ts);
+    } catch (e: any) {
+      return { success: false, error: e?.message || 'Failed to complete workflow.' };
+    }
+    return { success: true };
+
+  } else {
+    // ─── EXPLICIT STEP ID ────────────────────────────────────────────────
+    // Caller passed a specific step_id (UUID). Use it directly.
+    targetStep = allSteps.find(s => s.id === toStatus);
+
+    if (!targetStep) {
+      // Fallback: try matching by department_name (for explicit navigation requests)
+      const normalizedTarget = toStatus.toLowerCase().replace(/[-\s]+/g, '_');
+      targetStep = allSteps.find(s =>
+        s.department_name.toLowerCase().replace(/\s+/g, '_') === normalizedTarget
+      );
+      // Guard: never resolve to current or backward step via name matching
+      if (targetStep && targetStep.sequence <= instance.current_sequence) {
+        // Treat as forward advancement instead
+        const nextSteps = resolveNextSteps(allSteps, instance.current_sequence);
+        targetStep = nextSteps.length > 0 ? nextSteps[0] : undefined;
+      }
+    }
+
+    // If still not found, fall through to auto-advance (last resort)
+    if (!targetStep) {
+      const nextSteps = resolveNextSteps(allSteps, instance.current_sequence);
+      if (nextSteps.length === 0) {
+        try {
+          await setTerminalState(db, rfqId, companyId, 'completed');
+          await logTransition(db, companyId, rfqId, userId, fromStatus, 'completed', ts);
+        } catch (e: any) {
+          return { success: false, error: e?.message || 'Failed to complete workflow.' };
+        }
+        return { success: true };
+      }
+      targetStep = nextSteps[0];
+    }
+  }
+
+  if (!targetStep) {
+    return { success: false, error: 'Could not determine next workflow step.' };
+  }
+
+  // Validate: backward movement is only allowed via explicit __go_back_* signals
+  const isExplicitBackward = toStatus === '__go_back_one__' || toStatus === '__go_back_two__';
+  if (targetStep.sequence < instance.current_sequence && !isExplicitBackward) {
+    return { success: false, error: 'Cannot move backward in workflow. Use a revision workflow if needed.' };
+  }
+
+  // If current step is in a parallel group, check all parallel tasks are complete first
+  if (currentStep?.is_parallel === 1 && currentStep.parallel_group !== null && targetStep.sequence > currentStep.sequence) {
+    const groupComplete = await isParallelGroupComplete(db, rfqId, companyId, currentStep.parallel_group);
+    if (!groupComplete) {
+      // Check via department_tasks (legacy parallel tracking still works)
+      const { complete, pending } = await areParallelReviewsComplete(db, rfqId);
+      if (!complete) {
+        return { success: false, error: `Cannot advance: pending reviews from ${pending.join(', ')}` };
+      }
+    }
+  }
+
+  // If entering a parallel group, create department tasks
+  if (targetStep.is_parallel === 1 && targetStep.parallel_group !== null) {
+    const groupSteps = allSteps.filter(s => s.parallel_group === targetStep!.parallel_group);
+    const existing = await db.prepare(
+      "SELECT COUNT(*) as cnt FROM rfq_department_tasks WHERE rfq_id = ? AND company_id = ?"
+    ).bind(rfqId, companyId).first<{ cnt: number }>();
+
+    if (!existing || existing.cnt === 0) {
+      // Create department tasks using the same logic as the legacy path
+      const createResult = await createDynamicDepartmentTasks(db, rfqId, companyId, userId, groupSteps, ts);
+      if (!createResult.success) {
+        return { success: false, error: createResult.error };
+      }
+    }
+  }
+
+  // Advance the workflow instance
+  const stmts: D1PreparedStatement[] = [];
+
+  // Update workflow_instances
+  stmts.push(
+    db.prepare("UPDATE workflow_instances SET current_step_id = ?, current_sequence = ?, updated_at = ? WHERE id = ?")
+      .bind(targetStep.id, targetStep.sequence, ts, instance.id)
+  );
+
+  // Update RFQ status to the step identifier (department_name as access_type for display compatibility)
+  // For parallel groups: use 'parallel_review' as the status (represents the group, not individual step)
+  // For sequential steps: use department_name as access_type code
+  const isEnteringParallel = targetStep.is_parallel === 1 && targetStep.parallel_group !== null;
+  const stepStatusCode = isEnteringParallel ? 'parallel_review' : targetStep.department_name.toLowerCase().replace(/\s+/g, '_');
+  stmts.push(
+    db.prepare("UPDATE rfqs SET status = ?, updated_at = ? WHERE id = ? AND company_id = ?")
+      .bind(stepStatusCode, ts, rfqId, companyId)
+  );
+
+  // Activity log
+  const fromLabel = currentStep?.department_name || fromStatus;
+  const toLabel = isEnteringParallel ? 'Department Review' : targetStep.department_name;
+  stmts.push(
+    db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description, metadata) VALUES (?, ?, 'status_changed', 'rfq', ?, ?, ?)")
+      .bind(crypto.randomUUID(), userId, rfqId, `Workflow: ${fromLabel} → ${toLabel}`, JSON.stringify({ from: fromStatus, to: stepStatusCode, step_id: targetStep.id, department: targetStep.department_name }))
+  );
+
+  // Notify the next step owner
+  const notifyStmts = await buildStepNotifications(db, rfqId, companyId, userId, targetStep, ts);
+  stmts.push(...notifyStmts);
+
+  try {
+    await db.batch(stmts);
+  } catch (e: any) {
+    console.error('[advanceWorkflowDynamic] DB batch failed', JSON.stringify({
+      rfqId, companyId, userId, from: fromStatus, to: stepStatusCode,
+      error: e?.message || String(e),
+    }));
+    return { success: false, error: 'Failed to advance workflow. Please try again or contact support.' };
+  }
+
+  // Non-critical: status history
+  try {
+    await db.prepare("INSERT INTO rfq_status_history (id, company_id, rfq_id, old_status, new_status, changed_by, change_reason, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(crypto.randomUUID(), companyId, rfqId, fromStatus, stepStatusCode, userId, `Workflow advanced: ${fromLabel} → ${toLabel}`, ts).run();
+  } catch (_) {}
+
+  return { success: true };
+}
+
+/**
+ * Maps legacy hardcoded status codes to their equivalent template step position.
+ * Used during the transition period when old UI code still sends legacy status names.
+ * Once Task #11 (cleanup) removes all legacy code, this can be deleted.
+ */
+function resolveLegacyStatusToStep(steps: WorkflowStep[], legacyStatus: string): WorkflowStep | undefined {
+  const sequential = steps.filter(s => s.is_parallel === 0);
+  const parallel = steps.filter(s => s.is_parallel === 1);
+
+  switch (legacyStatus) {
+    case 'new':
+    case 'rfq_received':
+      return sequential[0];
+
+    case 'reviewing':
+    case 'rfq_preparation':
+      return sequential[1] || sequential[0];
+
+    case 'parallel_review':
+    case 'department_reviews':
+      // Return first parallel step (entering the parallel group)
+      return parallel[0] || sequential[2];
+
+    case 'consolidation':
+    case 'development_consolidation': {
+      // First sequential step after the parallel group
+      if (parallel.length > 0) {
+        const maxParallelSeq = Math.max(...parallel.map(s => s.sequence));
+        return sequential.find(s => s.sequence > maxParallelSeq) || sequential[2];
+      }
+      return sequential[2];
+    }
+
+    case 'costing':
+    case 'pricing_review': {
+      // Sequential step after consolidation equivalent
+      if (parallel.length > 0) {
+        const maxParallelSeq = Math.max(...parallel.map(s => s.sequence));
+        const postParallel = sequential.filter(s => s.sequence > maxParallelSeq);
+        return postParallel[1] || postParallel[0];
+      }
+      return sequential[sequential.length - 3] || sequential[2];
+    }
+
+    case 'management_review': {
+      // Second-to-last or last sequential step
+      return sequential[sequential.length - 2] || sequential[sequential.length - 1];
+    }
+
+    case 'quote_ready': {
+      // Last sequential step before the final (BD-owned) step
+      return sequential[sequential.length - 2] || sequential[sequential.length - 1];
+    }
+
+    case 'quote_sent':
+    case 'quote_submitted': {
+      // Last sequential step (the final step in the workflow)
+      return sequential[sequential.length - 1];
+    }
+
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Create department tasks for parallel steps in the dynamic engine.
+ * Mirrors the legacy parallel_review task creation logic but operates from
+ * template steps instead of hardcoded department lists.
+ */
+async function createDynamicDepartmentTasks(
+  db: D1Database,
+  rfqId: string,
+  companyId: string,
+  userId: string,
+  parallelSteps: WorkflowStep[],
+  ts: string
+): Promise<{ success: boolean; error?: string }> {
+  // Load the RFQ context
+  const rfqRow = await db.prepare(
+    "SELECT project_id, rfq_number FROM rfqs WHERE id = ? AND company_id = ?"
+  ).bind(rfqId, companyId).first<{ project_id: string | null; rfq_number: string }>();
+  const projectId = rfqRow?.project_id || null;
+  const rfqNumber = rfqRow?.rfq_number || rfqId;
+
+  // Match template steps to actual departments in the departments table
+  const stmts: D1PreparedStatement[] = [];
+  const unassigned: string[] = [];
+
+  for (const step of parallelSteps) {
+    // Find the department in the company's departments table
+    const dept = await db.prepare(
+      "SELECT id, department_code, department_name FROM departments WHERE company_id = ? AND (id = ? OR LOWER(department_name) = LOWER(?)) AND is_active = 1 LIMIT 1"
+    ).bind(companyId, step.department_id, step.department_name).first<{ id: string; department_code: string; department_name: string }>();
+
+    if (!dept) {
+      unassigned.push(step.department_name);
+      continue;
+    }
+
+    // Look for a target date in rfq_department_targets
+    const targetRow = await db.prepare(
+      "SELECT target_date FROM rfq_department_targets WHERE rfq_id = ? AND company_id = ? AND department_id = ?"
+    ).bind(rfqId, companyId, dept.id).first<{ target_date: string }>();
+    const targetDate = targetRow?.target_date || new Date(Date.now() + step.duration_days * 86400000).toISOString().slice(0, 10);
+
+    // Resolve owner: project_team_mapping → target assigned_to → access_type match
+    let assigneeId: string | null = null;
+
+    if (projectId) {
+      const ptm = await db.prepare(
+        "SELECT primary_owner_id, backup_owner_id FROM project_team_mappings WHERE project_id = ? AND department_id = ? AND company_id = ?"
+      ).bind(projectId, dept.id, companyId).first<{ primary_owner_id: string; backup_owner_id: string | null }>();
+      if (ptm) {
+        const primary = await db.prepare("SELECT id FROM users WHERE id = ? AND (status IS NULL OR status = 'active')").bind(ptm.primary_owner_id).first<{ id: string }>();
+        if (primary) assigneeId = primary.id;
+        else if (ptm.backup_owner_id) {
+          const backup = await db.prepare("SELECT id FROM users WHERE id = ? AND (status IS NULL OR status = 'active')").bind(ptm.backup_owner_id).first<{ id: string }>();
+          if (backup) assigneeId = backup.id;
+        }
+      }
+    }
+
+    if (!assigneeId) {
+      const targetAssignee = await db.prepare(
+        "SELECT assigned_to FROM rfq_department_targets WHERE rfq_id = ? AND company_id = ? AND department_id = ? AND assigned_to IS NOT NULL"
+      ).bind(rfqId, companyId, dept.id).first<{ assigned_to: string }>();
+      if (targetAssignee?.assigned_to) {
+        const active = await db.prepare("SELECT id FROM users WHERE id = ? AND (status IS NULL OR status = 'active')").bind(targetAssignee.assigned_to).first<{ id: string }>();
+        if (active) assigneeId = active.id;
+      }
+    }
+
+    if (!assigneeId) {
+      const accessType = resolveCanonicalAccessType(step.department_name);
+      const fallback = await db.prepare(
+        "SELECT id FROM users WHERE access_type = ? AND company_id = ? AND (status IS NULL OR status = 'active') ORDER BY created_at LIMIT 1"
+      ).bind(accessType, companyId).first<{ id: string }>();
+      if (fallback) assigneeId = fallback.id;
+    }
+
+    if (!assigneeId) {
+      unassigned.push(step.department_name);
+      continue;
+    }
+
+    const taskId = crypto.randomUUID();
+    stmts.push(
+      db.prepare(
+        "INSERT INTO rfq_department_tasks (id, company_id, rfq_id, department_id, assigned_to, assigned_by, assigned_date, target_date, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'assigned', ?, ?)"
+      ).bind(taskId, companyId, rfqId, dept.id, assigneeId, userId, ts, targetDate, ts, ts)
+    );
+
+    // Notification
+    const assigneeInfo = await db.prepare("SELECT email, name FROM users WHERE id = ?").bind(assigneeId).first<{ email: string; name: string }>();
+    if (assigneeInfo) {
+      stmts.push(
+        db.prepare("INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link, is_read, created_at) VALUES (?, ?, ?, 'task_assigned', ?, ?, ?, 0, ?)")
+          .bind(crypto.randomUUID(), assigneeId, rfqId, `Review Task: ${dept.department_name}`, `You have been assigned a review task for ${rfqNumber}.`, `/workspace/rfqs/${rfqId}/`, ts)
+      );
+      if (assigneeInfo.email) {
+        const subject = `[MfgCal] Review Task: ${dept.department_name} — ${rfqNumber}`;
+        const html = `<p>Hi ${assigneeInfo.name || 'Team'},</p><p>You have been assigned the <strong>${dept.department_name}</strong> review for <strong>${rfqNumber}</strong>. Target: <strong>${targetDate}</strong></p><p><a href="https://mfgcal.com/workspace/rfqs/${rfqId}">Open RFQ →</a></p>`;
+        stmts.push(
+          db.prepare("INSERT INTO email_queue (id, company_id, rfq_id, recipient_email, email_type, subject, status, created_at, body_html) VALUES (?, ?, ?, ?, 'task_assigned', ?, 'pending', ?, ?)")
+            .bind(crypto.randomUUID(), companyId, rfqId, assigneeInfo.email, subject, ts, html)
+        );
+      }
+    }
+  }
+
+  if (unassigned.length > 0) {
+    return { success: false, error: `No active owner found for: ${unassigned.join(', ')}. Configure Project Team Mapping for these departments.` };
+  }
+
+  if (stmts.length > 0) {
+    try { await db.batch(stmts); } catch (e: any) {
+      return { success: false, error: `Failed to create department tasks: ${e?.message}` };
+    }
+  }
+  return { success: true };
+}
+
+/**
+ * Build notification statements for the next step owner.
+ */
+async function buildStepNotifications(
+  db: D1Database,
+  rfqId: string,
+  companyId: string,
+  userId: string,
+  targetStep: WorkflowStep,
+  ts: string
+): Promise<D1PreparedStatement[]> {
+  const stmts: D1PreparedStatement[] = [];
+
+  // Skip notifications for parallel steps (handled by task creation)
+  if (targetStep.is_parallel === 1) return stmts;
+
+  // Resolve owner for the target step
+  const accessType = resolveCanonicalAccessType(targetStep.department_name);
+  const rfqInfo = await db.prepare("SELECT project_id, rfq_number FROM rfqs WHERE id = ? AND company_id = ?")
+    .bind(rfqId, companyId).first<{ project_id: string | null; rfq_number: string }>();
+  const rfqNumber = rfqInfo?.rfq_number || rfqId;
+  const projectId = rfqInfo?.project_id || null;
+
+  let ownerId: string | null = null;
+  let ownerEmail: string | null = null;
+  let ownerName: string | null = null;
+
+  // Try project team mapping
+  if (projectId) {
+    try {
+      const dept = await db.prepare("SELECT id FROM departments WHERE company_id = ? AND (LOWER(department_name) = LOWER(?) OR id = ?) AND is_active = 1 LIMIT 1")
+        .bind(companyId, targetStep.department_name, targetStep.department_id).first<{ id: string }>();
+      if (dept) {
+        const ptm = await db.prepare("SELECT primary_owner_id FROM project_team_mappings WHERE project_id = ? AND department_id = ? AND company_id = ?")
+          .bind(projectId, dept.id, companyId).first<{ primary_owner_id: string }>();
+        if (ptm) {
+          const user = await db.prepare("SELECT id, email, name FROM users WHERE id = ? AND (status IS NULL OR status = 'active')").bind(ptm.primary_owner_id).first<{ id: string; email: string; name: string }>();
+          if (user) { ownerId = user.id; ownerEmail = user.email; ownerName = user.name; }
+        }
+      }
+    } catch {}
+  }
+
+  // Fallback: access_type match
+  if (!ownerId) {
+    try {
+      const user = await db.prepare("SELECT id, email, name FROM users WHERE access_type = ? AND company_id = ? AND (status IS NULL OR status = 'active') ORDER BY created_at LIMIT 1")
+        .bind(accessType, companyId).first<{ id: string; email: string; name: string }>();
+      if (user) { ownerId = user.id; ownerEmail = user.email; ownerName = user.name; }
+    } catch {}
+  }
+
+  if (ownerId) {
+    stmts.push(
+      db.prepare("INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link, is_read, created_at) VALUES (?, ?, ?, 'rfq_assigned', ?, ?, ?, 0, ?)")
+        .bind(crypto.randomUUID(), ownerId, rfqId, `RFQ Assigned: ${targetStep.department_name}`, `${rfqNumber} — Action required at ${targetStep.department_name}.`, `/workspace/rfqs/${rfqId}/`, ts)
+    );
+    if (ownerEmail) {
+      const subject = `[MfgCal] RFQ ${rfqNumber} — Action Required: ${targetStep.department_name}`;
+      const html = `<p>Hi ${ownerName || 'Team'},</p><p>RFQ <strong>${rfqNumber}</strong> has advanced to <strong>${targetStep.department_name}</strong> and requires your action.</p><p><a href="https://mfgcal.com/workspace/rfqs/${rfqId}">Open RFQ →</a></p>`;
+      stmts.push(
+        db.prepare("INSERT INTO email_queue (id, company_id, rfq_id, recipient_email, email_type, subject, status, created_at, body_html) VALUES (?, ?, ?, ?, 'rfq_assigned', ?, 'pending', ?, ?)")
+          .bind(crypto.randomUUID(), companyId, rfqId, ownerEmail, subject, ts, html)
+      );
+    }
+  }
+
+  return stmts;
+}
+
+/**
+ * Helper: log a transition to activity + rfq_status_history.
+ */
+async function logTransition(db: D1Database, companyId: string, rfqId: string, userId: string, from: string, to: string, ts: string): Promise<void> {
+  try {
+    await db.batch([
+      db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description, metadata) VALUES (?, ?, 'status_changed', 'rfq', ?, ?, ?)")
+        .bind(crypto.randomUUID(), userId, rfqId, `Workflow: ${from} → ${to}`, JSON.stringify({ from, to })),
+      db.prepare("INSERT INTO rfq_status_history (id, company_id, rfq_id, old_status, new_status, changed_by, change_reason, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(crypto.randomUUID(), companyId, rfqId, from, to, userId, `Workflow: ${from} → ${to}`, ts),
+    ]);
+  } catch (_) {}
+}
+
 /**
  * Auto-advance RFQ from parallel_review → consolidation when all dept tasks are complete.
  * Call this after completing a department task.
@@ -513,6 +1060,33 @@ export async function autoAdvanceIfParallelComplete(
   companyId: string,
   userId: string
 ): Promise<boolean> {
+  // Dynamic engine path
+  if (await useDynamicWorkflow(db, companyId)) {
+    const state = await getWorkflowState(db, rfqId, companyId);
+    if (!state || !state.currentStep || !state.isParallelActive || state.activeParallelGroup === null) return false;
+
+    const groupComplete = await isParallelGroupComplete(db, rfqId, companyId, state.activeParallelGroup);
+    if (!groupComplete) {
+      // Also check legacy department_tasks table
+      const { complete } = await areParallelReviewsComplete(db, rfqId);
+      if (!complete) return false;
+    }
+
+    // Advance to the next step after the parallel group
+    const nextSteps = resolveNextSteps(state.allSteps, state.instance.current_sequence);
+    // The next step after a parallel group is the first step with sequence > all parallel steps in this group
+    const groupSteps = state.allSteps.filter(s => s.parallel_group === state.activeParallelGroup);
+    const maxGroupSeq = Math.max(...groupSteps.map(s => s.sequence));
+    const postGroupStep = state.allSteps.find(s => s.sequence > maxGroupSeq && s.is_parallel === 0);
+
+    if (postGroupStep) {
+      const result = await advanceWorkflow(db, rfqId, state.currentStep.department_name.toLowerCase().replace(/\s+/g, '_'), postGroupStep.department_name.toLowerCase().replace(/\s+/g, '_'), userId, companyId);
+      return result.success;
+    }
+    return false;
+  }
+
+  // Legacy path
   const rfq = await db.prepare("SELECT status FROM rfqs WHERE id = ? AND company_id = ?")
     .bind(rfqId, companyId).first<{ status: string }>();
 

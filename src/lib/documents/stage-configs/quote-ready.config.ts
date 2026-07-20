@@ -19,6 +19,7 @@ export const QUOTE_READY_CONFIG: StageDocumentConfig = {
   category: 'quote_ready_doc',
   write_access: ['customer_pricing', 'admin'],
   allowed_statuses: ['quote_ready'],
+  allowed_screen_keys: ['quote_preparation'],
   lock_mode: 'status',
   locked_statuses: ['quote_sent', 'won', 'lost'],
 

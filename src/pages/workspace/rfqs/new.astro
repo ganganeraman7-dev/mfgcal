@@ -284,6 +284,7 @@ if (Astro.request.method === 'POST') {
     const timelineDurations = form.getAll('timeline_duration[]');
     const timelineSequences = form.getAll('timeline_sequence[]');
     const timelineUsers = form.getAll('timeline_assigned_user[]');
+    const timelineIsParallel = form.getAll('timeline_is_parallel[]');
     if (timelineDeptIds.length > 0) {
       const stmts = [];
       for (let i = 0; i < timelineDeptIds.length; i++) {
@@ -291,7 +292,11 @@ if (Astro.request.method === 'POST') {
         const deptName = timelineDeptNames[i]?.toString() || '';
         const targetDate = timelineDates[i]?.toString() || '';
         const assignedUser = timelineUsers[i]?.toString() || null;
+        const isParallel = timelineIsParallel[i]?.toString() === '1';
         if (!deptId || !targetDate) continue;
+        // Only save parallel departments to rfq_department_targets
+        // Sequential departments are handled by the workflow engine step-by-step
+        if (!isParallel) continue;
         stmts.push(db.prepare(
           `INSERT INTO rfq_department_targets (id, company_id, rfq_id, department_id, department_name, target_date, assigned_to, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'not_started')`
         ).bind(crypto.randomUUID(), user.company_id, id, deptId, deptName, targetDate, assignedUser));
@@ -1527,6 +1532,7 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
           <input type="hidden" name="timeline_sequence[]" value="${step.sequence}" />
           <input type="hidden" name="timeline_duration[]" value="${step.duration_days || 1}" />
           <input type="hidden" name="timeline_assigned_user[]" value="${step.owner_id || ''}" />
+          <input type="hidden" name="timeline_is_parallel[]" value="${step.is_parallel ? '1' : '0'}" />
         </td>
         <td class="py-2.5 pr-3">
           <div class="flex items-center gap-2">

@@ -47,12 +47,13 @@ if (wfRole === 'business_development') {
 } else if (await (async () => {
   const DEPT_REVIEWER_ROLES = ['manufacturing_engineering','tool_engineering','material','sourcing'];
   try {
+    // NOTE: workflow_template_steps.department_id is NOT a FK to departments.id.
+    // Resolution goes through wts.department_name directly.
     const r = await db.prepare(
       `SELECT COUNT(*) as cnt FROM workflow_template_steps wts
        JOIN workflow_templates wt ON wts.template_id = wt.id
-       JOIN departments d ON wts.department_id = d.id
        WHERE wt.company_id = ? AND wt.is_active = 1 AND wts.is_parallel = 1
-         AND LOWER(REPLACE(d.department_name, ' ', '_')) = ?`
+         AND LOWER(REPLACE(wts.department_name, ' ', '_')) = ?`
     ).bind(user.company_id, wfRole).first<{ cnt: number }>();
     if ((r?.cnt || 0) > 0) return true;
     // No active template found — fall back to hardcoded department list
@@ -185,14 +186,13 @@ function humanizeActivity(desc: string): string {
       <p class="text-text-muted text-sm mt-1">
         {wfRole === 'business_development' && 'Customer & RFQ Acquisition'}
         {wfRole === 'product_development' && 'Technical RFQ Management'}
-        {wfRole === 'manufacturing_engineering' && 'Manufacturing Feasibility'}
-        {wfRole === 'tool_engineering' && 'Tooling Feasibility'}
-        {wfRole === 'material' && 'Raw Material Feasibility'}
-        {wfRole === 'sourcing' && 'Supplier & Bought-Out Part Reviews'}
         {wfRole === 'customer_pricing' && 'Costing & Quotation'}
         {wfRole === 'management' && 'Executive Overview'}
         {wfRole === 'admin' && 'System Administration'}
         {wfRole === 'read_only' && 'RFQ Status View'}
+        {!['business_development','product_development','customer_pricing','management','admin','read_only'].includes(wfRole) && (
+          (user.department || wfRole).replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase()) + ' Review'
+        )}
       </p>
     </div>
 

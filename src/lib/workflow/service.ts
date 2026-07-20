@@ -296,6 +296,16 @@ export async function transitionTaskStatus(
   const result = validateTaskTransition(req);
   if (!result.allowed) return { success: false, errors: result.errors };
 
+  // Document upload requirement: at least 1 document must be uploaded by the department before completing
+  if (toStatus === 'completed') {
+    const docCount = await db.prepare(
+      `SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND department_id = ?`
+    ).bind(task.rfq_id, companyId, task.department_id).first<{ cnt: number }>();
+    if (!docCount || docCount.cnt < 1) {
+      return { success: false, errors: [`Please upload at least one document for ${task.department_name} before completing the review.`] };
+    }
+  }
+
   const ts = now();
   const stmts: D1PreparedStatement[] = [
     db.prepare(`UPDATE rfq_department_tasks SET status = ?, remarks = ?, rejection_reason = ?, clarification_reason = ?, updated_at = ? WHERE id = ? AND company_id = ?`)

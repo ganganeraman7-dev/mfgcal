@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   can, permissions, isOwnerOrAdmin, isSuperAdmin,
-  canCreateRfqWorkflow, canAdvanceStage, canCompleteParallelReview,
+  canCreateRfqWorkflow,
   ALL_RESOURCES, ALL_PERMISSIONS, type Resource, type Permission,
 } from '../src/lib/rbac';
 import { getUserTier } from '../src/lib/workspaces';
@@ -58,13 +58,12 @@ describe('Business Development === Admin (permission parity)', () => {
     expect(getUserTier('admin' as any)).toBe('admin');
   });
 
-  it('lets BD create RFQs, advance any stage, and complete any review (like Admin)', () => {
+  it('lets BD create RFQs (like Admin has system override)', () => {
     expect(canCreateRfqWorkflow('business_development')).toBe(true);
     expect(canCreateRfqWorkflow('admin')).toBe(false);
-    // Any stage transition allowed for both
-    expect(canAdvanceStage('business_development', 'costing', 'quote_ready')).toBe(true);
-    expect(canAdvanceStage('business_development', 'management_review', 'quote_ready')).toBe(true);
-    expect(canCompleteParallelReview('business_development', 'manufacturing_engineering')).toBe(true);
+    // canAdvanceStage and canCompleteParallelReview were removed — workflow
+    // permission decisions now flow through the dynamic workflow engine
+    // (canUserActOnStep / isWorkflowOwnerDynamic) which grants BD universal access.
   });
 
   it('does NOT silently grant other departments admin permissions', () => {

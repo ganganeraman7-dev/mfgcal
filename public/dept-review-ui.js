@@ -24,8 +24,8 @@
 
     if (!rfqId || !deptSlug || !deptName || !deptId) return;
 
-    const API_URL = `/workspace/rfqs/${rfqId}/documents/${deptSlug}`;
-    const DOC_URL = `/workspace/rfqs/${rfqId}/documents`;
+    const API_URL = `/workspace/rfqs/${rfqId}/documents/${deptSlug}/`;
+    const DOC_URL = `/workspace/rfqs/${rfqId}/documents/`;
 
     // Instance state
     let data = null;

@@ -19,6 +19,7 @@ export const CUSTOMER_PRICING_CONFIG: StageDocumentConfig = {
   write_access: ['customer_pricing', 'admin', 'management'],
   delete_access: ['customer_pricing'],
   allowed_statuses: ['costing'],
+  allowed_screen_keys: ['cost_entry'],
   lock_mode: 'field',
 
   async getEnrichment(db: D1Database, rfqId: string, companyId: string, rfq: any) {

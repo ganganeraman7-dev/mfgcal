@@ -423,3 +423,81 @@ To delete old code after validation:
 All companies validated with flag ON. Do task #11: remove feature flag, 
 delete old hardcoded paths, keep only template-driven code.
 ```
+
+
+---
+
+## Phase 1: Screen Key Architecture (Post Task #15)
+
+**Date:** 2026-07-20
+**Status:** Implementing
+
+### Problem
+
+After Task #15 (dynamic workflow engine), the same department can appear at different workflow stages requiring different UIs. Example: "Commercial" at step 5 (cost sheets) vs step 7 (quotation form). The engine sets `rfq.status = department_slug`, and `resolveEffectiveStatus` maps by department name — but when the same department appears twice, there's no way to distinguish which UI to render.
+
+### Solution: `screen_key` on `workflow_template_steps`
+
+Each workflow step declares WHAT screen/UI to render via a `screen_key` field. This separates:
+- **WHO** performs the step → `department_id` / `department_name`
+- **WHEN** it happens → `sequence`
+- **WHAT** UI to render → `screen_key`
+
+### Schema Change
+
+```sql
+ALTER TABLE workflow_template_steps ADD COLUMN screen_key TEXT NOT NULL DEFAULT 'document_review';
+-- Also removes UNIQUE(template_id, department_id) to allow same dept multiple times.
+```
+
+### Built-in Screen Keys (Phase 1)
+
+| screen_key | UI Rendered | Legacy effectiveStatus |
+|---|---|---|
+| `intake_form` | RFQ creation, customer assignment, target dates | `new` |
+| `document_review` | Document upload, checklist, submit (generic) | `reviewing` |
+| `consolidation` | Merged review summary, annotations, handoff | `consolidation` |
+| `cost_entry` | Cost sheets, pricing docs, commercial data entry | `costing` |
+| `quote_preparation` | Quote Value, Currency, Validity, Terms, PDF, Send | `quote_ready` |
+| `management_approval` | View-only summary, Approve/Reject/Send-back | `management_review` |
+| `submission` | Send to customer, email, finalize | `quote_sent` |
+
+### Resolution Logic
+
+`resolveEffectiveStatus(db, companyId, rawStatus, rfqId?)`:
+1. If rawStatus is already a legacy status → return as-is
+2. If rfqId provided → lookup `workflow_instances.current_step_id` → get step's `screen_key` → map via `SCREEN_KEY_TO_LEGACY_STATUS`
+3. Fallback: match rawStatus against department names in template → use step's `screen_key`
+4. Deprecated fallback: canonical access_type mapping + positional inference
+
+### Example: Manufacturing Template (8-step)
+
+| Seq | Department | screen_key |
+|---|---|---|
+| 1 | Business Development | `intake_form` |
+| 2 | Product Development | `document_review` |
+| 3 | Manufacturing Engineering | `document_review` |
+| 3 | Mold Engineer | `document_review` |
+| 4 | Product Development | `consolidation` |
+| 5 | Commercial | `cost_entry` |
+| 6 | Management | `management_approval` |
+| 7 | Commercial | `quote_preparation` |
+| 8 | Business Development | `submission` |
+
+### Key Principles
+
+1. **Engine is blind** — The workflow engine does NOT interpret `screen_key`. It only manages progression, sequence, and parallel groups.
+2. **UI resolves from screen_key** — The rendering layer reads `screen_key` to determine which component/section to display.
+3. **Same department, different screens** — Commercial at step 5 gets cost_entry form; Commercial at step 7 gets quotation form.
+4. **Backward compatible** — Legacy workflows (flag OFF) ignore screen_key entirely. The `resolveEffectiveStatus` fallback chain handles pre-migration data.
+5. **Extensible** — New screen_keys can be registered without engine changes.
+
+### Migration Files
+
+- `071_workflow_step_screen_key.sql` — Adds column, rebuilds table without UNIQUE(template_id, department_id)
+- `072_seed_screen_keys.sql` — Seeds existing templates with correct screen_keys based on responsibility + position
+
+### Future Evolution (NOT implemented now)
+
+- **Phase 2:** Screen Templates with Action Profile, Validation Profile, Document Profile
+- **Phase 3:** Admin-configurable Screen Templates (no-code form builder)

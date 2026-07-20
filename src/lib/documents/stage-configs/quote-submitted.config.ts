@@ -71,6 +71,7 @@ export const QUOTE_SUBMITTED_CONFIG: StageDocumentConfig = {
   category: 'quote_submitted',
   write_access: ['customer_pricing', 'business_development', 'admin'],
   allowed_statuses: ['quote_sent'],
+  allowed_screen_keys: ['submission'],
   lock_mode: 'always',
   auto_lock_on_create: true,
   supports_put: false,

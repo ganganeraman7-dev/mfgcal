@@ -11,7 +11,7 @@ import { getVisibleActions, canPerformAction } from '../../../../lib/workflow/pe
 import { getStageLabel } from '../../../../lib/rfq-pipeline';
 import { resolveAccessType, canEditRfqHeader } from '../../../../lib/rbac';
 import { calculateReminderStatus, canSendReminder, canEscalate, getReminderHistory, type ReminderStatus, type ReminderHistoryEntry } from '../../../../lib/reminders/service';
-import { useDynamicWorkflow, getDepartmentLabelsMap, getParallelDepartments, buildOwnerMapFromTemplate, toDepartmentSlug, toDepartmentDomId, buildDeptCodeMapFromTemplate, getTemplateSteps, toAccessType } from '../../../../lib/workflow/template-service';
+import { useDynamicWorkflow, getDepartmentLabelsMap, getParallelDepartments, buildOwnerMapFromTemplate, toDepartmentSlug, toDepartmentDomId, buildDeptCodeMapFromTemplate, getTemplateSteps, toAccessType, resolveEffectiveStatus, resolveEffectiveAccessType } from '../../../../lib/workflow/template-service';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
@@ -91,6 +91,15 @@ try {
 } catch (e) {
   // Template tables may not exist yet — fall back to legacy mode
   isDynamic = false;
+}
+
+// Load template steps for dynamic workflow progress rendering
+let dynamicWorkflowSteps: { id: string; department_name: string; sequence: number; is_parallel: number; parallel_group: number | null }[] = [];
+if (isDynamic) {
+  try {
+    const steps = await getTemplateSteps(db, user.company_id!);
+    dynamicWorkflowSteps = steps;
+  } catch {}
 }
 
 // Handle POST actions
@@ -268,15 +277,17 @@ if (Astro.request.method === 'POST') {
   if (action === 'advance_status') {
     const newStatus = form.get('new_status')?.toString();
     if (newStatus) {
-      // Server-side permission enforcement
-      if (!canPerformAction({ currentStatus: rfq.status, userAccessType: resolveAccessType(user), userId: user.id, assignedUserId: rfq.assigned_to || rfq.rfq_owner_id || null }, newStatus)) {
+      // Server-side permission enforcement (resolve dynamic status for permission check)
+      const permStatus = isDynamic ? (await resolveEffectiveStatus(db, user.company_id!, rfq.status, rfqId).catch(() => rfq.status)) : rfq.status;
+      const permAccess = isDynamic ? (await resolveEffectiveAccessType(db, user.company_id!, resolveAccessType(user)).catch(() => resolveAccessType(user))) : resolveAccessType(user);
+      if (!canPerformAction({ currentStatus: permStatus, userAccessType: permAccess as any, userId: user.id, assignedUserId: rfq.assigned_to || rfq.rfq_owner_id || null }, newStatus)) {
         return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('You do not have permission to perform this action.')}`);
       }
       const { advanceWorkflow } = await import('../../../../lib/rfq-pipeline');
       // Quote Ready → Quote Sent: validate commercial fields are filled.
       // If incomplete, redirect to the commercial section so the user fills them.
       // If already complete, proceed with the workflow transition.
-      if (rfq.status === 'quote_ready' && newStatus === 'quote_sent') {
+      if (permStatus === 'quote_ready' && newStatus === 'quote_sent') {
         const missing: string[] = [];
         if (!rfq.quoted_price) missing.push('Quoted Price Per Piece');
         if (!rfq.total_quote_value) missing.push('Total Quote Value');
@@ -285,7 +296,7 @@ if (Astro.request.method === 'POST') {
         }
       }
       // PD Consolidation → Customer Pricing: validate all parallel reviews complete + min 1 consolidation document
-      if (rfq.status === 'consolidation' && newStatus === 'costing') {
+      if (permStatus === 'consolidation' && newStatus === 'costing') {
         // Check all parallel department reviews are completed
         const pendingDepts = await db.prepare(
           "SELECT d.department_name FROM rfq_department_tasks dt JOIN departments d ON dt.department_id = d.id WHERE dt.rfq_id = ? AND dt.company_id = ? AND dt.status != 'completed'"
@@ -307,7 +318,7 @@ if (Astro.request.method === 'POST') {
           .bind(lockTs, rfqId, user.company_id).run();
       }
       // Customer Pricing → Management Review: validate documents + quote info
-      if (rfq.status === 'costing' && newStatus === 'management_review') {
+      if (permStatus === 'costing' && newStatus === 'management_review') {
         const cpDocCount = await db.prepare(
           "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = 'customer_pricing'"
         ).bind(rfqId, user.company_id).first<{ cnt: number }>();
@@ -726,8 +737,8 @@ if (Astro.request.method === 'POST') {
 
     // Verify the task belongs to this user
     const task = await db.prepare(
-      "SELECT id, status, rfq_id FROM rfq_department_tasks WHERE id = ? AND assigned_to = ? AND company_id = ?"
-    ).bind(taskId, user.id, user.company_id).first<{ id: string; status: string; rfq_id: string }>();
+      "SELECT dt.id, dt.status, dt.rfq_id, dt.department_id, d.department_name FROM rfq_department_tasks dt JOIN departments d ON dt.department_id = d.id WHERE dt.id = ? AND dt.assigned_to = ? AND dt.company_id = ?"
+    ).bind(taskId, user.id, user.company_id).first<{ id: string; status: string; rfq_id: string; department_id: string; department_name: string }>();
 
     if (!task) {
       return Astro.redirect(`/workspace/rfqs/${rfqId}?error=Task not found or not assigned to you`);
@@ -762,9 +773,23 @@ if (Astro.request.method === 'POST') {
       };
 
       // Determine the source_type for document validation
+      // In dynamic mode, use the TASK's department (not user's access_type)
       let deptSourceType: string | null = null;
       let deptLabel: string = '';
-      if (DEPT_SOURCE_TYPE_MAP[userAt]) {
+
+      if (isDynamic && task.department_name) {
+        // Dynamic: resolve from the task's actual department
+        const taskDeptName = task.department_name;
+        const taskDeptAccessType = taskDeptName.toLowerCase().replace(/\s+/g, '_');
+        // Check if it has a legacy mapping
+        if (DEPT_SOURCE_TYPE_MAP[taskDeptAccessType]) {
+          deptSourceType = DEPT_SOURCE_TYPE_MAP[taskDeptAccessType].source_type;
+          deptLabel = DEPT_SOURCE_TYPE_MAP[taskDeptAccessType].label;
+        } else {
+          deptSourceType = taskDeptAccessType + '_review';
+          deptLabel = taskDeptName;
+        }
+      } else if (DEPT_SOURCE_TYPE_MAP[userAt]) {
         // Known legacy department
         deptSourceType = DEPT_SOURCE_TYPE_MAP[userAt].source_type;
         deptLabel = DEPT_SOURCE_TYPE_MAP[userAt].label;
@@ -857,7 +882,13 @@ let reviewActivities: Record<string, ReviewActivityRow[]> = {};
 let costingCompletion = 0;
 let quoteReadyCheck = { allowed: false, blockers: [] as string[] };
 
-if (rfq.status === 'costing' || rfq.status === 'quote_ready') {
+// Resolve effective status early for data loading decisions (dynamic workflow maps dept slugs to legacy statuses)
+let effectiveStatus = rfq.status as string;
+if (isDynamic) {
+  try { effectiveStatus = await resolveEffectiveStatus(db, user.company_id!, rfq.status, rfqId); } catch {}
+}
+
+if (effectiveStatus === 'costing' || effectiveStatus === 'quote_ready') {
   try {
     const catResult = await db.prepare("SELECT * FROM rfq_review_categories WHERE rfq_id = ? ORDER BY sort_order").bind(rfqId).all<any>();
     reviewCategories = catResult.results as ReviewCategoryRow[];
@@ -966,6 +997,17 @@ if (!bottleneck && parallelReviews.length > 0) {
 const userAccessType = resolveAccessType(user);
 const userCanEditHeader = canEditRfqHeader(userAccessType);
 
+// Dynamic workflow resolution: map dynamic department codes to legacy equivalents for UI rendering
+// When isDynamic=true, rfq.status might be 'commercial' (department slug) instead of 'costing' (legacy status).
+// Similarly, userAccessType might be 'commercial' instead of 'customer_pricing'.
+// These effective values are used for UI section visibility; raw values for workflow API calls.
+let effectiveAccessType = userAccessType as string;
+if (isDynamic) {
+  try {
+    effectiveAccessType = await resolveEffectiveAccessType(db, user.company_id!, userAccessType);
+  } catch { /* fall back to raw values if resolution fails */ }
+}
+
 // Department task assigned to the current user (for action buttons)
 const myDeptTask = deptTasks.find((t: any) => t.assigned_to === user.id);
 const isDeptReviewer = !!myDeptTask || await (async () => {
@@ -979,12 +1021,13 @@ const isDeptReviewer = !!myDeptTask || await (async () => {
   // Legacy path: hardcoded check
   const DEPT_REVIEWER_ROLES = ['manufacturing_engineering', 'tool_engineering', 'material', 'sourcing'];
   try {
+    // NOTE: workflow_template_steps.department_id is NOT a FK to departments.id.
+    // Resolution goes through wts.department_name directly.
     const result = await db.prepare(
       `SELECT COUNT(*) as cnt FROM workflow_template_steps wts
        JOIN workflow_templates wt ON wts.template_id = wt.id
-       JOIN departments d ON wts.department_id = d.id
        WHERE wt.company_id = ? AND wt.is_active = 1 AND wts.is_parallel = 1
-         AND LOWER(REPLACE(d.department_name, ' ', '_')) = ?`
+         AND LOWER(REPLACE(wts.department_name, ' ', '_')) = ?`
     ).bind(user.company_id, userAccessType).first<{ cnt: number }>();
     if ((result?.cnt || 0) > 0) return true;
     return DEPT_REVIEWER_ROLES.includes(userAccessType);
@@ -995,28 +1038,39 @@ const isDeptReviewer = !!myDeptTask || await (async () => {
 let userDeptStep: { department_name: string; slug: string; domId: string } | null = null;
 if (isDynamic && isDeptReviewer) {
   try {
-    const parallelDepts = await getParallelDepartments(db, user.company_id!);
-    const myDept = parallelDepts.find(d => toAccessType(d.department_name) === userAccessType);
-    if (myDept) {
+    // Priority 1: Use the department from the user's assigned task (most accurate)
+    if (myDeptTask) {
       userDeptStep = {
-        department_name: myDept.department_name,
-        slug: toDepartmentSlug(myDept.department_name),
-        domId: toDepartmentDomId(myDept.department_name),
+        department_name: myDeptTask.department_name,
+        slug: toDepartmentSlug(myDeptTask.department_name),
+        domId: toDepartmentDomId(myDeptTask.department_name),
       };
+    }
+    // Priority 2: Fall back to matching access_type against template parallel departments
+    if (!userDeptStep) {
+      const parallelDepts = await getParallelDepartments(db, user.company_id!);
+      const myDept = parallelDepts.find(d => toAccessType(d.department_name) === userAccessType);
+      if (myDept) {
+        userDeptStep = {
+          department_name: myDept.department_name,
+          slug: toDepartmentSlug(myDept.department_name),
+          domId: toDepartmentDomId(myDept.department_name),
+        };
+      }
     }
   } catch { /* template tables missing — skip dynamic section */ }
 }
 
 const workflowActions = getVisibleActions({
-  currentStatus: rfq.status,
-  userAccessType,
+  currentStatus: effectiveStatus,
+  userAccessType: effectiveAccessType as any,
   userId: user.id,
   assignedUserId: rfq.assigned_to || rfq.rfq_owner_id || null,
 });
 
 // Hide "Send for Management Review" button until Customer Pricing requirements are met
 let filteredWorkflowActions = workflowActions;
-if (rfq.status === 'costing' && workflowActions.some((a: any) => a.targetStatus === 'management_review')) {
+if (effectiveStatus === 'costing' && workflowActions.some((a: any) => a.targetStatus === 'management_review')) {
   const cpDocsReady = await db.prepare(
     "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = 'customer_pricing'"
   ).bind(rfqId, user.company_id).first<{ cnt: number }>();
@@ -1028,12 +1082,12 @@ if (rfq.status === 'costing' && workflowActions.some((a: any) => a.targetStatus 
 
 // Hide management_review APPROVE from top-right buttons — the Management Review panel handles approval with checklist gate
 // Send Back buttons remain in the header for quick access
-if (rfq.status === 'management_review') {
+if (effectiveStatus === 'management_review') {
   filteredWorkflowActions = filteredWorkflowActions.filter((a: any) => a.targetStatus !== 'quote_ready');
 }
 
 // Hide submit_quote from top-right buttons — the Quote Ready panel handles submission with checklist gate
-if (rfq.status === 'quote_ready') {
+if (effectiveStatus === 'quote_ready') {
   filteredWorkflowActions = filteredWorkflowActions.filter((a: any) => a.targetStatus !== 'quote_sent');
 }
 
@@ -1239,7 +1293,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
       <div class="flex gap-2 flex-wrap" id="header-actions">
         <div id="view-actions" class="flex gap-2 items-center flex-wrap">
           {/* Dynamic workflow actions — only visible to current stage owner */}
-          {rfq.status === 'management_review' && filteredWorkflowActions.length > 0 ? (
+          {effectiveStatus === 'management_review' && filteredWorkflowActions.length > 0 ? (
             <div class="flex gap-2">
               {filteredWorkflowActions.map(action => (
                 <button type="button" data-sendback-target={action.targetStatus === 'reviewing' ? 'product_development' : 'customer_pricing'} class:list={["px-4 py-2 text-white rounded-lg text-xs font-semibold transition-colors mgmt-header-sendback",
@@ -1318,7 +1372,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
       <!-- Main Content -->
       <div class="lg:col-span-2 space-y-6">
         {/* Management Send-Back Notice — visible to PD/Pricing when they need to correct and resubmit */}
-        {rfq.management_rejection_reason && ['reviewing', 'costing'].includes(rfq.status) && (
+        {rfq.management_rejection_reason && ['reviewing', 'costing'].includes(effectiveStatus) && (
         <div class="bg-warning/10 border border-warning/30 rounded-xl p-4">
           <div class="flex items-start gap-3">
             <svg class="w-5 h-5 text-warning shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z"/></svg>
@@ -1421,7 +1475,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         </div>
 
         <!-- Commercial & Quotation Section — Quote Ready stage, Customer Pricing only -->
-        {rfq.status === 'quote_ready' && userAccessType === 'customer_pricing' && (
+        {effectiveStatus === 'quote_ready' && effectiveAccessType === 'customer_pricing' && (
         <div id="commercial-quotation" class="bg-surface-card border border-border rounded-xl">
           {/* STATE: Draft saved — show compact summary */}
           {rfq.quoted_price ? (
@@ -1531,7 +1585,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
 
         <!-- Commercial & Quotation — Quote Sent/Submitted summary (Customer Pricing) -->
         <!-- Commercial & Quotation — Hidden in quote_sent (replaced by RFQ Closure section) -->
-        {rfq.status === 'quote_sent' && userAccessType === 'customer_pricing' && (
+        {effectiveStatus === 'quote_sent' && effectiveAccessType === 'customer_pricing' && (
         <Fragment />
         )}
 
@@ -2014,7 +2068,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
             </div>
           </div>
         </div>
-        <script src="/dept-review-ui.js" defer></script>
+        <script src="/dept-review-ui.js?v=20260720b" defer></script>
         )}
 
         <!-- Dynamic Department Review Documents (read-only after submission) -->
@@ -2052,7 +2106,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
             </div>
           </div>
         </div>
-        <script src="/dept-review-ui.js" defer></script>
+        <script src="/dept-review-ui.js?v=20260720b" defer></script>
         )}
 
         <!-- Legacy per-department sections (feature flag OFF) -->
@@ -2734,7 +2788,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         )}
 
         <!-- Customer Pricing Documents & Quote (shown during costing stage to customer_pricing, read-only after) -->
-        {rfq.status === 'costing' && userAccessType === 'customer_pricing' && (
+        {effectiveStatus === 'costing' && effectiveAccessType === 'customer_pricing' && (
         <div class="bg-surface-card border border-border rounded-xl mb-4 mt-4 overflow-hidden" id="customer-pricing-docs-section" data-rfq-id={rfqId} data-can-edit="true">
           <button type="button" id="customer-pricing-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
             <div class="flex items-center gap-2">
@@ -2826,7 +2880,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         )}
 
         <!-- Customer Pricing Documents (read-only for customer_pricing after costing stage, hidden in quote_sent — moved to archive) -->
-        {userAccessType === 'customer_pricing' && rfq.status !== 'costing' && ['management_review','won'].includes(rfq.status) && (
+        {effectiveAccessType === 'customer_pricing' && effectiveStatus !== 'costing' && ['management_review','won'].includes(effectiveStatus) && (
         <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="customer-pricing-docs-section" data-rfq-id={rfqId} data-can-edit="false">
           <button type="button" id="customer-pricing-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
             <div class="flex items-center gap-2">
@@ -2968,7 +3022,129 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
           <h2 class="text-xs font-semibold uppercase text-text-muted mb-2">Workflow Progress</h2>
           <!-- Sequential stages with parallel department block -->
           <div class="space-y-0.5">
-            {(() => {
+            {isDynamic && dynamicWorkflowSteps.length > 0 ? (() => {
+              // ─── DYNAMIC: Render from template steps ───
+              // Deduplicate by sequence (parallel steps share a sequence)
+              const seqGroups: { sequence: number; steps: typeof dynamicWorkflowSteps; isParallel: boolean }[] = [];
+              const seqSet = new Set<number>();
+              for (const step of dynamicWorkflowSteps) {
+                if (!seqSet.has(step.sequence)) {
+                  seqSet.add(step.sequence);
+                  const stepsAtSeq = dynamicWorkflowSteps.filter(s => s.sequence === step.sequence);
+                  seqGroups.push({ sequence: step.sequence, steps: stepsAtSeq, isParallel: stepsAtSeq[0].is_parallel === 1 });
+                }
+              }
+
+              // Determine current position: match rfq.status against step department names
+              const normalizedStatus = rfq.status?.toLowerCase().replace(/\s+/g, '_') || '';
+              let currentSeq = -1;
+
+              // Try workflow_instances first
+              // Match by department_name (normalized) against rfq.status
+              for (const step of dynamicWorkflowSteps) {
+                const stepCode = step.department_name.toLowerCase().replace(/\s+/g, '_');
+                if (stepCode === normalizedStatus || step.id === rfq.status) {
+                  currentSeq = step.sequence;
+                  break;
+                }
+              }
+
+              // If status is a legacy code, map it to a position
+              if (currentSeq === -1) {
+                const legacyMap: Record<string, number> = {
+                  'new': 1, 'rfq_received': 1,
+                  'reviewing': 2, 'rfq_preparation': 2,
+                  'parallel_review': dynamicWorkflowSteps.find(s => s.is_parallel === 1)?.sequence || 3,
+                  'department_reviews': dynamicWorkflowSteps.find(s => s.is_parallel === 1)?.sequence || 3,
+                };
+                const parallelSeqs = dynamicWorkflowSteps.filter(s => s.is_parallel === 1).map(s => s.sequence);
+                const maxParallelSeq = parallelSeqs.length > 0 ? Math.max(...parallelSeqs) : 2;
+                const seqAfterParallel = dynamicWorkflowSteps.filter(s => s.is_parallel === 0 && s.sequence > maxParallelSeq);
+                legacyMap['consolidation'] = seqAfterParallel[0]?.sequence || maxParallelSeq + 1;
+                legacyMap['development_consolidation'] = legacyMap['consolidation'];
+                legacyMap['costing'] = seqAfterParallel[1]?.sequence || seqAfterParallel[0]?.sequence || maxParallelSeq + 2;
+                legacyMap['pricing_review'] = legacyMap['costing'];
+                legacyMap['management_review'] = seqAfterParallel[2]?.sequence || seqAfterParallel[seqAfterParallel.length - 1]?.sequence || maxParallelSeq + 3;
+                legacyMap['quote_ready'] = seqAfterParallel[3]?.sequence || seqAfterParallel[seqAfterParallel.length - 1]?.sequence || maxParallelSeq + 4;
+                legacyMap['quote_sent'] = seqAfterParallel[4]?.sequence || Math.max(...dynamicWorkflowSteps.map(s => s.sequence));
+                legacyMap['quote_submitted'] = legacyMap['quote_sent'];
+                currentSeq = legacyMap[normalizedStatus] || -1;
+              }
+
+              // Terminal states
+              const isTerminal = ['won', 'lost', 'cancelled', 'completed'].includes(normalizedStatus);
+
+              const getGroupStatus = (seq: number) => {
+                if (isTerminal) return 'done';
+                if (currentSeq === -1) return 'pending';
+                if (seq < currentSeq) return 'done';
+                if (seq === currentSeq) return 'current';
+                return 'pending';
+              };
+
+              return (
+                <div>
+                  {seqGroups.map((group) => {
+                    const st = getGroupStatus(group.sequence);
+                    if (group.isParallel) {
+                      // Parallel group block
+                      return (
+                        <div class:list={["ml-2 border-l-2 pl-3 py-1 my-0.5", st === 'current' ? 'border-primary bg-primary/5 rounded-r-lg' : st === 'done' ? 'border-green-500' : 'border-border']}>
+                          <div class="flex items-center justify-between">
+                            <span class:list={["text-xs font-medium", st === 'current' ? 'text-primary' : st === 'done' ? 'text-green-400' : 'text-text-muted']}>
+                              Parallel Reviews {st === 'current' && '← Current'}
+                            </span>
+                            {deptTotal > 0 && <span class="text-[10px] text-text-muted">{deptCompleted}/{deptTotal}</span>}
+                          </div>
+                          {deptTasks.length > 0 ? deptTasks.map((t: any) => (
+                            <div class="flex items-center gap-1.5 py-0.5 text-[11px]">
+                              <span class:list={[t.status === 'completed' ? 'text-green-400' : t.status === 'in_progress' ? 'text-primary' : 'text-text-muted']}>{t.status === 'completed' ? '✓' : t.status === 'in_progress' ? '●' : '○'}</span>
+                              <span class:list={["flex-1", t.status === 'completed' ? 'text-green-400' : t.status === 'in_progress' ? 'text-text' : 'text-text-muted']}>{t.department_name}</span>
+                            </div>
+                          )) : (
+                            <div>
+                              {group.steps.map((step) => (
+                                <div class="flex items-center gap-1.5 py-0.5 text-[11px]">
+                                  <span class:list={[st === 'done' ? 'text-green-400' : 'text-text-muted']}>{st === 'done' ? '✓' : '○'}</span>
+                                  <span class:list={["flex-1", st === 'done' ? 'text-green-400' : 'text-text-muted']}>{step.department_name}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    } else {
+                      // Sequential step
+                      const step = group.steps[0];
+                      return (
+                        <div class="flex items-center gap-2 py-1">
+                          <div class:list={["w-4 h-4 rounded-full flex items-center justify-center text-[8px] font-bold shrink-0",
+                            st === 'done' ? 'bg-green-500 text-white' : st === 'current' ? 'bg-primary text-white ring-2 ring-primary/30' : 'bg-surface border border-border text-text-muted']}>
+                            {st === 'done' ? '✓' : st === 'current' ? '●' : ''}
+                          </div>
+                          <span class:list={["text-xs flex-1", st === 'current' ? 'text-primary font-medium' : st === 'done' ? 'text-green-400' : 'text-text-muted']}>
+                            {step.department_name}{st === 'current' && ' ← Current'}
+                          </span>
+                        </div>
+                      );
+                    }
+                  })}
+                  {/* Terminal state indicator */}
+                  {isTerminal && (
+                    <div class="flex items-center gap-2 py-1">
+                      <div class:list={["w-4 h-4 rounded-full flex items-center justify-center text-[8px] font-bold shrink-0",
+                        normalizedStatus === 'won' ? 'bg-green-500 text-white' : normalizedStatus === 'lost' ? 'bg-red-500 text-white' : 'bg-gray-500 text-white']}>
+                        {normalizedStatus === 'won' ? '✓' : normalizedStatus === 'lost' ? '✗' : '—'}
+                      </div>
+                      <span class:list={["text-xs font-medium", normalizedStatus === 'won' ? 'text-green-400' : normalizedStatus === 'lost' ? 'text-danger' : 'text-text-muted']}>
+                        {normalizedStatus === 'won' ? 'Won' : normalizedStatus === 'lost' ? 'Lost' : normalizedStatus === 'cancelled' ? 'Cancelled' : 'Completed'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            })() : (() => {
+              // ─── LEGACY: Hardcoded pipeline rendering (flag OFF) ───
               const stageOrder = ['new','reviewing','parallel_review','consolidation','costing','management_review','quote_ready','quote_sent','won'];
               const currentIdx = stageOrder.indexOf(rfq.status);
               const seqStages = [
@@ -3001,33 +3177,6 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
                       </div>
                       <span class:list={["text-xs flex-1", st === 'current' ? 'text-primary font-medium' : st === 'done' ? 'text-green-400' : 'text-text-muted']}>{s.label}{st === 'current' && ' ← Current'}</span>
                     </div>
-                    {/* Reminder actions: ONLY on the current active stage, ONLY for BD/Mgmt/Admin */}
-                    {st === 'current' && showReminderActions && reminderStatus.type !== 'normal' && (
-                      <div class="ml-6 mt-1 mb-2 p-2 bg-surface-elevated border border-border rounded-lg">
-                        <div class="flex items-center gap-2 mb-1.5">
-                          {currentStageOwnerName && <span class="text-[10px] text-text-muted">Owner: <span class="text-text font-medium">{currentStageOwnerName}</span></span>}
-                        </div>
-                        {/* Reminder Status Badge */}
-                        <div class="flex items-center gap-2 flex-wrap">
-                          {reminderStatus.type === 'due_soon' && (
-                            <span class="text-[10px] px-2 py-0.5 rounded-full bg-yellow-500/10 text-yellow-400 font-medium">🟡 Due in {reminderStatus.days_until_due} Day{reminderStatus.days_until_due !== 1 ? 's' : ''}</span>
-                          )}
-                          {reminderStatus.type === 'due_today' && (
-                            <span class="text-[10px] px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-400 font-medium">🟠 Due Today</span>
-                          )}
-                          {reminderStatus.type === 'overdue' && (
-                            <span class="text-[10px] px-2 py-0.5 rounded-full bg-red-500/10 text-danger font-medium">🔴 Overdue by {reminderStatus.days_overdue} Day{reminderStatus.days_overdue !== 1 ? 's' : ''}</span>
-                          )}
-                        </div>
-                        {/* Action Buttons */}
-                        <div class="flex gap-2 mt-2">
-                          <button type="button" id="btn-send-reminder" class="px-2.5 py-1 bg-primary hover:bg-primary-hover text-white rounded text-[10px] font-medium transition-colors">Send Reminder</button>
-                          {reminderStatus.type === 'overdue' && userCanEscalate && (
-                            <button type="button" id="btn-escalate" class="px-2.5 py-1 bg-danger hover:bg-danger/80 text-white rounded text-[10px] font-medium transition-colors">Escalate</button>
-                          )}
-                        </div>
-                      </div>
-                    )}
                   </div>
                 );
               };
@@ -3055,28 +3204,6 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
                         </div>
                       );
                     }) : <p class="text-[10px] text-text-muted italic">No departments assigned yet</p>}
-                    {/* Reminder actions for parallel_review stage */}
-                    {getStatus('parallel_review') === 'current' && showReminderActions && reminderStatus.type !== 'normal' && (
-                      <div class="mt-1.5 p-2 bg-surface-elevated border border-border rounded-lg">
-                        <div class="flex items-center gap-2 flex-wrap">
-                          {reminderStatus.type === 'due_soon' && (
-                            <span class="text-[10px] px-2 py-0.5 rounded-full bg-yellow-500/10 text-yellow-400 font-medium">🟡 Due in {reminderStatus.days_until_due} Day{reminderStatus.days_until_due !== 1 ? 's' : ''}</span>
-                          )}
-                          {reminderStatus.type === 'due_today' && (
-                            <span class="text-[10px] px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-400 font-medium">🟠 Due Today</span>
-                          )}
-                          {reminderStatus.type === 'overdue' && (
-                            <span class="text-[10px] px-2 py-0.5 rounded-full bg-red-500/10 text-danger font-medium">🔴 Overdue by {reminderStatus.days_overdue} Day{reminderStatus.days_overdue !== 1 ? 's' : ''}</span>
-                          )}
-                        </div>
-                        <div class="flex gap-2 mt-2">
-                          <button type="button" id="btn-send-reminder-parallel" class="btn-send-reminder-trigger px-2.5 py-1 bg-primary hover:bg-primary-hover text-white rounded text-[10px] font-medium transition-colors">Send Reminder</button>
-                          {reminderStatus.type === 'overdue' && userCanEscalate && (
-                            <button type="button" id="btn-escalate-parallel" class="btn-escalate-trigger px-2.5 py-1 bg-danger hover:bg-danger/80 text-white rounded text-[10px] font-medium transition-colors">Escalate</button>
-                          )}
-                        </div>
-                      </div>
-                    )}
                   </div>
                   {postParallel.map(s => renderStage(s))}
                 </div>
@@ -3084,7 +3211,6 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
             })()}
           </div>
         </div>
-
         {/* Reminder History — visible to BD/Mgmt/Admin only */}
         {showReminderActions && reminderHistory.length > 0 && (
           <div class="bg-surface-card border border-border rounded-xl p-3 mb-4">
@@ -3570,7 +3696,12 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
             const sentByPD = {};
             const producedByDept = {};
 
-            for (const dept of DEPT_ORDER) {
+            // Build dynamic dept list: known order first, then any additional departments from data
+            const KNOWN_DEPT_ORDER = ['Product Development','Manufacturing Engineering','Tool Engineering','Material','Sourcing','Quality','Customer Pricing','Management'];
+            const allDepts = Object.keys(deptDocs);
+            const dynamicDeptOrder = [...KNOWN_DEPT_ORDER.filter(d => allDepts.includes(d)), ...allDepts.filter(d => !KNOWN_DEPT_ORDER.includes(d))];
+
+            for (const dept of dynamicDeptOrder) {
               const docs = deptDocs[dept] || [];
               for (const doc of docs) {
                 if (doc.source_type === 'department_handoff') {
@@ -3584,7 +3715,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
             }
 
             // Render "Documents Sent for Review" (PD handoff)
-            const sentDepts = DEPT_ORDER.filter(d => (sentByPD[d] || []).length > 0);
+            const sentDepts = dynamicDeptOrder.filter(d => (sentByPD[d] || []).length > 0);
             if (sentDepts.length === 0) {
               sentContainer.innerHTML = '<p class="text-xs text-text-muted py-3 text-center">No documents sent for review yet.</p>';
             } else {
@@ -3614,7 +3745,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
             }
 
             // Render "Department Documents Produced"
-            const prodDepts = DEPT_ORDER.filter(d => (producedByDept[d] || []).length > 0);
+            const prodDepts = dynamicDeptOrder.filter(d => (producedByDept[d] || []).length > 0);
             if (prodDepts.length === 0) {
               producedCard.style.display = 'none';
             } else {

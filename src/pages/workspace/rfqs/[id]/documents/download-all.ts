@@ -37,12 +37,13 @@ export const GET: APIRoute = async ({ params, locals }) => {
   if (!isWorkflowParticipant) {
     const DEPT_REVIEWER_ROLES = ['manufacturing_engineering', 'tool_engineering', 'material', 'sourcing'];
     try {
+      // NOTE: workflow_template_steps.department_id is NOT a FK to departments.id.
+      // Resolution goes through wts.department_name directly.
       const r = await db.prepare(
         `SELECT COUNT(*) as cnt FROM workflow_template_steps wts
          JOIN workflow_templates wt ON wts.template_id = wt.id
-         JOIN departments d ON wts.department_id = d.id
          WHERE wt.company_id = ? AND wt.is_active = 1
-           AND LOWER(REPLACE(d.department_name, ' ', '_')) = ?`
+           AND LOWER(REPLACE(wts.department_name, ' ', '_')) = ?`
       ).bind(companyId, userAccessType).first<{ cnt: number }>();
       isWorkflowParticipant = (r?.cnt || 0) > 0 || DEPT_REVIEWER_ROLES.includes(userAccessType);
     } catch {

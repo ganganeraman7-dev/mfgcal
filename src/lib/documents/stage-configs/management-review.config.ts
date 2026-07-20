@@ -25,6 +25,7 @@ export const MANAGEMENT_REVIEW_CONFIG: StageDocumentConfig = {
   category: 'management_review_doc',
   write_access: ['management', 'admin'],
   allowed_statuses: ['management_review'],
+  allowed_screen_keys: ['management_approval'],
   lock_mode: 'status',
   locked_statuses: [...LOCKED_STATUSES],
 

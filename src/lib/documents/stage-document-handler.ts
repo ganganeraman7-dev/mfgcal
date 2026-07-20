@@ -59,8 +59,20 @@ export interface StageDocumentConfig {
   /**
    * RFQ statuses that allow uploads/mutations.
    * If empty/undefined, any status is allowed.
+   * NOTE: For dynamic workflows, prefer allowed_screen_keys instead.
    */
   allowed_statuses?: string[];
+
+  /**
+   * Workflow screen_keys that allow uploads/mutations.
+   * When set, the handler resolves the current workflow step's screen_key
+   * from workflow_instances and checks against this list.
+   * This enables template-driven validation without hardcoded status strings.
+   *
+   * Example: customer-pricing allows uploads when screen_key = 'cost_entry',
+   * regardless of whether rfq.status is 'costing' or 'commercial'.
+   */
+  allowed_screen_keys?: string[];
 
   /**
    * How to determine if documents are locked.
@@ -177,6 +189,92 @@ function validateFile(file: File, allowExtended = false): string | null {
 }
 
 export { json, hasWriteAccess, hasDeleteAccess, isLocked, validateFile };
+
+
+// ─── Workflow-Aware Status Validation ─────────────────────────────────────────
+
+/**
+ * Determines whether the current RFQ state allows document mutations for the given config.
+ *
+ * Resolution order:
+ * 1. If config has no allowed_statuses AND no allowed_screen_keys → always allowed.
+ * 2. Try direct match: rfq.status ∈ allowed_statuses (legacy workflows with standard statuses).
+ * 3. Try workflow engine: resolve current step's screen_key from workflow_instances,
+ *    then check screen_key ∈ allowed_screen_keys.
+ * 4. If both checks fail → blocked.
+ *
+ * This ensures:
+ * - Manufacturing workflows (rfq.status = 'costing') pass at step 2.
+ * - Dynamic workflows (rfq.status = 'commercial', screen_key = 'cost_entry') pass at step 3.
+ * - No hardcoded department names or workflow-specific statuses in the handler.
+ */
+async function isStatusAllowedForMutation(
+  db: D1Database,
+  rfq: { id: string; status: string },
+  companyId: string,
+  config: StageDocumentConfig
+): Promise<{ allowed: boolean; reason?: string }> {
+  const hasStatusRestriction = config.allowed_statuses && config.allowed_statuses.length > 0;
+  const hasScreenKeyRestriction = config.allowed_screen_keys && config.allowed_screen_keys.length > 0;
+
+  // No restrictions configured → always allowed
+  if (!hasStatusRestriction && !hasScreenKeyRestriction) {
+    return { allowed: true };
+  }
+
+  // Step 2: Direct legacy status match (fast path for manufacturing workflows)
+  if (hasStatusRestriction && config.allowed_statuses!.includes(rfq.status)) {
+    return { allowed: true };
+  }
+
+  // Step 3: Resolve current workflow step's screen_key from workflow_instances
+  if (hasScreenKeyRestriction) {
+    try {
+      const instance = await db.prepare(
+        `SELECT wts.screen_key
+         FROM workflow_instances wi
+         JOIN workflow_template_steps wts ON wi.current_step_id = wts.id
+         WHERE wi.rfq_id = ? AND wi.company_id = ? AND wi.status = 'active'
+         LIMIT 1`
+      ).bind(rfq.id, companyId).first<{ screen_key: string }>();
+
+      if (instance?.screen_key && config.allowed_screen_keys!.includes(instance.screen_key)) {
+        return { allowed: true };
+      }
+    } catch {
+      // workflow_instances table may not exist (pre-migration) — fall through
+    }
+  }
+
+  // Step 3b: If we have screen_key restrictions but no workflow_instances row,
+  // try resolving the rfq.status as a department slug → find matching template step → check screen_key.
+  // This handles the case where workflow_instances hasn't been backfilled for older RFQs.
+  if (hasScreenKeyRestriction) {
+    try {
+      const normalized = rfq.status.toLowerCase().replace(/[-\s]+/g, '_');
+      const stepByDeptName = await db.prepare(
+        `SELECT wts.screen_key
+         FROM workflow_template_steps wts
+         JOIN workflow_templates wt ON wts.template_id = wt.id
+         WHERE wt.company_id = ? AND wt.is_active = 1
+           AND LOWER(REPLACE(wts.department_name, ' ', '_')) = ?
+         LIMIT 1`
+      ).bind(companyId, normalized).first<{ screen_key: string }>();
+
+      if (stepByDeptName?.screen_key && config.allowed_screen_keys!.includes(stepByDeptName.screen_key)) {
+        return { allowed: true };
+      }
+    } catch {
+      // Template tables may not exist — fall through to rejection
+    }
+  }
+
+  // All checks failed
+  return {
+    allowed: false,
+    reason: `Cannot upload documents in current status: ${rfq.status}`,
+  };
+}
 
 
 // ─── Handler Factory ──────────────────────────────────────────────────────────
@@ -310,11 +408,10 @@ async function stagePOST(db: D1Database, storage: R2Bucket, config: StageDocumen
     .bind(rfqId, companyId).first<{ id: string; status: string }>();
   if (!rfq) return json({ error: 'RFQ not found' }, 404);
 
-  // Status check
-  if (config.allowed_statuses && config.allowed_statuses.length > 0) {
-    if (!config.allowed_statuses.includes(rfq.status)) {
-      return json({ error: `Cannot upload documents in current status: ${rfq.status}` }, 400);
-    }
+  // Status check — workflow-aware (resolves screen_key for dynamic workflows)
+  const statusCheck = await isStatusAllowedForMutation(db, rfq, companyId, config);
+  if (!statusCheck.allowed) {
+    return json({ error: statusCheck.reason }, 400);
   }
 
   // Lock check (existing docs locked = no more uploads)
@@ -361,10 +458,15 @@ async function stagePOST(db: D1Database, storage: R2Bucket, config: StageDocumen
 
   // If no custom department_id, look it up from config.dept_code
   if (!departmentId && config.dept_code) {
-    const dept = await db.prepare(
-      `SELECT id FROM departments WHERE company_id = ? AND department_code = ? LIMIT 1`
-    ).bind(companyId, config.dept_code).first<{ id: string }>();
-    departmentId = dept?.id || null;
+    if (config.dept_code.startsWith('__direct_id__')) {
+      // Dynamic department: dept_code contains the direct departments.id
+      departmentId = config.dept_code.replace('__direct_id__', '');
+    } else {
+      const dept = await db.prepare(
+        `SELECT id FROM departments WHERE company_id = ? AND department_code = ? LIMIT 1`
+      ).bind(companyId, config.dept_code).first<{ id: string }>();
+      departmentId = dept?.id || null;
+    }
   }
 
   const ip = getClientIp(request);
@@ -467,11 +569,10 @@ async function stagePUT(db: D1Database, storage: R2Bucket, config: StageDocument
     return json({ error: `Cannot replace a locked document. ${config.display_name} already submitted.` }, 403);
   }
 
-  // Status check
-  if (config.allowed_statuses && config.allowed_statuses.length > 0) {
-    if (!config.allowed_statuses.includes(rfq.status)) {
-      return json({ error: `Cannot modify documents in current status: ${rfq.status}` }, 400);
-    }
+  // Status check — workflow-aware (resolves screen_key for dynamic workflows)
+  const statusCheck = await isStatusAllowedForMutation(db, rfq, companyId, config);
+  if (!statusCheck.allowed) {
+    return json({ error: statusCheck.reason!.replace('upload', 'modify') }, 400);
   }
 
   const ip = getClientIp(request);
@@ -595,10 +696,10 @@ async function stageDELETE(db: D1Database, storage: R2Bucket, config: StageDocum
     return json({ error: `Cannot delete a locked document. ${config.display_name} already submitted.` }, 403);
   }
 
-  if (config.allowed_statuses && config.allowed_statuses.length > 0) {
-    if (!config.allowed_statuses.includes(rfq.status)) {
-      return json({ error: `Cannot delete documents in current status: ${rfq.status}` }, 400);
-    }
+  // Status check — workflow-aware (resolves screen_key for dynamic workflows)
+  const statusCheck = await isStatusAllowedForMutation(db, rfq, companyId, config);
+  if (!statusCheck.allowed) {
+    return json({ error: statusCheck.reason!.replace('upload', 'delete') }, 400);
   }
 
   const ip = getClientIp(request);

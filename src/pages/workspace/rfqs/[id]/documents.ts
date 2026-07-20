@@ -3,6 +3,7 @@ export const prerender = false;
 import type { APIRoute } from 'astro';
 import { resolveAccessType } from '../../../../lib/rbac';
 import { getClientIp } from '../../../../lib/audit';
+import { getTemplateSteps, toAccessType } from '../../../../lib/workflow/template-service';
 
 const ALLOWED_EXTENSIONS = new Set([
   'pdf', 'xlsx', 'xls', 'docx', 'doc', 'step', 'stp', 'dxf', 'dwg',
@@ -30,6 +31,19 @@ const DEPT_CODE_TO_NAME: Record<string, string> = {
   SOURCING: 'Sourcing',
   PRICING: 'Customer Pricing',
   MGMT: 'Management',
+};
+
+/**
+ * Map of known legacy source_type values to display names.
+ * Used as a fallback when department_id is NULL (documents uploaded before the fix).
+ */
+const SOURCE_TYPE_TO_NAME: Record<string, string> = {
+  mfg_review: 'Manufacturing Engineering',
+  tool_eng_review: 'Tool Engineering',
+  material_review: 'Material',
+  sourcing_review: 'Sourcing',
+  management_review: 'Management',
+  department_handoff: 'Product Development',
 };
 
 // ─── GET ─────────────────────────────────────────────────────────────────────
@@ -60,12 +74,13 @@ export const GET: APIRoute = async ({ params, url, locals }) => {
   if (!isWorkflowParticipant) {
     const DEPT_REVIEWER_ROLES = ['manufacturing_engineering', 'tool_engineering', 'material', 'sourcing'];
     try {
+      // NOTE: workflow_template_steps.department_id is NOT a FK to departments.id.
+      // Resolution goes through wts.department_name directly.
       const r = await db.prepare(
         `SELECT COUNT(*) as cnt FROM workflow_template_steps wts
          JOIN workflow_templates wt ON wts.template_id = wt.id
-         JOIN departments d ON wts.department_id = d.id
          WHERE wt.company_id = ? AND wt.is_active = 1
-           AND LOWER(REPLACE(d.department_name, ' ', '_')) = ?`
+           AND LOWER(REPLACE(wts.department_name, ' ', '_')) = ?`
       ).bind(companyId, userAccessType).first<{ cnt: number }>();
       isWorkflowParticipant = (r?.cnt || 0) > 0 || DEPT_REVIEWER_ROLES.includes(userAccessType);
     } catch {
@@ -105,11 +120,38 @@ export const GET: APIRoute = async ({ params, url, locals }) => {
   const customerDocs: any[] = [];
   const deptDocsMap: Record<string, any[]> = {};
 
+  // Build a dynamic source_type → department_name map from the workflow template.
+  // This resolves names for dynamically created departments (e.g., "Mold Engineer")
+  // whose documents may have department_id = NULL (uploaded before the dept_id fix).
+  let templateSourceTypeMap: Record<string, string> = {};
+  try {
+    const steps = await getTemplateSteps(db, companyId);
+    for (const step of steps) {
+      const accessType = toAccessType(step.department_name);
+      // Dynamic departments use source_type = accessType + '_review'
+      templateSourceTypeMap[accessType + '_review'] = step.department_name;
+      // Also map the plain access_type (for source_type values without '_review' suffix)
+      templateSourceTypeMap[accessType] = step.department_name;
+    }
+  } catch {
+    // Template lookup failed — fall through to static maps
+  }
+
   for (const doc of docs) {
     if (doc.source_type === 'customer') {
       customerDocs.push(doc);
     } else {
-      const deptName = doc.department_name || DEPT_CODE_TO_NAME[doc.department_code] || 'Unknown Department';
+      // Resolution order:
+      // 1. department_name from JOIN (department_id correctly stored and matched)
+      // 2. DEPT_CODE_TO_NAME for legacy department_code values
+      // 3. SOURCE_TYPE_TO_NAME for known legacy source_types
+      // 4. Workflow template lookup by source_type (handles dynamic departments)
+      // 5. Fallback: humanize source_type
+      const deptName = doc.department_name
+        || DEPT_CODE_TO_NAME[doc.department_code]
+        || SOURCE_TYPE_TO_NAME[doc.source_type]
+        || templateSourceTypeMap[doc.source_type]
+        || humanizeSourceType(doc.source_type);
       if (!deptDocsMap[deptName]) deptDocsMap[deptName] = [];
       deptDocsMap[deptName].push(doc);
     }
@@ -316,6 +358,22 @@ export const DELETE: APIRoute = async ({ params, request, locals }) => {
 };
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
+
+/**
+ * Convert a source_type string into a human-readable department name.
+ * e.g., "mold_engineer_review" → "Mold Engineer"
+ * Used as last-resort fallback when all other resolution methods fail.
+ */
+function humanizeSourceType(sourceType: string | null | undefined): string {
+  if (!sourceType) return 'Unknown Department';
+  // Strip common suffixes like '_review'
+  const base = sourceType.replace(/_review$/, '');
+  // Title-case each word
+  return base
+    .split('_')
+    .map(w => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
+}
 
 function json(data: any, status = 200): Response {
   return new Response(JSON.stringify(data), {

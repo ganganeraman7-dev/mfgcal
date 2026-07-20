@@ -142,11 +142,30 @@ for (const resource of Object.keys(MATRIX) as Resource[]) {
 // explicitly grant 'create' to BD here.
 MATRIX.rfqs.business_development = [...(MATRIX.rfqs.business_development ?? []), 'create'];
 
+/**
+ * Canonical access_type mapping — imported from the single source of truth.
+ *
+ * When the dynamic workflow flag is ON, template-service.getAssignableRoles() uses
+ * resolveCanonicalAccessType() to produce correct codes for the Team Settings dropdown.
+ * However, users who were ALREADY assigned incorrect codes before this fix need to be
+ * handled at read time. This map normalizes those codes.
+ *
+ * Only codes that differ from their canonical form need entries. For example,
+ * 'manufacturing_engineering' derived from "Manufacturing Engineering" is already correct.
+ */
+import { CANONICAL_ACCESS_TYPE_MAP } from './workflow/template-service';
+
 /** Resolve access_type from user object — prefers access_type, falls back to legacy role mapping */
 export function resolveAccessType(user: { access_type?: string | null; role?: string | null; department?: string | null }): string {
   // If user has an access_type set, use it directly (supports dynamic departments from template)
   if (user.access_type) {
     if (ACCESS_TYPES.includes(user.access_type as AccessType)) return user.access_type as AccessType;
+    // Normalize department-derived codes that should map to canonical legacy access_types.
+    // This handles the case where a user was assigned an access_type like 'costing'
+    // (derived from a template department named "Costing") via Team Settings,
+    // which should actually resolve to 'customer_pricing' for backward compatibility.
+    const normalized = CANONICAL_ACCESS_TYPE_MAP[user.access_type];
+    if (normalized) return normalized;
     // Dynamic department access_type (e.g. 'quality', 'compound_development') — pass through
     return user.access_type;
   }
@@ -250,6 +269,12 @@ export function getWorkflowRole(user: { access_type?: string | null; role?: stri
   return resolveAccessType(user);
 }
 
+/**
+ * @deprecated
+ * Legacy helper — RFQ creation gating. Not currently called by any runtime code.
+ * The actual creation check is inline in the RFQ creation endpoint.
+ * Scheduled for removal during Task #11 (Cleanup).
+ */
 export function canCreateRfqWorkflow(at: AccessType): boolean {
   return at === 'business_development';
 }
@@ -266,31 +291,6 @@ export function canCreateRfqWorkflow(at: AccessType): boolean {
  */
 export function canCreateRfqSystemOverride(at: AccessType, source: 'demo_seed' | 'migration' | 'system_test' | 'support'): boolean {
   return at === 'admin' && !!source;
-}
-
-export function canAdvanceStage(at: AccessType, currentStage: string, targetStage: string): boolean {
-  // Business Development has Admin-equivalent control over the workflow.
-  if (at === 'admin' || at === 'business_development') return true;
-  const allowed: [string, string, AccessType[]][] = [
-    ['new', 'reviewing', ['product_development', 'business_development']],
-    ['reviewing', 'parallel_review', ['product_development']],
-    ['reviewing', 'costing', ['product_development']],
-    ['parallel_review', 'consolidation', ['product_development']],
-    ['consolidation', 'costing', ['product_development']],
-    ['costing', 'management_review', ['customer_pricing']],
-    ['costing', 'quote_ready', ['customer_pricing']],
-    ['management_review', 'quote_ready', ['management']],
-    ['management_review', 'costing', ['management']],
-    ['quote_ready', 'quote_sent', ['business_development']],
-    ['quote_sent', 'won', ['business_development']],
-    ['quote_sent', 'lost', ['business_development']],
-  ];
-  return allowed.some(([from, to, roles]) => from === currentStage && to === targetStage && roles.includes(at));
-}
-
-export function canCompleteParallelReview(at: AccessType, reviewType: string): boolean {
-  if (at === 'admin' || at === 'business_development') return true;
-  return at === reviewType;
 }
 
 /**

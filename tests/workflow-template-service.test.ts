@@ -335,3 +335,116 @@ describe('toAccessType helper', () => {
     expect(toAccessType(undefined)).toBe('');
   });
 });
+
+
+// ─── Tests for resolveEffectiveStatus and resolveEffectiveAccessType ──────────
+import { resolveEffectiveStatus, resolveEffectiveAccessType } from '../src/lib/workflow/template-service';
+
+describe('resolveEffectiveStatus — dynamic department slug → legacy status', () => {
+  let db: D1Adapter;
+  const RUBBER_TEMPLATE_ID = 'rubber-template-2';
+
+  beforeEach(() => {
+    db = new D1Adapter();
+    db.seed('companies', [{ id: COMPANY_ID, use_dynamic_workflow: 1 }]);
+    db.seed('workflow_templates', [{
+      id: RUBBER_TEMPLATE_ID, company_id: COMPANY_ID, name: 'Custom Workflow B',
+      description: null, manufacturing_process: 'custom',
+      is_default: 1, is_active: 1, created_at: '2026-01-01 00:00:00'
+    }]);
+    // Template: BD → PD → [MFG_ENG, Mold Engineer] → Commercial → Management
+    db.seed('workflow_template_steps', [
+      { id: 'b1', template_id: RUBBER_TEMPLATE_ID, department_id: 'bd', department_name: 'Business Development', sequence: 1, duration_days: 0, is_parallel: 0, parallel_group: null, is_mandatory: 1 },
+      { id: 'b2', template_id: RUBBER_TEMPLATE_ID, department_id: 'pd', department_name: 'Product Development', sequence: 2, duration_days: 0, is_parallel: 0, parallel_group: null, is_mandatory: 1 },
+      { id: 'b3', template_id: RUBBER_TEMPLATE_ID, department_id: 'mfg', department_name: 'Manufacturing Engineering', sequence: 3, duration_days: 0, is_parallel: 1, parallel_group: 1, is_mandatory: 1 },
+      { id: 'b4', template_id: RUBBER_TEMPLATE_ID, department_id: 'mold', department_name: 'Mold Engineer', sequence: 3, duration_days: 0, is_parallel: 1, parallel_group: 1, is_mandatory: 1 },
+      { id: 'b5', template_id: RUBBER_TEMPLATE_ID, department_id: 'commercial', department_name: 'Commercial', sequence: 4, duration_days: 0, is_parallel: 0, parallel_group: null, is_mandatory: 1 },
+      { id: 'b6', template_id: RUBBER_TEMPLATE_ID, department_id: 'mgmt', department_name: 'Management', sequence: 5, duration_days: 0, is_parallel: 0, parallel_group: null, is_mandatory: 1 },
+    ]);
+  });
+
+  it('maps "commercial" to "costing" (second-to-last sequential = pricing stage)', async () => {
+    const result = await resolveEffectiveStatus(db as any, COMPANY_ID, 'commercial');
+    expect(result).toBe('costing');
+  });
+
+  it('maps "management" to "management_review" (last sequential = approval stage)', async () => {
+    const result = await resolveEffectiveStatus(db as any, COMPANY_ID, 'management');
+    expect(result).toBe('management_review');
+  });
+
+  it('maps "business_development" to "new" (first sequential = intake)', async () => {
+    const result = await resolveEffectiveStatus(db as any, COMPANY_ID, 'business_development');
+    expect(result).toBe('new');
+  });
+
+  it('maps "product_development" to "reviewing" (second sequential = technical)', async () => {
+    const result = await resolveEffectiveStatus(db as any, COMPANY_ID, 'product_development');
+    expect(result).toBe('reviewing');
+  });
+
+  it('maps parallel department slugs to "parallel_review"', async () => {
+    const result = await resolveEffectiveStatus(db as any, COMPANY_ID, 'manufacturing_engineering');
+    expect(result).toBe('parallel_review');
+  });
+
+  it('passes through legacy statuses unchanged', async () => {
+    expect(await resolveEffectiveStatus(db as any, COMPANY_ID, 'costing')).toBe('costing');
+    expect(await resolveEffectiveStatus(db as any, COMPANY_ID, 'management_review')).toBe('management_review');
+    expect(await resolveEffectiveStatus(db as any, COMPANY_ID, 'won')).toBe('won');
+    expect(await resolveEffectiveStatus(db as any, COMPANY_ID, 'parallel_review')).toBe('parallel_review');
+    expect(await resolveEffectiveStatus(db as any, COMPANY_ID, 'quote_ready')).toBe('quote_ready');
+  });
+
+  it('passes through unknown statuses unchanged', async () => {
+    const result = await resolveEffectiveStatus(db as any, COMPANY_ID, 'some_unknown_dept');
+    expect(result).toBe('some_unknown_dept');
+  });
+});
+
+describe('resolveEffectiveAccessType — dynamic department access → legacy access_type', () => {
+  let db: D1Adapter;
+  const RUBBER_TEMPLATE_ID = 'rubber-template-3';
+
+  beforeEach(() => {
+    db = new D1Adapter();
+    db.seed('companies', [{ id: COMPANY_ID, use_dynamic_workflow: 1 }]);
+    db.seed('workflow_templates', [{
+      id: RUBBER_TEMPLATE_ID, company_id: COMPANY_ID, name: 'Custom Workflow B',
+      description: null, manufacturing_process: 'custom',
+      is_default: 1, is_active: 1, created_at: '2026-01-01 00:00:00'
+    }]);
+    db.seed('workflow_template_steps', [
+      { id: 'b1', template_id: RUBBER_TEMPLATE_ID, department_id: 'bd', department_name: 'Business Development', sequence: 1, duration_days: 0, is_parallel: 0, parallel_group: null, is_mandatory: 1 },
+      { id: 'b2', template_id: RUBBER_TEMPLATE_ID, department_id: 'pd', department_name: 'Product Development', sequence: 2, duration_days: 0, is_parallel: 0, parallel_group: null, is_mandatory: 1 },
+      { id: 'b3', template_id: RUBBER_TEMPLATE_ID, department_id: 'mfg', department_name: 'Manufacturing Engineering', sequence: 3, duration_days: 0, is_parallel: 1, parallel_group: 1, is_mandatory: 1 },
+      { id: 'b4', template_id: RUBBER_TEMPLATE_ID, department_id: 'mold', department_name: 'Mold Engineer', sequence: 3, duration_days: 0, is_parallel: 1, parallel_group: 1, is_mandatory: 1 },
+      { id: 'b5', template_id: RUBBER_TEMPLATE_ID, department_id: 'commercial', department_name: 'Commercial', sequence: 4, duration_days: 0, is_parallel: 0, parallel_group: null, is_mandatory: 1 },
+      { id: 'b6', template_id: RUBBER_TEMPLATE_ID, department_id: 'mgmt', department_name: 'Management', sequence: 5, duration_days: 0, is_parallel: 0, parallel_group: null, is_mandatory: 1 },
+    ]);
+  });
+
+  it('maps "commercial" access to "customer_pricing" (second-to-last sequential = pricing)', async () => {
+    const result = await resolveEffectiveAccessType(db as any, COMPANY_ID, 'commercial');
+    expect(result).toBe('customer_pricing');
+  });
+
+  it('passes through already-recognized system types', async () => {
+    expect(await resolveEffectiveAccessType(db as any, COMPANY_ID, 'customer_pricing')).toBe('customer_pricing');
+    expect(await resolveEffectiveAccessType(db as any, COMPANY_ID, 'admin')).toBe('admin');
+    expect(await resolveEffectiveAccessType(db as any, COMPANY_ID, 'business_development')).toBe('business_development');
+    expect(await resolveEffectiveAccessType(db as any, COMPANY_ID, 'management')).toBe('management');
+    expect(await resolveEffectiveAccessType(db as any, COMPANY_ID, 'product_development')).toBe('product_development');
+  });
+
+  it('keeps parallel department access types unchanged (used for dept review matching)', async () => {
+    // Parallel departments keep their original access_type for matching dept review sections
+    const result = await resolveEffectiveAccessType(db as any, COMPANY_ID, 'mold_engineer');
+    expect(result).toBe('mold_engineer');
+  });
+
+  it('maps unknown access types that are not in template unchanged', async () => {
+    const result = await resolveEffectiveAccessType(db as any, COMPANY_ID, 'some_random_dept');
+    expect(result).toBe('some_random_dept');
+  });
+});

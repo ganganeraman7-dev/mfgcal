@@ -119,12 +119,17 @@ export async function resolveDepartmentConfig(
   const accessType = toAccessType(step.department_name);
   const sourceType = accessType + '_review';
   const storageFolder = slug;
-  const deptCode = step.department_id || slug.toUpperCase().replace(/-/g, '_');
+
+  // IMPORTANT: workflow_template_steps.department_id is an internal step identifier,
+  // NOT a FK to departments.id. We must resolve the real departments.id via department_name.
+  const dept = await db.prepare(
+    `SELECT id FROM departments WHERE company_id = ? AND LOWER(department_name) = LOWER(?) AND is_active = 1 LIMIT 1`
+  ).bind(companyId, step.department_name).first<{ id: string }>();
 
   return {
     access_type: accessType,
     source_type: sourceType,
-    dept_code: deptCode,
+    dept_code: dept ? ('__direct_id__' + dept.id) : '__none__',
     storage_folder: storageFolder,
     display_name: step.department_name,
   };
@@ -229,8 +234,23 @@ export async function handlePOST(db: D1Database, storage: R2Bucket, { params, re
   if (!config) return json({ error: 'Department not found' }, 404);
 
   // Only the owning department can upload their review documents
-  if (userAccessType !== config.access_type) {
-    return json({ error: `Only ${config.display_name} can upload review documents` }, 403);
+  // In dynamic mode: check if user is assigned to a task for this department
+  const isDynamicForPermCheck = await useDynamicWorkflow(db, companyId);
+  if (isDynamicForPermCheck) {
+    const hasTaskForDept = await db.prepare(
+      `SELECT dt.id FROM rfq_department_tasks dt
+       JOIN departments d ON dt.department_id = d.id
+       WHERE dt.rfq_id = ? AND dt.company_id = ? AND dt.assigned_to = ?
+         AND LOWER(REPLACE(d.department_name, ' ', '_')) = ?
+         AND dt.status NOT IN ('completed', 'rejected')`
+    ).bind(rfqId, companyId, user.id, config.access_type).first<{ id: string }>();
+    if (!hasTaskForDept && userAccessType !== 'admin' && userAccessType !== 'business_development') {
+      return json({ error: `Only assigned ${config.display_name} reviewers can upload documents` }, 403);
+    }
+  } else {
+    if (userAccessType !== config.access_type) {
+      return json({ error: `Only ${config.display_name} can upload review documents` }, 403);
+    }
   }
 
   // Verify RFQ belongs to this company
@@ -239,8 +259,19 @@ export async function handlePOST(db: D1Database, storage: R2Bucket, { params, re
   if (!rfq) return json({ error: 'RFQ not found' }, 404);
 
   // Only allow uploads during parallel review
-  if (rfq.status !== 'parallel_review') {
+  // Dynamic workflow: status may be a department code (e.g. 'mold_engineer', 'manufacturing_engineering')
+  // Legacy workflow: status is 'parallel_review'
+  if (!isDynamicForPermCheck && rfq.status !== 'parallel_review') {
     return json({ error: `Cannot upload review documents in current status: ${rfq.status}` }, 400);
+  }
+  if (isDynamicForPermCheck) {
+    // In dynamic mode, allow uploads if the user has an active (non-completed) department task for this RFQ
+    const activeTask = await db.prepare(
+      `SELECT id FROM rfq_department_tasks WHERE rfq_id = ? AND company_id = ? AND assigned_to = ? AND status NOT IN ('completed', 'rejected')`
+    ).bind(rfqId, companyId, user.id).first<{ id: string }>();
+    if (!activeTask) {
+      return json({ error: `Cannot upload review documents: no active task assigned to you for this RFQ.` }, 400);
+    }
   }
 
   // Check if documents are already locked (review already submitted)
@@ -272,12 +303,23 @@ export async function handlePOST(db: D1Database, storage: R2Bucket, { params, re
     return json({ error: `File type .${ext} is not allowed. Allowed: ${[...ALLOWED_EXTENSIONS].join(', ')}` }, 400);
   }
 
-  // Get the department ID for this company
-  const dept = await db.prepare(
-    `SELECT id FROM departments WHERE company_id = ? AND department_code = ? LIMIT 1`
-  ).bind(companyId, config.dept_code).first<{ id: string }>();
-
-  const departmentId = dept?.id || null;
+  // Get the real department ID from the departments table for this company.
+  // NOTE: workflow_template_steps.department_id is NOT a FK to departments.id.
+  // Resolution MUST go through department_name or department_code.
+  let departmentId: string | null = null;
+  if (config.dept_code.startsWith('__direct_id__')) {
+    // Dynamic department: already resolved to real departments.id during resolveDepartmentConfig()
+    departmentId = config.dept_code.replace('__direct_id__', '') || null;
+  } else if (config.dept_code === '__none__') {
+    // Department not found in departments table — use NULL (FK allows NULL via ON DELETE SET NULL)
+    departmentId = null;
+  } else {
+    // Legacy department: look up by department_code
+    const dept = await db.prepare(
+      `SELECT id FROM departments WHERE company_id = ? AND department_code = ? LIMIT 1`
+    ).bind(companyId, config.dept_code).first<{ id: string }>();
+    departmentId = dept?.id || null;
+  }
 
   const ip = getClientIp(request);
   const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);

@@ -31,16 +31,19 @@ if (Astro.request.method === 'POST') {
         const sequences = form.getAll('step_sequence[]');
         const parallels = form.getAll('step_parallel[]');
         const pGroups = form.getAll('step_pgroup[]');
+        const screenKeys = form.getAll('step_screen_key[]');
         for (let i = 0; i < deptNames.length; i++) {
           const dName = deptNames[i]?.toString().trim();
           if (!dName) continue;
           const pgVal = pGroups[i]?.toString();
-          await db.prepare("INSERT INTO workflow_template_steps (id, template_id, department_id, department_name, sequence, duration_days, is_parallel, parallel_group) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+          const screenKey = screenKeys[i]?.toString() || 'document_review';
+          await db.prepare("INSERT INTO workflow_template_steps (id, template_id, department_id, department_name, sequence, duration_days, is_parallel, parallel_group, screen_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(crypto.randomUUID(), id, crypto.randomUUID(), dName,
               parseInt(sequences[i]?.toString() || String(i + 1)),
               0,
               parallels[i]?.toString() === '1' ? 1 : 0,
-              (pgVal && pgVal !== '' && pgVal !== '—') ? parseInt(pgVal) : null
+              (pgVal && pgVal !== '' && pgVal !== '—') ? parseInt(pgVal) : null,
+              screenKey
             ).run();
         }
         success = `Template "${name}" created.`;
@@ -138,6 +141,7 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
                   <thead><tr class="border-b border-border text-text-muted">
                     <th class="py-1.5 text-left font-medium w-12">Seq</th>
                     <th class="py-1.5 text-left font-medium">Department</th>
+                    <th class="py-1.5 text-left font-medium">Screen</th>
                     <th class="py-1.5 text-left font-medium w-24">Type</th>
                     <th class="py-1.5 text-left font-medium w-16">Group</th>
                   </tr></thead>
@@ -146,6 +150,7 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
                       <tr class="border-b border-border/50">
                         <td class="py-1.5">{s.sequence}</td>
                         <td class="py-1.5 font-medium">{s.department_name}</td>
+                        <td class="py-1.5"><span class="px-1.5 py-0.5 bg-surface-elevated text-text-muted rounded text-[10px]">{s.screen_key || 'document_review'}</span></td>
                         <td class="py-1.5">
                           {s.is_parallel ? <span class="px-1.5 py-0.5 bg-blue-500/10 text-blue-400 rounded text-[10px]">Parallel</span> : <span class="text-text-muted">Sequential</span>}
                         </td>
@@ -202,8 +207,8 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
               <button type="button" id="add-step-btn" class="text-xs px-3 py-1.5 border border-border rounded-lg hover:bg-surface-elevated">+ Add Step</button>
             </div>
             <div id="steps-container" class="space-y-2">
-              <div class="grid grid-cols-[50px_1fr_60px_60px_30px] gap-2 text-xs text-text-muted font-medium px-1">
-                <span>Seq</span><span>Department</span><span>Parallel</span><span>Group</span><span></span>
+              <div class="grid grid-cols-[50px_1fr_1fr_60px_60px_30px] gap-2 text-xs text-text-muted font-medium px-1">
+                <span>Seq</span><span>Department</span><span>Screen</span><span>Parallel</span><span>Group</span><span></span>
               </div>
             </div>
           </div>
@@ -218,22 +223,34 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
 <script define:vars={{ departments }}>
   const container = document.getElementById('steps-container');
   const depts = departments;
+  const SCREEN_KEYS = [
+    { code: 'intake_form', label: 'Intake Form' },
+    { code: 'document_review', label: 'Document Review' },
+    { code: 'consolidation', label: 'Consolidation' },
+    { code: 'cost_entry', label: 'Cost Entry' },
+    { code: 'quote_preparation', label: 'Quote Preparation' },
+    { code: 'management_approval', label: 'Mgmt Approval' },
+    { code: 'submission', label: 'Submission' },
+  ];
   let stepCount = 0;
 
-  function addStep(seq, name, parallel, group) {
+  function addStep(seq, name, parallel, group, screenKey) {
     stepCount++;
     const s = seq || stepCount;
+    const sk = screenKey || 'document_review';
     const div = document.createElement('div');
-    div.className = 'step-row grid grid-cols-[50px_1fr_60px_60px_30px] gap-2 items-center';
+    div.className = 'step-row grid grid-cols-[50px_1fr_1fr_60px_60px_30px] gap-2 items-center';
     const options = depts.length > 0
       ? `<option value="">(select department)</option>` + depts.map(d => `<option value="${d}" ${d === (name||'') ? 'selected' : ''}>${d}</option>`).join('')
       : '';
+    const screenOptions = SCREEN_KEYS.map(k => `<option value="${k.code}" ${k.code === sk ? 'selected' : ''}>${k.label}</option>`).join('');
     div.innerHTML = `
       <input type="number" name="step_sequence[]" value="${s}" min="1" class="px-2 py-1.5 bg-surface-elevated border border-border rounded text-xs text-center focus:outline-none focus:border-primary" />
       ${depts.length > 0
         ? `<select name="step_dept_name[]" required class="px-2 py-1.5 bg-surface-elevated border border-border rounded text-xs focus:outline-none focus:border-primary">${options}</select>`
         : `<input type="text" name="step_dept_name[]" value="${name || ''}" required placeholder="Department Name" class="px-2 py-1.5 bg-surface-elevated border border-border rounded text-xs focus:outline-none focus:border-primary" />`
       }
+      <select name="step_screen_key[]" class="px-2 py-1.5 bg-surface-elevated border border-border rounded text-xs focus:outline-none focus:border-primary">${screenOptions}</select>
       <select name="step_parallel[]" class="px-1 py-1.5 bg-surface-elevated border border-border rounded text-xs focus:outline-none focus:border-primary" onchange="window._recalc && window._recalc()">
         <option value="0"${!parallel ? ' selected' : ''}>No</option>
         <option value="1"${parallel ? ' selected' : ''}>Yes</option>

@@ -18,6 +18,7 @@ export const DEPARTMENT_HANDOFF_CONFIG: StageDocumentConfig = {
   category: 'department_handoff',
   write_access: ['product_development'],
   allowed_statuses: ['reviewing', 'rfq_preparation'],
+  allowed_screen_keys: ['document_review'],
   lock_mode: 'field',
 
   async extraPostFields(formData, db, rfqId, companyId) {

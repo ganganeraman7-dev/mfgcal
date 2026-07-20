@@ -22,7 +22,39 @@ export interface TemplateStep {
   is_parallel: number; // 0 or 1
   parallel_group: number | null;
   is_mandatory: number;
+  screen_key: string; // UI screen to render: intake_form, document_review, cost_entry, quote_preparation, management_approval, consolidation, submission
 }
+
+/**
+ * Built-in screen_key values (Phase 1).
+ * The workflow engine does NOT interpret these — they are metadata for the UI layer.
+ */
+export const SCREEN_KEYS = [
+  'intake_form',          // RFQ creation, customer assignment, target dates
+  'document_review',      // Document upload, checklist, submit (generic)
+  'consolidation',        // Merged review summary, annotations, handoff docs
+  'cost_entry',           // Cost sheets, pricing documents, commercial data entry
+  'quote_preparation',    // Quote Value, Currency, Validity, Terms, PDF, Send Quote
+  'management_approval',  // View-only summary, Approve/Reject/Send-back
+  'submission',           // Send to customer, email, finalize
+] as const;
+
+export type ScreenKey = typeof SCREEN_KEYS[number];
+
+/**
+ * Maps screen_key → legacy effectiveStatus for backward-compatible UI rendering.
+ * This is the bridge between the new screen_key architecture and the existing
+ * UI conditions that check effectiveStatus === 'costing', 'quote_ready', etc.
+ */
+export const SCREEN_KEY_TO_LEGACY_STATUS: Record<string, string> = {
+  intake_form: 'new',
+  document_review: 'reviewing',
+  consolidation: 'consolidation',
+  cost_entry: 'costing',
+  quote_preparation: 'quote_ready',
+  management_approval: 'management_review',
+  submission: 'quote_sent',
+};
 
 export interface WorkflowTemplate {
   id: string;
@@ -135,14 +167,22 @@ export async function isReviewDepartment(db: D1Database, companyId: string, dept
 /**
  * Find which step in the template a given access_type/department_name owns.
  * Matches by normalizing department_name to access_type format (lowercase, underscored).
+ * Also checks canonical access_type codes (e.g. 'customer_pricing' matches "Costing" dept).
  */
 export async function getStepForAccessType(db: D1Database, companyId: string, accessType: string): Promise<TemplateStep | null> {
   const steps = await getTemplateSteps(db, companyId);
   const normalized = accessType.toLowerCase().replace(/\s+/g, '_');
-  return steps.find(s =>
+
+  // Direct match: department_name derived code matches the input
+  const direct = steps.find(s =>
     s.department_name.toLowerCase().replace(/\s+/g, '_') === normalized ||
     s.department_id === accessType
-  ) || null;
+  );
+  if (direct) return direct;
+
+  // Reverse canonical match: input is a canonical code (e.g. 'customer_pricing')
+  // that maps to a template department via resolveCanonicalAccessType
+  return steps.find(s => resolveCanonicalAccessType(s.department_name) === accessType) || null;
 }
 
 /**
@@ -223,18 +263,28 @@ export async function getDepartmentLabel(db: D1Database, companyId: string, dept
     s.department_id === deptNameOrCode
   );
   if (match) return match.department_name;
+  // Reverse canonical match: 'customer_pricing' → find "Costing" step
+  const canonicalMatch = steps.find(s => resolveCanonicalAccessType(s.department_name) === deptNameOrCode);
+  if (canonicalMatch) return canonicalMatch.department_name;
   // Fallback: convert code to title case
   return deptNameOrCode.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 }
 
 /**
  * Get all department labels as a map (access_type_code → display name).
+ * Uses canonical access_type codes as keys for backward compatibility.
  */
 export async function getDepartmentLabelsMap(db: D1Database, companyId: string): Promise<Record<string, string>> {
   const steps = await getTemplateSteps(db, companyId);
   const map: Record<string, string> = {};
   for (const s of steps) {
-    map[toAccessType(s.department_name)] = s.department_name;
+    // Map both the raw derived code and the canonical code (they may differ)
+    const raw = toAccessType(s.department_name);
+    const canonical = resolveCanonicalAccessType(s.department_name);
+    map[raw] = s.department_name;
+    if (canonical !== raw) {
+      map[canonical] = s.department_name;
+    }
   }
   return map;
 }
@@ -242,20 +292,64 @@ export async function getDepartmentLabelsMap(db: D1Database, companyId: string):
 // ─── Team Management ──────────────────────────────────────────────────────────
 
 /**
+ * Canonical access_type map for department names whose derived code (via toAccessType)
+ * does NOT match the legacy canonical access_type used throughout the system.
+ *
+ * For example, the "Costing" department in a workflow template would naively derive
+ * `'costing'` via toAccessType, but the canonical access_type expected by the dashboard,
+ * work queue, permissions engine, and rbac is `'customer_pricing'`.
+ *
+ * This map ensures backward compatibility: the Team Settings dropdown always assigns
+ * the CORRECT canonical access_type regardless of how the department is named in
+ * the template.
+ *
+ * NOTE: Department names that already match their canonical code (e.g.
+ * "Business Development" → "business_development") don't need entries here.
+ */
+export const CANONICAL_ACCESS_TYPE_MAP: Record<string, string> = {
+  costing: 'customer_pricing',
+  pricing: 'customer_pricing',
+  customer_pricing: 'customer_pricing',
+  commercial: 'customer_pricing',
+  quotation: 'customer_pricing',
+  quotations: 'customer_pricing',
+};
+
+/**
+ * Resolves the canonical access_type for a department name from the template.
+ * Uses CANONICAL_ACCESS_TYPE_MAP for known mismatches, falls back to toAccessType().
+ */
+function resolveCanonicalAccessType(departmentName: string): string {
+  const derived = toAccessType(departmentName);
+  return CANONICAL_ACCESS_TYPE_MAP[derived] || derived;
+}
+
+/**
  * Get assignable access types for a company.
  * System roles (admin, management, read_only) + department names from template.
+ *
+ * Uses resolveCanonicalAccessType to ensure that template department names are
+ * mapped to their legacy canonical access_type codes (e.g. "Costing" → "customer_pricing")
+ * so that dashboard routing, permissions, and work queue continue to work correctly.
  */
 export async function getAssignableRoles(db: D1Database, companyId: string): Promise<{ code: string; label: string }[]> {
   const SYSTEM_ROLES = [
     { code: 'admin', label: 'Admin' },
+    { code: 'management', label: 'Management' },
     { code: 'read_only', label: 'Read Only' },
   ];
 
   const steps = await getTemplateSteps(db, companyId);
-  const templateRoles = steps.map(s => ({
-    code: toAccessType(s.department_name),
-    label: s.department_name,
-  }));
+  const templateRoles = steps
+    .filter(s => {
+      // Exclude departments that are already covered by system roles
+      const canonical = resolveCanonicalAccessType(s.department_name);
+      return !SYSTEM_ROLES.some(sr => sr.code === canonical);
+    })
+    .map(s => ({
+      code: resolveCanonicalAccessType(s.department_name),
+      label: s.department_name,
+    }));
 
   // Deduplicate (parallel depts may have same name across steps)
   const seen = new Set<string>();
@@ -287,10 +381,15 @@ export async function getKpiProfile(db: D1Database, companyId: string, accessTyp
   if (steps.length === 0) return 'generic';
 
   const normalized = accessType.toLowerCase().replace(/\s+/g, '_');
-  const userStep = steps.find(s =>
+  let userStep = steps.find(s =>
     s.department_name.toLowerCase().replace(/\s+/g, '_') === normalized ||
     s.department_id === accessType
   );
+
+  // Reverse canonical match: input is a canonical code (e.g. 'customer_pricing')
+  if (!userStep) {
+    userStep = steps.find(s => resolveCanonicalAccessType(s.department_name) === accessType);
+  }
 
   if (!userStep) return 'generic';
 
@@ -314,7 +413,7 @@ export async function getKpiProfile(db: D1Database, companyId: string, accessTyp
 
 /**
  * Validate that an access_type is valid for a company.
- * Checks system roles + template departments.
+ * Checks system roles + template departments + canonical access_type codes.
  */
 export async function isValidAccessType(db: D1Database, companyId: string, accessType: string): Promise<boolean> {
   const SYSTEM_TYPES = ['admin', 'management', 'read_only'];
@@ -322,10 +421,18 @@ export async function isValidAccessType(db: D1Database, companyId: string, acces
 
   const steps = await getTemplateSteps(db, companyId);
   const normalized = accessType.toLowerCase().replace(/\s+/g, '_');
-  return steps.some(s =>
+
+  // Direct match against template department names (converted to access_type format)
+  const directMatch = steps.some(s =>
     s.department_name.toLowerCase().replace(/\s+/g, '_') === normalized ||
     s.department_id === accessType
   );
+  if (directMatch) return true;
+
+  // Also check if this is a canonical code that maps to a template department
+  // (e.g. 'customer_pricing' is valid if 'Costing' department exists in the template)
+  const canonicalCodes = steps.map(s => resolveCanonicalAccessType(s.department_name));
+  return canonicalCodes.includes(accessType);
 }
 
 /**
@@ -339,10 +446,14 @@ export async function getStepByDepartmentCode(
 ): Promise<TemplateStep | null> {
   const steps = await getTemplateSteps(db, companyId);
   const normalized = deptCode.toLowerCase().replace(/[-\s]+/g, '_');
+  // Also try without common suffixes like '_review' (added by toDepartmentSlug)
+  const withoutReviewSuffix = normalized.replace(/_review$/, '');
   return steps.find(s =>
     s.department_name.toLowerCase().replace(/\s+/g, '_') === normalized ||
+    s.department_name.toLowerCase().replace(/\s+/g, '_') === withoutReviewSuffix ||
     s.department_id === deptCode ||
-    toAccessType(s.department_name) === normalized
+    toAccessType(s.department_name) === normalized ||
+    toAccessType(s.department_name) === withoutReviewSuffix
   ) || null;
 }
 
@@ -427,14 +538,14 @@ export function toDepartmentDomId(deptName: string): string {
   // Known IDs for backward compatibility (not strictly needed but cleaner)
   const KNOWN_IDS: Record<string, string> = {
     manufacturing_engineering: 'mfg',
-    tool_engineering: 'tool-eng',
+    tool_engineering: 'tool_eng',
     material: 'material',
     sourcing: 'sourcing',
   };
   const code = toAccessType(deptName);
   if (KNOWN_IDS[code]) return KNOWN_IDS[code];
-  // Generic: kebab-case, abbreviate words > 3 chars
-  return deptName.toLowerCase().replace(/\s+/g, '-');
+  // Generic: underscore-separated (must be valid in JS identifiers for onclick handlers)
+  return deptName.toLowerCase().replace(/\s+/g, '_');
 }
 
 /**
@@ -474,4 +585,150 @@ export async function buildDeptCodeMapFromTemplate(db: D1Database, companyId: st
   };
 }
 
-export { toAccessType };
+/**
+ * Resolve a dynamic workflow status code (department slug) to its logical legacy equivalent.
+ *
+ * RESOLUTION ORDER (Phase 1 screen_key architecture):
+ * 1. If rawStatus is already a recognized legacy status → return as-is
+ * 2. If rfqId is provided → look up workflow_instances.current_step_id → use step's screen_key
+ * 3. If screen_key found → map via SCREEN_KEY_TO_LEGACY_STATUS
+ * 4. Fallback: match rawStatus against step department names (legacy behavior)
+ *    - Parallel step → 'parallel_review'
+ *    - Step has screen_key → use it
+ *    - Canonical access_type mapping (deprecated fallback)
+ *    - Positional inference (deprecated fallback)
+ *
+ * @param rfqId - Optional. When provided, enables precise step lookup via workflow_instances.
+ * @returns The legacy status equivalent for UI section rendering.
+ */
+export async function resolveEffectiveStatus(db: D1Database, companyId: string, rawStatus: string, rfqId?: string): Promise<string> {
+  // If it's already a recognized legacy status, return as-is
+  const LEGACY_STATUSES = [
+    'new', 'rfq_received', 'reviewing', 'rfq_preparation', 'parallel_review',
+    'department_reviews', 'consolidation', 'development_consolidation',
+    'costing', 'pricing_review', 'management_review', 'quote_ready',
+    'quote_sent', 'quote_submitted', 'won', 'lost', 'cancelled', 'hold', 'completed'
+  ];
+  if (LEGACY_STATUSES.includes(rawStatus)) return rawStatus;
+
+  // PRIORITY 1: Look up the actual current step from workflow_instances (most accurate)
+  if (rfqId) {
+    try {
+      const instance = await db.prepare(
+        `SELECT wi.current_step_id, wts.screen_key, wts.is_parallel
+         FROM workflow_instances wi
+         JOIN workflow_template_steps wts ON wi.current_step_id = wts.id
+         WHERE wi.rfq_id = ? AND wi.company_id = ? AND wi.status = 'active'
+         LIMIT 1`
+      ).bind(rfqId, companyId).first<{ current_step_id: string; screen_key: string; is_parallel: number }>();
+
+      if (instance) {
+        // Parallel steps always map to 'parallel_review'
+        if (instance.is_parallel === 1) return 'parallel_review';
+
+        // Use screen_key → legacy status mapping
+        const legacyStatus = SCREEN_KEY_TO_LEGACY_STATUS[instance.screen_key];
+        if (legacyStatus) return legacyStatus;
+      }
+    } catch {
+      // workflow_instances table may not exist yet or query failed — fall through to legacy resolution
+    }
+  }
+
+  // PRIORITY 2: Match rawStatus against template step department names (legacy fallback)
+  const steps = await getTemplateSteps(db, companyId);
+  if (steps.length === 0) return rawStatus;
+
+  const normalized = rawStatus.toLowerCase().replace(/[-\s]+/g, '_');
+  const matchedStep = steps.find(s =>
+    s.department_name.toLowerCase().replace(/\s+/g, '_') === normalized
+  );
+  if (!matchedStep) return rawStatus;
+
+  // If it's a parallel step, it's in the parallel_review stage
+  if (matchedStep.is_parallel === 1) return 'parallel_review';
+
+  // Use screen_key if the step has one (post-migration 071)
+  if (matchedStep.screen_key && matchedStep.screen_key !== 'document_review') {
+    const legacyStatus = SCREEN_KEY_TO_LEGACY_STATUS[matchedStep.screen_key];
+    if (legacyStatus) return legacyStatus;
+  }
+
+  // DEPRECATED FALLBACK: Canonical access_type mapping
+  // Kept for backward compat until all templates have correct screen_keys seeded.
+  const canonicalAccessType = resolveCanonicalAccessType(matchedStep.department_name);
+  if (canonicalAccessType === 'customer_pricing') return 'costing';
+  if (canonicalAccessType === 'management') return 'management_review';
+  if (canonicalAccessType === 'business_development') return 'new';
+  if (canonicalAccessType === 'product_development') return 'reviewing';
+
+  // DEPRECATED FALLBACK: Positional inference
+  const sequential = steps.filter(s => s.is_parallel === 0);
+  const idx = sequential.findIndex(s => s.id === matchedStep.id);
+
+  if (idx === 0) return 'new';
+  if (idx === 1) return 'reviewing';
+  if (idx === sequential.length - 1) return 'management_review';
+  if (idx === sequential.length - 2) return 'costing';
+
+  // Middle sequential steps map to consolidation
+  return 'consolidation';
+}
+
+/**
+ * Resolve a user's access_type to its effective legacy equivalent for UI rendering.
+ * When a user has access_type='commercial' (from a department named "Commercial"
+ * with responsibility='pricing'), this maps it to 'customer_pricing' so the
+ * pricing form UI conditions match.
+ *
+ * @returns The effective access_type for UI matching, or original if already recognized.
+ */
+export async function resolveEffectiveAccessType(db: D1Database, companyId: string, accessType: string): Promise<string> {
+  // If it's already a recognized system access type, return as-is
+  const SYSTEM_ACCESS_TYPES = [
+    'admin', 'management', 'business_development', 'product_development',
+    'manufacturing_engineering', 'tool_engineering', 'material', 'sourcing',
+    'customer_pricing', 'read_only'
+  ];
+  if (SYSTEM_ACCESS_TYPES.includes(accessType)) return accessType;
+
+  // PRIORITY 1: Check canonical access_type mapping.
+  // If the access_type resolves to a known legacy role via CANONICAL_ACCESS_TYPE_MAP,
+  // return that directly. This handles 'commercial' → 'customer_pricing' etc.
+  const canonical = CANONICAL_ACCESS_TYPE_MAP[accessType.toLowerCase()];
+  if (canonical && SYSTEM_ACCESS_TYPES.includes(canonical)) return canonical;
+
+  // Dynamic: resolve from template position
+  const steps = await getTemplateSteps(db, companyId);
+  if (steps.length === 0) return accessType;
+
+  const normalized = accessType.toLowerCase().replace(/[-\s]+/g, '_');
+  const matchedStep = steps.find(s =>
+    s.department_name.toLowerCase().replace(/\s+/g, '_') === normalized
+  );
+  if (!matchedStep) return accessType;
+
+  // If it's a parallel step, keep the original (used for department review sections)
+  if (matchedStep.is_parallel === 1) return accessType;
+
+  // Check canonical mapping for the matched step's department name
+  const stepCanonical = resolveCanonicalAccessType(matchedStep.department_name);
+  if (stepCanonical === 'customer_pricing') return 'customer_pricing';
+  if (stepCanonical === 'management') return 'management';
+  if (stepCanonical === 'business_development') return 'business_development';
+  if (stepCanonical === 'product_development') return 'product_development';
+
+  // PRIORITY 2: Positional fallback
+  const sequential = steps.filter(s => s.is_parallel === 0);
+  const idx = sequential.findIndex(s => s.id === matchedStep.id);
+
+  if (idx === 0) return 'business_development';
+  if (idx === 1) return 'product_development';
+  if (idx === sequential.length - 1) return 'management';
+  if (idx === sequential.length - 2) return 'customer_pricing';
+
+  // Middle sequential steps map to product_development
+  return 'product_development';
+}
+
+export { toAccessType, resolveCanonicalAccessType };

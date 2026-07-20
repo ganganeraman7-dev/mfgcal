@@ -176,12 +176,13 @@ const LEGACY_PARALLEL_REVIEW_ACCESS_TYPES = new Set([
 async function isParallelReviewAccessType(db: D1Database, companyId: string, accessType: string): Promise<boolean> {
   try {
     // Check if this access_type matches any department that is configured as parallel in the template
+    // NOTE: workflow_template_steps.department_id is NOT a FK to departments.id.
+    // Resolution goes through department_name matching.
     const result = await db.prepare(
       `SELECT COUNT(*) as cnt FROM workflow_template_steps wts
        JOIN workflow_templates wt ON wts.template_id = wt.id
-       JOIN departments d ON wts.department_id = d.id
        WHERE wt.company_id = ? AND wt.is_active = 1 AND wts.is_parallel = 1
-         AND LOWER(REPLACE(d.department_name, ' ', '_')) = ?`
+         AND LOWER(REPLACE(wts.department_name, ' ', '_')) = ?`
     ).bind(companyId, accessType).first<{ cnt: number }>();
     if (result && result.cnt > 0) return true;
     // Also check legacy set in case template is not fully configured
