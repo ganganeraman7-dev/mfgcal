@@ -360,7 +360,7 @@ function fmtCr(v: number) { return formatCompactCurrency(v, defaultCurrency).com
                               <td class="px-3 py-2"><a href={`/workspace/rfqs/${r.id}/`} class="text-primary hover:underline font-medium">{r.rfq_number}</a></td>
                               <td class="px-3 py-2">{r.part_name || '—'}</td>
                               <td class="px-3 py-2"><span class={`inline-flex px-2 py-0.5 rounded text-xs font-medium ${statusBadge(r.status)}`}>{(r.status || '').replace('_', ' ')}</span></td>
-                              <td class="px-3 py-2 text-right font-medium">{isRfqValueVisible(r.status) && r.estimated_value ? formatCurrency(Number(r.estimated_value), r.currency_code || defaultCurrency) : '—'}</td>
+                              <td class="px-3 py-2 text-right font-medium">{isRfqValueVisible(r.status, !!r.quote_submitted_at) && r.estimated_value ? formatCurrency(Number(r.estimated_value), r.currency_code || defaultCurrency) : '—'}</td>
                               <td class="px-3 py-2 text-text-muted">{formatDate(r.due_date)}</td>
                               <td class="px-3 py-2 text-text-muted">{OWNER_LABELS[r.status] || '—'}</td>
                             </tr>

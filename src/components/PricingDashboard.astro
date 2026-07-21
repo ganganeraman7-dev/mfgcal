@@ -28,10 +28,10 @@ function timeAgo(date: string) {
 const [costing, quoteReady, quoteSent, dueToday, overdue, pipelineVal] = await Promise.all([
   db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'costing'`).bind(user.company_id).first(),
   db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'quote_ready'`).bind(user.company_id).first(),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'quote_sent'`).bind(user.company_id).first(),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND (status = 'quote_sent' OR EXISTS (SELECT 1 FROM workflow_instances wi JOIN workflow_template_steps wts ON wi.current_step_id = wts.id WHERE wi.rfq_id = rfqs.id AND wi.company_id = rfqs.company_id AND wi.status = 'active' AND wts.screen_key = 'submission'))`).bind(user.company_id).first(),
   db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND quote_submission_due_date = ${DATE_NOW_IST} AND status IN ('costing','quote_ready')`).bind(user.company_id).first(),
   db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND quote_submission_due_date < ${DATE_NOW_IST} AND status IN ('costing','quote_ready')`).bind(user.company_id).first(),
-  db.prepare(`SELECT COALESCE(SUM(COALESCE(total_quote_value, estimated_value)),0) as v FROM rfqs WHERE company_id = ? AND status IN ('quote_sent','quote_submitted')`).bind(user.company_id).first(),
+  db.prepare(`SELECT COALESCE(SUM(COALESCE(total_quote_value, estimated_value)),0) as v FROM rfqs WHERE company_id = ? AND (status IN ('quote_sent','quote_submitted') OR (quote_submitted_at IS NOT NULL AND status NOT IN ('won','lost','archived','cancelled')))`).bind(user.company_id).first(),
 ]);
 
 const kpis = {
@@ -59,10 +59,21 @@ const workQueue = await db.prepare(`
 `).bind(user.company_id).all();
 
 // Section 3 — Pipeline summary by stage
+// Uses workflow_instances + screen_key for accurate stage grouping in dynamic mode
 const pipeline = await db.prepare(`
-  SELECT status, COUNT(*) as c, COALESCE(SUM(COALESCE(total_quote_value, estimated_value)),0) as v
-  FROM rfqs WHERE company_id = ? AND status IN ('costing','quote_ready','quote_sent')
-  GROUP BY status
+  SELECT
+    CASE
+      WHEN status = 'quote_sent' THEN 'quote_sent'
+      WHEN EXISTS (SELECT 1 FROM workflow_instances wi JOIN workflow_template_steps wts ON wi.current_step_id = wts.id WHERE wi.rfq_id = rfqs.id AND wi.company_id = rfqs.company_id AND wi.status = 'active' AND wts.screen_key = 'submission') THEN 'quote_sent'
+      ELSE status
+    END as status,
+    COUNT(*) as c,
+    COALESCE(SUM(COALESCE(total_quote_value, estimated_value)),0) as v
+  FROM rfqs WHERE company_id = ? AND (
+    status IN ('costing','quote_ready','quote_sent')
+    OR EXISTS (SELECT 1 FROM workflow_instances wi JOIN workflow_template_steps wts ON wi.current_step_id = wts.id WHERE wi.rfq_id = rfqs.id AND wi.company_id = rfqs.company_id AND wi.status = 'active' AND wts.screen_key = 'submission')
+  )
+  GROUP BY 1
 `).bind(user.company_id).all();
 
 const pipelineMap: Record<string, {c:number, v:number}> = { costing:{c:0,v:0}, quote_ready:{c:0,v:0}, quote_sent:{c:0,v:0} };

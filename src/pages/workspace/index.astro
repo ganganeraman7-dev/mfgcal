@@ -30,7 +30,7 @@ if (wfRole === 'business_development') {
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'quote_ready'`).bind(user.company_id).first<{c:number}>(),
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'won'`).bind(user.company_id).first<{c:number}>(),
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'lost'`).bind(user.company_id).first<{c:number}>(),
-    db.prepare(`SELECT COALESCE(SUM(COALESCE(total_quote_value, estimated_value)),0) as v FROM rfqs WHERE company_id = ? AND status IN ('quote_sent','quote_submitted')`).bind(user.company_id).first<{v:number}>(),
+    db.prepare(`SELECT COALESCE(SUM(COALESCE(total_quote_value, estimated_value)),0) as v FROM rfqs WHERE company_id = ? AND (status IN ('quote_sent','quote_submitted') OR (quote_submitted_at IS NOT NULL AND status NOT IN ('won','lost','archived','cancelled')))`).bind(user.company_id).first<{v:number}>(),
   ]);
   const wonN = won?.c||0; const lostN = lost?.c||0;
   roleData = { created: created?.c||0, awaitingPD: awaitingPD?.c||0, awaitingQuote: awaitingQuote?.c||0, won: wonN, lost: lostN, winRate: (wonN+lostN)>0?Math.round((wonN/(wonN+lostN))*100):0, pipeline: pipeline?.v||0 };
@@ -71,7 +71,7 @@ if (wfRole === 'business_development') {
   const [awaitingCost, awaitingQuote, submitted] = await Promise.all([
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'costing'`).bind(user.company_id).first<{c:number}>(),
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'quote_ready'`).bind(user.company_id).first<{c:number}>(),
-    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'quote_sent'`).bind(user.company_id).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND (status = 'quote_sent' OR EXISTS (SELECT 1 FROM workflow_instances wi JOIN workflow_template_steps wts ON wi.current_step_id = wts.id WHERE wi.rfq_id = rfqs.id AND wi.company_id = rfqs.company_id AND wi.status = 'active' AND wts.screen_key = 'submission'))`).bind(user.company_id).first<{c:number}>(),
   ]);
   roleData = { awaitingCost: awaitingCost?.c||0, awaitingQuote: awaitingQuote?.c||0, submitted: submitted?.c||0 };
 }

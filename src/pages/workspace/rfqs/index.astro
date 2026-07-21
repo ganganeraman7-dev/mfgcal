@@ -682,7 +682,7 @@ const priorityColors: Record<string, string> = {
                     </span>
                   )}
                   {r.priority && <span class:list={["capitalize font-medium", r.priority === 'critical' ? 'text-danger' : r.priority === 'high' ? 'text-orange-400' : '']}>{r.priority}</span>}
-                  {(() => { const v = formatRfqValue(r.status, r.total_quote_value || r.estimated_value, r.currency_code); return v.visible
+                  {(() => { const v = formatRfqValue(r.status, r.total_quote_value || r.estimated_value, r.currency_code, !!r.quote_submitted_at); return v.visible
                     ? <span class="font-medium" title={v.full}>{v.compact}</span>
                     : <span class="text-text-muted" title="RFQ Value is hidden until the quotation is Quote Ready">—</span>; })()}
                 </div>
@@ -732,7 +732,7 @@ const priorityColors: Record<string, string> = {
                       ) : <span class="text-text-muted">—</span>}
                     </td>
                     <td class="py-3 pr-4"><span class:list={["text-xs font-medium capitalize px-2 py-0.5 rounded-full", r.priority === 'critical' ? 'bg-red-500/15 text-red-400' : r.priority === 'high' ? 'bg-orange-500/15 text-orange-400' : r.priority === 'medium' ? 'bg-yellow-500/15 text-yellow-400' : 'bg-gray-500/10 text-text-muted']}>{r.priority || 'normal'}</span></td>
-                    <td class="py-3 pr-2 text-xs text-right font-medium">{(() => { const v = formatRfqValue(r.status, r.total_quote_value || r.estimated_value, r.currency_code); return v.visible ? <span title={v.full}>{v.compact}</span> : <span class="text-text-muted" title="RFQ Value is hidden until the quotation is Quote Ready">—</span>; })()}</td>
+                    <td class="py-3 pr-2 text-xs text-right font-medium">{(() => { const v = formatRfqValue(r.status, r.total_quote_value || r.estimated_value, r.currency_code, !!r.quote_submitted_at); return v.visible ? <span title={v.full}>{v.compact}</span> : <span class="text-text-muted" title="RFQ Value is hidden until the quotation is Quote Ready">—</span>; })()}</td>
                   </tr>
                 );
               })}

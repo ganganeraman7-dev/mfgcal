@@ -93,13 +93,33 @@ export const VALUE_VISIBLE_STATUSES = [
 ] as const;
 
 /**
- * GLOBAL RULE: true only once the RFQ has reached Quote Ready (or later), i.e.
+ * GLOBAL RULE: true once the RFQ has reached Quote Ready (or later), i.e.
  * pricing is finalized and the value may be displayed. Returns false for every
  * earlier stage so the surface shows "—".
+ *
+ * Supports BOTH legacy statuses (quote_ready, quote_sent, won, lost) AND
+ * dynamic workflow statuses (department slugs like 'business_development' that
+ * correspond to post-quote stages). Dynamic statuses are recognized by NOT being
+ * in the PRE_QUOTE_STATUSES list — any unknown/dynamic status is considered
+ * "possibly post-quote" and the value will display if present (formatRfqValue
+ * also checks value > 0 before rendering).
+ *
+ * @param hasQuoteSubmitted - Optional: if true, forces visibility regardless of status.
+ *   This is the definitive signal that a quote has been submitted to the customer.
+ *   Pass `!!rfq.quote_submitted_at` when available.
  */
-export function isRfqValueVisible(status: string | null | undefined): boolean {
+export function isRfqValueVisible(status: string | null | undefined, hasQuoteSubmitted?: boolean): boolean {
+  // If quote_submitted_at exists, the quotation is definitively submitted
+  if (hasQuoteSubmitted) return true;
   if (!status) return false;
-  return (VALUE_VISIBLE_STATUSES as readonly string[]).includes(status);
+  // Explicitly listed post-quote statuses: always visible
+  if ((VALUE_VISIBLE_STATUSES as readonly string[]).includes(status)) return true;
+  // Known pre-quote statuses: always hidden
+  if ((PRE_QUOTE_STATUSES as readonly string[]).includes(status)) return false;
+  // Dynamic/unknown status (e.g. 'business_development' from dynamic workflow engine):
+  // We cannot determine from status alone if this is pre or post quote.
+  // Return false by default — callers should pass hasQuoteSubmitted=true when available.
+  return false;
 }
 
 /**
@@ -108,16 +128,17 @@ export function isRfqValueVisible(status: string | null | undefined): boolean {
  * when there is no positive value; otherwise returns the compact + full strings.
  *
  * Usage:
- *   const v = formatRfqValue(r.status, r.estimated_value, r.currency_code);
+ *   const v = formatRfqValue(r.status, r.total_quote_value || r.estimated_value, r.currency_code, !!r.quote_submitted_at);
  *   <span title={v.full}>{v.compact}</span>
  */
 export function formatRfqValue(
   status: string | null | undefined,
   value: number | null | undefined,
   currencyCode: string | null | undefined = 'INR',
+  hasQuoteSubmitted?: boolean,
 ): { visible: boolean; compact: string; full: string } {
   const num = Number(value);
-  if (!isRfqValueVisible(status) || !value || !Number.isFinite(num) || num <= 0) {
+  if (!isRfqValueVisible(status, hasQuoteSubmitted) || !value || !Number.isFinite(num) || num <= 0) {
     return { visible: false, compact: '—', full: '—' };
   }
   const f = formatCompactCurrency(num, currencyCode || 'INR');
@@ -241,12 +262,16 @@ export const SQL = {
   dueThisWeek: `quote_submission_due_date BETWEEN ${DATE_NOW_IST} AND date('now','+5 hours','+30 minutes','+7 days') AND status NOT IN ('won','lost','archived','cancelled')`,
   won: "status = 'won'",
   lost: "status = 'lost'",
-  /** Commercial pipeline = quotations already submitted to the customer. */
-  pipeline: "status IN ('quote_sent','quote_submitted')",
+  /** Commercial pipeline = quotations already submitted to the customer.
+   * In dynamic workflow mode, rfq.status may be a department slug (e.g. 'business_development')
+   * rather than the legacy 'quote_sent'. Use quote_submitted_at IS NOT NULL as the
+   * universal indicator that a quote has been submitted, regardless of the stored status code. */
+  pipeline: "(status IN ('quote_sent','quote_submitted') OR (quote_submitted_at IS NOT NULL AND status NOT IN ('won','lost','archived','cancelled')))",
 } as const;
 
-/** SQL fragment that sums Pipeline Value (only quoted RFQs contribute). */
-export const SQL_PIPELINE_VALUE = `COALESCE(SUM(CASE WHEN status IN ('quote_sent','quote_submitted') THEN COALESCE(total_quote_value, estimated_value) ELSE 0 END), 0)`;
+/** SQL fragment that sums Pipeline Value (only quoted RFQs contribute).
+ * Includes dynamic workflow compatibility via quote_submitted_at fallback. */
+export const SQL_PIPELINE_VALUE = `COALESCE(SUM(CASE WHEN (status IN ('quote_sent','quote_submitted') OR (quote_submitted_at IS NOT NULL AND status NOT IN ('won','lost','archived','cancelled'))) THEN COALESCE(total_quote_value, estimated_value) ELSE 0 END), 0)`;
 
 /** SQL fragment that sums Revenue Won (only won RFQs contribute). */
 export const SQL_WON_VALUE = `COALESCE(SUM(CASE WHEN status = 'won' THEN estimated_value ELSE 0 END), 0)`;

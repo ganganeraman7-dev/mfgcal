@@ -96,7 +96,7 @@ const priorityDots: Record<string, string> = { low: 'bg-text-muted', medium: 'bg
                           {daysLeft !== null && (daysLeft < 0 ? ' 🔴' : daysLeft < 3 ? ' 🟡' : '')}
                         </span>
                       ) : <span></span>}
-                      {(() => { const v = formatRfqValue(rfq.status, rfq.total_quote_value || rfq.estimated_value, rfq.currency_code); return v.visible ? <span class="text-text-muted" title={v.full}>{v.compact}</span> : <span></span>; })()}
+                      {(() => { const v = formatRfqValue(rfq.status, rfq.total_quote_value || rfq.estimated_value, rfq.currency_code, !!rfq.quote_submitted_at); return v.visible ? <span class="text-text-muted" title={v.full}>{v.compact}</span> : <span></span>; })()}
                     </div>
                     {progress && progress.total > 0 && (
                       <div class="mt-1.5">

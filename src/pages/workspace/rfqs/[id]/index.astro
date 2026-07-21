@@ -11,7 +11,8 @@ import { getVisibleActions, canPerformAction } from '../../../../lib/workflow/pe
 import { getStageLabel } from '../../../../lib/rfq-pipeline';
 import { resolveAccessType, canEditRfqHeader } from '../../../../lib/rbac';
 import { calculateReminderStatus, canSendReminder, canEscalate, getReminderHistory, type ReminderStatus, type ReminderHistoryEntry } from '../../../../lib/reminders/service';
-import { useDynamicWorkflow, getDepartmentLabelsMap, getParallelDepartments, buildOwnerMapFromTemplate, toDepartmentSlug, toDepartmentDomId, buildDeptCodeMapFromTemplate, getTemplateSteps, toAccessType, resolveEffectiveStatus, resolveEffectiveAccessType } from '../../../../lib/workflow/template-service';
+import { useDynamicWorkflow, getDepartmentLabelsMap, getParallelDepartments, buildOwnerMapFromTemplate, toDepartmentSlug, toDepartmentDomId, buildDeptCodeMapFromTemplate, getTemplateSteps, toAccessType, resolveEffectiveStatus, resolveEffectiveAccessType, SCREEN_KEY_TO_LEGACY_STATUS } from '../../../../lib/workflow/template-service';
+import { getWorkflowState } from '../../../../lib/workflow/engine';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
@@ -94,12 +95,28 @@ try {
 }
 
 // Load template steps for dynamic workflow progress rendering
-let dynamicWorkflowSteps: { id: string; department_name: string; sequence: number; is_parallel: number; parallel_group: number | null }[] = [];
+let dynamicWorkflowSteps: { id: string; department_name: string; sequence: number; is_parallel: number; parallel_group: number | null; screen_key: string }[] = [];
+// Load workflow instance state — this is the AUTHORITATIVE source for current step identity
+let workflowCurrentStepId: string | null = null;
+let workflowCurrentSequence: number | null = null;
+let workflowCurrentScreenKey: string | null = null;
 if (isDynamic) {
   try {
     const steps = await getTemplateSteps(db, user.company_id!);
     dynamicWorkflowSteps = steps;
   } catch {}
+  // Load workflow_instances.current_step_id — the single source of truth for stage identity.
+  // This MUST NOT be derived from rfq.status or department_name matching.
+  try {
+    const wfState = await getWorkflowState(db, rfqId, user.company_id!);
+    if (wfState && wfState.instance && wfState.currentStep) {
+      workflowCurrentStepId = wfState.instance.current_step_id;
+      workflowCurrentSequence = wfState.instance.current_sequence;
+      workflowCurrentScreenKey = wfState.currentStep.screen_key || null;
+    }
+  } catch (e) {
+    console.error('[RFQ Detail] Failed to load workflow state', JSON.stringify({ rfqId, error: (e as any)?.message }));
+  }
 }
 
 // Handle POST actions
@@ -652,8 +669,9 @@ if (Astro.request.method === 'POST') {
       }
     }
 
-    await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'field_changed', 'rfq', ?, ?)")
-      .bind(crypto.randomUUID(), user.id, rfqId, 'Commercial information completed').run();
+    // NOTE: Save Draft must NOT create workflow timeline entries.
+    // Only the Submit Quote action (which triggers a workflow transition) creates timeline entries.
+    // "Commercial information completed" was previously logged here — removed per timeline cleanup.
 
     return Astro.redirect(`/workspace/rfqs/${rfqId}?saved=1`);
   }
@@ -885,7 +903,37 @@ let quoteReadyCheck = { allowed: false, blockers: [] as string[] };
 // Resolve effective status early for data loading decisions (dynamic workflow maps dept slugs to legacy statuses)
 let effectiveStatus = rfq.status as string;
 if (isDynamic) {
-  try { effectiveStatus = await resolveEffectiveStatus(db, user.company_id!, rfq.status, rfqId); } catch {}
+  // ─── AUTHORITATIVE RESOLUTION ─────────────────────────────────────────────
+  // RULE 1: Terminal states (won, lost, cancelled) always take precedence.
+  //         These are stored directly in rfq.status by setTerminalState() and
+  //         MUST NOT be overridden by screen_key resolution from a stale current_step_id.
+  // RULE 2: For active workflows, use workflow_instance.current_step_id → screen_key → legacy status.
+  //         This is the ONLY correct path for repeated departments.
+  // ──────────────────────────────────────────────────────────────────────────
+  const TERMINAL = ['won', 'lost', 'cancelled', 'completed'];
+  if (TERMINAL.includes(rfq.status)) {
+    // Terminal state — use as-is, do NOT resolve from screen_key
+    effectiveStatus = rfq.status;
+  } else if (workflowCurrentScreenKey) {
+    // Active workflow — resolve from screen_key
+    const currentStep = dynamicWorkflowSteps.find(s => s.id === workflowCurrentStepId);
+    if (currentStep && currentStep.is_parallel === 1) {
+      effectiveStatus = 'parallel_review';
+    } else {
+      const mapped = SCREEN_KEY_TO_LEGACY_STATUS[workflowCurrentScreenKey];
+      if (mapped) {
+        effectiveStatus = mapped;
+      } else {
+        // screen_key exists but not in map — use resolveEffectiveStatus as fallback
+        try { effectiveStatus = await resolveEffectiveStatus(db, user.company_id!, rfq.status, rfqId); } catch {}
+      }
+    }
+  } else {
+    // No workflow state loaded (workflow_instances may not exist for this RFQ) — use resolveEffectiveStatus
+    try { effectiveStatus = await resolveEffectiveStatus(db, user.company_id!, rfq.status, rfqId); } catch (e) {
+      console.error('[RFQ Detail] resolveEffectiveStatus failed', JSON.stringify({ rfqId, status: rfq.status, error: (e as any)?.message }));
+    }
+  }
 }
 
 if (effectiveStatus === 'costing' || effectiveStatus === 'quote_ready') {
@@ -976,7 +1024,15 @@ let OWNER_MAP: Record<string, string> = FALLBACK_OWNER_MAP;
 if (isDynamic) {
   try { OWNER_MAP = await buildOwnerMapFromTemplate(db, user.company_id!); } catch { OWNER_MAP = FALLBACK_OWNER_MAP; }
 }
-const currentOwner = OWNER_MAP[rfq.status] || 'Unknown';
+const currentOwner = (() => {
+  // Dynamic workflow: use workflow_instance's current step department name
+  if (isDynamic && workflowCurrentStepId) {
+    const step = dynamicWorkflowSteps.find(s => s.id === workflowCurrentStepId);
+    if (step) return step.department_name;
+  }
+  // Fallback: legacy OWNER_MAP lookup
+  return OWNER_MAP[rfq.status] || OWNER_MAP[effectiveStatus] || 'Unknown';
+})();
 
 // Find bottleneck (most overdue incomplete task)
 let bottleneck: any = null;
@@ -1224,7 +1280,7 @@ try {
 const userCanEscalate = userCanEscalate2;
 
 const isWonLost = ['won', 'lost'].includes(rfq.status);
-const isQuoteSent = rfq.status === 'quote_sent';
+const isQuoteSent = effectiveStatus === 'quote_sent';
 const rfqReceivedDate = rfq.rfq_received_date || '';
 const showSaved = Astro.url.searchParams.get('saved') === '1';
 const reviewsInit = Astro.url.searchParams.get('reviews_init') === '1';
@@ -1270,11 +1326,11 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         <h1 class="heading-1-workspace mt-1">{rfq.rfq_number}</h1>
         {rfq.part_name && <p class="text-sm text-text-muted mt-0.5">{rfq.part_name}</p>}
         <div class="flex items-center gap-3 mt-2 flex-wrap">
-          <span class:list={["text-xs px-2.5 py-1 rounded-full capitalize font-medium border", statusColors[rfq.status] || '']}>
-            {getStageLabel(rfq.status)}
+          <span class:list={["text-xs px-2.5 py-1 rounded-full capitalize font-medium border", statusColors[rfq.status] || statusColors[effectiveStatus] || '']}>
+            {isDynamic && workflowCurrentStepId ? (() => { const step = dynamicWorkflowSteps.find(s => s.id === workflowCurrentStepId); if (!step) return getStageLabel(rfq.status); const screenLabels: Record<string, string> = { intake_form: 'Intake', document_review: 'Review', consolidation: 'Consolidation', cost_entry: 'Cost Entry', quote_preparation: 'Quote Preparation', management_approval: 'Management Approval', submission: 'Submission' }; const suffix = screenLabels[step.screen_key]; const hasDuplicateDept = dynamicWorkflowSteps.filter(s => s.department_name === step.department_name).length > 1; return hasDuplicateDept && suffix ? `${step.department_name} (${suffix})` : step.department_name; })() : getStageLabel(rfq.status)}
           </span>
           <span class:list={["text-xs px-2 py-0.5 rounded-full capitalize", priorityColors[rfq.priority] || '']}>{rfq.priority}</span>
-          {(() => { const v = formatRfqValue(rfq.status, rfq.total_quote_value || rfq.estimated_value, rfq.currency_code); return v.visible ? <span class="text-xs font-medium" title={v.full}>{v.compact}</span> : null; })()}
+          {(() => { const v = formatRfqValue(rfq.status, rfq.total_quote_value || rfq.estimated_value, rfq.currency_code, !!rfq.quote_submitted_at); return v.visible ? <span class="text-xs font-medium" title={v.full}>{v.compact}</span> : null; })()}
         </div>
         <!-- Workflow Summary Bar -->
         <div class="flex items-center gap-4 mt-3 text-xs text-text-muted flex-wrap">
@@ -1292,44 +1348,10 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
       </div>
       <div class="flex gap-2 flex-wrap" id="header-actions">
         <div id="view-actions" class="flex gap-2 items-center flex-wrap">
-          {/* Dynamic workflow actions — only visible to current stage owner */}
-          {effectiveStatus === 'management_review' && filteredWorkflowActions.length > 0 ? (
-            <div class="flex gap-2">
-              {filteredWorkflowActions.map(action => (
-                <button type="button" data-sendback-target={action.targetStatus === 'reviewing' ? 'product_development' : 'customer_pricing'} class:list={["px-4 py-2 text-white rounded-lg text-xs font-semibold transition-colors mgmt-header-sendback",
-                  action.style === 'warning' ? 'bg-warning hover:bg-warning/90 text-black' :
-                  action.style === 'danger' ? 'bg-danger hover:bg-danger/90' :
-                  'bg-primary hover:bg-primary-hover'
-                ]}>{action.label}</button>
-              ))}
-            </div>
-          ) : filteredWorkflowActions.length > 1 ? (
-            <div class="flex gap-2">
-              {filteredWorkflowActions.map(action => (
-                <form method="POST"><input type="hidden" name="action" value="advance_status" /><input type="hidden" name="new_status" value={action.targetStatus} />
-                  <button type="submit" class:list={["px-4 py-2 text-white rounded-lg text-xs font-semibold transition-colors",
-                    action.style === 'success' ? 'bg-success hover:bg-success/90' :
-                    action.style === 'danger' ? 'bg-danger hover:bg-danger/90' :
-                    action.style === 'warning' ? 'bg-warning hover:bg-warning/90 text-black' :
-                    'bg-primary hover:bg-primary-hover'
-                  ]}>{action.label}</button>
-                </form>
-              ))}
-            </div>
-          ) : filteredWorkflowActions.length === 1 ? (
-            <form method="POST"><input type="hidden" name="action" value="advance_status" /><input type="hidden" name="new_status" value={filteredWorkflowActions[0].targetStatus} />
-              <button type="submit" class:list={["px-4 py-2 text-white rounded-lg text-xs font-semibold transition-colors",
-                filteredWorkflowActions[0].style === 'success' ? 'bg-success hover:bg-success/90' :
-                filteredWorkflowActions[0].style === 'danger' ? 'bg-danger hover:bg-danger/90' :
-                filteredWorkflowActions[0].style === 'warning' ? 'bg-warning hover:bg-warning/90 text-black' :
-                'bg-primary hover:bg-primary-hover'
-              ]}>{filteredWorkflowActions[0].label}</button>
-            </form>
-          ) : null}
           {/* Edit / Reopen */}
           {isWonLost ? (
             <button type="button" id="btn-reopen" class="px-3 py-2 border border-border text-text-muted rounded-lg text-xs hover:bg-surface-elevated transition-colors">Reopen RFQ</button>
-          ) : userCanEditHeader ? (
+          ) : userCanEditHeader && !isQuoteSent ? (
             <button type="button" id="btn-edit" class="px-3 py-2 border border-border text-text-muted rounded-lg text-xs hover:bg-surface-elevated transition-colors">Edit RFQ</button>
           ) : null}
         </div>
@@ -1403,7 +1425,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
             <div class="min-w-0"><dt class="text-text-muted text-xs">Customer</dt><dd class="mt-0.5 break-words text-xs">{rfq.company_name || '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">RFQ Type</dt><dd class="mt-0.5 break-words capitalize text-xs">{rfq.rfq_type?.replace('_', ' ') || '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Mfg. Process</dt><dd class="mt-0.5 break-words capitalize text-xs">{rfq.manufacturing_process?.replace(/_/g, ' ') || '—'}</dd></div>
-            <div class="min-w-0"><dt class="text-text-muted text-xs">Current Stage</dt><dd class="mt-0.5 break-words capitalize text-xs">{getStageLabel(rfq.status)}</dd></div>
+            <div class="min-w-0"><dt class="text-text-muted text-xs">Current Stage</dt><dd class="mt-0.5 break-words capitalize text-xs">{isDynamic && workflowCurrentStepId ? (() => { const step = dynamicWorkflowSteps.find(s => s.id === workflowCurrentStepId); if (!step) return getStageLabel(rfq.status); const screenLabels: Record<string, string> = { intake_form: 'Intake', document_review: 'Review', consolidation: 'Consolidation', cost_entry: 'Cost Entry', quote_preparation: 'Quote Preparation', management_approval: 'Management Approval', submission: 'Submission' }; const suffix = screenLabels[step.screen_key]; const hasDuplicateDept = dynamicWorkflowSteps.filter(s => s.department_name === step.department_name).length > 1; return hasDuplicateDept && suffix ? `${step.department_name} (${suffix})` : step.department_name; })() : getStageLabel(rfq.status)}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Current Owner</dt><dd class="mt-0.5 break-words text-xs">{currentOwner}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Priority</dt><dd class:list={["mt-0.5 break-words capitalize font-medium text-xs", rfq.priority === 'critical' ? 'text-danger' : rfq.priority === 'high' ? 'text-warning' : '']}>{rfq.priority}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">RFQ Age</dt><dd class="mt-0.5 break-words text-xs">{rfqAgeDays} Days</dd></div>
@@ -1445,7 +1467,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
                 <div class="min-w-0"><dt class="text-text-muted text-xs">Quantity</dt><dd class="mt-0.5 break-words">{rfq.quantity ? `${rfq.quantity.toLocaleString()} ${rfq.quantity_unit || 'pieces'}` : '—'}</dd></div>
                 <div class="min-w-0"><dt class="text-text-muted text-xs">RFQ Source</dt><dd class="mt-0.5 break-words capitalize">{rfq.rfq_source?.replace(/_/g, ' ') || '—'}</dd></div>
                 <div class="min-w-0"><dt class="text-text-muted text-xs">Priority</dt><dd class="mt-0.5 break-words capitalize">{rfq.priority}</dd></div>
-                <div class="min-w-0"><dt class="text-text-muted text-xs">Estimated Value</dt><dd class="mt-0.5 break-words">{isRfqValueVisible(rfq.status) && rfq.estimated_value ? formatCurrency(Number(rfq.estimated_value), rfq.currency_code || 'INR') : '—'}</dd></div>
+                <div class="min-w-0"><dt class="text-text-muted text-xs">Estimated Value</dt><dd class="mt-0.5 break-words">{isRfqValueVisible(rfq.status, !!rfq.quote_submitted_at) && rfq.estimated_value ? formatCurrency(Number(rfq.estimated_value), rfq.currency_code || 'INR') : '—'}</dd></div>
                 <div class="min-w-0"><dt class="text-text-muted text-xs">RFQ Received Date</dt><dd class="mt-0.5 break-words">{rfq.rfq_received_date ? new Date(rfq.rfq_received_date).toLocaleDateString('en-IN') : '—'}</dd></div>
                 <div class="min-w-0"><dt class="text-text-muted text-xs">Quote Submission Due</dt><dd class="mt-0.5 break-words">{rfq.quote_submission_due_date ? new Date(rfq.quote_submission_due_date).toLocaleDateString('en-IN') : '—'}</dd></div>
                 <div class="min-w-0"><dt class="text-text-muted text-xs">SOP Date</dt><dd class="mt-0.5 break-words">{rfq.sop_date ? new Date(rfq.sop_date).toLocaleDateString('en-IN') : '—'}</dd></div>
@@ -1474,9 +1496,70 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
           </div>
         </div>
 
-        <!-- Commercial & Quotation Section — Quote Ready stage, Customer Pricing only -->
+        <!-- Workflow Action Buttons — rendered per-screen for stages without a dedicated JS component -->
+        {/* Business Development: Assign to Product Development */}
+        {effectiveStatus === 'new' && effectiveAccessType === 'business_development' && (
+        <div class="bg-surface-card border border-primary/30 rounded-xl p-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-semibold text-text-primary">Workflow Action</h3>
+              <p class="text-xs text-text-muted mt-0.5">This RFQ is ready for Product Development review.</p>
+            </div>
+            <form method="POST">
+              <input type="hidden" name="action" value="advance_status" />
+              <input type="hidden" name="new_status" value="reviewing" />
+              <button type="submit" class="px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-semibold transition-colors">
+                Assign to Product Development →
+              </button>
+            </form>
+          </div>
+        </div>
+        )}
+
+        {/* Product Development: Send to Department Review */}
+        {effectiveStatus === 'reviewing' && effectiveAccessType === 'product_development' && (
+        <div class="bg-surface-card border border-primary/30 rounded-xl p-4" id="pd-workflow-action">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-semibold text-text-primary">Workflow Action</h3>
+              <p class="text-xs text-text-muted mt-0.5">Send this RFQ for Parallel Department Review.</p>
+            </div>
+            <form method="POST">
+              <input type="hidden" name="action" value="advance_status" />
+              <input type="hidden" name="new_status" value="parallel_review" />
+              <button type="submit" class="px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed" title="Complete all requirements before sending for review">
+                Send to Department Review →
+              </button>
+            </form>
+          </div>
+        </div>
+        )}
+
+        {/* PD Consolidation: Send to Customer Pricing */}
+        {effectiveStatus === 'consolidation' && effectiveAccessType === 'product_development' && (
+        <div class="bg-surface-card border border-primary/30 rounded-xl p-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-semibold text-text-primary">Workflow Action</h3>
+              <p class="text-xs text-text-muted mt-0.5">Submit consolidation and send this RFQ to Customer Pricing.</p>
+            </div>
+            <form method="POST">
+              <input type="hidden" name="action" value="advance_status" />
+              <input type="hidden" name="new_status" value="costing" />
+              <button type="submit" class="px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-semibold transition-colors">
+                Send to Customer Pricing →
+              </button>
+            </form>
+          </div>
+        </div>
+        )}
+
+        <!-- Quote Preparation Section — Unified: Commercial Form + Documents + Validation + Submit -->
         {effectiveStatus === 'quote_ready' && effectiveAccessType === 'customer_pricing' && (
-        <div id="commercial-quotation" class="bg-surface-card border border-border rounded-xl">
+        <div id="quote-preparation-section" class="space-y-4" data-rfq-id={rfqId} data-can-edit="true" data-rfq-status={rfq.status}>
+
+          {/* SECTION 1: Commercial & Quotation */}
+          <div class="bg-surface-card border border-border rounded-xl">
           {/* STATE: Draft saved — show compact summary */}
           {rfq.quoted_price ? (
           <div>
@@ -1487,7 +1570,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
               </h2>
             </div>
             {/* Summary Card */}
-            <div id="commercial-summary" class="p-4">
+            <div id="commercial-summary-qp" class="p-4">
               <dl class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 text-sm">
                 <div><dt class="text-text-muted text-xs">Quoted Price Per Piece</dt><dd class="mt-0.5 font-semibold">₹{Number(rfq.quoted_price).toLocaleString('en-IN')}</dd></div>
                 <div><dt class="text-text-muted text-xs">Total Quote Value</dt><dd class="mt-0.5 font-semibold">₹{Number(rfq.total_quote_value).toLocaleString('en-IN')}</dd></div>
@@ -1497,11 +1580,11 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
                 {rfq.commercial_remarks && <div class="sm:col-span-2 lg:col-span-3"><dt class="text-text-muted text-xs">Commercial Remarks</dt><dd class="mt-0.5 text-xs whitespace-pre-wrap">{rfq.commercial_remarks}</dd></div>}
               </dl>
               <div class="flex items-center gap-3 mt-4 pt-3 border-t border-border">
-                <button type="button" id="btn-edit-commercial" class="px-4 py-2 border border-border text-text-muted rounded-lg text-xs font-medium hover:bg-surface-elevated transition-colors">Edit Commercial Details</button>
+                <button type="button" id="btn-edit-commercial-qp" class="px-4 py-2 border border-border text-text-muted rounded-lg text-xs font-medium hover:bg-surface-elevated transition-colors">Edit Commercial Details</button>
               </div>
             </div>
             {/* Edit Form (hidden, toggled by Edit button) */}
-            <form id="commercial-edit-form" method="POST" class="hidden p-4 border-t border-border space-y-4">
+            <form id="commercial-edit-form-qp" method="POST" class="hidden p-4 border-t border-border space-y-4">
               <input type="hidden" name="action" value="update_commercial" />
               <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 <div>
@@ -1530,8 +1613,8 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
                 <textarea name="commercial_remarks" rows="2" placeholder="Any notes for the quotation..." class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors resize-none">{rfq.commercial_remarks || ''}</textarea>
               </div>
               <div class="flex items-center gap-3 pt-2">
-                <button type="submit" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Save Changes</button>
-                <button type="button" id="btn-cancel-commercial" class="px-4 py-2 border border-border text-text-muted rounded-lg text-xs font-medium hover:bg-surface-elevated transition-colors">Cancel</button>
+                <button type="submit" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Save Draft</button>
+                <button type="button" id="btn-cancel-commercial-qp" class="px-4 py-2 border border-border text-text-muted rounded-lg text-xs font-medium hover:bg-surface-elevated transition-colors">Cancel</button>
               </div>
             </form>
           </div>
@@ -1581,6 +1664,85 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
           </div>
           )}
         </div>
+
+          {/* SECTION 2: Customer Pricing Documents */}
+          <div class="bg-surface-card border border-border rounded-xl p-4">
+            <h2 class="heading-2-workspace flex items-center gap-2 mb-3">
+              <svg class="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+              Customer Pricing Documents
+            </h2>
+            <div id="qp-docs-container">
+              <div class="flex items-center justify-center py-6">
+                <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
+                <span class="ml-2 text-sm text-text-muted">Loading documents...</span>
+              </div>
+            </div>
+          </div>
+
+          {/* SECTION 3: Mandatory Validation Checklist */}
+          <div class="bg-surface-card border border-border rounded-xl p-4">
+            <h2 class="heading-2-workspace flex items-center gap-2 mb-3">
+              <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+              Submission Checklist
+            </h2>
+            <div id="qp-checklist">
+              <div class="space-y-2">
+                <div class="flex items-start gap-2 text-text-muted"><span class="mt-0.5">○</span><p class="text-xs">Loading...</p></div>
+              </div>
+            </div>
+          </div>
+
+          {/* SECTION 4: Submit Quote */}
+          <div class="bg-surface-card border border-border rounded-xl p-4">
+            <div id="qp-submit-container">
+              <button type="button" disabled class="w-full px-4 py-2.5 bg-success text-white rounded-lg text-sm font-semibold opacity-50 cursor-not-allowed flex items-center justify-center gap-2">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/></svg>
+                Submit Quote
+              </button>
+              <p class="text-[10px] text-text-muted text-center mt-2">Complete all validation checks to enable submission.</p>
+            </div>
+          </div>
+
+          {/* Upload Modal */}
+          <div id="qp-upload-modal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+            <div class="bg-surface-card border border-border rounded-xl w-full max-w-md shadow-2xl">
+              <div class="p-4 border-b border-border flex items-center justify-between">
+                <h4 class="text-sm font-semibold" id="qp-modal-title">Upload Document</h4>
+                <button type="button" id="qp-modal-close" class="p-1.5 hover:bg-surface-elevated rounded-lg transition-colors text-text-muted">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+              </div>
+              <form id="qp-upload-form" class="p-4 space-y-3">
+                <input type="hidden" id="qp-doc-id" />
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">Document Name <span class="text-danger">*</span></label>
+                  <input type="text" id="qp-doc-name" placeholder="e.g. Final Quotation, Cost Sheet, Cost Breakup" required class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">File <span class="text-danger">*</span></label>
+                  <div id="qp-drop-zone" class="border-2 border-dashed border-border rounded-lg p-4 text-center hover:border-primary/50 transition-colors cursor-pointer">
+                    <svg class="w-6 h-6 mx-auto text-text-muted mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+                    <p class="text-xs font-medium">Drag & drop or click to browse</p>
+                    <p class="text-[10px] text-text-muted mt-0.5">PDF, XLSX, DOCX, STEP, DXF, DWG, ZIP, PNG, JPG, CSV (max 50 MB)</p>
+                    <input type="file" id="qp-file-input" class="hidden" accept=".pdf,.xlsx,.xls,.docx,.doc,.step,.stp,.dxf,.dwg,.zip,.rar,.7z,.png,.jpg,.jpeg,.gif,.bmp,.tif,.tiff,.pptx,.csv" />
+                  </div>
+                  <p id="qp-file-selected" class="text-xs text-success mt-1 hidden"></p>
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">Remarks <span class="text-text-muted font-normal">(optional)</span></label>
+                  <textarea id="qp-remarks" rows="2" placeholder="Any additional notes..." class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none"></textarea>
+                </div>
+                <div class="flex items-center gap-2 pt-2">
+                  <button type="submit" id="qp-submit-upload-btn" class="flex-1 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed" disabled>Upload Document</button>
+                  <button type="button" id="qp-cancel-upload-btn" class="px-4 py-2 border border-border text-text-muted rounded-lg text-xs font-medium hover:bg-surface-elevated transition-colors">Cancel</button>
+                </div>
+                <div id="qp-upload-error" class="hidden text-xs text-danger mt-1"></div>
+              </form>
+            </div>
+          </div>
+
+        </div>
+        <script src="/quote-preparation-ui.js" defer></script>
         )}
 
         <!-- Commercial & Quotation — Quote Sent/Submitted summary (Customer Pricing) -->
@@ -1589,17 +1751,21 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         <Fragment />
         )}
 
-        <!-- Commercial & Quotation Section — View-only for BD/Management/Admin on Quote Ready only -->
-        {rfq.status === 'quote_ready' && ['admin', 'management', 'business_development'].includes(userAccessType) ? (
+        <!-- Commercial & Quotation Section — View-only for BD/Management/Admin on Quote Ready, BD Submission, Won, and Lost -->
+        {(effectiveStatus === 'quote_ready' || effectiveStatus === 'quote_sent' || effectiveStatus === 'won' || effectiveStatus === 'lost') && ['admin', 'management', 'business_development'].includes(userAccessType) ? (
         <div id="commercial-quotation" class="bg-surface-card border border-border rounded-xl">
           <div class="p-4 border-b border-border flex items-center justify-between">
             <h2 class="heading-2-workspace flex items-center gap-2">
               📋 Commercial & Quotation
-              {rfq.status === 'quote_sent'
-                ? <span class="text-xs px-2 py-0.5 rounded-full bg-success/10 text-success font-medium">✓ Quote Submitted</span>
-                : rfq.quoted_price
-                  ? <span class="text-xs px-2 py-0.5 rounded-full bg-success/10 text-success font-medium">✓ Draft Saved</span>
-                  : <span class="text-xs px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 font-medium">Pending</span>
+              {effectiveStatus === 'won'
+                ? <span class="text-xs px-2 py-0.5 rounded-full bg-success/10 text-success font-medium">✓ Won</span>
+                : effectiveStatus === 'lost'
+                  ? <span class="text-xs px-2 py-0.5 rounded-full bg-danger/10 text-danger font-medium">✗ Lost</span>
+                  : effectiveStatus === 'quote_sent'
+                    ? <span class="text-xs px-2 py-0.5 rounded-full bg-success/10 text-success font-medium">✓ Quote Submitted</span>
+                    : rfq.quoted_price
+                      ? <span class="text-xs px-2 py-0.5 rounded-full bg-success/10 text-success font-medium">✓ Draft Saved</span>
+                      : <span class="text-xs px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 font-medium">Pending</span>
               }
               <span class="text-xs px-2 py-0.5 rounded-full bg-surface-elevated text-text-muted font-medium">View Only</span>
             </h2>
@@ -2677,7 +2843,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         )}
 
         <!-- PD Consolidation Documents (shown to Product Development during consolidation stage) -->
-        {rfq.status === 'consolidation' && userAccessType === 'product_development' && (
+        {effectiveStatus === 'consolidation' && userAccessType === 'product_development' && (
         <div class="bg-surface-card border border-border rounded-xl mb-4 mt-4 overflow-hidden" id="pd-consolidation-docs-section" data-rfq-id={rfqId} data-can-edit="true">
           <button type="button" id="pd-consolidation-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
             <div class="flex items-center gap-2">
@@ -2756,7 +2922,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         )}
 
         <!-- PD Consolidation Documents (read-only after consolidation, visible to PD) -->
-        {rfq.status !== 'consolidation' && userAccessType === 'product_development' && ['costing','management_review','quote_ready','quote_sent','won'].includes(rfq.status) && (
+        {effectiveStatus !== 'consolidation' && userAccessType === 'product_development' && ['costing','management_review','quote_ready','quote_sent','won'].includes(effectiveStatus) && (
         <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="pd-consolidation-docs-section" data-rfq-id={rfqId} data-can-edit="false">
           <button type="button" id="pd-consolidation-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
             <div class="flex items-center gap-2">
@@ -2911,12 +3077,13 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         <script src="/customer-pricing-ui.js" defer></script>
         )}
 
-        {/* Management Review Section (hidden in quote_sent — moved to archive) */}
-        {['management_review','won'].includes(rfq.status) && (
+        {/* Management Approval Section — rendered when effectiveStatus resolves to management_review (screen_key = management_approval) */}
+        {['management_review'].includes(effectiveStatus) && (
         <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="management-review-docs-section" 
              data-rfq-id={rfqId} 
-             data-can-edit={(userAccessType === 'management' || userAccessType === 'admin') && rfq.status === 'management_review' ? 'true' : 'false'}
-             data-rfq-status={rfq.status}>
+             data-can-edit={(userAccessType === 'management' || userAccessType === 'admin') && effectiveStatus === 'management_review' ? 'true' : 'false'}
+             data-rfq-status={effectiveStatus}
+             data-effective-status={effectiveStatus}>
           <button type="button" id="management-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
             <div class="flex items-center gap-2">
               <svg id="management-review-chevron" class="w-4 h-4 text-text-muted transition-transform" style="transform: rotate(90deg)" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
@@ -2947,10 +3114,11 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         )}
 
         {/* Quote Ready Section — Final verification before sending quote to customer (hidden in quote_sent — moved to archive) */}
-        {['quote_ready','won'].includes(rfq.status) && (
+        {/* Hidden for customer_pricing in quote_ready — they use the unified quote-preparation-section above */}
+        {['quote_ready','won','lost'].includes(effectiveStatus) && !(effectiveStatus === 'quote_ready' && effectiveAccessType === 'customer_pricing') && (
         <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="quote-ready-docs-section"
              data-rfq-id={rfqId}
-             data-can-edit={(userAccessType === 'customer_pricing' || userAccessType === 'admin') && rfq.status === 'quote_ready' ? 'true' : 'false'}
+             data-can-edit={(userAccessType === 'customer_pricing' || userAccessType === 'admin') && effectiveStatus === 'quote_ready' ? 'true' : 'false'}
              data-rfq-status={rfq.status}>
           <button type="button" id="quote-ready-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
             <div class="flex items-center gap-2">
@@ -3035,22 +3203,21 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
                 }
               }
 
-              // Determine current position: match rfq.status against step department names
+              // Determine current position from workflow_instances.current_sequence
+              // ─── AUTHORITATIVE: Use workflow_instance state (NOT rfq.status matching) ───
+              // workflow_instances.current_step_id is the single source of truth.
+              // rfq.status is a department slug (e.g. 'commercial') that is AMBIGUOUS
+              // when the same department appears multiple times in the workflow.
+              // ──────────────────────────────────────────────────────────────────────────
               const normalizedStatus = rfq.status?.toLowerCase().replace(/\s+/g, '_') || '';
               let currentSeq = -1;
 
-              // Try workflow_instances first
-              // Match by department_name (normalized) against rfq.status
-              for (const step of dynamicWorkflowSteps) {
-                const stepCode = step.department_name.toLowerCase().replace(/\s+/g, '_');
-                if (stepCode === normalizedStatus || step.id === rfq.status) {
-                  currentSeq = step.sequence;
-                  break;
-                }
+              // PRIORITY 1: Use workflow_instances.current_sequence (already loaded from DB)
+              if (workflowCurrentSequence !== null && workflowCurrentSequence > 0) {
+                currentSeq = workflowCurrentSequence;
               }
-
-              // If status is a legacy code, map it to a position
-              if (currentSeq === -1) {
+              // PRIORITY 2: Fallback to legacy status code mapping (pre-workflow-instance RFQs only)
+              else if (currentSeq === -1) {
                 const legacyMap: Record<string, number> = {
                   'new': 1, 'rfq_received': 1,
                   'reviewing': 2, 'rfq_preparation': 2,
@@ -3328,7 +3495,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         )}
 
         <!-- Activity Timeline (hidden in quote_sent — replaced by quote-submitted-ui.js timeline) -->
-        {activityLog.length > 0 && rfq.status !== 'quote_sent' && (
+        {activityLog.length > 0 && effectiveStatus !== 'quote_sent' && (
           <div class="bg-surface-card border border-border rounded-xl mb-4">
             <div class="p-4 border-b border-border">
               <h2 class="text-sm font-semibold">RFQ Timeline</h2>
@@ -3407,7 +3574,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         )}
 
         <!-- Notes & Updates Timeline (hidden in quote_sent — replaced by quote-submitted-ui.js) -->
-        {rfq.status !== 'quote_sent' && (
+        {effectiveStatus !== 'quote_sent' && (
         <div class="bg-surface-card border border-border rounded-xl">
           <div class="p-4 border-b border-border flex items-center justify-between">
             <h2 class="heading-2-workspace">Notes & Updates</h2>
@@ -3462,7 +3629,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
 
         <!-- RFQ Closure (Won/Lost) — Business Development Commercial Follow-up -->
         <!-- Visibility: BD=full, Admin=full, Management=read-only, all other departments=hidden -->
-        {rfq.status === 'quote_sent' && ['business_development', 'admin', 'management'].includes(resolveAccessType(user)) && (
+        {effectiveStatus === 'quote_sent' && ['business_development', 'admin', 'management'].includes(resolveAccessType(user)) && (
         <div id="quote-submitted-docs-section"
              data-rfq-id={rfqId}
              data-can-upload={String(resolveAccessType(user) === 'business_development' || resolveAccessType(user) === 'admin')}
@@ -3491,7 +3658,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
 
         <!-- Complete RFQ Archive — Visible to ALL departments when status is quote_sent -->
         <!-- Read-only: view, preview, download only. No upload/edit/delete. -->
-        {rfq.status === 'quote_sent' && (
+        {effectiveStatus === 'quote_sent' && (
         <div class="bg-surface-card border border-border rounded-xl overflow-hidden" id="rfq-archive-section"
              data-rfq-id={rfqId}
              data-can-upload="false">
@@ -3513,7 +3680,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         )}
 
         <!-- RFQ Documents (shown for all statuses except quote_sent) -->
-        {rfq.status !== 'quote_sent' && (
+        {effectiveStatus !== 'quote_sent' && (
         <div id="rfq-documents-section" data-rfq-id={rfqId} data-user-id={user.id} data-access-type={userAccessType}>
 
           <!-- Section Header with Download All -->

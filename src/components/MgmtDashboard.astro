@@ -38,7 +38,7 @@ const [bizDev, productDev, custPricing, mgmtReview, quoteSent] = await Promise.a
   db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('reviewing','parallel_review','consolidation')").bind(cid).first(),
   db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('costing','quote_ready')").bind(cid).first(),
   db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status='management_review'").bind(cid).first(),
-  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status='quote_sent'").bind(cid).first(),
+  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND (status='quote_sent' OR EXISTS (SELECT 1 FROM workflow_instances wi JOIN workflow_template_steps wts ON wi.current_step_id = wts.id WHERE wi.rfq_id = rfqs.id AND wi.company_id = rfqs.company_id AND wi.status = 'active' AND wts.screen_key = 'submission'))").bind(cid).first(),
 ]);
 
 // Overdue & Due Today lists

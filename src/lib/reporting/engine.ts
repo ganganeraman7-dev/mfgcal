@@ -169,7 +169,7 @@ async function executeReportQuery(db: D1Database, reportId: string, f: ReportFil
     }
     case 'quote_summary':
     case 'quote_success': {
-      const rows = await db.prepare(`SELECT r.rfq_number, cu.company_name as customer, COALESCE(r.quoted_price,0) as quoted_price, COALESCE(r.total_quote_value,0) as total_value, COALESCE(r.quotation_reference,'—') as quote_ref, r.status FROM rfqs r LEFT JOIN customers cu ON r.customer_id=cu.id WHERE r.company_id=? AND r.status IN ('quote_ready','quote_sent','quote_submitted','won','lost') ${dateFilter} ORDER BY r.created_at DESC`).bind(c).all<any>();
+      const rows = await db.prepare(`SELECT r.rfq_number, cu.company_name as customer, COALESCE(r.quoted_price,0) as quoted_price, COALESCE(r.total_quote_value,0) as total_value, COALESCE(r.quotation_reference,'—') as quote_ref, r.status FROM rfqs r LEFT JOIN customers cu ON r.customer_id=cu.id WHERE r.company_id=? AND (r.status IN ('quote_ready','quote_sent','quote_submitted','won','lost') OR r.quote_submitted_at IS NOT NULL) ${dateFilter} ORDER BY r.created_at DESC`).bind(c).all<any>();
       return { columns: ['RFQ Number','Customer','Quoted Price','Total Value','Quote Ref','Status'], rows: rows.results || [] };
     }
     case 'audit_workflow': {
@@ -200,7 +200,7 @@ async function getExecKpis(db: D1Database, c: string, _f: ReportFilters) {
     db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id=? AND status NOT IN ('won','lost','cancelled','archived','hold')`).bind(c).first<{v:number}>(),
     db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id=? AND status='won'`).bind(c).first<{v:number}>(),
     db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id=? AND status='lost'`).bind(c).first<{v:number}>(),
-    db.prepare(`SELECT COALESCE(SUM(COALESCE(total_quote_value, estimated_value)),0) as v FROM rfqs WHERE company_id=? AND status IN ('quote_ready','quote_sent','quote_submitted')`).bind(c).first<{v:number}>(),
+    db.prepare(`SELECT COALESCE(SUM(COALESCE(total_quote_value, estimated_value)),0) as v FROM rfqs WHERE company_id=? AND (status IN ('quote_ready','quote_sent','quote_submitted') OR (quote_submitted_at IS NOT NULL AND status NOT IN ('won','lost','archived','cancelled')))`).bind(c).first<{v:number}>(),
     db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id=? AND quote_submission_due_date<date('now') AND status NOT IN ('won','lost','cancelled','archived','hold')`).bind(c).first<{v:number}>(),
     db.prepare(`SELECT COALESCE(AVG(ROUND(julianday('now') - julianday(COALESCE(rfq_received_date, created_at)))),0) as v FROM rfqs WHERE company_id=? AND status NOT IN ('won','lost','cancelled','archived','hold')`).bind(c).first<{v:number}>(),
     db.prepare(`SELECT COALESCE(AVG(julianday(won_at) - julianday(COALESCE(rfq_received_date, created_at))),0) as v FROM rfqs WHERE company_id=? AND status='won' AND won_at IS NOT NULL`).bind(c).first<{v:number}>(),

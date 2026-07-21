@@ -110,7 +110,7 @@ const rows = rfqs.map((r: any) => {
     || pending.map((t) => dateOnly(t.assigned_date)).filter(Boolean).sort()[0]
     || dateOnly(r.updated_at);
   const daysWaiting = daysSince(waitingSince);
-  const value = formatRfqValue(r.status, r.total_quote_value || r.estimated_value, r.currency_code);
+  const value = formatRfqValue(r.status, r.total_quote_value || r.estimated_value, r.currency_code, !!r.quote_submitted_at);
 
   return { r, byDept, completed, total, blocking, waitingSince, daysWaiting, value, hasData: total > 0 };
 });

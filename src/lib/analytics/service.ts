@@ -18,10 +18,10 @@ export async function getManagementKpis(db: D1Database, f: AnalyticsFilters): Pr
     db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id = ? AND status NOT IN ('won','lost','cancelled','hold')`).bind(f.company_id).first<{v:number}>(),
     db.prepare(`SELECT COUNT(*) as v FROM rfq_outcomes WHERE company_id = ? AND outcome = 'won' AND strftime('%Y', outcome_date) = ?`).bind(f.company_id, String(yr)).first<{v:number}>().catch(()=>({v:0})),
     db.prepare(`SELECT COUNT(*) as v FROM rfq_outcomes WHERE company_id = ? AND outcome = 'lost' AND strftime('%Y', outcome_date) = ?`).bind(f.company_id, String(yr)).first<{v:number}>().catch(()=>({v:0})),
-    db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id = ? AND quote_submission_due_date < date('now') AND status NOT IN ('won','lost','cancelled','hold','quote_sent')`).bind(f.company_id).first<{v:number}>(),
+    db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id = ? AND quote_submission_due_date < date('now') AND status NOT IN ('won','lost','cancelled','hold','quote_sent') AND quote_submitted_at IS NULL`).bind(f.company_id).first<{v:number}>(),
     db.prepare(`SELECT 0 as v`).first<{v:number}>(),
     db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id = ? AND priority = 'critical' AND status NOT IN ('won','lost','cancelled')`).bind(f.company_id).first<{v:number}>(),
-    db.prepare(`SELECT COALESCE(SUM(annual_business_potential),0) as v FROM rfqs WHERE company_id = ? AND status IN ('quote_sent','quote_submitted')`).bind(f.company_id).first<{v:number}>(),
+    db.prepare(`SELECT COALESCE(SUM(annual_business_potential),0) as v FROM rfqs WHERE company_id = ? AND (status IN ('quote_sent','quote_submitted') OR (quote_submitted_at IS NOT NULL AND status NOT IN ('won','lost','archived','cancelled')))`).bind(f.company_id).first<{v:number}>(),
     db.prepare(`SELECT COALESCE(AVG(ROUND(julianday('now') - julianday(created_at))),0) as v FROM rfqs WHERE company_id = ? AND status NOT IN ('won','lost','cancelled')`).bind(f.company_id).first<{v:number}>(),
     db.prepare(`SELECT COALESCE(AVG(julianday(o.outcome_date) - julianday(r.created_at)),0) as v FROM rfq_outcomes o JOIN rfqs r ON o.rfq_id = r.id WHERE o.company_id = ? AND o.outcome IN ('won','lost')`).bind(f.company_id).first<{v:number}>().catch(()=>({v:0})),
   ]);

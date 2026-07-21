@@ -3,6 +3,7 @@ export const prerender = false;
 import type { APIRoute } from 'astro';
 import { resolveAccessType } from '../../../../../lib/rbac';
 import { logAudit, getClientIp } from '../../../../../lib/audit';
+import { resolveEffectiveStatus, useDynamicWorkflow } from '../../../../../lib/workflow/template-service';
 
 /**
  * Quote Revisions API
@@ -69,14 +70,20 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
     return json({ error: 'Only Business Development can create quote revisions.' }, 403);
   }
 
-  // Verify RFQ is in quote_sent status
+  // Verify RFQ is in Quote Submitted stage via effectiveStatus (workflow engine source of truth)
   const rfq = await db.prepare(
     `SELECT id, status, estimated_value, total_quote_value, currency_code FROM rfqs WHERE id = ? AND company_id = ?`
   ).bind(rfqId, companyId).first<any>();
 
   if (!rfq) return json({ error: 'RFQ not found' }, 404);
 
-  if (rfq.status !== 'quote_sent') {
+  // Resolve workflow state from screen_key → effectiveStatus, NOT from quote_submitted_at
+  const isDynamic = await useDynamicWorkflow(db, companyId);
+  const effectiveStatus = isDynamic
+    ? await resolveEffectiveStatus(db, companyId, rfq.status, rfqId)
+    : rfq.status;
+
+  if (effectiveStatus !== 'quote_sent') {
     return json({ error: 'Quote revisions can only be created while RFQ is in Quote Submitted stage.' }, 400);
   }
 

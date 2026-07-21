@@ -3,6 +3,7 @@ export const prerender = false;
 import type { APIRoute } from 'astro';
 import { resolveAccessType } from '../../../../../lib/rbac';
 import { logAudit, getClientIp } from '../../../../../lib/audit';
+import { resolveEffectiveStatus, useDynamicWorkflow } from '../../../../../lib/workflow/template-service';
 
 /**
  * Customer Response Summary API
@@ -88,7 +89,7 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
     return json({ error: 'Only Business Development can update Customer Response Summary.' }, 403);
   }
 
-  // Verify RFQ is in quote_sent status
+  // Verify RFQ is in Quote Submitted stage via effectiveStatus (workflow engine source of truth)
   const rfq = await db.prepare(
     `SELECT id, status, customer_response_status, expected_award_date, 
             customer_decision_date, last_customer_contact_date, next_followup_date,
@@ -98,7 +99,13 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
 
   if (!rfq) return json({ error: 'RFQ not found' }, 404);
 
-  if (rfq.status !== 'quote_sent') {
+  // Resolve workflow state from screen_key → effectiveStatus, NOT from quote_submitted_at
+  const isDynamic = await useDynamicWorkflow(db, companyId);
+  const effectiveStatus = isDynamic
+    ? await resolveEffectiveStatus(db, companyId, rfq.status, rfqId)
+    : rfq.status;
+
+  if (effectiveStatus !== 'quote_sent') {
     return json({ error: 'Customer Response Summary can only be updated while RFQ is in Quote Submitted stage.' }, 400);
   }
 
