@@ -397,8 +397,49 @@ export async function handlePUT(db: D1Database, storage: R2Bucket, { params, req
   const config = await resolveDepartmentConfig(db, companyId, deptSlug);
   if (!config) return json({ error: 'Department not found' }, 404);
 
-  if (userAccessType !== config.access_type) {
-    return json({ error: `Only ${config.display_name} can replace review documents` }, 403);
+  // Permission check — matches POST: dynamic workflow uses task assignment, legacy uses access_type
+  const isDynamicForPermCheck = await useDynamicWorkflow(db, companyId);
+  if (isDynamicForPermCheck) {
+    const hasTaskForDept = await db.prepare(
+      `SELECT dt.id FROM rfq_department_tasks dt
+       JOIN departments d ON dt.department_id = d.id
+       WHERE dt.rfq_id = ? AND dt.company_id = ? AND dt.assigned_to = ?
+         AND LOWER(REPLACE(d.department_name, ' ', '_')) = ?
+         AND dt.status NOT IN ('completed', 'rejected')`
+    ).bind(rfqId, companyId, user.id, config.access_type).first<{ id: string }>();
+    if (!hasTaskForDept && userAccessType !== 'admin' && userAccessType !== 'business_development') {
+      return json({ error: `Only assigned ${config.display_name} reviewers can replace documents` }, 403);
+    }
+  } else {
+    if (userAccessType !== config.access_type) {
+      return json({ error: `Only ${config.display_name} can replace review documents` }, 403);
+    }
+  }
+
+  // Verify RFQ belongs to this company
+  const rfq = await db.prepare('SELECT id, status FROM rfqs WHERE id = ? AND company_id = ?')
+    .bind(rfqId, companyId).first<{ id: string; status: string }>();
+  if (!rfq) return json({ error: 'RFQ not found' }, 404);
+
+  // Status check — matches POST: legacy requires parallel_review, dynamic requires active task
+  if (!isDynamicForPermCheck && rfq.status !== 'parallel_review') {
+    return json({ error: `Cannot replace review documents in current status: ${rfq.status}` }, 400);
+  }
+  if (isDynamicForPermCheck) {
+    const activeTask = await db.prepare(
+      `SELECT id FROM rfq_department_tasks WHERE rfq_id = ? AND company_id = ? AND assigned_to = ? AND status NOT IN ('completed', 'rejected')`
+    ).bind(rfqId, companyId, user.id).first<{ id: string }>();
+    if (!activeTask) {
+      return json({ error: `Cannot replace review documents: no active task assigned to you for this RFQ.` }, 400);
+    }
+  }
+
+  // Check if documents are already locked (review already submitted)
+  const lockedCheck = await db.prepare(
+    `SELECT id FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = ? AND is_locked = 1 LIMIT 1`
+  ).bind(rfqId, companyId, config.source_type).first<{ id: string }>();
+  if (lockedCheck) {
+    return json({ error: 'Cannot replace a locked document. Review already submitted.' }, 403);
   }
 
   // Parse FormData
@@ -417,7 +458,7 @@ export async function handlePUT(db: D1Database, storage: R2Bucket, { params, req
 
   if (!doc) return json({ error: 'Document not found' }, 404);
 
-  // Cannot replace locked documents
+  // Individual document lock check (belt-and-suspenders with the batch check above)
   if (doc.is_locked) {
     return json({ error: 'Cannot replace a locked document. Review already submitted.' }, 403);
   }
@@ -524,8 +565,49 @@ export async function handleDELETE(db: D1Database, storage: R2Bucket, { params, 
   const config = await resolveDepartmentConfig(db, companyId, deptSlug);
   if (!config) return json({ error: 'Department not found' }, 404);
 
-  if (userAccessType !== config.access_type) {
-    return json({ error: `Only ${config.display_name} can delete review documents` }, 403);
+  // Permission check — matches POST: dynamic workflow uses task assignment, legacy uses access_type
+  const isDynamicForPermCheck = await useDynamicWorkflow(db, companyId);
+  if (isDynamicForPermCheck) {
+    const hasTaskForDept = await db.prepare(
+      `SELECT dt.id FROM rfq_department_tasks dt
+       JOIN departments d ON dt.department_id = d.id
+       WHERE dt.rfq_id = ? AND dt.company_id = ? AND dt.assigned_to = ?
+         AND LOWER(REPLACE(d.department_name, ' ', '_')) = ?
+         AND dt.status NOT IN ('completed', 'rejected')`
+    ).bind(rfqId, companyId, user.id, config.access_type).first<{ id: string }>();
+    if (!hasTaskForDept && userAccessType !== 'admin' && userAccessType !== 'business_development') {
+      return json({ error: `Only assigned ${config.display_name} reviewers can delete documents` }, 403);
+    }
+  } else {
+    if (userAccessType !== config.access_type) {
+      return json({ error: `Only ${config.display_name} can delete review documents` }, 403);
+    }
+  }
+
+  // Verify RFQ belongs to this company
+  const rfq = await db.prepare('SELECT id, status FROM rfqs WHERE id = ? AND company_id = ?')
+    .bind(rfqId, companyId).first<{ id: string; status: string }>();
+  if (!rfq) return json({ error: 'RFQ not found' }, 404);
+
+  // Status check — matches POST: legacy requires parallel_review, dynamic requires active task
+  if (!isDynamicForPermCheck && rfq.status !== 'parallel_review') {
+    return json({ error: `Cannot delete review documents in current status: ${rfq.status}` }, 400);
+  }
+  if (isDynamicForPermCheck) {
+    const activeTask = await db.prepare(
+      `SELECT id FROM rfq_department_tasks WHERE rfq_id = ? AND company_id = ? AND assigned_to = ? AND status NOT IN ('completed', 'rejected')`
+    ).bind(rfqId, companyId, user.id).first<{ id: string }>();
+    if (!activeTask) {
+      return json({ error: `Cannot delete review documents: no active task assigned to you for this RFQ.` }, 400);
+    }
+  }
+
+  // Check if documents are already locked (review already submitted)
+  const lockedCheck = await db.prepare(
+    `SELECT id FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = ? AND is_locked = 1 LIMIT 1`
+  ).bind(rfqId, companyId, config.source_type).first<{ id: string }>();
+  if (lockedCheck) {
+    return json({ error: 'Cannot delete a locked document. Review already submitted.' }, 403);
   }
 
   let body: any;
@@ -545,7 +627,7 @@ export async function handleDELETE(db: D1Database, storage: R2Bucket, { params, 
 
   if (!doc) return json({ error: 'Document not found' }, 404);
 
-  // Cannot delete locked documents
+  // Individual document lock check (belt-and-suspenders with the batch check above)
   if (doc.is_locked) {
     return json({ error: 'Cannot delete a locked document. Review already submitted.' }, 403);
   }

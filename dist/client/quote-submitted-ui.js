@@ -1099,7 +1099,7 @@
         <div class="p-4 space-y-3">
           <p class="text-xs text-text-primary">Are you sure you want to mark this RFQ as <strong class="text-success">WON</strong>?</p>
           <div id="qs-won-confirm-summary" class="bg-success/5 border border-success/20 rounded-lg p-3 space-y-1"></div>
-          <p class="text-[10px] text-text-muted">This action will lock the RFQ. Only Admin can reopen it.</p>
+          <p class="text-[10px] text-text-muted">This action will permanently close the RFQ. Use RFQ Revisions for future changes.</p>
           <p id="qs-won-confirm-error" class="hidden text-danger text-xs"></p>
           <div class="flex items-center justify-end gap-2 pt-1">
             <button type="button" id="qs-won-confirm-cancel" class="px-4 py-2 rounded-lg text-xs font-semibold text-text-muted hover:bg-surface-elevated transition-colors">Cancel</button>
@@ -1119,7 +1119,7 @@
         <div class="p-4 space-y-3">
           <p class="text-xs text-text-primary">Are you sure you want to mark this RFQ as <strong class="text-danger">LOST</strong>?</p>
           <div id="qs-lost-confirm-summary" class="bg-danger/5 border border-danger/20 rounded-lg p-3 space-y-1"></div>
-          <p class="text-[10px] text-text-muted">This action will lock the RFQ. Only Admin can reopen it.</p>
+          <p class="text-[10px] text-text-muted">This action will permanently close the RFQ. Use RFQ Revisions for future changes.</p>
           <p id="qs-lost-confirm-error" class="hidden text-danger text-xs"></p>
           <div class="flex items-center justify-end gap-2 pt-1">
             <button type="button" id="qs-lost-confirm-cancel" class="px-4 py-2 rounded-lg text-xs font-semibold text-text-muted hover:bg-surface-elevated transition-colors">Cancel</button>

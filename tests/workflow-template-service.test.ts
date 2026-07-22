@@ -321,6 +321,79 @@ describe('Template Service — Rubber Industry Template', () => {
   });
 });
 
+describe('getKpiProfile — Repeated Departments with screen_key (Phase 1 bug fix)', () => {
+  let db: D1Adapter;
+  const MULTI_TEMPLATE_ID = 'multi-dept-template';
+
+  beforeEach(() => {
+    db = new D1Adapter();
+    db.seed('companies', [{ id: COMPANY_ID, use_dynamic_workflow: 1 }]);
+    db.seed('workflow_templates', [{
+      id: MULTI_TEMPLATE_ID, company_id: COMPANY_ID, name: 'Manufacturing (Repeated Depts)',
+      description: null, manufacturing_process: 'press_parts',
+      is_default: 1, is_active: 1, created_at: '2026-01-01 00:00:00'
+    }]);
+    // Template with repeated departments (same dept at multiple positions):
+    // BD → PD → [MFG, Mold Engineer] → PD (consolidation) → Commercial (cost_entry)
+    //   → Management (approval) → Commercial (quote_preparation) → BD (submission)
+    db.seed('workflow_template_steps', [
+      { id: 'm1', template_id: MULTI_TEMPLATE_ID, department_id: 'bd', department_name: 'Business Development', sequence: 1, duration_days: 0, is_parallel: 0, parallel_group: null, is_mandatory: 1, screen_key: 'intake_form' },
+      { id: 'm2', template_id: MULTI_TEMPLATE_ID, department_id: 'pd', department_name: 'Product Development', sequence: 2, duration_days: 0, is_parallel: 0, parallel_group: null, is_mandatory: 1, screen_key: 'document_review' },
+      { id: 'm3', template_id: MULTI_TEMPLATE_ID, department_id: 'mfg', department_name: 'Manufacturing Engineering', sequence: 3, duration_days: 0, is_parallel: 1, parallel_group: 1, is_mandatory: 1, screen_key: 'document_review' },
+      { id: 'm4', template_id: MULTI_TEMPLATE_ID, department_id: 'mold', department_name: 'Mold Engineer', sequence: 3, duration_days: 0, is_parallel: 1, parallel_group: 1, is_mandatory: 1, screen_key: 'document_review' },
+      { id: 'm5', template_id: MULTI_TEMPLATE_ID, department_id: 'pd2', department_name: 'Product Development', sequence: 4, duration_days: 0, is_parallel: 0, parallel_group: null, is_mandatory: 1, screen_key: 'consolidation' },
+      { id: 'm6', template_id: MULTI_TEMPLATE_ID, department_id: 'commercial1', department_name: 'Commercial', sequence: 5, duration_days: 0, is_parallel: 0, parallel_group: null, is_mandatory: 1, screen_key: 'cost_entry' },
+      { id: 'm7', template_id: MULTI_TEMPLATE_ID, department_id: 'mgmt', department_name: 'Management', sequence: 6, duration_days: 0, is_parallel: 0, parallel_group: null, is_mandatory: 1, screen_key: 'management_approval' },
+      { id: 'm8', template_id: MULTI_TEMPLATE_ID, department_id: 'commercial2', department_name: 'Commercial', sequence: 7, duration_days: 0, is_parallel: 0, parallel_group: null, is_mandatory: 1, screen_key: 'quote_preparation' },
+      { id: 'm9', template_id: MULTI_TEMPLATE_ID, department_id: 'bd2', department_name: 'Business Development', sequence: 8, duration_days: 0, is_parallel: 0, parallel_group: null, is_mandatory: 1, screen_key: 'submission' },
+    ]);
+  });
+
+  it('product_development → technical (via document_review screen_key fallback to position)', async () => {
+    // PD's first occurrence has screen_key='document_review' which is the default,
+    // so positional fallback is used: idx=1 → technical
+    expect(await getKpiProfile(db as any, COMPANY_ID, 'product_development')).toBe('technical');
+  });
+
+  it('customer_pricing → pricing (via reverse canonical match to Commercial with cost_entry)', async () => {
+    // 'customer_pricing' maps via CANONICAL_ACCESS_TYPE_MAP to match 'Commercial'
+    // The first Commercial match (seq 5) has screen_key='cost_entry' → pricing
+    expect(await getKpiProfile(db as any, COMPANY_ID, 'customer_pricing')).toBe('pricing');
+  });
+
+  it('commercial → pricing (direct match, first occurrence has cost_entry)', async () => {
+    // Direct name match for 'commercial' finds first "Commercial" step (seq 5)
+    // screen_key='cost_entry' → pricing
+    expect(await getKpiProfile(db as any, COMPANY_ID, 'commercial')).toBe('pricing');
+  });
+
+  it('management → approval (via management_approval screen_key)', async () => {
+    expect(await getKpiProfile(db as any, COMPANY_ID, 'management')).toBe('approval');
+  });
+
+  it('business_development → intake (via intake_form screen_key)', async () => {
+    // BD's first occurrence (seq 1) has screen_key='intake_form' → intake
+    expect(await getKpiProfile(db as any, COMPANY_ID, 'business_development')).toBe('intake');
+  });
+
+  it('manufacturing_engineering → reviewer (parallel step)', async () => {
+    expect(await getKpiProfile(db as any, COMPANY_ID, 'manufacturing_engineering')).toBe('reviewer');
+  });
+
+  it('mold_engineer → reviewer (parallel step)', async () => {
+    expect(await getKpiProfile(db as any, COMPANY_ID, 'mold_engineer')).toBe('reviewer');
+  });
+
+  it('CRITICAL: customer_pricing NEVER resolves to technical (the original bug)', async () => {
+    // This is the specific regression test for the bug where positional inference
+    // broke when sequential array had 7 elements (due to repeated depts)
+    // and idx=3 no longer matched length-2=5
+    const profile = await getKpiProfile(db as any, COMPANY_ID, 'customer_pricing');
+    expect(profile).not.toBe('technical');
+    expect(profile).toBe('pricing');
+  });
+});
+
 describe('toAccessType helper', () => {
   it('converts display names to access_type format', () => {
     expect(toAccessType('Manufacturing Engineering')).toBe('manufacturing_engineering');

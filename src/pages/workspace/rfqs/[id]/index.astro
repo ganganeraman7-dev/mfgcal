@@ -7,7 +7,7 @@ import { isOverdue as checkOverdue, todayIST, addDays, formatRfqValue, isRfqValu
 import { formatCurrency } from '../../../../lib/currency';
 import { REVIEW_CATEGORIES, STATUS_LABELS, STATUS_COLORS, computeCompletion, canTransitionToQuoteReady, canTransitionToQuoteSent, isCategoryFullyComplete, getCategoryLabel, type ReviewCategoryRow, type ReviewActivityRow } from '../../../../lib/costing-workflow';
 import { logAudit, getClientIp } from '../../../../lib/audit';
-import { getVisibleActions, canPerformAction } from '../../../../lib/workflow/permissions';
+import { getVisibleActions, canPerformAction, getVisibleActionsDynamic, canPerformActionDynamic } from '../../../../lib/workflow/permissions';
 import { getStageLabel } from '../../../../lib/rfq-pipeline';
 import { resolveAccessType, canEditRfqHeader } from '../../../../lib/rbac';
 import { calculateReminderStatus, canSendReminder, canEscalate, getReminderHistory, type ReminderStatus, type ReminderHistoryEntry } from '../../../../lib/reminders/service';
@@ -131,7 +131,8 @@ if (Astro.request.method === 'POST') {
       return new Response(JSON.stringify({ error: 'Forbidden', message: 'Only Business Development can edit the RFQ header.' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
     }
 
-    const isReadOnly = ['won', 'lost'].includes(rfq.status) && form.get('_reopen') !== '1';
+    // Terminal states are permanently read-only
+    const isReadOnly = ['won', 'lost', 'cancelled'].includes(rfq.status);
     if (isReadOnly) return Astro.redirect(`/workspace/rfqs/${rfqId}/`);
 
     const fields: Record<string, any> = {
@@ -229,8 +230,8 @@ if (Astro.request.method === 'POST') {
     }
 
     // Perform update
-    await db.prepare(`UPDATE rfqs SET customer_id=?, customer_rfq_number=?, rfq_type=?, rfq_source=?, part_name=?, quantity=?, quantity_unit=?, priority=?, status=?, estimated_value=?, currency_code=?, material=?, thickness=?, win_probability=?, notes=?, updated_at=datetime('now') WHERE id=? AND user_id=?`)
-      .bind(fields.customer_id, fields.customer_rfq_number, fields.rfq_type, fields.rfq_source, fields.part_name, fields.quantity, fields.quantity_unit, fields.priority, fields.status, fields.estimated_value, fields.currency_code, fields.material, fields.thickness, fields.win_probability, fields.notes, rfqId, user.id).run();
+    await db.prepare(`UPDATE rfqs SET customer_id=?, customer_rfq_number=?, rfq_type=?, rfq_source=?, part_name=?, quantity=?, quantity_unit=?, priority=?, status=?, estimated_value=?, currency_code=?, material=?, thickness=?, win_probability=?, notes=?, updated_at=datetime('now') WHERE id=? AND company_id=?`)
+      .bind(fields.customer_id, fields.customer_rfq_number, fields.rfq_type, fields.rfq_source, fields.part_name, fields.quantity, fields.quantity_unit, fields.priority, fields.status, fields.estimated_value, fields.currency_code, fields.material, fields.thickness, fields.win_probability, fields.notes, rfqId, user.company_id).run();
 
     // Save workflow stage target dates (kept for backward compatibility)
     const stageTargetDefs = [
@@ -294,10 +295,22 @@ if (Astro.request.method === 'POST') {
   if (action === 'advance_status') {
     const newStatus = form.get('new_status')?.toString();
     if (newStatus) {
-      // Server-side permission enforcement (resolve dynamic status for permission check)
-      const permStatus = isDynamic ? (await resolveEffectiveStatus(db, user.company_id!, rfq.status, rfqId).catch(() => rfq.status)) : rfq.status;
-      const permAccess = isDynamic ? (await resolveEffectiveAccessType(db, user.company_id!, resolveAccessType(user)).catch(() => resolveAccessType(user))) : resolveAccessType(user);
-      if (!canPerformAction({ currentStatus: permStatus, userAccessType: permAccess as any, userId: user.id, assignedUserId: rfq.assigned_to || rfq.rfq_owner_id || null }, newStatus)) {
+      // Permission check: use dynamic engine when feature flag is ON
+      // permStatus used by validation guards below (quote_ready checks, consolidation checks)
+      const permStatus = isDynamic ? effectiveStatus : rfq.status;
+      let hasPermission = false;
+      if (isDynamic) {
+        hasPermission = await canPerformActionDynamic(db, {
+          rfqId,
+          companyId: user.company_id!,
+          userAccessType: resolveAccessType(user),
+          userId: user.id,
+        }, newStatus);
+      } else {
+        const permAccess = resolveAccessType(user);
+        hasPermission = canPerformAction({ currentStatus: permStatus, userAccessType: permAccess as any, userId: user.id, assignedUserId: rfq.assigned_to || rfq.rfq_owner_id || null }, newStatus);
+      }
+      if (!hasPermission) {
         return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('You do not have permission to perform this action.')}`);
       }
       const { advanceWorkflow } = await import('../../../../lib/rfq-pipeline');
@@ -361,6 +374,7 @@ if (Astro.request.method === 'POST') {
     }
     return Astro.redirect(`/workspace/rfqs/${rfqId}/`);
   }
+
 
   if (action === 'edit_note') {
     const noteId = form.get('note_id')?.toString();
@@ -936,6 +950,16 @@ if (isDynamic) {
   }
 }
 
+// ─── CENTRALIZED TERMINAL-STATE RESOLUTION ──────────────────────────────────
+// If rfq.status is a terminal state, ALL header fields (status badge, current stage,
+// current owner) MUST derive from this terminal state — never from workflow_instances
+// .current_step_id or screen_key. The workflow engine sets rfq.status on terminal
+// transitions (setTerminalState) and that is the single source of truth.
+const HEADER_TERMINAL_STATES = ['won', 'lost', 'cancelled', 'archived', 'completed'] as const;
+const isHeaderTerminal = HEADER_TERMINAL_STATES.includes(rfq.status as any);
+const terminalStageLabel = isHeaderTerminal ? getStageLabel(rfq.status) : null;
+const terminalOwnerLabel = isHeaderTerminal ? 'Closed' : null;
+
 if (effectiveStatus === 'costing' || effectiveStatus === 'quote_ready') {
   try {
     const catResult = await db.prepare("SELECT * FROM rfq_review_categories WHERE rfq_id = ? ORDER BY sort_order").bind(rfqId).all<any>();
@@ -1025,6 +1049,8 @@ if (isDynamic) {
   try { OWNER_MAP = await buildOwnerMapFromTemplate(db, user.company_id!); } catch { OWNER_MAP = FALLBACK_OWNER_MAP; }
 }
 const currentOwner = (() => {
+  // RULE: Terminal states always override workflow step department
+  if (isHeaderTerminal) return terminalOwnerLabel!;
   // Dynamic workflow: use workflow_instance's current step department name
   if (isDynamic && workflowCurrentStepId) {
     const step = dynamicWorkflowSteps.find(s => s.id === workflowCurrentStepId);
@@ -1117,12 +1143,19 @@ if (isDynamic && isDeptReviewer) {
   } catch { /* template tables missing — skip dynamic section */ }
 }
 
-const workflowActions = getVisibleActions({
-  currentStatus: effectiveStatus,
-  userAccessType: effectiveAccessType as any,
-  userId: user.id,
-  assignedUserId: rfq.assigned_to || rfq.rfq_owner_id || null,
-});
+const workflowActions = isDynamic
+  ? await getVisibleActionsDynamic(db, {
+      rfqId,
+      companyId: user.company_id!,
+      userAccessType: userAccessType,
+      userId: user.id,
+    })
+  : getVisibleActions({
+      currentStatus: effectiveStatus,
+      userAccessType: effectiveAccessType as any,
+      userId: user.id,
+      assignedUserId: rfq.assigned_to || rfq.rfq_owner_id || null,
+    });
 
 // Hide "Send for Management Review" button until Customer Pricing requirements are met
 let filteredWorkflowActions = workflowActions;
@@ -1174,7 +1207,8 @@ const statusColors: Record<string, string> = {
   costing: 'bg-amber-500/10 text-amber-400', management_review: 'bg-orange-500/10 text-orange-400',
   quote_ready: 'bg-cyan-500/10 text-cyan-400',
   quote_sent: 'bg-teal-500/10 text-teal-400', won: 'bg-success/10 text-success',
-  lost: 'bg-danger/10 text-danger',
+  lost: 'bg-danger/10 text-danger', cancelled: 'bg-gray-500/10 text-gray-400',
+  archived: 'bg-gray-500/10 text-gray-500', completed: 'bg-success/10 text-success',
 };
 const priorityColors: Record<string, string> = {
   low: 'bg-surface-elevated text-text-muted', medium: 'bg-warning/10 text-warning',
@@ -1327,7 +1361,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         {rfq.part_name && <p class="text-sm text-text-muted mt-0.5">{rfq.part_name}</p>}
         <div class="flex items-center gap-3 mt-2 flex-wrap">
           <span class:list={["text-xs px-2.5 py-1 rounded-full capitalize font-medium border", statusColors[rfq.status] || statusColors[effectiveStatus] || '']}>
-            {isDynamic && workflowCurrentStepId ? (() => { const step = dynamicWorkflowSteps.find(s => s.id === workflowCurrentStepId); if (!step) return getStageLabel(rfq.status); const screenLabels: Record<string, string> = { intake_form: 'Intake', document_review: 'Review', consolidation: 'Consolidation', cost_entry: 'Cost Entry', quote_preparation: 'Quote Preparation', management_approval: 'Management Approval', submission: 'Submission' }; const suffix = screenLabels[step.screen_key]; const hasDuplicateDept = dynamicWorkflowSteps.filter(s => s.department_name === step.department_name).length > 1; return hasDuplicateDept && suffix ? `${step.department_name} (${suffix})` : step.department_name; })() : getStageLabel(rfq.status)}
+            {isHeaderTerminal ? terminalStageLabel : isDynamic && workflowCurrentStepId ? (() => { const step = dynamicWorkflowSteps.find(s => s.id === workflowCurrentStepId); if (!step) return getStageLabel(rfq.status); const screenLabels: Record<string, string> = { intake_form: 'Intake', document_review: 'Review', consolidation: 'Consolidation', cost_entry: 'Cost Entry', quote_preparation: 'Quote Preparation', management_approval: 'Management Approval', submission: 'Submission' }; const suffix = screenLabels[step.screen_key]; const hasDuplicateDept = dynamicWorkflowSteps.filter(s => s.department_name === step.department_name).length > 1; return hasDuplicateDept && suffix ? `${step.department_name} (${suffix})` : step.department_name; })() : getStageLabel(rfq.status)}
           </span>
           <span class:list={["text-xs px-2 py-0.5 rounded-full capitalize", priorityColors[rfq.priority] || '']}>{rfq.priority}</span>
           {(() => { const v = formatRfqValue(rfq.status, rfq.total_quote_value || rfq.estimated_value, rfq.currency_code, !!rfq.quote_submitted_at); return v.visible ? <span class="text-xs font-medium" title={v.full}>{v.compact}</span> : null; })()}
@@ -1348,10 +1382,8 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
       </div>
       <div class="flex gap-2 flex-wrap" id="header-actions">
         <div id="view-actions" class="flex gap-2 items-center flex-wrap">
-          {/* Edit / Reopen */}
-          {isWonLost ? (
-            <button type="button" id="btn-reopen" class="px-3 py-2 border border-border text-text-muted rounded-lg text-xs hover:bg-surface-elevated transition-colors">Reopen RFQ</button>
-          ) : userCanEditHeader && !isQuoteSent ? (
+          {/* Edit */}
+          {userCanEditHeader && !isQuoteSent && !isWonLost ? (
             <button type="button" id="btn-edit" class="px-3 py-2 border border-border text-text-muted rounded-lg text-xs hover:bg-surface-elevated transition-colors">Edit RFQ</button>
           ) : null}
         </div>
@@ -1425,7 +1457,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
             <div class="min-w-0"><dt class="text-text-muted text-xs">Customer</dt><dd class="mt-0.5 break-words text-xs">{rfq.company_name || '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">RFQ Type</dt><dd class="mt-0.5 break-words capitalize text-xs">{rfq.rfq_type?.replace('_', ' ') || '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Mfg. Process</dt><dd class="mt-0.5 break-words capitalize text-xs">{rfq.manufacturing_process?.replace(/_/g, ' ') || '—'}</dd></div>
-            <div class="min-w-0"><dt class="text-text-muted text-xs">Current Stage</dt><dd class="mt-0.5 break-words capitalize text-xs">{isDynamic && workflowCurrentStepId ? (() => { const step = dynamicWorkflowSteps.find(s => s.id === workflowCurrentStepId); if (!step) return getStageLabel(rfq.status); const screenLabels: Record<string, string> = { intake_form: 'Intake', document_review: 'Review', consolidation: 'Consolidation', cost_entry: 'Cost Entry', quote_preparation: 'Quote Preparation', management_approval: 'Management Approval', submission: 'Submission' }; const suffix = screenLabels[step.screen_key]; const hasDuplicateDept = dynamicWorkflowSteps.filter(s => s.department_name === step.department_name).length > 1; return hasDuplicateDept && suffix ? `${step.department_name} (${suffix})` : step.department_name; })() : getStageLabel(rfq.status)}</dd></div>
+            <div class="min-w-0"><dt class="text-text-muted text-xs">Current Stage</dt><dd class="mt-0.5 break-words capitalize text-xs">{isHeaderTerminal ? terminalStageLabel : isDynamic && workflowCurrentStepId ? (() => { const step = dynamicWorkflowSteps.find(s => s.id === workflowCurrentStepId); if (!step) return getStageLabel(rfq.status); const screenLabels: Record<string, string> = { intake_form: 'Intake', document_review: 'Review', consolidation: 'Consolidation', cost_entry: 'Cost Entry', quote_preparation: 'Quote Preparation', management_approval: 'Management Approval', submission: 'Submission' }; const suffix = screenLabels[step.screen_key]; const hasDuplicateDept = dynamicWorkflowSteps.filter(s => s.department_name === step.department_name).length > 1; return hasDuplicateDept && suffix ? `${step.department_name} (${suffix})` : step.department_name; })() : getStageLabel(rfq.status)}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Current Owner</dt><dd class="mt-0.5 break-words text-xs">{currentOwner}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Priority</dt><dd class:list={["mt-0.5 break-words capitalize font-medium text-xs", rfq.priority === 'critical' ? 'text-danger' : rfq.priority === 'high' ? 'text-warning' : '']}>{rfq.priority}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">RFQ Age</dt><dd class="mt-0.5 break-words text-xs">{rfqAgeDays} Days</dd></div>
@@ -1787,7 +1819,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         {userCanEditHeader && (
         <form id="edit-form" method="POST" class="hidden bg-surface-card border border-border rounded-xl p-5">
           <input type="hidden" name="action" value="update_rfq" />
-          <input type="hidden" name="_reopen" id="reopen-flag" value="0" />
+
           <h2 class="heading-2-workspace mb-4">Edit RFQ</h2>
 
           <!-- Locked Fields (read-only display) -->
@@ -4264,10 +4296,8 @@ MfgCal RFQ Tracker</textarea>
     const viewActions = document.getElementById('view-actions');
     const editActions = document.getElementById('edit-actions');
     const btnEdit = document.getElementById('btn-edit');
-    const btnReopen = document.getElementById('btn-reopen');
     const btnCancel = document.getElementById('btn-cancel');
     const quoteBanner = document.getElementById('quote-sent-banner');
-    const reopenFlag = document.getElementById('reopen-flag');
 
     let isDirty = false;
 
@@ -4290,10 +4320,6 @@ MfgCal RFQ Tracker</textarea>
     }
 
     btnEdit?.addEventListener('click', enterEditMode);
-    btnReopen?.addEventListener('click', () => {
-      if (reopenFlag) reopenFlag.value = '1';
-      enterEditMode();
-    });
     btnCancel?.addEventListener('click', () => {
       if (isDirty && !confirm('You have unsaved changes. Discard?')) return;
       exitEditMode();

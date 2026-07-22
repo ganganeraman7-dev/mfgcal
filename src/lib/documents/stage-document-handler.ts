@@ -27,6 +27,8 @@
 import type { APIRoute } from 'astro';
 import { resolveAccessType } from '../rbac';
 import { getClientIp } from '../audit';
+import { useDynamicWorkflow, resolveCanonicalAccessType } from '../workflow/template-service';
+import { getWorkflowState } from '../workflow/engine';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -155,11 +157,13 @@ function json(data: any, status = 200): Response {
   });
 }
 
-function hasWriteAccess(userAccessType: string, config: StageDocumentConfig): boolean {
+function hasWriteAccess(userAccessType: string, config: StageDocumentConfig, dynamicAllowed?: boolean): boolean {
+  if (dynamicAllowed) return true;
   return config.write_access.includes(userAccessType);
 }
 
-function hasDeleteAccess(userAccessType: string, config: StageDocumentConfig): boolean {
+function hasDeleteAccess(userAccessType: string, config: StageDocumentConfig, dynamicAllowed?: boolean): boolean {
+  if (dynamicAllowed) return true;
   const deleteList = config.delete_access || config.write_access;
   return deleteList.includes(userAccessType);
 }
@@ -398,8 +402,33 @@ async function stagePOST(db: D1Database, storage: R2Bucket, config: StageDocumen
     return json({ error: 'Unknown JSON action' }, 400);
   }
 
-  // Permission check
-  if (!hasWriteAccess(userAccessType, config)) {
+  // Permission check — dynamic workflow uses step ownership instead of hardcoded write_access
+  let dynamicWriteAllowed = false;
+  if (config.allowed_screen_keys && config.allowed_screen_keys.length > 0) {
+    try {
+      const isDynamic = await useDynamicWorkflow(db, companyId);
+      if (isDynamic) {
+        // Admin always has write access
+        if (userAccessType === 'admin') {
+          dynamicWriteAllowed = true;
+        } else {
+          // Check if user's access_type matches the current workflow step's department
+          const rfqForPerm = await db.prepare('SELECT id, status FROM rfqs WHERE id = ? AND company_id = ?')
+            .bind(rfqId, companyId).first<{ id: string; status: string }>() || { id: rfqId, status: '' };
+          const state = await getWorkflowState(db, rfqForPerm.id, companyId);
+          if (state && state.currentStep) {
+            const stepOwnerAccessType = resolveCanonicalAccessType(state.currentStep.department_name);
+            if (userAccessType === stepOwnerAccessType) {
+              dynamicWriteAllowed = true;
+            }
+          }
+        }
+      }
+    } catch {
+      // Template tables may not exist — fall back to hardcoded write_access
+    }
+  }
+  if (!hasWriteAccess(userAccessType, config, dynamicWriteAllowed)) {
     return json({ error: `Only ${config.display_name} can upload documents` }, 403);
   }
 
@@ -542,7 +571,33 @@ async function stagePUT(db: D1Database, storage: R2Bucket, config: StageDocument
   const companyId = user.company_id;
   if (!companyId) return json({ error: 'No company context' }, 403);
 
-  if (!hasWriteAccess(userAccessType, config)) {
+  // Permission check — dynamic workflow uses step ownership instead of hardcoded write_access
+  let dynamicWriteAllowed = false;
+  if (config.allowed_screen_keys && config.allowed_screen_keys.length > 0) {
+    try {
+      const isDynamic = await useDynamicWorkflow(db, companyId);
+      if (isDynamic) {
+        // Admin always has write access
+        if (userAccessType === 'admin') {
+          dynamicWriteAllowed = true;
+        } else {
+          // Check if user's access_type matches the current workflow step's department
+          const rfqForPerm = await db.prepare('SELECT id, status FROM rfqs WHERE id = ? AND company_id = ?')
+            .bind(rfqId, companyId).first<{ id: string; status: string }>() || { id: rfqId, status: '' };
+          const state = await getWorkflowState(db, rfqForPerm.id, companyId);
+          if (state && state.currentStep) {
+            const stepOwnerAccessType = resolveCanonicalAccessType(state.currentStep.department_name);
+            if (userAccessType === stepOwnerAccessType) {
+              dynamicWriteAllowed = true;
+            }
+          }
+        }
+      }
+    } catch {
+      // Template tables may not exist — fall back to hardcoded write_access
+    }
+  }
+  if (!hasWriteAccess(userAccessType, config, dynamicWriteAllowed)) {
     return json({ error: `Only ${config.display_name} can replace documents` }, 403);
   }
 
@@ -667,7 +722,33 @@ async function stageDELETE(db: D1Database, storage: R2Bucket, config: StageDocum
   const companyId = user.company_id;
   if (!companyId) return json({ error: 'No company context' }, 403);
 
-  if (!hasDeleteAccess(userAccessType, config)) {
+  // Permission check — dynamic workflow uses step ownership instead of hardcoded delete_access
+  let dynamicDeleteAllowed = false;
+  if (config.allowed_screen_keys && config.allowed_screen_keys.length > 0) {
+    try {
+      const isDynamic = await useDynamicWorkflow(db, companyId);
+      if (isDynamic) {
+        // Admin always has delete access
+        if (userAccessType === 'admin') {
+          dynamicDeleteAllowed = true;
+        } else {
+          // Check if user's access_type matches the current workflow step's department
+          const rfqForPerm = await db.prepare('SELECT id, status FROM rfqs WHERE id = ? AND company_id = ?')
+            .bind(rfqId, companyId).first<{ id: string; status: string }>() || { id: rfqId, status: '' };
+          const state = await getWorkflowState(db, rfqForPerm.id, companyId);
+          if (state && state.currentStep) {
+            const stepOwnerAccessType = resolveCanonicalAccessType(state.currentStep.department_name);
+            if (userAccessType === stepOwnerAccessType) {
+              dynamicDeleteAllowed = true;
+            }
+          }
+        }
+      }
+    } catch {
+      // Template tables may not exist — fall back to hardcoded delete_access
+    }
+  }
+  if (!hasDeleteAccess(userAccessType, config, dynamicDeleteAllowed)) {
     return json({ error: `Only ${config.display_name} can delete documents` }, 403);
   }
 

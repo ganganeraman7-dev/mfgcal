@@ -110,7 +110,7 @@ function readyDb(extra: MockOptions = {}): MockD1 {
   return new MockD1({
     firstByMatch: [
       { match: 'COUNT(*) as cnt FROM rfq_department_tasks', value: { cnt: 0 } },
-      { match: 'SELECT department_code FROM departments', value: { department_code: 'MFG_ENG' } },
+      { match: 'FROM departments WHERE id', value: { department_code: 'MFG_ENG', department_name: 'Manufacturing Engineering' } },
       { match: 'access_type = ?', value: { id: 'assignee-1' } },
       { match: 'SELECT id FROM users', value: { id: 'assignee-1' } },
       { match: 'SELECT email, name FROM users', value: { email: 'test@test.com', name: 'Test User' } },
@@ -118,7 +118,9 @@ function readyDb(extra: MockOptions = {}): MockD1 {
       ...(extra.firstByMatch || []),
     ],
     allByMatch: [
-      { match: 'FROM rfq_department_targets', value: [{ department_id: 'dept-1', target_date: '2026-07-15' }] },
+      { match: 'FROM rfq_department_targets', value: [{ department_id: 'dept-1', target_date: '2026-07-15', department_name: 'Manufacturing Engineering', department_code: 'MFG_ENG' }] },
+      // Satisfy mandatory document upload validation for reviewing → parallel_review
+      { match: "source_type = 'department_handoff'", value: [{ department_id: 'dept-1', doc_count: 1 }] },
       // All department review tasks complete (lets parallel_review → consolidation pass the gate)
       { match: 'FROM rfq_department_tasks dt JOIN departments', value: [{ status: 'completed', department_name: 'Manufacturing Engineering' }] },
       ...(extra.allByMatch || []),

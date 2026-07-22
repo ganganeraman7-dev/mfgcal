@@ -640,7 +640,7 @@ export async function setTerminalState(
 
   await db
     .prepare(
-      `UPDATE workflow_instances SET status = ?, completed_at = ? WHERE rfq_id = ? AND company_id = ? AND status = 'active'`
+      `UPDATE workflow_instances SET status = ?, completed_at = ?, current_step_id = NULL WHERE rfq_id = ? AND company_id = ? AND status = 'active'`
     )
     .bind(terminalState, now, rfqId, companyId)
     .run();

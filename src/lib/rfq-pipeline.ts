@@ -7,7 +7,7 @@
  * behind the flag for backward compatibility.
  */
 
-import { useDynamicWorkflow, getTemplateSteps, getActiveTemplate, resolveCanonicalAccessType } from './workflow/template-service';
+import { useDynamicWorkflow, getTemplateSteps, getActiveTemplate, resolveCanonicalAccessType, SCREEN_KEY_TO_LEGACY_STATUS } from './workflow/template-service';
 import {
   initializeWorkflow,
   getWorkflowState,
@@ -78,7 +78,7 @@ export function getNextStages(current: string): PipelineStage[] {
   return VALID_TRANSITIONS[current as PipelineStage] || [];
 }
 
-export const BACKWARD_MSG = "RFQs can only move forward in the pipeline. Use Reopen RFQ if a previous stage is required.";
+export const BACKWARD_MSG = "RFQs can only move forward in the pipeline. Use RFQ Revisions to handle customer changes.";
 
 export const STAGE_LABELS: Record<PipelineStage, string> = Object.fromEntries(
   PIPELINE_STAGES.map((s) => [s, WORKFLOW_MATRIX[s]?.label ?? s])
@@ -742,11 +742,16 @@ async function advanceWorkflowDynamic(
       .bind(targetStep.id, targetStep.sequence, ts, instance.id)
   );
 
-  // Update RFQ status to the step identifier (department_name as access_type for display compatibility)
-  // For parallel groups: use 'parallel_review' as the status (represents the group, not individual step)
-  // For sequential steps: use department_name as access_type code
+  // Update RFQ status to the CANONICAL PIPELINE STAGE via screen_key mapping.
+  // The workflow engine uses workflow_instances.current_step_id for position truth.
+  // rfqs.status is the canonical stage for display consumers (list, pipeline, dashboards).
+  //
+  // For parallel groups: use 'parallel_review' (represents the group, not individual step)
+  // For sequential steps: map screen_key → canonical status via SCREEN_KEY_TO_LEGACY_STATUS
   const isEnteringParallel = targetStep.is_parallel === 1 && targetStep.parallel_group !== null;
-  const stepStatusCode = isEnteringParallel ? 'parallel_review' : targetStep.department_name.toLowerCase().replace(/\s+/g, '_');
+  const stepStatusCode = isEnteringParallel
+    ? 'parallel_review'
+    : (SCREEN_KEY_TO_LEGACY_STATUS[targetStep.screen_key] || targetStep.department_name.toLowerCase().replace(/\s+/g, '_'));
   stmts.push(
     db.prepare("UPDATE rfqs SET status = ?, updated_at = ? WHERE id = ? AND company_id = ?")
       .bind(stepStatusCode, ts, rfqId, companyId)

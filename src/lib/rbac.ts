@@ -143,6 +143,27 @@ for (const resource of Object.keys(MATRIX) as Resource[]) {
 MATRIX.rfqs.business_development = [...(MATRIX.rfqs.business_development ?? []), 'create'];
 
 /**
+ * Baseline permissions for dynamic departments (from workflow templates) that
+ * are NOT in the hardcoded ACCESS_TYPES list. These departments function as
+ * department reviewers: they can view RFQs, download attachments, and upload
+ * their review documents, but cannot create RFQs, manage team, or access settings.
+ *
+ * This eliminates the requirement that every department must exist in the legacy
+ * AccessType enum while preserving RBAC enforcement for system resources.
+ */
+const DYNAMIC_DEPT_PERMISSIONS: Record<Resource, Permission[]> = {
+  rfqs: ['view', 'download'],
+  customers: ['view'],
+  projects: ['view'],
+  reports: ['view'],
+  exports: ['download'],
+  attachments: ['view', 'create', 'download'],
+  audit_logs: [],
+  team: [],
+  settings: [],
+};
+
+/**
  * Canonical access_type mapping — imported from the single source of truth.
  *
  * When the dynamic workflow flag is ON, template-service.getAssignableRoles() uses
@@ -191,13 +212,21 @@ export function can(roleOrAccess: Role | AccessType | undefined | null, resource
   if (!roleOrAccess) return false;
   // Resolve to AccessType
   const at = ACCESS_TYPES.includes(roleOrAccess as AccessType) ? roleOrAccess as AccessType : resolveAccessType({ role: roleOrAccess });
-  return MATRIX[resource]?.[at]?.includes(permission) ?? false;
+  // Dynamic department fallback: departments from workflow templates that aren't in
+  // the legacy ACCESS_TYPES list get baseline permissions equivalent to a department reviewer.
+  if (!ACCESS_TYPES.includes(at as AccessType)) {
+    return DYNAMIC_DEPT_PERMISSIONS[resource]?.includes(permission) ?? false;
+  }
+  return MATRIX[resource]?.[at as AccessType]?.includes(permission) ?? false;
 }
 
 export function permissions(roleOrAccess: Role | AccessType | undefined | null, resource: Resource): Permission[] {
   if (!roleOrAccess) return [];
   const at = ACCESS_TYPES.includes(roleOrAccess as AccessType) ? roleOrAccess as AccessType : resolveAccessType({ role: roleOrAccess });
-  return MATRIX[resource]?.[at] ?? [];
+  if (!ACCESS_TYPES.includes(at as AccessType)) {
+    return DYNAMIC_DEPT_PERMISSIONS[resource] ?? [];
+  }
+  return MATRIX[resource]?.[at as AccessType] ?? [];
 }
 
 export function requirePermission(roleOrAccess: Role | AccessType | undefined | null, resource: Resource, permission: Permission): Response | null {

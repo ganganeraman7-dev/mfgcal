@@ -88,7 +88,6 @@
 | **Assign** | ❌ | ✅ Assigns parallel reviewers | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
 | **Reassign** | ❌ | ✅ Reassigns parallel reviewers | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
 | **Archive** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
-| **Reopen** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
 
 ### RFQ Permission Notes
 
@@ -107,12 +106,10 @@
 | **Create Revision** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
 | **View Revision History** | ✅ | ✅ | ⚠️ Assigned RFQs only | ⚠️ Assigned RFQs only | ⚠️ Assigned RFQs only | ⚠️ Assigned RFQs only | ✅ | ✅ | ✅ |
 | **Compare Revisions** | ✅ | ✅ | ⚠️ Assigned RFQs only | ⚠️ Assigned RFQs only | ⚠️ Assigned RFQs only | ⚠️ Assigned RFQs only | ✅ | ✅ | ✅ |
-| **Reopen Tasks** | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
 
 ### RFQ Revisions Permission Notes
 
 - **Create Revision** is exclusive to Business Development (when customer changes requirements) and Admin.
-- **Reopen Tasks** after a revision is limited to Development (who owns task coordination) and Management/Admin.
 - Parallel review departments can view and compare revisions only for RFQs assigned to them.
 
 ---
@@ -456,7 +453,7 @@
 - Only Management and Admin can cancel an active RFQ.
 - Cancellation moves RFQ to "cancelled" status.
 - Cancelled RFQs are read-only for all roles.
-- Cancelled RFQs can be reopened by Management or Admin only.
+- Cancelled RFQs are permanently closed. Use RFQ Revisions for future customer changes.
 
 ### 17.3 Revision Impact on In-Progress Reviews
 

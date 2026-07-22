@@ -130,14 +130,15 @@ describe('advanceWorkflow — entering parallel_review creates department-task n
     const db = new MockD1({
       firstByMatch: [
         { match: 'COUNT(*) as cnt FROM rfq_department_tasks', value: { cnt: 0 } },
-        { match: 'SELECT department_code FROM departments', value: { department_code: 'MFG_ENG' } },
+        { match: 'FROM departments WHERE id', value: { department_code: 'MFG_ENG', department_name: 'Manufacturing Engineering' } },
         { match: 'access_type = ?', value: { id: 'assignee-1' } },
         { match: 'SELECT id FROM users', value: { id: 'assignee-1' } },
         { match: 'SELECT email, name FROM users', value: { email: 'test@test.com', name: 'Test User' } },
         { match: 'SELECT department_name FROM departments', value: { department_name: 'Manufacturing Engineering' } },
       ],
       allByMatch: [
-        { match: 'FROM rfq_department_targets', value: [{ department_id: 'dept-1', target_date: '2026-07-15' }] },
+        { match: 'FROM rfq_department_targets', value: [{ department_id: 'dept-1', target_date: '2026-07-15', department_name: 'Manufacturing Engineering', department_code: 'MFG_ENG' }] },
+        { match: "source_type = 'department_handoff'", value: [{ department_id: 'dept-1', doc_count: 1 }] },
       ],
     });
 

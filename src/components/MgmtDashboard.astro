@@ -1,6 +1,8 @@
 ---
 import { SQL, REMINDER_SQL, DATE_NOW_IST, todayIST } from '../lib/rfq-filters';
 import { formatCompactCurrency } from '../lib/currency';
+import { useDynamicWorkflow } from '../lib/workflow/template-service';
+import { getDepartmentBottlenecks } from '../lib/kpi/profile-queries';
 import WorkQueue from './WorkQueue.astro';
 import PersonalNotifications from './PersonalNotifications.astro';
 
@@ -33,13 +35,27 @@ const workQueue = await db.prepare(`
 `).bind(cid).all();
 
 // Department Bottlenecks
-const [bizDev, productDev, custPricing, mgmtReview, quoteSent] = await Promise.all([
-  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('new','rfq_received')").bind(cid).first(),
-  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('reviewing','parallel_review','consolidation')").bind(cid).first(),
-  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('costing','quote_ready')").bind(cid).first(),
-  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status='management_review'").bind(cid).first(),
-  db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND (status='quote_sent' OR EXISTS (SELECT 1 FROM workflow_instances wi JOIN workflow_template_steps wts ON wi.current_step_id = wts.id WHERE wi.rfq_id = rfqs.id AND wi.company_id = rfqs.company_id AND wi.status = 'active' AND wts.screen_key = 'submission'))").bind(cid).first(),
-]);
+const isDynamic = await useDynamicWorkflow(db, cid);
+
+const [bizDev, productDev, custPricing, mgmtReview, quoteSent] = isDynamic
+  ? [null, null, null, null, null]
+  : await Promise.all([
+      db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('new','rfq_received')").bind(cid).first(),
+      db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('reviewing','parallel_review','consolidation')").bind(cid).first(),
+      db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('costing','quote_ready')").bind(cid).first(),
+      db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status='management_review'").bind(cid).first(),
+      db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND (status='quote_sent' OR EXISTS (SELECT 1 FROM workflow_instances wi JOIN workflow_template_steps wts ON wi.current_step_id = wts.id WHERE wi.rfq_id = rfqs.id AND wi.company_id = rfqs.company_id AND wi.status = 'active' AND wts.screen_key = 'submission'))").bind(cid).first(),
+    ]);
+
+const bottlenecks = isDynamic
+  ? await getDepartmentBottlenecks(db, cid)
+  : [
+      { label: 'Business Development', code: 'bd', count: bizDev?.c || 0, statuses: ['new', 'rfq_received'] },
+      { label: 'Product Development', code: 'pd', count: productDev?.c || 0, statuses: ['reviewing', 'parallel_review', 'consolidation'] },
+      { label: 'Customer Pricing', code: 'pricing', count: custPricing?.c || 0, statuses: ['costing', 'quote_ready'] },
+      { label: 'Management', code: 'mgmt', count: mgmtReview?.c || 0, statuses: ['management_review'] },
+      { label: 'Quote Submitted', code: 'sent', count: quoteSent?.c || 0, statuses: ['quote_sent'] },
+    ];
 
 // Overdue & Due Today lists
 const [overdueList, dueTodayList] = await Promise.all([
@@ -103,21 +119,11 @@ function daysOverdue(due: string): number { return Math.max(0, Math.round((new D
   <div class="bg-surface-card border border-border rounded-xl p-4">
     <h3 class="text-sm font-semibold mb-3">Department Bottlenecks</h3>
     <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
-      <a href="/workspace/rfqs/?status_in=new,rfq_received" class="p-3 bg-surface-elevated rounded-lg text-center hover:border-primary/30 border border-transparent transition-colors">
-        <p class="text-xl font-bold">{bizDev?.c||0}</p><p class="text-[10px] text-text-muted">Business Dev</p>
-      </a>
-      <a href="/workspace/rfqs/?status_in=reviewing,parallel_review,consolidation" class="p-3 bg-surface-elevated rounded-lg text-center hover:border-primary/30 border border-transparent transition-colors">
-        <p class="text-xl font-bold">{productDev?.c||0}</p><p class="text-[10px] text-text-muted">Product Dev</p>
-      </a>
-      <a href="/workspace/rfqs/?status_in=costing,quote_ready" class="p-3 bg-surface-elevated rounded-lg text-center hover:border-primary/30 border border-transparent transition-colors">
-        <p class="text-xl font-bold">{custPricing?.c||0}</p><p class="text-[10px] text-text-muted">Pricing</p>
-      </a>
-      <a href="/workspace/rfqs/?status=management_review" class="p-3 bg-surface-elevated rounded-lg text-center hover:border-primary/30 border border-transparent transition-colors">
-        <p class="text-xl font-bold">{mgmtReview?.c||0}</p><p class="text-[10px] text-text-muted">Mgmt Review</p>
-      </a>
-      <a href="/workspace/rfqs/?status=quote_sent" class="p-3 bg-surface-elevated rounded-lg text-center hover:border-primary/30 border border-transparent transition-colors">
-        <p class="text-xl font-bold">{quoteSent?.c||0}</p><p class="text-[10px] text-text-muted">Quote Sent</p>
-      </a>
+      {bottlenecks.map((b: any) => (
+        <a href={`/workspace/rfqs/?status_in=${b.statuses.join(',')}`} class="p-3 bg-surface-elevated rounded-lg text-center hover:border-primary/30 border border-transparent transition-colors">
+          <p class="text-xl font-bold">{b.count}</p><p class="text-[10px] text-text-muted">{b.label}</p>
+        </a>
+      ))}
     </div>
   </div>
 

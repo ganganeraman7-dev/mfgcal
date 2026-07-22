@@ -251,7 +251,7 @@ CREATE TABLE IF NOT EXISTS notifications (
 CREATE INDEX IF NOT EXISTS idx_notifications_user_unread ON notifications(user_id, is_read, created_at);
 
 
--- RFQ Status Log (audit trail for reopen actions)
+-- RFQ Status Log (audit trail for status transitions)
 CREATE TABLE IF NOT EXISTS rfq_status_log (
   id TEXT PRIMARY KEY,
   rfq_id TEXT NOT NULL REFERENCES rfqs(id) ON DELETE CASCADE,

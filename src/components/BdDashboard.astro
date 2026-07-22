@@ -1,12 +1,15 @@
 ---
 import { SQL, REMINDER_SQL, DATE_NOW_IST, todayIST, WORKFLOW_OWNER_GROUPS, ownerGroupCsv, ownerGroupInClause } from '../lib/rfq-filters';
 import { formatCompactCurrency } from '../lib/currency';
+import { useDynamicWorkflow } from '../lib/workflow/template-service';
+import { getWorkflowStatusCounts } from '../lib/kpi/profile-queries';
 import WorkQueue from './WorkQueue.astro';
 import PersonalNotifications from './PersonalNotifications.astro';
 
 interface Props { user: any; db: any; }
 const { user, db } = Astro.props;
 const today = todayIST();
+const isDynamic = await useDynamicWorkflow(db, user.company_id);
 
 // Owner/stage groups for the Workflow Status cards. Counts use the SAME status
 // sets as the ?status_in links below, so every card count matches its list and
@@ -45,6 +48,9 @@ const kpi1 = {
   wfPricing: wfPricing?.c||0, wfMgmt: wfMgmt?.c||0, wfDecision: wfDecision?.c||0,
   pipelineVal: pipelineVal?.v||0,
 };
+
+// Dynamic workflow status counts (only fetched when isDynamic is true)
+const dynamicWfCounts = isDynamic ? await getWorkflowStatusCounts(db, user.company_id) : [];
 
 // Section 2 — Performance KPI queries (BD-scoped: user_id = current user)
 const [wonMonth, lostMonth, wonAll, lostAll, avgVal, avgAgeRow, cycleTimeRow, revenueWon] = await Promise.all([
@@ -194,30 +200,41 @@ function formatKpiDays(val: number | null): string {
       <span class="text-[10px] text-text-muted">Totals to {kpi1.companyOpen} Open RFQ{kpi1.companyOpen !== 1 ? 's' : ''}</span>
     </div>
     <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-      <a href={`/workspace/rfqs/?status_in=${ownerGroupCsv(WF.business_development)}`} class="bg-surface-card border border-blue-500/30 rounded-lg p-3 hover:border-blue-500/50 hover:bg-surface-elevated transition-colors">
-        <p class="text-text-muted text-xs">With Business Development</p>
-        <p class="text-2xl font-bold mt-1 text-blue-400">{kpi1.wfBD}</p>
-      </a>
-      <a href={`/workspace/rfqs/?status_in=${ownerGroupCsv(WF.product_development)}`} class="bg-surface-card border border-indigo-500/30 rounded-lg p-3 hover:border-indigo-500/50 hover:bg-surface-elevated transition-colors">
-        <p class="text-text-muted text-xs">With Product Development</p>
-        <p class="text-2xl font-bold mt-1 text-indigo-400">{kpi1.wfPD}</p>
-      </a>
-      <a href="/workspace/rfqs/reviews/" class="bg-surface-card border border-purple-500/30 rounded-lg p-3 hover:border-purple-500/50 hover:bg-surface-elevated transition-colors">
-        <p class="text-text-muted text-xs">With Parallel Reviews</p>
-        <p class="text-2xl font-bold mt-1 text-purple-400">{kpi1.wfParallel}</p>
-      </a>
-      <a href={`/workspace/rfqs/?status_in=${ownerGroupCsv(WF.customer_pricing)}`} class="bg-surface-card border border-amber-500/30 rounded-lg p-3 hover:border-amber-500/50 hover:bg-surface-elevated transition-colors">
-        <p class="text-text-muted text-xs">With Customer Pricing</p>
-        <p class="text-2xl font-bold mt-1 text-amber-400">{kpi1.wfPricing}</p>
-      </a>
-      <a href={`/workspace/rfqs/?status_in=${ownerGroupCsv(WF.management)}`} class="bg-surface-card border border-orange-500/30 rounded-lg p-3 hover:border-orange-500/50 hover:bg-surface-elevated transition-colors">
-        <p class="text-text-muted text-xs">With Management</p>
-        <p class="text-2xl font-bold mt-1 text-orange-400">{kpi1.wfMgmt}</p>
-      </a>
-      <a href={`/workspace/rfqs/?status_in=${ownerGroupCsv(WF.customer_decision)}`} class="bg-surface-card border border-teal-500/30 rounded-lg p-3 hover:border-teal-500/50 hover:bg-surface-elevated transition-colors">
-        <p class="text-text-muted text-xs">Awaiting Customer Decision</p>
-        <p class="text-2xl font-bold mt-1 text-teal-400">{kpi1.wfDecision}</p>
-      </a>
+      {isDynamic ? (
+        dynamicWfCounts.map(wf => (
+          <a href={`/workspace/rfqs/?status_in=${wf.statuses.join(',')}`} class={`bg-surface-card border border-border rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors`}>
+            <p class="text-text-muted text-xs">With {wf.label}</p>
+            <p class={`text-2xl font-bold mt-1 ${wf.color}`}>{wf.count}</p>
+          </a>
+        ))
+      ) : (
+        <>
+          <a href={`/workspace/rfqs/?status_in=${ownerGroupCsv(WF.business_development)}`} class="bg-surface-card border border-blue-500/30 rounded-lg p-3 hover:border-blue-500/50 hover:bg-surface-elevated transition-colors">
+            <p class="text-text-muted text-xs">With Business Development</p>
+            <p class="text-2xl font-bold mt-1 text-blue-400">{kpi1.wfBD}</p>
+          </a>
+          <a href={`/workspace/rfqs/?status_in=${ownerGroupCsv(WF.product_development)}`} class="bg-surface-card border border-indigo-500/30 rounded-lg p-3 hover:border-indigo-500/50 hover:bg-surface-elevated transition-colors">
+            <p class="text-text-muted text-xs">With Product Development</p>
+            <p class="text-2xl font-bold mt-1 text-indigo-400">{kpi1.wfPD}</p>
+          </a>
+          <a href="/workspace/rfqs/reviews/" class="bg-surface-card border border-purple-500/30 rounded-lg p-3 hover:border-purple-500/50 hover:bg-surface-elevated transition-colors">
+            <p class="text-text-muted text-xs">With Parallel Reviews</p>
+            <p class="text-2xl font-bold mt-1 text-purple-400">{kpi1.wfParallel}</p>
+          </a>
+          <a href={`/workspace/rfqs/?status_in=${ownerGroupCsv(WF.customer_pricing)}`} class="bg-surface-card border border-amber-500/30 rounded-lg p-3 hover:border-amber-500/50 hover:bg-surface-elevated transition-colors">
+            <p class="text-text-muted text-xs">With Customer Pricing</p>
+            <p class="text-2xl font-bold mt-1 text-amber-400">{kpi1.wfPricing}</p>
+          </a>
+          <a href={`/workspace/rfqs/?status_in=${ownerGroupCsv(WF.management)}`} class="bg-surface-card border border-orange-500/30 rounded-lg p-3 hover:border-orange-500/50 hover:bg-surface-elevated transition-colors">
+            <p class="text-text-muted text-xs">With Management</p>
+            <p class="text-2xl font-bold mt-1 text-orange-400">{kpi1.wfMgmt}</p>
+          </a>
+          <a href={`/workspace/rfqs/?status_in=${ownerGroupCsv(WF.customer_decision)}`} class="bg-surface-card border border-teal-500/30 rounded-lg p-3 hover:border-teal-500/50 hover:bg-surface-elevated transition-colors">
+            <p class="text-text-muted text-xs">Awaiting Customer Decision</p>
+            <p class="text-2xl font-bold mt-1 text-teal-400">{kpi1.wfDecision}</p>
+          </a>
+        </>
+      )}
     </div>
   </div>
 

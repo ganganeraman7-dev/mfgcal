@@ -54,7 +54,8 @@ beforeEach(() => {
   }
   db = new D1Adapter(raw);
 
-  // Seed: company users + departments + RFQs ready to enter Department Review.
+  // Seed: company + users + departments + RFQs ready to enter Department Review.
+  raw.exec(`INSERT INTO companies (id, name, owner_id) VALUES ('${CO}', 'TestCo', 'u-1')`);
   raw.exec(`INSERT INTO users (id,email,password_hash,name,department,status,company_id,created_at) VALUES
     ('u-1','a@x.com','h','Alice','Business Development','active','${CO}','2026-01-01'),
     ('u-q','q@x.com','h','Quinn','Quality','active','${CO}','2026-01-02')`);
@@ -62,6 +63,15 @@ beforeEach(() => {
   raw.exec(`INSERT INTO departments (id,company_id,department_code,department_name,is_active,sort_order) VALUES
     ('d-q','${CO}','QUAL','Quality',1,1),
     ('d-t','${CO}','TOOL','Tooling',1,2)`);
+
+  // Workflow template with Quality and Tooling as parallel review departments
+  raw.exec(`INSERT INTO workflow_templates (id, company_id, name, manufacturing_process, is_default, is_active, created_at) VALUES ('wt-1','${CO}','Test Template','general',1,1,'2026-01-01 00:00:00')`);
+  raw.exec(`INSERT INTO workflow_template_steps (id, template_id, department_id, department_name, sequence, is_parallel, parallel_group, is_mandatory, screen_key) VALUES
+    ('ws-1','wt-1','d-bd','Business Development',1,0,NULL,1,'intake_form'),
+    ('ws-2','wt-1','d-q','Quality',2,1,1,1,'document_review'),
+    ('ws-3','wt-1','d-t','Tooling',2,1,1,1,'document_review'),
+    ('ws-4','wt-1','d-mgmt','Management',3,0,NULL,1,'management_approval')`);
+
   const mkRfq = (id: string) => raw.exec(`INSERT INTO rfqs (id,user_id,customer_id,rfq_number,status,company_id,created_at) VALUES ('${id}','u-1','cust-1','RFQ-${id}','reviewing','${CO}','2026-06-01 10:00:00')`);
   mkRfq('r-ok'); mkRfq('r-none'); mkRfq('r-noowner');
 
@@ -69,6 +79,11 @@ beforeEach(() => {
   raw.exec(`INSERT INTO rfq_department_targets (id,company_id,rfq_id,department_id,department_name,target_date,status) VALUES ('t-1','${CO}','r-ok','d-q','Quality','2026-07-15','not_started')`);
   // r-noowner: target for Tooling (no active user in that department)
   raw.exec(`INSERT INTO rfq_department_targets (id,company_id,rfq_id,department_id,department_name,target_date,status) VALUES ('t-2','${CO}','r-noowner','d-t','Tooling','2026-07-15','not_started')`);
+
+  // Mandatory document uploads (source_type = 'department_handoff') for departments
+  raw.exec(`INSERT INTO documents (id, company_id, rfq_id, department_id, category, source_type, document_name, file_name, original_name, file_extension, mime_type, file_size, checksum, storage_path, current_version, is_locked, uploaded_by, created_at, updated_at) VALUES
+    ('doc-q','${CO}','r-ok','d-q','handoff','department_handoff','Quality Specs','specs.pdf','specs.pdf','pdf','application/pdf',1024,'abc123','docs/r-ok/d-q/specs.pdf',1,0,'u-1','2026-06-01 10:00:00','2026-06-01 10:00:00'),
+    ('doc-t','${CO}','r-noowner','d-t','handoff','department_handoff','Tooling Drawing','drawing.pdf','drawing.pdf','pdf','application/pdf',2048,'def456','docs/r-noowner/d-t/drawing.pdf',1,0,'u-1','2026-06-01 10:00:00','2026-06-01 10:00:00')`);
 });
 
 describe('Send to Department Review — happy path (real schema)', () => {
@@ -115,7 +130,7 @@ describe('Send to Department Review — validation guards (4xx, not 500)', () =>
     const res = await advanceWorkflow(db, 'r-noowner', 'reviewing', 'parallel_review', 'u-1', CO);
     expect(res.success).toBe(false);
     expect(res.error).toMatch(/no active owner/i);
-    expect(res.error).toMatch(/Tooling/);
+    expect(res.error).toMatch(/Tooling/i);
     const rfq = raw.prepare(`SELECT status FROM rfqs WHERE id='r-noowner'`).get() as any;
     expect(rfq.status).toBe('reviewing');
     const tasks = raw.prepare(`SELECT COUNT(*) c FROM rfq_department_tasks WHERE rfq_id='r-noowner'`).get() as any;

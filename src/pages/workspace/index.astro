@@ -16,9 +16,21 @@ const user = Astro.locals.user!;
 const db = env.DB;
 import { getWorkflowRole } from '../../lib/rbac';
 import { getUserTier } from '../../lib/workspaces';
+import { getKpiProfile, useDynamicWorkflow } from '../../lib/workflow/template-service';
 const wfRole = getWorkflowRole(user);
 const userTier = getUserTier(user.role);
 const isDeptUser = userTier === 'department';
+
+// Template-driven dashboard routing (Task #12)
+const isDynamicKpi = await useDynamicWorkflow(db, user.company_id);
+let kpiProfile: string = 'generic';
+if (isDynamicKpi) {
+  if (['management', 'admin', 'read_only'].includes(wfRole)) {
+    kpiProfile = 'approval';
+  } else {
+    kpiProfile = await getKpiProfile(db, user.company_id, wfRole);
+  }
+}
 
 // Role-specific queries
 let roleData: any = {};
@@ -44,7 +56,7 @@ if (wfRole === 'business_development') {
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status IN ('reviewing','parallel_review','consolidation') AND quote_submission_due_date < date('now')`).bind(user.company_id).first<{c:number}>(),
   ]);
   roleData = { assigned: assigned?.c||0, preparation: preparation?.c||0, consolidation: consolidation?.c||0, clarifications: clarifications?.c||0, rejections: rejections?.c||0, overdue: overdue?.c||0 };
-} else if (await (async () => {
+} else if (!isDynamicKpi && await (async () => {
   const DEPT_REVIEWER_ROLES = ['manufacturing_engineering','tool_engineering','material','sourcing'];
   try {
     // NOTE: workflow_template_steps.department_id is NOT a FK to departments.id.
@@ -197,11 +209,22 @@ function humanizeActivity(desc: string): string {
     </div>
 
     <!-- ROLE-BASED KPIs -->
-    {wfRole === 'business_development' && <BdDashboard user={user} db={db} />}
-    {wfRole === 'product_development' && <PdDashboard user={user} db={db} />}
-    {isDeptReviewerRole && <DeptReviewerDashboard user={user} db={db} deptType={wfRole} />}
-    {wfRole === 'customer_pricing' && <PricingDashboard user={user} db={db} />}
-    {(wfRole === 'management' || wfRole === 'admin' || wfRole === 'read_only') && <MgmtDashboard user={user} db={db} />}
+    {isDynamicKpi ? (
+      kpiProfile === 'intake' ? <BdDashboard user={user} db={db} /> :
+      kpiProfile === 'technical' ? <PdDashboard user={user} db={db} /> :
+      kpiProfile === 'reviewer' ? <DeptReviewerDashboard user={user} db={db} deptType={wfRole} /> :
+      kpiProfile === 'pricing' ? <PricingDashboard user={user} db={db} /> :
+      kpiProfile === 'approval' ? <MgmtDashboard user={user} db={db} /> :
+      <DeptReviewerDashboard user={user} db={db} deptType={wfRole} />
+    ) : (
+      <>
+        {wfRole === 'business_development' && <BdDashboard user={user} db={db} />}
+        {wfRole === 'product_development' && <PdDashboard user={user} db={db} />}
+        {isDeptReviewerRole && <DeptReviewerDashboard user={user} db={db} deptType={wfRole} />}
+        {wfRole === 'customer_pricing' && <PricingDashboard user={user} db={db} />}
+        {(wfRole === 'management' || wfRole === 'admin' || wfRole === 'read_only') && <MgmtDashboard user={user} db={db} />}
+      </>
+    )}
 
   </div>
 

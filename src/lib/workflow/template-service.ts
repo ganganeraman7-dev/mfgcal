@@ -365,15 +365,19 @@ export async function getAssignableRoles(db: D1Database, companyId: string): Pro
 // ─── KPI Profile ──────────────────────────────────────────────────────────────
 
 /**
- * Determine the KPI profile for a user based on their department's position
+ * Determine the KPI profile for a user based on their department's screen_key
  * in the workflow template.
  *
+ * RESOLUTION ORDER:
+ *   1. screen_key match (authoritative — works for repeated departments)
+ *   2. Positional fallback (for templates without screen_keys seeded)
+ *
  * Profiles:
- *   - intake: First sequential step (BD equivalent)
- *   - technical: Second sequential step (PD equivalent)
+ *   - intake: Steps with screen_key 'intake_form' or 'submission'
+ *   - technical: Steps with screen_key 'document_review' or 'consolidation'
  *   - reviewer: Any parallel step
- *   - pricing: Sequential step after parallel group
- *   - approval: Last sequential step
+ *   - pricing: Steps with screen_key 'cost_entry' or 'quote_preparation'
+ *   - approval: Steps with screen_key 'management_approval'
  *   - generic: Not found in template
  */
 export async function getKpiProfile(db: D1Database, companyId: string, accessType: string): Promise<KpiProfile> {
@@ -396,16 +400,41 @@ export async function getKpiProfile(db: D1Database, companyId: string, accessTyp
   // Parallel = reviewer
   if (userStep.is_parallel === 1) return 'reviewer';
 
-  // Sequential — determine position
+  // PRIORITY 1: Use screen_key for reliable profile determination.
+  // This works correctly even when the same department appears multiple times
+  // with different screen_keys (e.g., Commercial at cost_entry AND quote_preparation).
+  if (userStep.screen_key && userStep.screen_key !== 'document_review') {
+    const SCREEN_KEY_TO_KPI_PROFILE: Record<string, KpiProfile> = {
+      intake_form: 'intake',
+      submission: 'intake',
+      consolidation: 'technical',
+      cost_entry: 'pricing',
+      quote_preparation: 'pricing',
+      management_approval: 'approval',
+    };
+    const mapped = SCREEN_KEY_TO_KPI_PROFILE[userStep.screen_key];
+    if (mapped) return mapped;
+  }
+
+  // PRIORITY 2: Positional fallback (pre-migration templates without screen_keys).
+  // Only reliable for simple templates where each department appears once.
   const sequential = steps.filter(s => s.is_parallel === 0);
-  const idx = sequential.findIndex(s => s.id === userStep.id);
+  const idx = sequential.findIndex(s => s.id === userStep!.id);
 
   if (idx === 0) return 'intake';
   if (idx === 1) return 'technical';
   if (idx === sequential.length - 1) return 'approval';
-  if (idx === sequential.length - 2) return 'pricing';
 
-  // Middle sequential steps default to technical
+  // For pricing detection, use position relative to parallel group (more robust than length-2)
+  const parallelSeqs = steps.filter(s => s.is_parallel === 1).map(s => s.sequence);
+  const maxParallelSeq = parallelSeqs.length > 0 ? Math.max(...parallelSeqs) : -1;
+  if (maxParallelSeq > 0 && userStep!.sequence > maxParallelSeq && idx < sequential.length - 1) {
+    // First sequential step after parallel group that isn't the last step = pricing
+    const firstPostParallel = sequential.find(s => s.sequence > maxParallelSeq);
+    if (firstPostParallel && firstPostParallel.id === userStep!.id) return 'pricing';
+  }
+
+  // Middle sequential steps between technical and pricing → technical
   return 'technical';
 }
 
@@ -612,6 +641,7 @@ export async function resolveEffectiveStatus(db: D1Database, companyId: string, 
   if (LEGACY_STATUSES.includes(rawStatus)) return rawStatus;
 
   // PRIORITY 1: Look up the actual current step from workflow_instances (most accurate)
+  // This is the ONLY correct path for repeated departments.
   if (rfqId) {
     try {
       const instance = await db.prepare(
@@ -630,19 +660,53 @@ export async function resolveEffectiveStatus(db: D1Database, companyId: string, 
         const legacyStatus = SCREEN_KEY_TO_LEGACY_STATUS[instance.screen_key];
         if (legacyStatus) return legacyStatus;
       }
-    } catch {
-      // workflow_instances table may not exist yet or query failed — fall through to legacy resolution
+    } catch (e: any) {
+      // Log the failure — this should NOT silently fall through without visibility
+      console.error('[resolveEffectiveStatus] PRIORITY 1 failed', JSON.stringify({
+        rfqId, companyId, rawStatus, error: e?.message || String(e)
+      }));
+      // Try a simpler fallback: get current_step_id and look up in template steps
+      try {
+        const wi = await db.prepare(
+          `SELECT current_step_id FROM workflow_instances WHERE rfq_id = ? AND company_id = ? AND status = 'active' LIMIT 1`
+        ).bind(rfqId, companyId).first<{ current_step_id: string }>();
+        if (wi?.current_step_id) {
+          const steps = await getTemplateSteps(db, companyId);
+          const currentStep = steps.find(s => s.id === wi.current_step_id);
+          if (currentStep) {
+            if (currentStep.is_parallel === 1) return 'parallel_review';
+            const legacyStatus = SCREEN_KEY_TO_LEGACY_STATUS[currentStep.screen_key];
+            if (legacyStatus) return legacyStatus;
+          }
+        }
+      } catch {
+        // workflow_instances table truly doesn't exist — fall through to PRIORITY 2
+      }
     }
   }
 
   // PRIORITY 2: Match rawStatus against template step department names (legacy fallback)
+  // ⚠️ WARNING: This path CANNOT correctly resolve repeated departments.
+  // When the same department appears multiple times, .find() returns the FIRST match.
+  // This is acceptable ONLY for RFQs that don't have workflow_instances (pre-migration data).
   const steps = await getTemplateSteps(db, companyId);
   if (steps.length === 0) return rawStatus;
 
   const normalized = rawStatus.toLowerCase().replace(/[-\s]+/g, '_');
-  const matchedStep = steps.find(s =>
+
+  // Check if this department appears multiple times — if so, prefer the LAST occurrence
+  // (heuristic: if we got here, it's likely the RFQ already passed the first occurrence)
+  const matchingSteps = steps.filter(s =>
     s.department_name.toLowerCase().replace(/\s+/g, '_') === normalized
   );
+
+  let matchedStep = matchingSteps.length > 0 ? matchingSteps[matchingSteps.length - 1] : null;
+
+  // If only one match, use it directly (no ambiguity)
+  if (matchingSteps.length === 1) {
+    matchedStep = matchingSteps[0];
+  }
+
   if (!matchedStep) return rawStatus;
 
   // If it's a parallel step, it's in the parallel_review stage
@@ -664,7 +728,7 @@ export async function resolveEffectiveStatus(db: D1Database, companyId: string, 
 
   // DEPRECATED FALLBACK: Positional inference
   const sequential = steps.filter(s => s.is_parallel === 0);
-  const idx = sequential.findIndex(s => s.id === matchedStep.id);
+  const idx = sequential.findIndex(s => s.id === matchedStep!.id);
 
   if (idx === 0) return 'new';
   if (idx === 1) return 'reviewing';

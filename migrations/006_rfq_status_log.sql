@@ -1,4 +1,4 @@
--- RFQ Status Log (audit trail for reopen actions)
+-- RFQ Status Log (audit trail for status transitions)
 CREATE TABLE IF NOT EXISTS rfq_status_log (
   id TEXT PRIMARY KEY,
   rfq_id TEXT NOT NULL REFERENCES rfqs(id) ON DELETE CASCADE,

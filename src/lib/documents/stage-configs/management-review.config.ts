@@ -52,14 +52,23 @@ export const MANAGEMENT_REVIEW_CONFIG: StageDocumentConfig = {
       db.prepare(
         `SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = 'management_review'`
       ).bind(rfqId, companyId),
+      // [5] ALL documents for this RFQ (for prior department review in management approval screen)
+      db.prepare(
+        `SELECT d.id, d.document_name, d.original_name, d.file_size, d.source_type, d.created_at, d.remarks, d.is_locked, u.name as uploader_name
+         FROM documents d LEFT JOIN users u ON d.uploaded_by = u.id
+         WHERE d.rfq_id = ? AND d.company_id = ?
+         ORDER BY d.created_at`
+      ).bind(rfqId, companyId),
     ];
 
     // Execute all queries in a single batch round-trip
     const results = await db.batch(stmts);
 
     const pdConsolidationCompleted = ((results[0] as D1Result<{ id: string }>).results?.length || 0) > 0;
-    const customerPricingCompleted = rfq.status === 'management_review' || LOCKED_STATUSES.has(rfq.status);
-    const quoteValueEntered = !!(rfq.total_quote_value || rfq.estimated_value) && (rfq.total_quote_value || rfq.estimated_value) > 0;
+    // In dynamic workflows, rfq.status is the department slug (e.g. 'management') not legacy 'management_review'
+    const normalizedStatus = rfq.status?.toLowerCase().replace(/\s+/g, '_') || '';
+    const isAtOrPastManagement = normalizedStatus === 'management_review' || normalizedStatus === 'management' || LOCKED_STATUSES.has(rfq.status);
+    const customerPricingCompleted = isAtOrPastManagement;
 
     const cpDocCountRow = (results[1] as D1Result<{ cnt: number }>).results?.[0];
     const customerPricingDocsUploaded = (cpDocCountRow?.cnt || 0) > 0;
@@ -76,6 +85,9 @@ export const MANAGEMENT_REVIEW_CONFIG: StageDocumentConfig = {
     const documentCount = mgmtDocCountRow?.cnt || 0;
     const isLocked = LOCKED_STATUSES.has(rfq.status);
 
+    // All documents grouped for the management approval screen
+    const allDocuments = (results[5] as D1Result<any>).results || [];
+
     return {
       validation: {
         document_count: documentCount,
@@ -88,13 +100,14 @@ export const MANAGEMENT_REVIEW_CONFIG: StageDocumentConfig = {
         technical_package_available: technicalPackageAvailable,
         all_passed: allPassed,
       },
-      approval_summary: {
-        quote_value: rfq.total_quote_value || rfq.estimated_value || null,
-        currency: rfq.currency_code || null,
+      // All prior department documents (for read-only review in management approval screen)
+      all_documents: allDocuments,
+      rfq_summary: {
         customer_name: customerName,
         part_name: rfq.part_name || null,
-        customer_pricing_doc_count: cpDocCountRow?.cnt || 0,
-        management_doc_count: documentCount,
+        rfq_number: rfq.rfq_number || null,
+        manufacturing_process: rfq.manufacturing_process || null,
+        priority: rfq.priority || null,
       },
     };
   },
