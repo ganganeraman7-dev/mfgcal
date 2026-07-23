@@ -578,10 +578,27 @@ async function advanceWorkflowDynamic(
   // Ensure workflow instance exists
   let state = await getWorkflowState(db, rfqId, companyId);
   if (!state) {
-    // First time entering the dynamic engine — initialize from the company's template
+    // First time entering the dynamic engine — initialize from the company's template.
+    // CRITICAL: If the RFQ already has a legacy status (e.g. 'reviewing'), we must
+    // initialize the workflow at the MATCHING step, not at step 1. Otherwise the engine
+    // thinks the RFQ is at BD and advances to PD instead of the parallel group.
     try {
       await initializeWorkflow(db, rfqId, companyId);
       state = await getWorkflowState(db, rfqId, companyId);
+
+      // Reconcile: if fromStatus indicates the RFQ is further along than step 1,
+      // fast-forward the workflow_instance to the correct position.
+      if (state && fromStatus) {
+        const correctStep = resolveLegacyStatusToStep(state.allSteps, fromStatus);
+        if (correctStep && correctStep.id !== state.instance.current_step_id) {
+          const reconcileTs = new Date().toISOString().replace('T', ' ').slice(0, 19);
+          await db.prepare(
+            "UPDATE workflow_instances SET current_step_id = ?, current_sequence = ?, updated_at = ? WHERE id = ?"
+          ).bind(correctStep.id, correctStep.sequence, reconcileTs, state.instance.id).run();
+          // Re-read state after reconciliation
+          state = await getWorkflowState(db, rfqId, companyId);
+        }
+      }
     } catch (e: any) {
       return { success: false, error: `Failed to initialize workflow: ${e?.message}` };
     }

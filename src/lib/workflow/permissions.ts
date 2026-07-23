@@ -125,7 +125,22 @@ export async function isWorkflowOwnerDynamic(
 
   // Get the workflow state from the engine
   const state = await getWorkflowState(db, rfqId, companyId);
-  if (!state || !state.currentStep) return false;
+  if (!state || !state.currentStep) {
+    // No workflow_instances record yet (legacy RFQ entering dynamic engine for the first time).
+    // Infer the current owner from rfq.status using the legacy status-to-step mapping.
+    // This allows the correct user to trigger the transition that will initialize the instance.
+    const { getTemplateSteps: getSteps } = await import('./template-service');
+    const steps = await getSteps(db, companyId);
+    if (steps.length === 0) return false;
+    const { SCREEN_KEY_TO_LEGACY_STATUS } = await import('./template-service');
+    // Find the step whose screen_key maps to the current rfq.status
+    const matchedStep = steps.find(s => SCREEN_KEY_TO_LEGACY_STATUS[s.screen_key] === rfq.status);
+    if (matchedStep) {
+      const stepOwner = resolveCanonicalAccessType(matchedStep.department_name);
+      return userAccessType === stepOwner;
+    }
+    return false;
+  }
 
   // Check if user's access type matches the step owner
   // Uses resolveCanonicalAccessType to normalize the department_name through the

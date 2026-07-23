@@ -296,8 +296,11 @@ if (Astro.request.method === 'POST') {
     const newStatus = form.get('new_status')?.toString();
     if (newStatus) {
       // Permission check: use dynamic engine when feature flag is ON
-      // permStatus used by validation guards below (quote_ready checks, consolidation checks)
-      const permStatus = isDynamic ? effectiveStatus : rfq.status;
+      // permStatus used by validation guards below (quote_ready checks, consolidation checks).
+      // NOTE: effectiveStatus is resolved later (line ~976) during page rendering, so we use
+      // rfq.status here. For dynamic workflows the permission check uses canPerformActionDynamic
+      // which queries the workflow engine directly — it doesn't need effectiveStatus.
+      const permStatus = rfq.status;
       let hasPermission = false;
       if (isDynamic) {
         hasPermission = await canPerformActionDynamic(db, {
@@ -360,7 +363,17 @@ if (Astro.request.method === 'POST') {
         await db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = 'customer_pricing' AND is_locked = 0")
           .bind(cpLockTs, rfqId, user.company_id).run();
       }
-      const result = await advanceWorkflow(db, rfqId, rfq.status, newStatus, user.id, user.company_id!);
+      // When dynamic workflow is ON, translate legacy status codes to engine signals.
+      // The dynamic engine does NOT understand 'parallel_review', 'management_review', etc.
+      // It only accepts: '__advance_next__', '__go_back_one__', '__go_back_two__', step_id, or terminal states.
+      const engineTarget = isDynamic ? '__advance_next__' : newStatus;
+      let result: { success: boolean; error?: string };
+      try {
+        result = await advanceWorkflow(db, rfqId, rfq.status, engineTarget, user.id, user.company_id!);
+      } catch (e: any) {
+        console.error('[advance_status] advanceWorkflow threw', JSON.stringify({ rfqId, companyId: user.company_id, from: rfq.status, to: newStatus, engineTarget, isDynamic, error: e?.message || String(e) }));
+        return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('Workflow transition failed unexpectedly. Please try again.')}`);
+      }
       if (!result.success) {
         return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent(result.error || 'Transition failed.')}`);
       }
@@ -538,6 +551,22 @@ if (Astro.request.method === 'POST') {
               .bind(crypto.randomUUID(), user.id, rfqId, 'RFQ automatically moved from Costing to Quote Ready after completion of all mandatory reviews and approvals.').run();
             await db.prepare("INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link) VALUES (?, ?, ?, 'quote_ready', 'RFQ Quote Ready', ?, ?)")
               .bind(crypto.randomUUID(), user.id, rfqId, `${rfq.rfq_number} is now Quote Ready — all mandatory reviews completed.`, `/workspace/rfqs/${rfqId}/`).run();
+            // ─── Synchronize workflow_instances (dynamic workflow only) ───
+            if (isDynamic) {
+              try {
+                const wfState = await getWorkflowState(db, rfqId, user.company_id!);
+                if (wfState && wfState.instance) {
+                  const templateSteps = await getTemplateSteps(db, user.company_id!);
+                  const quoteStep = templateSteps.find(s => s.screen_key === 'quote_preparation');
+                  if (quoteStep) {
+                    await db.prepare("UPDATE workflow_instances SET current_step_id = ?, current_sequence = ?, updated_at = datetime('now') WHERE id = ?")
+                      .bind(quoteStep.id, quoteStep.sequence, wfState.instance.id).run();
+                  }
+                }
+              } catch (e: any) {
+                console.error('[update_review_status] workflow_instances sync failed', JSON.stringify({ rfqId, error: e?.message || String(e) }));
+              }
+            }
           }
         }
       }
@@ -579,6 +608,22 @@ if (Astro.request.method === 'POST') {
             .bind(crypto.randomUUID(), user.id, rfqId, 'RFQ automatically moved from Costing to Quote Ready after completion of all mandatory reviews and approvals.').run();
           await db.prepare("INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link) VALUES (?, ?, ?, 'quote_ready', 'RFQ Quote Ready', ?, ?)")
             .bind(crypto.randomUUID(), user.id, rfqId, `${rfq.rfq_number} is now Quote Ready — all mandatory reviews completed.`, `/workspace/rfqs/${rfqId}/`).run();
+          // ─── Synchronize workflow_instances (dynamic workflow only) ───
+          if (isDynamic) {
+            try {
+              const wfState = await getWorkflowState(db, rfqId, user.company_id!);
+              if (wfState && wfState.instance) {
+                const templateSteps = await getTemplateSteps(db, user.company_id!);
+                const quoteStep = templateSteps.find(s => s.screen_key === 'quote_preparation');
+                if (quoteStep) {
+                  await db.prepare("UPDATE workflow_instances SET current_step_id = ?, current_sequence = ?, updated_at = datetime('now') WHERE id = ?")
+                    .bind(quoteStep.id, quoteStep.sequence, wfState.instance.id).run();
+                }
+              }
+            } catch (e: any) {
+              console.error('[management_approval] workflow_instances sync failed', JSON.stringify({ rfqId, error: e?.message || String(e) }));
+            }
+          }
         }
       }
     }
@@ -624,6 +669,22 @@ if (Astro.request.method === 'POST') {
               .bind(crypto.randomUUID(), user.id, rfqId, 'RFQ automatically moved from Costing to Quote Ready after completion of all mandatory reviews and approvals.').run();
             await db.prepare("INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link) VALUES (?, ?, ?, 'quote_ready', 'RFQ Quote Ready', ?, ?)")
               .bind(crypto.randomUUID(), user.id, rfqId, `${rfq.rfq_number} is now Quote Ready — all mandatory reviews completed.`, `/workspace/rfqs/${rfqId}/`).run();
+            // ─── Synchronize workflow_instances (dynamic workflow only) ───
+            if (isDynamic) {
+              try {
+                const wfState = await getWorkflowState(db, rfqId, user.company_id!);
+                if (wfState && wfState.instance) {
+                  const templateSteps = await getTemplateSteps(db, user.company_id!);
+                  const quoteStep = templateSteps.find(s => s.screen_key === 'quote_preparation');
+                  if (quoteStep) {
+                    await db.prepare("UPDATE workflow_instances SET current_step_id = ?, current_sequence = ?, updated_at = datetime('now') WHERE id = ?")
+                      .bind(quoteStep.id, quoteStep.sequence, wfState.instance.id).run();
+                  }
+                }
+              } catch (e: any) {
+                console.error('[update_activity_status] workflow_instances sync failed', JSON.stringify({ rfqId, error: e?.message || String(e) }));
+              }
+            }
           }
         }
       }
