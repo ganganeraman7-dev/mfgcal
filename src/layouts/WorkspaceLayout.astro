@@ -39,7 +39,10 @@ function isActive(href: string) {
   <body class="bg-surface text-text font-sans antialiased min-h-screen">
     <!-- Mobile Header -->
     <header class="lg:hidden fixed top-0 left-0 right-0 z-50 bg-surface/95 backdrop-blur-md border-b border-border h-14 flex items-center px-4 justify-between">
-      <a href="/" class="text-lg font-semibold tracking-tight cursor-pointer" aria-label="Go to MfgCal homepage">MfgCal</a>
+      <a href="/" class="flex items-center cursor-pointer" aria-label="Go to MfgCal homepage">
+        <img src="/MfgCal-logo2.svg" alt="MfgCal" class="h-7 w-auto logo-dark" />
+        <img src="/MfgCal-logo1.svg" alt="MfgCal" class="h-7 w-auto logo-light hidden" />
+      </a>
       <div class="flex items-center gap-2">
         <!-- Notification Bell -->
         <div class="relative" id="notif-bell-mobile">
@@ -103,7 +106,8 @@ function isActive(href: string) {
           <!-- Expanded brand -->
           <div class="sb-expanded flex items-center gap-2 min-w-0 flex-1">
             <a href="/" class="flex flex-col justify-center shrink-0" aria-label="Go to MfgCal homepage">
-              <span class="text-[15px] font-semibold tracking-tight leading-none">MfgCal</span>
+              <img src="/MfgCal-logo2.svg" alt="MfgCal" class="h-7 w-auto logo-dark" />
+              <img src="/MfgCal-logo1.svg" alt="MfgCal" class="h-7 w-auto logo-light hidden" />
             </a>
             <!-- Workspace Switcher -->
             {workspaces.length > 1 ? (
@@ -123,14 +127,12 @@ function isActive(href: string) {
               </div>
             </div>
             ) : (
-            <span class="text-[11px] font-medium text-text-muted px-2 py-1">{activeWorkspace.shortName} Tracker</span>
+            <span class="hidden">{activeWorkspace.shortName}</span>
             )}
           </div>
-          <!-- Collapsed brand (logo mark) -->
+          <!-- Collapsed brand (favicon) -->
           <a href="/" class="sb-collapsed hidden w-full justify-center" aria-label="Go to MfgCal homepage">
-            <div class="w-8 h-8 rounded-lg bg-primary/15 flex items-center justify-center">
-              <span class="text-sm font-bold text-primary leading-none">M</span>
-            </div>
+            <img src="/favicon.svg" alt="MfgCal" class="h-8 w-8" />
           </a>
           <!-- Notification bell (expanded only) -->
           <div class="sb-expanded ml-auto relative" id="notif-bell-desktop">
@@ -368,6 +370,8 @@ function isActive(href: string) {
           const isLight = html.classList.contains('light');
           document.querySelectorAll('.theme-sun').forEach(el => el.classList.toggle('hidden', !isLight));
           document.querySelectorAll('.theme-moon').forEach(el => el.classList.toggle('hidden', isLight));
+          document.querySelectorAll('.logo-dark').forEach(el => el.classList.toggle('hidden', isLight));
+          document.querySelectorAll('.logo-light').forEach(el => el.classList.toggle('hidden', !isLight));
         }
         updateIcons();
         document.querySelectorAll('#themeToggleDesktop, #themeToggleDesktopCollapsed, #themeToggleMobile, #themeToggleFromMenu').forEach(btn => {
