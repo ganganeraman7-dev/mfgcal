@@ -66,12 +66,11 @@ export const QUOTE_READY_CONFIG: StageDocumentConfig = {
     // Check total_quote_value (set by Commercial & Quotation form) with fallback to estimated_value
     const quoteValue = rfq.total_quote_value || rfq.estimated_value;
     const hasQuoteValue = !!quoteValue && quoteValue > 0;
-    const hasCurrency = !!rfq.currency_code;
     const hasSubmissionDate = !!rfq.customer_submission_date;
     const hasCustomer = !!rfq.customer_id && customerName.length > 0;
 
     const allChecksPassed = hasManagementApproval && hasFinalDocument && hasQuoteValue &&
-      hasCurrency && hasSubmissionDate && hasCustomer;
+      hasSubmissionDate && hasCustomer;
 
     return {
       // Override validation with verification format matching original endpoint
@@ -79,7 +78,6 @@ export const QUOTE_READY_CONFIG: StageDocumentConfig = {
         management_approval: hasManagementApproval,
         final_document_available: hasFinalDocument,
         quote_value_entered: hasQuoteValue,
-        currency_selected: hasCurrency,
         submission_date_ready: hasSubmissionDate,
         customer_verified: hasCustomer,
         all_passed: allChecksPassed,

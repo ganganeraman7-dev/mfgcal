@@ -375,7 +375,7 @@ export function calculateReminderStatus(quoteDueDate: string | null, currentStat
 export async function getPendingReminderCount(db: D1Database, companyId: string): Promise<number> {
   const today = new Date().toISOString().slice(0, 10);
   const result = await db.prepare(
-    `SELECT COUNT(*) as cnt FROM rfqs WHERE company_id = ? AND current_status NOT IN ('won','lost','hold','cancelled','quote_submitted') AND quote_submission_due_date IS NOT NULL AND quote_submission_due_date <= ?`
+    `SELECT COUNT(*) as cnt FROM rfqs WHERE company_id = ? AND status NOT IN ('won','lost','hold','cancelled','quote_submitted') AND quote_submission_due_date IS NOT NULL AND quote_submission_due_date <= ?`
   ).bind(companyId, today).first<{ cnt: number }>();
   return result?.cnt || 0;
 }

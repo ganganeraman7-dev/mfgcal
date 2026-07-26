@@ -218,17 +218,45 @@ async function createDepartmentTasks(db: D1Database, rfqId: string, companyId: s
   }
 
   for (const target of targets.results || []) {
-    // Priority: project_team_mapping owner > department manager > any dept user
+    // Priority: project_team_mapping owner > department manager > dept_id user > access_type user
     let assigneeId = ptmMap[target.department_id] || null;
     if (!assigneeId) {
-      const assignee = await db.prepare(
-        `SELECT u.id FROM users u
-         LEFT JOIN departments d ON d.id = ? AND d.manager_id = u.id
-         WHERE u.department_id = ? AND u.company_id = ? AND u.is_active = 1
-         ORDER BY CASE WHEN d.manager_id = u.id THEN 0 ELSE 1 END
-         LIMIT 1`
-      ).bind(target.department_id, target.department_id, companyId).first<{ id: string }>();
-      assigneeId = assignee?.id || null;
+      try {
+        const assignee = await db.prepare(
+          `SELECT u.id FROM users u
+           LEFT JOIN departments d ON d.id = ? AND d.manager_id = u.id
+           WHERE u.department_id = ? AND u.company_id = ? AND (u.is_active = 1 OR u.status = 'active')
+           ORDER BY CASE WHEN d.manager_id = u.id THEN 0 ELSE 1 END
+           LIMIT 1`
+        ).bind(target.department_id, target.department_id, companyId).first<{ id: string }>();
+        assigneeId = assignee?.id || null;
+      } catch {
+        // department_id column may not exist yet (pre-migration 073) — skip to access_type fallback
+      }
+    }
+    // Fallback: match by access_type derived from department name/code.
+    // This handles users whose department_id hasn't been backfilled yet OR column doesn't exist.
+    if (!assigneeId) {
+      try {
+        const dept = await db.prepare(`SELECT department_name, department_code FROM departments WHERE id = ?`).bind(target.department_id).first<{ department_name: string; department_code: string }>();
+        if (dept) {
+          const deptAccessType = dept.department_code.toLowerCase();
+          const assignee = await db.prepare(
+            `SELECT id FROM users WHERE access_type = ? AND company_id = ? AND (is_active = 1 OR status = 'active') LIMIT 1`
+          ).bind(deptAccessType, companyId).first<{ id: string }>();
+          assigneeId = assignee?.id || null;
+          // Also try the department_name-derived form (e.g. 'mold_engineer' from 'Mold Engineer')
+          if (!assigneeId) {
+            const nameAccessType = dept.department_name.toLowerCase().replace(/\s+/g, '_');
+            if (nameAccessType !== deptAccessType) {
+              const assignee2 = await db.prepare(
+                `SELECT id FROM users WHERE access_type = ? AND company_id = ? AND (is_active = 1 OR status = 'active') LIMIT 1`
+              ).bind(nameAccessType, companyId).first<{ id: string }>();
+              assigneeId = assignee2?.id || null;
+            }
+          }
+        }
+      } catch {}
     }
 
     if (assigneeId) {

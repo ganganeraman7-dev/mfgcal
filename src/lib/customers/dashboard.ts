@@ -200,27 +200,27 @@ export async function getDashboardKpis(db: D1Database, companyId: string, custom
     db.prepare(`
       SELECT COUNT(r.id) as total, 
         SUM(CASE WHEN r.status NOT IN ('won','lost','cancelled','hold') THEN 1 ELSE 0 END) as active,
-        SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won,
-        SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost,
+        SUM(CASE WHEN r.status='won' THEN 1 ELSE 0 END) as won,
+        SUM(CASE WHEN r.status='lost' THEN 1 ELSE 0 END) as lost,
         COALESCE(SUM(CASE WHEN (r.status IN ('quote_sent','quote_submitted') OR (r.quote_submitted_at IS NOT NULL AND r.status NOT IN ('won','lost','archived','cancelled'))) THEN COALESCE(r.annual_business_potential, r.total_quote_value, r.estimated_value) ELSE 0 END),0) as pipeline,
-        COALESCE(SUM(CASE WHEN o.outcome='won' THEN o.business_value ELSE 0 END),0) as lifetime_rev,
+        COALESCE(SUM(CASE WHEN r.status='won' THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END),0) as lifetime_rev,
         COALESCE(AVG(COALESCE(r.annual_business_potential, r.total_quote_value, r.estimated_value)),0) as avg_val,
         COALESCE(MAX(COALESCE(r.annual_business_potential, r.total_quote_value, r.estimated_value)),0) as largest,
-        COALESCE(MAX(CASE WHEN o.outcome='won' THEN o.business_value ELSE 0 END),0) as largest_won,
-        SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as programs
-      FROM rfqs r LEFT JOIN rfq_outcomes o ON o.rfq_id = r.id
+        COALESCE(MAX(CASE WHEN r.status='won' THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END),0) as largest_won,
+        SUM(CASE WHEN r.status='won' THEN 1 ELSE 0 END) as programs
+      FROM rfqs r
       WHERE r.customer_id = ?
     `).bind(customerId).first<any>(),
     db.prepare(`
-      SELECT COALESCE(SUM(CASE WHEN o.outcome='won' THEN o.business_value ELSE 0 END),0) as rev
-      FROM rfqs r LEFT JOIN rfq_outcomes o ON o.rfq_id = r.id
+      SELECT COALESCE(SUM(CASE WHEN r.status='won' THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END),0) as rev
+      FROM rfqs r
       WHERE r.customer_id = ? AND r.rfq_received_date BETWEEN ? AND ?
     `).bind(customerId, range.from, range.to).first<any>(),
     db.prepare(`
       SELECT COUNT(DISTINCT r.part_name) as parts_quoted,
         COALESCE(SUM(r.quantity),0) as qty_quoted,
-        COALESCE(SUM(CASE WHEN o.outcome='won' THEN r.quantity ELSE 0 END),0) as qty_won
-      FROM rfqs r LEFT JOIN rfq_outcomes o ON o.rfq_id = r.id
+        COALESCE(SUM(CASE WHEN r.status='won' THEN r.quantity ELSE 0 END),0) as qty_won
+      FROM rfqs r
       WHERE r.customer_id = ?
     `).bind(customerId).first<any>(),
   ]);
@@ -255,12 +255,12 @@ export async function getYearPerformance(db: D1Database, companyId: string, cust
   const rows = await db.prepare(`
     SELECT strftime('%Y', r.rfq_received_date) as yr,
       COUNT(r.id) as received,
-      SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won,
-      SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost,
-      COALESCE(SUM(CASE WHEN o.outcome='won' THEN o.business_value ELSE 0 END),0) as revenue,
+      SUM(CASE WHEN r.status='won' THEN 1 ELSE 0 END) as won,
+      SUM(CASE WHEN r.status='lost' THEN 1 ELSE 0 END) as lost,
+      COALESCE(SUM(CASE WHEN r.status='won' THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END),0) as revenue,
       COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') THEN COALESCE(r.annual_business_potential, r.total_quote_value, r.estimated_value) ELSE 0 END),0) as pipeline,
       COALESCE(AVG(COALESCE(r.annual_business_potential, r.total_quote_value, r.estimated_value)),0) as avg_val
-    FROM rfqs r LEFT JOIN rfq_outcomes o ON o.rfq_id = r.id
+    FROM rfqs r
     WHERE r.customer_id = ?
     GROUP BY yr ORDER BY yr
   `).bind(customerId).all<any>();
@@ -290,9 +290,9 @@ export async function getYearPerformance(db: D1Database, companyId: string, cust
 export async function getMonthlyRevenue(db: D1Database, companyId: string, customerId: string, range: DateRange): Promise<MonthlyRevenue[]> {
   const rows = await db.prepare(`
     SELECT strftime('%Y-%m', r.rfq_received_date) as month,
-      COALESCE(SUM(CASE WHEN o.outcome='won' THEN o.business_value ELSE 0 END),0) as revenue,
+      COALESCE(SUM(CASE WHEN r.status='won' THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END),0) as revenue,
       COUNT(r.id) as rfq_count
-    FROM rfqs r LEFT JOIN rfq_outcomes o ON o.rfq_id = r.id
+    FROM rfqs r
     WHERE r.customer_id = ? AND r.rfq_received_date BETWEEN ? AND ?
     GROUP BY month ORDER BY month
   `).bind(customerId, range.from, range.to).all<any>();
@@ -302,9 +302,9 @@ export async function getMonthlyRevenue(db: D1Database, companyId: string, custo
 export async function getQuarterlyRevenue(db: D1Database, companyId: string, customerId: string, range: DateRange): Promise<QuarterlyRevenue[]> {
   const rows = await db.prepare(`
     SELECT strftime('%Y', r.rfq_received_date) || '-Q' || ((CAST(strftime('%m', r.rfq_received_date) AS INTEGER) - 1) / 3 + 1) as quarter,
-      COALESCE(SUM(CASE WHEN o.outcome='won' THEN o.business_value ELSE 0 END),0) as revenue,
+      COALESCE(SUM(CASE WHEN r.status='won' THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END),0) as revenue,
       COUNT(r.id) as rfq_count
-    FROM rfqs r LEFT JOIN rfq_outcomes o ON o.rfq_id = r.id
+    FROM rfqs r
     WHERE r.customer_id = ? AND r.rfq_received_date BETWEEN ? AND ?
     GROUP BY quarter ORDER BY quarter
   `).bind(customerId, range.from, range.to).all<any>();
@@ -340,11 +340,11 @@ export async function getRfqFunnel(db: D1Database, companyId: string, customerId
 export async function getProductMix(db: D1Database, companyId: string, customerId: string, range: DateRange): Promise<ProductMixItem[]> {
   const rows = await db.prepare(`
     SELECT COALESCE(r.manufacturing_process, 'other') as product_type,
-      COALESCE(SUM(CASE WHEN o.outcome='won' THEN o.business_value ELSE 0 END),0) as revenue,
+      COALESCE(SUM(CASE WHEN r.status='won' THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END),0) as revenue,
       COUNT(r.id) as rfq_count,
-      SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won,
-      SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost
-    FROM rfqs r LEFT JOIN rfq_outcomes o ON o.rfq_id = r.id
+      SUM(CASE WHEN r.status='won' THEN 1 ELSE 0 END) as won,
+      SUM(CASE WHEN r.status='lost' THEN 1 ELSE 0 END) as lost
+    FROM rfqs r
     WHERE r.customer_id = ? AND r.rfq_received_date BETWEEN ? AND ?
     GROUP BY product_type ORDER BY revenue DESC
   `).bind(customerId, range.from, range.to).all<any>();
@@ -368,12 +368,12 @@ export async function getTopParts(db: D1Database, companyId: string, customerId:
   const rows = await db.prepare(`
     SELECT COALESCE(r.part_name, 'Unnamed') as part_name,
       COUNT(r.id) as rfq_count,
-      COALESCE(SUM(CASE WHEN o.outcome='won' THEN o.business_value ELSE 0 END),0) as revenue,
+      COALESCE(SUM(CASE WHEN r.status='won' THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END),0) as revenue,
       COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') THEN COALESCE(r.annual_business_potential, r.total_quote_value, r.estimated_value) ELSE 0 END),0) as pipeline,
-      SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won,
-      SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost,
+      SUM(CASE WHEN r.status='won' THEN 1 ELSE 0 END) as won,
+      SUM(CASE WHEN r.status='lost' THEN 1 ELSE 0 END) as lost,
       MAX(r.rfq_received_date) as last_rfq
-    FROM rfqs r LEFT JOIN rfq_outcomes o ON o.rfq_id = r.id
+    FROM rfqs r
     WHERE r.customer_id = ? AND r.rfq_received_date BETWEEN ? AND ?
     GROUP BY r.part_name ORDER BY revenue DESC LIMIT 20
   `).bind(customerId, range.from, range.to).all<any>();
@@ -396,16 +396,16 @@ export async function getTopParts(db: D1Database, companyId: string, customerId:
 export async function getWinLoss(db: D1Database, companyId: string, customerId: string, range: DateRange): Promise<WinLossData> {
   const [totals, yearly, reasons] = await Promise.all([
     db.prepare(`
-      SELECT SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won,
-        SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost
-      FROM rfqs r JOIN rfq_outcomes o ON o.rfq_id = r.id
+      SELECT SUM(CASE WHEN r.status='won' THEN 1 ELSE 0 END) as won,
+        SUM(CASE WHEN r.status='lost' THEN 1 ELSE 0 END) as lost
+      FROM rfqs r
       WHERE r.customer_id = ? AND r.rfq_received_date BETWEEN ? AND ?
     `).bind(customerId, range.from, range.to).first<any>(),
     db.prepare(`
       SELECT strftime('%Y', r.rfq_received_date) as yr,
-        SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won,
-        SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost
-      FROM rfqs r JOIN rfq_outcomes o ON o.rfq_id = r.id
+        SUM(CASE WHEN r.status='won' THEN 1 ELSE 0 END) as won,
+        SUM(CASE WHEN r.status='lost' THEN 1 ELSE 0 END) as lost
+      FROM rfqs r
       WHERE r.customer_id = ?
       GROUP BY yr ORDER BY yr
     `).bind(customerId).all<any>(),

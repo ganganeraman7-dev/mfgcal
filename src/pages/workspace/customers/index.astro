@@ -55,7 +55,7 @@ const customerContacts: Record<string, any[]> = {};
 let activeCount = 0, coolingCount = 0, dormantCount = 0;
 
 // Batch fetch ALL rfqs and contacts for this company (avoids N+1 queries)
-const allRfqs = await db.prepare("SELECT id, rfq_number, part_name, status, estimated_value, currency_code, due_date, created_at, customer_id FROM rfqs WHERE company_id = ? ORDER BY created_at DESC").bind(user.company_id).all<any>();
+const allRfqs = await db.prepare("SELECT id, rfq_number, part_name, status, estimated_value, total_quote_value, currency_code, due_date, created_at, customer_id FROM rfqs WHERE company_id = ? ORDER BY created_at DESC").bind(user.company_id).all<any>();
 for (const r of allRfqs.results || []) {
   if (!customerRfqs[r.customer_id]) customerRfqs[r.customer_id] = [];
   customerRfqs[r.customer_id].push(r);
@@ -91,7 +91,7 @@ for (const c of customers.results) {
   let lastRfqDate: string | null = null;
   for (const r of rfqList) {
     total++;
-    const val = Number(r.estimated_value) || 0;
+    const val = Number(r.total_quote_value) || Number(r.estimated_value) || 0;
     totalValue += val;
     if (r.status === 'won') { won++; wonValue += val; }
     else if (r.status === 'lost') { lost++; }

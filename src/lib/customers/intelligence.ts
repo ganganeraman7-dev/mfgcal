@@ -123,7 +123,7 @@ export function calculateHealthScore(params: {
 export async function getCustomerKpis(db: D1Database, companyId: string): Promise<CustomerKpis> {
   const [counts, rfqStats] = await Promise.all([
     db.prepare(`SELECT health_status, COUNT(*) as cnt FROM customers WHERE company_id = ? AND status = 'active' GROUP BY health_status`).bind(companyId).all<{health_status: string; cnt: number}>(),
-    db.prepare(`SELECT COUNT(*) as total, SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won, SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost, COALESCE(SUM(CASE WHEN r.current_status IN ('quote_sent','quote_submitted') THEN r.business_potential ELSE 0 END),0) as pipeline, COALESCE(SUM(CASE WHEN o.outcome='won' THEN o.business_value ELSE 0 END),0) as revenue FROM rfqs r LEFT JOIN rfq_outcomes o ON o.rfq_id = r.id WHERE r.company_id = ?`).bind(companyId).first<any>(),
+    db.prepare(`SELECT COUNT(*) as total, SUM(CASE WHEN r.status='won' THEN 1 ELSE 0 END) as won, SUM(CASE WHEN r.status='lost' THEN 1 ELSE 0 END) as lost, COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') OR (r.quote_submitted_at IS NOT NULL AND r.status NOT IN ('won','lost','archived','cancelled')) THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END),0) as pipeline, COALESCE(SUM(CASE WHEN r.status='won' THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END),0) as revenue FROM rfqs r WHERE r.company_id = ?`).bind(companyId).first<any>(),
   ]);
 
   const healthMap: Record<string, number> = {};
@@ -149,13 +149,13 @@ export async function getCustomerDetail(db: D1Database, companyId: string, custo
   const row = await db.prepare(`
     SELECT c.*, 
       COUNT(r.id) as total_rfqs,
-      SUM(CASE WHEN r.current_status NOT IN ('won','lost','cancelled','hold') THEN 1 ELSE 0 END) as open_rfqs,
+      SUM(CASE WHEN r.status NOT IN ('won','lost','cancelled','hold') THEN 1 ELSE 0 END) as open_rfqs,
       SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won_rfqs,
       SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost_rfqs,
-      COALESCE(SUM(CASE WHEN r.current_status IN ('quote_sent','quote_submitted') THEN r.business_potential ELSE 0 END),0) as pipeline_value,
-      COALESCE(SUM(CASE WHEN o.outcome='won' THEN o.business_value ELSE 0 END),0) as revenue_potential,
-      COALESCE(AVG(r.business_potential),0) as avg_rfq_value,
-      COALESCE(AVG(CASE WHEN r.current_status NOT IN ('won','lost','cancelled') THEN ROUND(julianday('now') - julianday(r.rfq_received_date)) END),0) as avg_rfq_age,
+      COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') OR (r.quote_submitted_at IS NOT NULL AND r.status NOT IN ('won','lost','archived','cancelled')) THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END),0) as pipeline_value,
+      COALESCE(SUM(CASE WHEN r.status='won' THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END),0) as revenue_potential,
+      COALESCE(AVG(COALESCE(r.total_quote_value, r.estimated_value)),0) as avg_rfq_value,
+      COALESCE(AVG(CASE WHEN r.status NOT IN ('won','lost','cancelled') THEN ROUND(julianday('now') - julianday(r.rfq_received_date)) END),0) as avg_rfq_age,
       MAX(r.rfq_received_date) as last_rfq,
       SUM(CASE WHEN strftime('%Y',r.rfq_received_date)=? THEN 1 ELSE 0 END) as cur_yr,
       SUM(CASE WHEN strftime('%Y',r.rfq_received_date)=? THEN 1 ELSE 0 END) as prev_yr,
@@ -201,8 +201,8 @@ export async function getCustomerDetail(db: D1Database, companyId: string, custo
 export async function getCustomerRankings(db: D1Database, companyId: string, by: 'rfq_count' | 'pipeline' | 'revenue' | 'win_rate' | 'growth', limit = 10): Promise<CustomerRanking[]> {
   const queries: Record<string, string> = {
     rfq_count: `SELECT c.id as customer_id, c.customer_name, COUNT(r.id) as value FROM customers c LEFT JOIN rfqs r ON r.customer_id = c.id WHERE c.company_id = ? AND c.status = 'active' GROUP BY c.id ORDER BY value DESC LIMIT ?`,
-    pipeline: `SELECT c.id as customer_id, c.customer_name, COALESCE(SUM(CASE WHEN r.current_status NOT IN ('won','lost','cancelled') THEN r.business_potential ELSE 0 END),0) as value FROM customers c LEFT JOIN rfqs r ON r.customer_id = c.id WHERE c.company_id = ? AND c.status = 'active' GROUP BY c.id ORDER BY value DESC LIMIT ?`,
-    revenue: `SELECT c.id as customer_id, c.customer_name, COALESCE(SUM(o.business_value),0) as value FROM customers c LEFT JOIN rfqs r ON r.customer_id = c.id LEFT JOIN rfq_outcomes o ON o.rfq_id = r.id AND o.outcome = 'won' WHERE c.company_id = ? AND c.status = 'active' GROUP BY c.id ORDER BY value DESC LIMIT ?`,
+    pipeline: `SELECT c.id as customer_id, c.customer_name, COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') OR (r.quote_submitted_at IS NOT NULL AND r.status NOT IN ('won','lost','archived','cancelled')) THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END),0) as value FROM customers c LEFT JOIN rfqs r ON r.customer_id = c.id WHERE c.company_id = ? AND c.status = 'active' GROUP BY c.id ORDER BY value DESC LIMIT ?`,
+    revenue: `SELECT c.id as customer_id, c.customer_name, COALESCE(SUM(CASE WHEN r.status='won' THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END),0) as value FROM customers c LEFT JOIN rfqs r ON r.customer_id = c.id WHERE c.company_id = ? AND c.status = 'active' GROUP BY c.id ORDER BY value DESC LIMIT ?`,
     win_rate: `SELECT c.id as customer_id, c.customer_name, CASE WHEN (SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END)+SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END)) > 0 THEN ROUND(CAST(SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) AS REAL)/(SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END)+SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END))*100) ELSE 0 END as value FROM customers c LEFT JOIN rfqs r ON r.customer_id = c.id LEFT JOIN rfq_outcomes o ON o.rfq_id = r.id WHERE c.company_id = ? AND c.status = 'active' GROUP BY c.id HAVING COUNT(r.id) >= 3 ORDER BY value DESC LIMIT ?`,
     growth: `SELECT c.id as customer_id, c.customer_name, (SUM(CASE WHEN strftime('%Y',r.rfq_received_date)=? THEN 1 ELSE 0 END) - SUM(CASE WHEN strftime('%Y',r.rfq_received_date)=? THEN 1 ELSE 0 END)) as value FROM customers c LEFT JOIN rfqs r ON r.customer_id = c.id WHERE c.company_id = ? AND c.status = 'active' GROUP BY c.id ORDER BY value DESC LIMIT ?`,
   };
@@ -251,7 +251,7 @@ export async function updateCustomerHealth(db: D1Database, companyId: string): P
       COUNT(r.id) as total_rfqs,
       SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won,
       SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost,
-      COALESCE(SUM(CASE WHEN r.current_status IN ('quote_sent','quote_submitted') THEN r.business_potential ELSE 0 END),0) as pipeline,
+      COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') OR (r.quote_submitted_at IS NOT NULL AND r.status NOT IN ('won','lost','archived','cancelled')) THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END),0) as pipeline,
       SUM(CASE WHEN strftime('%Y',r.rfq_received_date)=? THEN 1 ELSE 0 END) as cur_yr,
       SUM(CASE WHEN strftime('%Y',r.rfq_received_date)=? THEN 1 ELSE 0 END) as prev_yr
     FROM customers c

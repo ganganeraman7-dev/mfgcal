@@ -57,7 +57,7 @@ const lossReasons: Record<string, number> = {};
 const monthlyRev: Record<string, number> = {};
 
 for (const r of allRfqs) {
-  const val = Number(r.annual_business_potential) || Number(r.estimated_value) || 0;
+  const val = Number(r.total_quote_value) || Number(r.annual_business_potential) || Number(r.estimated_value) || 0;
   const qty = Number(r.quantity) || 0;
   const yr = r.rfq_received_date ? parseInt(r.rfq_received_date.slice(0, 4)) : (r.created_at ? parseInt(r.created_at.slice(0, 4)) : 0);
   const month = r.rfq_received_date ? r.rfq_received_date.slice(0, 7) : '';

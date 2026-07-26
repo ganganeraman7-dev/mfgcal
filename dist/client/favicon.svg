@@ -1,1 +1,79 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#1a73e8"/><text x="5" y="24" font-family="system-ui" font-size="20" font-weight="700" fill="#fff">M</text></svg>
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="Layer_1" data-name="Layer 1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="80 205 280 200">
+  <defs>
+    <style>
+      .cls-1 {
+        fill: url(#linear-gradient-2);
+      }
+
+      .cls-2 {
+        fill: url(#linear-gradient-10);
+      }
+
+      .cls-3 {
+        fill: url(#linear-gradient-4);
+      }
+
+      .cls-4 {
+        fill: url(#linear-gradient-3);
+      }
+
+      .cls-5 {
+        fill: url(#linear-gradient-5);
+      }
+
+      .cls-6 {
+        fill: url(#linear-gradient-8);
+      }
+
+      .cls-7 {
+        fill: url(#linear-gradient-7);
+      }
+
+      .cls-8 {
+        fill: url(#linear-gradient-9);
+      }
+
+      .cls-9 {
+        fill: url(#linear-gradient-6);
+      }
+
+      .cls-10 {
+        fill: url(#linear-gradient);
+      }
+    </style>
+    <linearGradient id="linear-gradient" x1="148.48" y1="351.37" x2="255.57" y2="351.37" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1a73e8"/>
+      <stop offset="1" stop-color="#0293c6"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-2" x1="148.48" y1="351.28" x2="255.53" y2="351.28" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1974e7"/>
+      <stop offset=".25" stop-color="#95d0e9"/>
+      <stop offset=".5" stop-color="#058fca"/>
+      <stop offset=".75" stop-color="#95d0e9"/>
+      <stop offset="1" stop-color="#0392c7"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-3" x1="220.99" x2="328.08" xlink:href="#linear-gradient"/>
+    <linearGradient id="linear-gradient-4" x1="220.99" x2="328.04" xlink:href="#linear-gradient-2"/>
+    <linearGradient id="linear-gradient-5" x1="-2874.64" y1="-218.78" x2="-2767.55" y2="-218.78" gradientTransform="translate(-2600.475 39.2979) rotate(-180)" xlink:href="#linear-gradient"/>
+    <linearGradient id="linear-gradient-6" x1="-2874.64" y1="-218.87" x2="-2767.59" y2="-218.87" gradientTransform="translate(-2600.475 39.2979) rotate(-180)" xlink:href="#linear-gradient-2"/>
+    <linearGradient id="linear-gradient-7" x1="-2802.13" y1="-218.78" x2="-2695.04" y2="-218.78" gradientTransform="translate(-2600.475 39.2979) rotate(-180)" xlink:href="#linear-gradient"/>
+    <linearGradient id="linear-gradient-8" x1="-2802.13" y1="-218.87" x2="-2695.08" y2="-218.87" gradientTransform="translate(-2600.475 39.2979) rotate(-180)" xlink:href="#linear-gradient-2"/>
+    <linearGradient id="linear-gradient-9" x1="-2928.48" y1="797.37" x2="-3006.4" y2="797.37" gradientTransform="translate(-2675.7673 1055.5421) rotate(-180)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1975e6"/>
+      <stop offset=".5" stop-color="#30a2d3"/>
+      <stop offset="1" stop-color="#058fca"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-10" x1="615.6" y1="136.82" x2="537.68" y2="136.82" gradientTransform="translate(-443.12 212.6)" xlink:href="#linear-gradient-9"/>
+  </defs>
+  <path class="cls-10" d="M255.57,311.4l-44.62,76.29s-4.6,6.47-20.77,6.47h-41.7s0-.01.02-.02c.01,0,.02-.03.03-.05.03-.05.07-.13.12-.22,2.79-4.67,38.76-64.67,54.21-75.8,9.59-6.89,27.05-8.95,39.6-9.49.06,0,.11,0,.16,0h-.06s.04,0,.04,0c1.88.14,3.97.36,6.02.72h.04s.09.03.09.03c.91.16,1.8.35,2.67.58h.06s.07.03.07.03l2,.61.19.06.12.05.96.39.33.15.25.11.15.08h.02Z"/>
+  <path class="cls-1" d="M255.53,311.39c-.99-.27-43.19-11.85-70.69,28.41l-36.3,54.32-.06.04v-.02s.02-.03.03-.05c.03-.05.07-.13.12-.22,2.51-4.8,32.93-62.68,42.6-73.08,0,0,7.27-12.38,44.42-12.38,0,0,2.96-.1,6.79.17h.14c1.88.14,3.97.36,6.02.72h.04s.09.03.09.03c.91.16,1.8.35,2.67.58h.06s.07.03.07.03l2,.61c.11.04.21.07.31.11l.96.39.33.15c.14.06.27.12.4.19Z"/>
+  <path class="cls-4" d="M328.08,311.4l-44.62,76.29s-4.6,6.47-20.77,6.47h-41.7s0-.01.02-.02c.01,0,.02-.03.03-.05.03-.05.07-.13.12-.22,2.79-4.67,38.76-64.67,54.21-75.8,9.59-6.89,27.05-8.95,39.6-9.49.06,0,.11,0,.16,0h-.06s.04,0,.04,0c1.88.14,3.97.36,6.02.72h.04s.09.03.09.03c.91.16,1.8.35,2.67.58h.06s.07.03.07.03l2,.61.19.06.12.05.96.39.33.15.25.11.15.08h.02Z"/>
+  <path class="cls-3" d="M328.04,311.39c-.99-.27-43.19-11.85-70.69,28.41l-36.3,54.32-.06.04v-.02s.02-.03.03-.05c.03-.05.07-.13.12-.22,2.51-4.8,32.93-62.68,42.6-73.08,0,0,7.27-12.38,44.42-12.38,0,0,2.96-.1,6.79.17h.14c1.88.14,3.97.36,6.02.72h.04s.09.03.09.03c.91.16,1.8.35,2.67.58h.06s.07.03.07.03l2,.61c.11.04.21.07.31.11l.96.39.33.15c.14.06.27.12.4.19Z"/>
+  <path class="cls-5" d="M167.08,298.05l44.62-76.29s4.6-6.47,20.77-6.47h41.7s0,.01-.02.02c-.01,0-.02.03-.03.05-.03.05-.07.13-.12.22-2.79,4.67-38.76,64.67-54.21,75.8-9.59,6.89-27.05,8.95-39.6,9.49-.06,0-.11,0-.16,0h.06s-.04,0-.04,0c-1.88-.14-3.97-.36-6.02-.72h-.04s-.09-.03-.09-.03c-.91-.16-1.8-.35-2.67-.58h-.06s-.07-.03-.07-.03l-2-.61-.19-.06-.12-.05-.96-.39-.33-.15-.25-.11-.15-.08h-.02Z"/>
+  <path class="cls-9" d="M167.12,298.06c.99.27,43.19,11.85,70.69-28.41l36.3-54.32.06-.04v.02s-.02.03-.03.05c-.03.05-.07.13-.12.22-2.51,4.8-32.93,62.68-42.6,73.08,0,0-7.27,12.38-44.42,12.38,0,0-2.96.1-6.79-.17h-.14c-1.88-.14-3.97-.36-6.02-.72h-.04s-.09-.03-.09-.03c-.91-.16-1.8-.35-2.67-.58h-.06s-.07-.03-.07-.03l-2-.61c-.11-.04-.21-.07-.31-.11l-.96-.39-.33-.15c-.14-.06-.27-.12-.4-.19Z"/>
+  <path class="cls-7" d="M94.57,298.05l44.62-76.29s4.6-6.47,20.77-6.47h41.7s0,.01-.02.02c-.01,0-.02.03-.03.05-.03.05-.07.13-.12.22-2.79,4.67-38.76,64.67-54.21,75.8-9.59,6.89-27.05,8.95-39.6,9.49-.06,0-.11,0-.16,0h.06s-.04,0-.04,0c-1.88-.14-3.97-.36-6.02-.72h-.04s-.09-.03-.09-.03c-.91-.16-1.8-.35-2.67-.58h-.06s-.07-.03-.07-.03l-2-.61-.19-.06-.12-.05-.96-.39-.33-.15-.25-.11-.15-.08h-.02Z"/>
+  <path class="cls-6" d="M94.61,298.06c.99.27,43.19,11.85,70.69-28.41l36.3-54.32.06-.04v.02s-.02.03-.03.05c-.03.05-.07.13-.12.22-2.51,4.8-32.93,62.68-42.6,73.08,0,0-7.27,12.38-44.42,12.38,0,0-2.96.1-6.79-.17h-.14c-1.88-.14-3.97-.36-6.02-.72h-.04s-.09-.03-.09-.03c-.91-.16-1.8-.35-2.67-.58h-.06s-.07-.03-.07-.03l-2-.61c-.11-.04-.21-.07-.31-.11l-.96-.39-.33-.15c-.14-.06-.27-.12-.4-.19Z"/>
+  <polygon class="cls-8" points="252.72 267.4 282.57 217.15 330.63 299.19 272.46 299.19 252.72 267.4"/>
+  <polygon class="cls-2" points="172.48 340.18 142.63 390.44 94.57 308.39 152.74 308.39 172.48 340.18"/>
+</svg>

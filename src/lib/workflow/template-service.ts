@@ -416,7 +416,15 @@ export async function getKpiProfile(db: D1Database, companyId: string, accessTyp
     if (mapped) return mapped;
   }
 
-  // PRIORITY 2: Positional fallback (pre-migration templates without screen_keys).
+  // PRIORITY 2: Canonical access_type awareness.
+  // If the resolved canonical access_type for this step's department is a known
+  // pricing role, return 'pricing' regardless of position. This catches templates
+  // where a "Costing" or "Commercial" department sits at a non-standard position
+  // (e.g., after Quality/Consolidation) and the screen_key wasn't migrated.
+  const stepCanonical = resolveCanonicalAccessType(userStep.department_name);
+  if (stepCanonical === 'customer_pricing') return 'pricing';
+
+  // PRIORITY 3: Positional fallback (pre-migration templates without screen_keys).
   // Only reliable for simple templates where each department appears once.
   const sequential = steps.filter(s => s.is_parallel === 0);
   const idx = sequential.findIndex(s => s.id === userStep!.id);

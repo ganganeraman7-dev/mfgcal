@@ -40,7 +40,7 @@ export async function seedDemoWorkspace(db: D1Database): Promise<SeedResult> {
   const stats = { companies: 1, users: 0, customers: 0, rfqs: 0, tasks: 0, quotations: 0, revisions: 0 };
 
   // 1. Company
-  await db.prepare(`INSERT OR REPLACE INTO companies (id, company_code, company_name, industry, gst_number, city, state, country, contact_person, contact_email, contact_phone, subscription_plan, workspace_status) VALUES (?,?,?,?,?,?,?,'India',?,?,?,'professional','active')`)
+  await db.prepare(`INSERT OR REPLACE INTO companies (id, company_code, company_name, industry, gst_number, city, state, country, contact_person, contact_email, contact_phone, subscription_plan, workspace_status, use_dynamic_workflow) VALUES (?,?,?,?,?,?,?,'India',?,?,?,'professional','active',1)`)
     .bind(companyId, DEMO_COMPANY.code, DEMO_COMPANY.name, DEMO_COMPANY.industry, DEMO_COMPANY.gst, DEMO_COMPANY.city, DEMO_COMPANY.state, DEMO_COMPANY.contact, DEMO_COMPANY.email, DEMO_COMPANY.phone).run();
 
   // 2. Departments

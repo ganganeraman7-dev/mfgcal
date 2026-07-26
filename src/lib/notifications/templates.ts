@@ -1,5 +1,6 @@
 /**
- * Email Templates — 15 templates with variable interpolation
+ * Email Templates — 25 templates with variable interpolation
+ * Every NotificationType has a corresponding email template.
  */
 
 import type { NotificationType, TemplateVars } from './types';
@@ -20,19 +21,19 @@ const TEMPLATES: Record<string, EmailTemplate> = {
   },
   rfq_completed: {
     subject: 'Review Completed: {{rfq_number}} — {{department}}',
-    body: `<p>Department review has been completed.</p><table>{{row "RFQ Number" rfq_number}}{{row "Department" department}}{{row "Completed" completion_date}}{{row "Actual Days" actual_days}}{{row "Target Days" target_days}}{{row "Delay" delay_days}}</table><p><a href="{{rfq_link}}">View RFQ →</a></p>`,
+    body: `<p>Department review has been completed.</p><table>{{row "RFQ Number" rfq_number}}{{row "Customer" customer_name}}{{row "Department" department}}{{row "Completed" completion_date}}{{row "Actual Days" actual_days}}{{row "Target Days" target_days}}{{row "Delay" delay_days}}</table><p><a href="{{rfq_link}}">View RFQ →</a></p>`,
   },
   clarification_requested: {
     subject: 'Clarification Needed: {{rfq_number}}',
-    body: `<p>A department has requested clarification.</p><table>{{row "RFQ Number" rfq_number}}{{row "Department" department}}{{row "Requested By" assigned_user}}{{row "Reason" clarification_reason}}</table><p><a href="{{rfq_link}}">Respond →</a></p>`,
+    body: `<p>A department has requested clarification.</p><table>{{row "RFQ Number" rfq_number}}{{row "Customer" customer_name}}{{row "Department" department}}{{row "Requested By" assigned_user}}{{row "Reason" clarification_reason}}</table><p><a href="{{rfq_link}}">Respond →</a></p>`,
   },
   clarification_resolved: {
     subject: 'Clarification Resolved: {{rfq_number}}',
-    body: `<p>Your clarification request has been resolved.</p><table>{{row "RFQ Number" rfq_number}}{{row "Remarks" remarks}}</table><p><a href="{{rfq_link}}">Continue Task →</a></p>`,
+    body: `<p>Your clarification request has been resolved.</p><table>{{row "RFQ Number" rfq_number}}{{row "Customer" customer_name}}{{row "Department" department}}{{row "Remarks" remarks}}</table><p><a href="{{rfq_link}}">Continue Task →</a></p>`,
   },
   rejected: {
     subject: 'Task Rejected: {{rfq_number}} — {{department}}',
-    body: `<p>A department task has been rejected.</p><table>{{row "RFQ Number" rfq_number}}{{row "Department" department}}{{row "Reason" rejection_reason}}{{row "Remarks" remarks}}</table><p><a href="{{rfq_link}}">Review →</a></p>`,
+    body: `<p>A department task has been rejected.</p><table>{{row "RFQ Number" rfq_number}}{{row "Customer" customer_name}}{{row "Department" department}}{{row "Reason" rejection_reason}}{{row "Remarks" remarks}}</table><p><a href="{{rfq_link}}">Review →</a></p>`,
   },
   revision_created: {
     subject: 'Revision Created: {{rfq_number}} — Rev {{revision_number}}',
@@ -40,11 +41,11 @@ const TEMPLATES: Record<string, EmailTemplate> = {
   },
   overdue_warning: {
     subject: '⚠️ Overdue: {{rfq_number}} — {{overdue_days}} days',
-    body: `<p>Your task is overdue.</p><table>{{row "RFQ Number" rfq_number}}{{row "Department" department}}{{row "Target Date" target_date}}{{row "Overdue Days" overdue_days}}</table><p><a href="{{rfq_link}}">Take Action →</a></p>`,
+    body: `<p>Your task is overdue.</p><table>{{row "RFQ Number" rfq_number}}{{row "Customer" customer_name}}{{row "Department" department}}{{row "Target Date" target_date}}{{row "Overdue Days" overdue_days}}</table><p><a href="{{rfq_link}}">Take Action →</a></p>`,
   },
   escalation_notice: {
     subject: '🚨 Escalation Level {{escalation_level}}: {{rfq_number}}',
-    body: `<p>This RFQ requires immediate attention.</p><table>{{row "RFQ Number" rfq_number}}{{row "Overdue Days" overdue_days}}{{row "Escalation Level" escalation_level}}{{row "Department" department}}{{row "Assigned To" assigned_user}}</table><p><a href="{{rfq_link}}">Resolve Now →</a></p>`,
+    body: `<p>This RFQ requires immediate attention.</p><table>{{row "RFQ Number" rfq_number}}{{row "Customer" customer_name}}{{row "Overdue Days" overdue_days}}{{row "Escalation Level" escalation_level}}{{row "Department" department}}{{row "Assigned To" assigned_user}}</table><p><a href="{{rfq_link}}">Resolve Now →</a></p>`,
   },
   management_approval_required: {
     subject: 'Approval Required: {{rfq_number}}',
@@ -56,7 +57,7 @@ const TEMPLATES: Record<string, EmailTemplate> = {
   },
   management_rejected: {
     subject: '❌ Rejected: {{rfq_number}}',
-    body: `<p>Management has rejected the pricing.</p><table>{{row "RFQ Number" rfq_number}}{{row "Reason" rejection_reason}}{{row "Remarks" remarks}}</table><p><a href="{{rfq_link}}">Revise Pricing →</a></p>`,
+    body: `<p>Management has rejected the pricing.</p><table>{{row "RFQ Number" rfq_number}}{{row "Customer" customer_name}}{{row "Reason" rejection_reason}}{{row "Remarks" remarks}}</table><p><a href="{{rfq_link}}">Revise Pricing →</a></p>`,
   },
   quote_submitted: {
     subject: 'Quotation Submitted: {{rfq_number}}',
@@ -69,6 +70,46 @@ const TEMPLATES: Record<string, EmailTemplate> = {
   rfq_lost: {
     subject: 'RFQ Lost: {{rfq_number}}',
     body: `<p>This RFQ has been marked as lost.</p><table>{{row "RFQ Number" rfq_number}}{{row "Customer" customer_name}}{{row "Reason" rejection_reason}}</table><p><a href="{{rfq_link}}">View Details →</a></p>`,
+  },
+  rfq_accepted: {
+    subject: 'Task Accepted: {{rfq_number}} — {{department}}',
+    body: `<p>A department has accepted the assigned task.</p><table>{{row "RFQ Number" rfq_number}}{{row "Customer" customer_name}}{{row "Department" department}}{{row "Accepted By" assigned_user}}{{row "Target Date" target_date}}{{row "Priority" priority}}</table><p><a href="{{rfq_link}}">View RFQ →</a></p>`,
+  },
+  rfq_started: {
+    subject: 'Review Started: {{rfq_number}} — {{department}}',
+    body: `<p>Department review has been started.</p><table>{{row "RFQ Number" rfq_number}}{{row "Customer" customer_name}}{{row "Department" department}}{{row "Started By" assigned_user}}{{row "Target Date" target_date}}</table><p><a href="{{rfq_link}}">View RFQ →</a></p>`,
+  },
+  rejection_resolved: {
+    subject: 'Rejection Resolved: {{rfq_number}} — {{department}}',
+    body: `<p>A previously rejected task has been resolved and resubmitted.</p><table>{{row "RFQ Number" rfq_number}}{{row "Customer" customer_name}}{{row "Department" department}}{{row "Resolved By" assigned_user}}{{row "Remarks" remarks}}</table><p><a href="{{rfq_link}}">Review →</a></p>`,
+  },
+  revision_assigned: {
+    subject: 'Revision Task Assigned: {{rfq_number}} — Rev {{revision_number}}',
+    body: `<p>A revision task has been assigned to your department.</p><table>{{row "RFQ Number" rfq_number}}{{row "Customer" customer_name}}{{row "Revision" revision_number}}{{row "Department" department}}{{row "Target Date" target_date}}{{row "Reason" remarks}}</table><p><a href="{{rfq_link}}">View Revision →</a></p>`,
+  },
+  revision_completed: {
+    subject: 'Revision Completed: {{rfq_number}} — Rev {{revision_number}}',
+    body: `<p>A department has completed the revision task.</p><table>{{row "RFQ Number" rfq_number}}{{row "Customer" customer_name}}{{row "Revision" revision_number}}{{row "Department" department}}{{row "Completed By" assigned_user}}</table><p><a href="{{rfq_link}}">View RFQ →</a></p>`,
+  },
+  pricing_completed: {
+    subject: 'Pricing Completed: {{rfq_number}}',
+    body: `<p>Pricing has been completed and is ready for management review.</p><table>{{row "RFQ Number" rfq_number}}{{row "Customer" customer_name}}{{row "Completed By" assigned_user}}{{row "Priority" priority}}</table><p><a href="{{rfq_link}}">Review Pricing →</a></p>`,
+  },
+  quote_ready: {
+    subject: 'Quotation Ready: {{rfq_number}}',
+    body: `<p>The quotation is ready to be sent to the customer.</p><table>{{row "RFQ Number" rfq_number}}{{row "Customer" customer_name}}{{row "Prepared By" assigned_user}}{{row "Priority" priority}}</table><p><a href="{{rfq_link}}">Send Quotation →</a></p>`,
+  },
+  rfq_hold: {
+    subject: '⏸️ RFQ On Hold: {{rfq_number}}',
+    body: `<p>This RFQ has been placed on hold.</p><table>{{row "RFQ Number" rfq_number}}{{row "Customer" customer_name}}{{row "Reason" rejection_reason}}{{row "Priority" priority}}</table><p><a href="{{rfq_link}}">View Details →</a></p>`,
+  },
+  rfq_cancelled: {
+    subject: '🚫 RFQ Cancelled: {{rfq_number}}',
+    body: `<p>This RFQ has been cancelled.</p><table>{{row "RFQ Number" rfq_number}}{{row "Customer" customer_name}}{{row "Reason" rejection_reason}}{{row "Priority" priority}}</table><p><a href="{{rfq_link}}">View Details →</a></p>`,
+  },
+  system_announcement: {
+    subject: '📢 {{remarks}}',
+    body: `<p>A system announcement has been posted.</p><table>{{row "Message" remarks}}</table><p><a href="{{rfq_link}}">View →</a></p>`,
   },
 };
 

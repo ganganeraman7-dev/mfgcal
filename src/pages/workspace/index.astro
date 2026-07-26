@@ -53,7 +53,7 @@ if (wfRole === 'business_development') {
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'consolidation'`).bind(user.company_id).first<{c:number}>(),
     db.prepare(`SELECT COUNT(*) as c FROM rfq_parallel_reviews WHERE company_id = ? AND status = 'clarification_requested'`).bind(user.company_id).first<{c:number}>().catch(()=>({c:0})),
     db.prepare(`SELECT COUNT(*) as c FROM rfq_parallel_reviews WHERE company_id = ? AND status = 'rejected'`).bind(user.company_id).first<{c:number}>().catch(()=>({c:0})),
-    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status IN ('reviewing','parallel_review','consolidation') AND quote_submission_due_date < date('now')`).bind(user.company_id).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status IN ('reviewing','parallel_review','consolidation') AND quote_submission_due_date < ${DATE_NOW_IST}`).bind(user.company_id).first<{c:number}>(),
   ]);
   roleData = { assigned: assigned?.c||0, preparation: preparation?.c||0, consolidation: consolidation?.c||0, clarifications: clarifications?.c||0, rejections: rejections?.c||0, overdue: overdue?.c||0 };
 } else if (!isDynamicKpi && await (async () => {
@@ -76,7 +76,7 @@ if (wfRole === 'business_development') {
     db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to = ? AND company_id = ? AND status = 'assigned'`).bind(user.id, user.company_id).first<{c:number}>().catch(()=>({c:0})),
     db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to = ? AND company_id = ? AND status = 'in_progress'`).bind(user.id, user.company_id).first<{c:number}>().catch(()=>({c:0})),
     db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to = ? AND company_id = ? AND status = 'completed'`).bind(user.id, user.company_id).first<{c:number}>().catch(()=>({c:0})),
-    db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to = ? AND company_id = ? AND status IN ('assigned','in_progress') AND target_date < date('now')`).bind(user.id, user.company_id).first<{c:number}>().catch(()=>({c:0})),
+    db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to = ? AND company_id = ? AND status IN ('assigned','in_progress') AND target_date < ${DATE_NOW_IST}`).bind(user.id, user.company_id).first<{c:number}>().catch(()=>({c:0})),
   ]);
   roleData = { assigned: myAssigned?.c||0, inProgress: myProgress?.c||0, completed: myCompleted?.c||0, overdue: myOverdue?.c||0 };
 } else if (wfRole === 'customer_pricing') {
@@ -203,7 +203,7 @@ function humanizeActivity(desc: string): string {
         {wfRole === 'admin' && 'System Administration'}
         {wfRole === 'read_only' && 'RFQ Status View'}
         {!['business_development','product_development','customer_pricing','management','admin','read_only'].includes(wfRole) && (
-          (user.department || wfRole).replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase()) + ' Review'
+          wfRole.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase()) + ' Review'
         )}
       </p>
     </div>

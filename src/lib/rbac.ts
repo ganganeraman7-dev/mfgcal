@@ -152,7 +152,7 @@ MATRIX.rfqs.business_development = [...(MATRIX.rfqs.business_development ?? []),
  * AccessType enum while preserving RBAC enforcement for system resources.
  */
 const DYNAMIC_DEPT_PERMISSIONS: Record<Resource, Permission[]> = {
-  rfqs: ['view', 'download'],
+  rfqs: ['view', 'edit', 'download'],
   customers: ['view'],
   projects: ['view'],
   reports: ['view'],

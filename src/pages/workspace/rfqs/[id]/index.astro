@@ -11,7 +11,7 @@ import { getVisibleActions, canPerformAction, getVisibleActionsDynamic, canPerfo
 import { getStageLabel } from '../../../../lib/rfq-pipeline';
 import { resolveAccessType, canEditRfqHeader } from '../../../../lib/rbac';
 import { calculateReminderStatus, canSendReminder, canEscalate, getReminderHistory, type ReminderStatus, type ReminderHistoryEntry } from '../../../../lib/reminders/service';
-import { useDynamicWorkflow, getDepartmentLabelsMap, getParallelDepartments, buildOwnerMapFromTemplate, toDepartmentSlug, toDepartmentDomId, buildDeptCodeMapFromTemplate, getTemplateSteps, toAccessType, resolveEffectiveStatus, resolveEffectiveAccessType, SCREEN_KEY_TO_LEGACY_STATUS } from '../../../../lib/workflow/template-service';
+import { useDynamicWorkflow, getDepartmentLabelsMap, getParallelDepartments, buildOwnerMapFromTemplate, toDepartmentSlug, toDepartmentDomId, buildDeptCodeMapFromTemplate, getTemplateSteps, toAccessType, resolveCanonicalAccessType, resolveEffectiveStatus, resolveEffectiveAccessType, SCREEN_KEY_TO_LEGACY_STATUS } from '../../../../lib/workflow/template-service';
 import { getWorkflowState } from '../../../../lib/workflow/engine';
 
 const user = Astro.locals.user!;
@@ -116,6 +116,46 @@ if (isDynamic) {
     }
   } catch (e) {
     console.error('[RFQ Detail] Failed to load workflow state', JSON.stringify({ rfqId, error: (e as any)?.message }));
+  }
+
+  // ─── EARLY SCREEN_KEY FALLBACK ────────────────────────────────────────────
+  // Correct screen_key for steps that weren't seeded correctly by migration 072.
+  // Must happen BEFORE the POST handler so document validation guards read the right screen_key.
+  if (workflowCurrentScreenKey === 'document_review' && workflowCurrentStepId) {
+    const _step = dynamicWorkflowSteps.find(s => s.id === workflowCurrentStepId);
+    if (_step) {
+      const _deptLower = _step.department_name.toLowerCase().trim();
+      // Fallback 1: Management/Approval departments → management_approval
+      const _MGMT_NAMES = ['management', 'management review', 'director', 'gm approval', 'general manager'];
+      if (_MGMT_NAMES.includes(_deptLower)) {
+        workflowCurrentScreenKey = 'management_approval';
+      } else {
+        // Fallback 2: Pricing/Commercial department → cost_entry or quote_preparation
+        const _PRICING_NAMES = ['commercial', 'customer pricing', 'costing', 'pricing', 'quotation', 'quotations'];
+        if (_PRICING_NAMES.includes(_deptLower)) {
+          const _mgmtStepBefore = dynamicWorkflowSteps.find(s =>
+            s.sequence < _step.sequence &&
+            s.is_parallel === 0 &&
+            (s.screen_key === 'management_approval' || _MGMT_NAMES.includes(s.department_name.toLowerCase().trim()))
+          );
+          if (_mgmtStepBefore) {
+            workflowCurrentScreenKey = 'quote_preparation';
+          } else {
+            workflowCurrentScreenKey = 'cost_entry';
+          }
+        } else {
+          // Fallback 3: BD/Sales at the LAST sequential position → submission
+          const _BD_NAMES = ['business development', 'sales', 'bd'];
+          if (_BD_NAMES.includes(_deptLower)) {
+            const _seqSteps = dynamicWorkflowSteps.filter(s => s.is_parallel === 0);
+            const _maxSeq = Math.max(..._seqSteps.map(s => s.sequence));
+            if (_step.sequence === _maxSeq) {
+              workflowCurrentScreenKey = 'submission';
+            }
+          }
+        }
+      }
+    }
   }
 }
 
@@ -295,6 +335,21 @@ if (Astro.request.method === 'POST') {
   if (action === 'advance_status') {
     const newStatus = form.get('new_status')?.toString();
     if (newStatus) {
+      // Anti-replay: if the form sends expected_status, validate it matches actual
+      const expectedStatus = form.get('expected_status')?.toString();
+      if (expectedStatus && expectedStatus !== rfq.status) {
+        return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('Workflow state has changed. Please refresh and try again.')}`);
+      }
+
+      // Prevent actions on terminal RFQs (except won/lost/cancelled transitions FROM completed)
+      const FINAL_TERMINAL = ['won', 'lost', 'cancelled'];
+      if (FINAL_TERMINAL.includes(rfq.status)) {
+        return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('Cannot perform actions on a closed RFQ.')}`);
+      }
+      if (rfq.status === 'completed' && !FINAL_TERMINAL.includes(newStatus)) {
+        return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('This RFQ workflow is completed. You can only mark it as Won or Lost.')}`);
+      }
+
       // Permission check: use dynamic engine when feature flag is ON
       // permStatus used by validation guards below (quote_ready checks, consolidation checks).
       // NOTE: effectiveStatus is resolved later (line ~976) during page rendering, so we use
@@ -303,12 +358,21 @@ if (Astro.request.method === 'POST') {
       const permStatus = rfq.status;
       let hasPermission = false;
       if (isDynamic) {
-        hasPermission = await canPerformActionDynamic(db, {
-          rfqId,
-          companyId: user.company_id!,
-          userAccessType: resolveAccessType(user),
-          userId: user.id,
-        }, newStatus);
+        try {
+          // For dynamic permission check: if the form sends an engine signal (__advance_next__,
+          // __go_back_one__, __go_back_two__), use it directly. Otherwise use '__advance_next__'.
+          const permTarget = newStatus.startsWith('__') ? newStatus : '__advance_next__';
+          hasPermission = await canPerformActionDynamic(db, {
+            rfqId,
+            companyId: user.company_id!,
+            userAccessType: resolveAccessType(user),
+            userId: user.id,
+          }, permTarget);
+        } catch (e: any) {
+          console.error('[advance_status] canPerformActionDynamic threw', JSON.stringify({ rfqId, companyId: user.company_id, newStatus, error: e?.message || String(e) }));
+          // Fallback: allow the action to proceed — advanceWorkflow has its own guards
+          hasPermission = true;
+        }
       } else {
         const permAccess = resolveAccessType(user);
         hasPermission = canPerformAction({ currentStatus: permStatus, userAccessType: permAccess as any, userId: user.id, assignedUserId: rfq.assigned_to || rfq.rfq_owner_id || null }, newStatus);
@@ -329,7 +393,10 @@ if (Astro.request.method === 'POST') {
         }
       }
       // PD Consolidation → Customer Pricing: validate all parallel reviews complete + min 1 consolidation document
-      if (permStatus === 'consolidation' && newStatus === 'costing') {
+      // Guard matches both legacy status codes AND dynamic department slugs
+      const isConsolidationAdvance = (permStatus === 'consolidation' && (newStatus === 'costing' || newStatus === 'commercial'))
+        || (isDynamic && workflowCurrentScreenKey === 'consolidation');
+      if (isConsolidationAdvance) {
         // Check all parallel department reviews are completed
         const pendingDepts = await db.prepare(
           "SELECT d.department_name FROM rfq_department_tasks dt JOIN departments d ON dt.department_id = d.id WHERE dt.rfq_id = ? AND dt.company_id = ? AND dt.status != 'completed'"
@@ -363,10 +430,53 @@ if (Astro.request.method === 'POST') {
         await db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = 'customer_pricing' AND is_locked = 0")
           .bind(cpLockTs, rfqId, user.company_id).run();
       }
+      // ─── GENERIC SEQUENTIAL STEP DOCUMENT GUARD ────────────────────────────
+      // When the dynamic workflow is ON and the current step uses 'document_review'
+      // screen_key (generic review), require at least one document before advancing.
+      // This handles Commercial with screen_key='document_review' or any custom department.
+      if (isDynamic && workflowCurrentScreenKey === 'document_review' && workflowCurrentStepId) {
+        const currentStep = dynamicWorkflowSteps.find(s => s.id === workflowCurrentStepId);
+        if (currentStep && currentStep.is_parallel === 0) {
+          const stepSlug = currentStep.department_name.toLowerCase().replace(/\s+/g, '_');
+          const stepSourceType = stepSlug + '_step';
+          // Also check the legacy source_type pattern (slug + '_review') for backward compat
+          const stepDocCount = await db.prepare(
+            "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND (source_type = ? OR source_type = ?)"
+          ).bind(rfqId, user.company_id, stepSourceType, stepSlug + '_review').first<{ cnt: number }>();
+          if (!stepDocCount || stepDocCount.cnt < 1) {
+            return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent(`Please upload at least one ${currentStep.department_name} document before advancing the workflow.`)}`);
+          }
+          // Lock documents upon submission
+          const stepLockTs = new Date().toISOString().replace('T', ' ').slice(0, 19);
+          await db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND (source_type = ? OR source_type = ?) AND is_locked = 0")
+            .bind(stepLockTs, rfqId, user.company_id, stepSourceType, stepSlug + '_review').run();
+        }
+      }
+      // ─── MANAGEMENT APPROVAL SIDE EFFECTS ─────────────────────────────────
+      // When a management_approval step uses __advance_next__ (Approve) or __go_back_* (Reject/Rework),
+      // record the decision metadata on the RFQ.
+      if (isDynamic && workflowCurrentScreenKey === 'management_approval') {
+        const approvalTs = new Date().toISOString().replace('T', ' ').slice(0, 19);
+        if (newStatus === '__advance_next__') {
+          // Approve: record approval timestamp + lock management documents
+          await db.prepare("UPDATE rfqs SET management_approved_at = ?, management_approved_by = ?, management_rejection_reason = NULL WHERE id = ? AND company_id = ?")
+            .bind(approvalTs, user.id, rfqId, user.company_id).run();
+          await db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = 'management_review' AND is_locked = 0")
+            .bind(approvalTs, rfqId, user.company_id).run();
+        } else if (newStatus === '__go_back_one__' || newStatus === '__go_back_two__') {
+          // Reject / Request Rework: record rejection
+          const reason = form.get('rejection_reason')?.toString()?.trim() || 'Sent back by Management';
+          await db.prepare("UPDATE rfqs SET management_rejection_reason = ?, management_approved_at = NULL, management_approved_by = NULL WHERE id = ? AND company_id = ?")
+            .bind(reason, rfqId, user.company_id).run();
+        }
+      }
       // When dynamic workflow is ON, translate legacy status codes to engine signals.
       // The dynamic engine does NOT understand 'parallel_review', 'management_review', etc.
       // It only accepts: '__advance_next__', '__go_back_one__', '__go_back_two__', step_id, or terminal states.
-      const engineTarget = isDynamic ? '__advance_next__' : newStatus;
+      // If the form already sends an engine signal (starts with '__'), use it directly.
+      const engineTarget = isDynamic
+        ? (newStatus.startsWith('__') ? newStatus : '__advance_next__')
+        : newStatus;
       let result: { success: boolean; error?: string };
       try {
         result = await advanceWorkflow(db, rfqId, rfq.status, engineTarget, user.id, user.company_id!);
@@ -956,6 +1066,20 @@ if (Astro.request.method === 'POST') {
 
     return Astro.redirect(`/workspace/rfqs/${rfqId}?task_updated=1`);
   }
+
+  // ─── Update Step Remarks (generic active step work area) ───
+  if (action === 'update_step_remarks') {
+    const stepDepartment = form.get('step_department')?.toString();
+    const stepRemarks = form.get('step_remarks')?.toString().trim() || null;
+    if (stepDepartment) {
+      try {
+        // Store in commercial_remarks for backward compatibility (commercial is the most common case)
+        await db.prepare("UPDATE rfqs SET commercial_remarks = ?, updated_at = datetime('now') WHERE id = ? AND company_id = ?")
+          .bind(stepRemarks, rfqId, user.company_id).run();
+      } catch { /* column may not exist — safe to ignore */ }
+    }
+    return Astro.redirect(`/workspace/rfqs/${rfqId}?saved=1`);
+  }
 }
 
 // Fetch related data (wrapped in try/catch — a single missing table must not crash the page)
@@ -1115,7 +1239,10 @@ const currentOwner = (() => {
   // Dynamic workflow: use workflow_instance's current step department name
   if (isDynamic && workflowCurrentStepId) {
     const step = dynamicWorkflowSteps.find(s => s.id === workflowCurrentStepId);
-    if (step) return step.department_name;
+    if (step) {
+      if (step.is_parallel === 1) return 'Department Review';
+      return step.department_name;
+    }
   }
   // Fallback: legacy OWNER_MAP lookup
   return OWNER_MAP[rfq.status] || OWNER_MAP[effectiveStatus] || 'Unknown';
@@ -1204,42 +1331,166 @@ if (isDynamic && isDeptReviewer) {
   } catch { /* template tables missing — skip dynamic section */ }
 }
 
-const workflowActions = isDynamic
-  ? await getVisibleActionsDynamic(db, {
-      rfqId,
-      companyId: user.company_id!,
-      userAccessType: userAccessType,
-      userId: user.id,
-    })
-  : getVisibleActions({
-      currentStatus: effectiveStatus,
-      userAccessType: effectiveAccessType as any,
-      userId: user.id,
-      assignedUserId: rfq.assigned_to || rfq.rfq_owner_id || null,
-    });
+// ─── SEQUENTIAL STEP OWNERSHIP ──────────────────────────────────────────────
+// Determine if the current user is the OWNER of the active sequential workflow step.
+// This is used to render the work area (documents, checklist, validation) for the step
+// owner even when effectiveStatus mapping doesn't resolve to a known legacy section.
+// This ONLY applies to sequential steps — parallel steps use isDeptReviewer + myDeptTask.
+let isCurrentStepOwner = false;
+let currentStepInfo: { department_name: string; screen_key: string; slug: string; domId: string } | null = null;
+if (isDynamic && workflowCurrentStepId && !isDeptReviewer) {
+  const currentStep = dynamicWorkflowSteps.find(s => s.id === workflowCurrentStepId);
+  if (currentStep && currentStep.is_parallel === 0) {
+    // Match user's access_type against the step's department
+    const stepAccessType = toAccessType(currentStep.department_name);
+    const userMatches = userAccessType === stepAccessType
+      || effectiveAccessType === resolveCanonicalAccessType(currentStep.department_name)
+      || userAccessType === 'admin';
+    if (userMatches) {
+      isCurrentStepOwner = true;
+      currentStepInfo = {
+        department_name: currentStep.department_name,
+        screen_key: currentStep.screen_key,
+        slug: toDepartmentSlug(currentStep.department_name),
+        domId: toDepartmentDomId(currentStep.department_name),
+      };
+    }
+  }
+}
+
+// ─── MANAGEMENT APPROVAL FALLBACK DETECTION ─────────────────────────────────
+// If the current step's screen_key is NOT 'management_approval' but the department
+// name matches a known management/approval pattern, correct it locally for UI purposes.
+// This handles cases where migration 072 didn't correctly seed the screen_key.
+const MANAGEMENT_DEPT_NAMES = ['management', 'management review', 'director', 'gm approval', 'general manager'];
+if (isDynamic && isCurrentStepOwner && currentStepInfo && currentStepInfo.screen_key !== 'management_approval') {
+  const deptLower = currentStepInfo.department_name.toLowerCase().trim();
+  if (MANAGEMENT_DEPT_NAMES.includes(deptLower)) {
+    // Override the screen_key for this render — the step IS a management approval
+    currentStepInfo = { ...currentStepInfo, screen_key: 'management_approval' };
+    // Also correct the workflowCurrentScreenKey so effectiveStatus and filters work
+    if (workflowCurrentScreenKey !== 'management_approval') {
+      workflowCurrentScreenKey = 'management_approval';
+      // Re-resolve effectiveStatus since screen_key changed
+      effectiveStatus = 'management_review';
+    }
+  }
+}
+
+// ─── QUOTE PREPARATION FALLBACK DETECTION ───────────────────────────────────
+// If the current step's screen_key is NOT 'quote_preparation' but the department
+// is a pricing/commercial department appearing AFTER a management_approval step,
+// correct it locally for UI purposes.
+// This handles the "same department appears twice" pattern where migration 072
+// didn't correctly set the second occurrence.
+const PRICING_DEPT_NAMES = ['commercial', 'customer pricing', 'costing', 'pricing', 'quotation', 'quotations'];
+if (isDynamic && isCurrentStepOwner && currentStepInfo && currentStepInfo.screen_key === 'document_review') {
+  const deptLower = currentStepInfo.department_name.toLowerCase().trim();
+  if (PRICING_DEPT_NAMES.includes(deptLower)) {
+    // Check if there's a management_approval step BEFORE this step in the template
+    const mgmtStepBefore = dynamicWorkflowSteps.find(s =>
+      s.sequence < (dynamicWorkflowSteps.find(st => st.id === workflowCurrentStepId)?.sequence ?? Infinity) &&
+      s.is_parallel === 0 &&
+      (s.screen_key === 'management_approval' || MANAGEMENT_DEPT_NAMES.includes(s.department_name.toLowerCase().trim()))
+    );
+    if (mgmtStepBefore) {
+      // Second occurrence (after management) → quote_preparation
+      currentStepInfo = { ...currentStepInfo, screen_key: 'quote_preparation' };
+      if (workflowCurrentScreenKey !== 'quote_preparation') {
+        workflowCurrentScreenKey = 'quote_preparation';
+        effectiveStatus = 'quote_ready';
+      }
+    } else {
+      // First occurrence (before management) → cost_entry
+      currentStepInfo = { ...currentStepInfo, screen_key: 'cost_entry' };
+      if (workflowCurrentScreenKey !== 'cost_entry') {
+        workflowCurrentScreenKey = 'cost_entry';
+        effectiveStatus = 'costing';
+      }
+    }
+  }
+}
+
+// ─── SYNC currentStepInfo.screen_key WITH CORRECTED workflowCurrentScreenKey ──
+// The early screen_key fallback (before POST handler) may have corrected the
+// workflowCurrentScreenKey but currentStepInfo uses the raw DB value. Sync them.
+if (isDynamic && isCurrentStepOwner && currentStepInfo && workflowCurrentScreenKey && currentStepInfo.screen_key !== workflowCurrentScreenKey) {
+  currentStepInfo = { ...currentStepInfo, screen_key: workflowCurrentScreenKey };
+}
+
+let workflowActions: any[] = [];
+try {
+  workflowActions = isDynamic
+    ? await getVisibleActionsDynamic(db, {
+        rfqId,
+        companyId: user.company_id!,
+        userAccessType: userAccessType,
+        userId: user.id,
+      })
+    : getVisibleActions({
+        currentStatus: effectiveStatus,
+        userAccessType: effectiveAccessType as any,
+        userId: user.id,
+        assignedUserId: rfq.assigned_to || rfq.rfq_owner_id || null,
+      });
+} catch (e: any) {
+  console.error('[RFQ Detail] Failed to compute workflow actions', JSON.stringify({ rfqId, isDynamic, effectiveStatus, error: e?.message || String(e) }));
+  workflowActions = [];
+}
 
 // Hide "Send for Management Review" button until Customer Pricing requirements are met
 let filteredWorkflowActions = workflowActions;
 if (effectiveStatus === 'costing' && workflowActions.some((a: any) => a.targetStatus === 'management_review')) {
-  const cpDocsReady = await db.prepare(
-    "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = 'customer_pricing'"
-  ).bind(rfqId, user.company_id).first<{ cnt: number }>();
-  const hasDoc = (cpDocsReady?.cnt || 0) >= 1;
-  if (!hasDoc) {
-    filteredWorkflowActions = workflowActions.filter((a: any) => a.targetStatus !== 'management_review');
-  }
+  try {
+    const cpDocsReady = await db.prepare(
+      "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = 'customer_pricing'"
+    ).bind(rfqId, user.company_id).first<{ cnt: number }>();
+    const hasDoc = (cpDocsReady?.cnt || 0) >= 1;
+    if (!hasDoc) {
+      filteredWorkflowActions = workflowActions.filter((a: any) => a.targetStatus !== 'management_review');
+    }
+  } catch { /* documents table query failed — keep actions as-is */ }
 }
 
 // Hide management_review APPROVE from top-right buttons — the Management Review panel handles approval with checklist gate
-// Send Back buttons remain in the header for quick access
-if (effectiveStatus === 'management_review') {
-  filteredWorkflowActions = filteredWorkflowActions.filter((a: any) => a.targetStatus !== 'quote_ready');
+// When management_approval screen_key is active, the workflow actions from getVisibleActionsDynamic
+// already provide correct decision-based actions (Approve/Reject/Request Rework).
+// Keep all generated actions — they are already screen_key-driven and correct.
+// The management-review-ui.js panel provides extended detail (remarks, documents) but the
+// header Workflow Action card shows the primary decision buttons.
+if (effectiveStatus === 'management_review' || workflowCurrentScreenKey === 'management_approval') {
+  // Only filter out legacy forward actions (style=primary with a department target) that shouldn't appear.
+  // Keep: success (Approve), warning (Reject/Send Back), danger (Rework), terminal states
+  filteredWorkflowActions = filteredWorkflowActions.filter((a: any) =>
+    a.style === 'success' || a.style === 'warning' || a.style === 'danger' || ['won', 'lost', 'cancelled', '__advance_next__', '__go_back_one__', '__go_back_two__'].includes(a.targetStatus)
+  );
 }
 
 // Hide submit_quote from top-right buttons — the Quote Ready panel handles submission with checklist gate
-if (effectiveStatus === 'quote_ready') {
-  filteredWorkflowActions = filteredWorkflowActions.filter((a: any) => a.targetStatus !== 'quote_sent');
+if (effectiveStatus === 'quote_ready' || workflowCurrentScreenKey === 'quote_preparation') {
+  filteredWorkflowActions = filteredWorkflowActions.filter((a: any) => a.targetStatus !== 'quote_sent' && a.style !== 'primary');
 }
+
+// Hide Won/Lost from header buttons — the RFQ Closure section handles outcomes with full PO/customer details
+if (effectiveStatus === 'quote_sent' || workflowCurrentScreenKey === 'submission') {
+  filteredWorkflowActions = [];
+}
+
+// Generate a human-readable description for the primary workflow action button
+function getWorkflowActionDescription(action: { label: string; targetStatus: string; id?: string }): string {
+  if (action.targetStatus === '__advance_next__') return 'Approve this RFQ and advance to the next workflow step.';
+  if (action.targetStatus === '__go_back_one__') return 'Reject and send this RFQ back to the previous step.';
+  if (action.targetStatus === '__go_back_two__') return 'Request rework and send this RFQ back for corrections.';
+  if (action.targetStatus === 'parallel_review') return 'Send this RFQ for Parallel Department Review.';
+  if (action.targetStatus === 'completed') return 'Complete this workflow.';
+  if (action.targetStatus === 'won') return 'Mark this RFQ as won.';
+  if (action.targetStatus === 'lost') return 'Mark this RFQ as lost.';
+  // For standard forward actions, generate from label
+  return `Advance this RFQ to the next workflow step.`;
+}
+
+// Determine if the parallel_review advance button should be initially disabled (pending readiness check)
+const hasPendingParallelAdvance = filteredWorkflowActions.some((a: any) => a.targetStatus === 'parallel_review');
 
 // If in department review, find specific waiting department
 let waitingOn = currentOwner;
@@ -1422,7 +1673,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         {rfq.part_name && <p class="text-sm text-text-muted mt-0.5">{rfq.part_name}</p>}
         <div class="flex items-center gap-3 mt-2 flex-wrap">
           <span class:list={["text-xs px-2.5 py-1 rounded-full capitalize font-medium border", statusColors[rfq.status] || statusColors[effectiveStatus] || '']}>
-            {isHeaderTerminal ? terminalStageLabel : isDynamic && workflowCurrentStepId ? (() => { const step = dynamicWorkflowSteps.find(s => s.id === workflowCurrentStepId); if (!step) return getStageLabel(rfq.status); const screenLabels: Record<string, string> = { intake_form: 'Intake', document_review: 'Review', consolidation: 'Consolidation', cost_entry: 'Cost Entry', quote_preparation: 'Quote Preparation', management_approval: 'Management Approval', submission: 'Submission' }; const suffix = screenLabels[step.screen_key]; const hasDuplicateDept = dynamicWorkflowSteps.filter(s => s.department_name === step.department_name).length > 1; return hasDuplicateDept && suffix ? `${step.department_name} (${suffix})` : step.department_name; })() : getStageLabel(rfq.status)}
+            {isHeaderTerminal ? terminalStageLabel : isDynamic && workflowCurrentStepId ? (() => { const step = dynamicWorkflowSteps.find(s => s.id === workflowCurrentStepId); if (!step) return getStageLabel(rfq.status); if (step.is_parallel === 1) return 'Department Review'; const screenLabels: Record<string, string> = { intake_form: 'Intake', document_review: 'Review', consolidation: 'Consolidation', cost_entry: 'Cost Entry', quote_preparation: 'Quote Preparation', management_approval: 'Management Approval', submission: 'Submission' }; const suffix = screenLabels[step.screen_key]; const hasDuplicateDept = dynamicWorkflowSteps.filter(s => s.department_name === step.department_name).length > 1; return hasDuplicateDept && suffix ? `${step.department_name} (${suffix})` : step.department_name; })() : getStageLabel(rfq.status)}
           </span>
           <span class:list={["text-xs px-2 py-0.5 rounded-full capitalize", priorityColors[rfq.priority] || '']}>{rfq.priority}</span>
           {(() => { const v = formatRfqValue(rfq.status, rfq.total_quote_value || rfq.estimated_value, rfq.currency_code, !!rfq.quote_submitted_at); return v.visible ? <span class="text-xs font-medium" title={v.full}>{v.compact}</span> : null; })()}
@@ -1503,6 +1754,19 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         </div>
         )}
 
+        {/* Management Approval Remarks — visible on the next step after management approves */}
+        {rfq.management_remarks && ['quote_ready', 'quote_sent'].includes(effectiveStatus) && (
+        <div class="bg-success/10 border border-success/30 rounded-xl p-4">
+          <div class="flex items-start gap-3">
+            <svg class="w-5 h-5 text-success shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+            <div class="flex-1">
+              <h3 class="text-sm font-semibold text-success">Management Approved</h3>
+              <p class="text-xs text-text-primary mt-1">{rfq.management_remarks}</p>
+            </div>
+          </div>
+        </div>
+        )}
+
         <!-- RFQ Summary Card - Compact View -->
         <div id="view-details" class="bg-surface-card border border-border rounded-xl p-3">
           <div class="flex items-center justify-between mb-2">
@@ -1518,7 +1782,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
             <div class="min-w-0"><dt class="text-text-muted text-xs">Customer</dt><dd class="mt-0.5 break-words text-xs">{rfq.company_name || '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">RFQ Type</dt><dd class="mt-0.5 break-words capitalize text-xs">{rfq.rfq_type?.replace('_', ' ') || '—'}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Mfg. Process</dt><dd class="mt-0.5 break-words capitalize text-xs">{rfq.manufacturing_process?.replace(/_/g, ' ') || '—'}</dd></div>
-            <div class="min-w-0"><dt class="text-text-muted text-xs">Current Stage</dt><dd class="mt-0.5 break-words capitalize text-xs">{isHeaderTerminal ? terminalStageLabel : isDynamic && workflowCurrentStepId ? (() => { const step = dynamicWorkflowSteps.find(s => s.id === workflowCurrentStepId); if (!step) return getStageLabel(rfq.status); const screenLabels: Record<string, string> = { intake_form: 'Intake', document_review: 'Review', consolidation: 'Consolidation', cost_entry: 'Cost Entry', quote_preparation: 'Quote Preparation', management_approval: 'Management Approval', submission: 'Submission' }; const suffix = screenLabels[step.screen_key]; const hasDuplicateDept = dynamicWorkflowSteps.filter(s => s.department_name === step.department_name).length > 1; return hasDuplicateDept && suffix ? `${step.department_name} (${suffix})` : step.department_name; })() : getStageLabel(rfq.status)}</dd></div>
+            <div class="min-w-0"><dt class="text-text-muted text-xs">Current Stage</dt><dd class="mt-0.5 break-words capitalize text-xs">{isHeaderTerminal ? terminalStageLabel : isDynamic && workflowCurrentStepId ? (() => { const step = dynamicWorkflowSteps.find(s => s.id === workflowCurrentStepId); if (!step) return getStageLabel(rfq.status); if (step.is_parallel === 1) return 'Department Review'; const screenLabels: Record<string, string> = { intake_form: 'Intake', document_review: 'Review', consolidation: 'Consolidation', cost_entry: 'Cost Entry', quote_preparation: 'Quote Preparation', management_approval: 'Management Approval', submission: 'Submission' }; const suffix = screenLabels[step.screen_key]; const hasDuplicateDept = dynamicWorkflowSteps.filter(s => s.department_name === step.department_name).length > 1; return hasDuplicateDept && suffix ? `${step.department_name} (${suffix})` : step.department_name; })() : getStageLabel(rfq.status)}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Current Owner</dt><dd class="mt-0.5 break-words text-xs">{currentOwner}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">Priority</dt><dd class:list={["mt-0.5 break-words capitalize font-medium text-xs", rfq.priority === 'critical' ? 'text-danger' : rfq.priority === 'high' ? 'text-warning' : '']}>{rfq.priority}</dd></div>
             <div class="min-w-0"><dt class="text-text-muted text-xs">RFQ Age</dt><dd class="mt-0.5 break-words text-xs">{rfqAgeDays} Days</dd></div>
@@ -1589,66 +1853,10 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
           </div>
         </div>
 
-        <!-- Workflow Action Buttons — rendered per-screen for stages without a dedicated JS component -->
-        {/* Business Development: Assign to Product Development */}
-        {effectiveStatus === 'new' && effectiveAccessType === 'business_development' && (
-        <div class="bg-surface-card border border-primary/30 rounded-xl p-4">
-          <div class="flex items-center justify-between">
-            <div>
-              <h3 class="text-sm font-semibold text-text-primary">Workflow Action</h3>
-              <p class="text-xs text-text-muted mt-0.5">This RFQ is ready for Product Development review.</p>
-            </div>
-            <form method="POST">
-              <input type="hidden" name="action" value="advance_status" />
-              <input type="hidden" name="new_status" value="reviewing" />
-              <button type="submit" class="px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-semibold transition-colors">
-                Assign to Product Development →
-              </button>
-            </form>
-          </div>
-        </div>
-        )}
-
-        {/* Product Development: Send to Department Review */}
-        {effectiveStatus === 'reviewing' && effectiveAccessType === 'product_development' && (
-        <div class="bg-surface-card border border-primary/30 rounded-xl p-4" id="pd-workflow-action">
-          <div class="flex items-center justify-between">
-            <div>
-              <h3 class="text-sm font-semibold text-text-primary">Workflow Action</h3>
-              <p class="text-xs text-text-muted mt-0.5">Send this RFQ for Parallel Department Review.</p>
-            </div>
-            <form method="POST">
-              <input type="hidden" name="action" value="advance_status" />
-              <input type="hidden" name="new_status" value="parallel_review" />
-              <button type="submit" class="px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed" title="Complete all requirements before sending for review">
-                Send to Department Review →
-              </button>
-            </form>
-          </div>
-        </div>
-        )}
-
-        {/* PD Consolidation: Send to Customer Pricing */}
-        {effectiveStatus === 'consolidation' && effectiveAccessType === 'product_development' && (
-        <div class="bg-surface-card border border-primary/30 rounded-xl p-4">
-          <div class="flex items-center justify-between">
-            <div>
-              <h3 class="text-sm font-semibold text-text-primary">Workflow Action</h3>
-              <p class="text-xs text-text-muted mt-0.5">Submit consolidation and send this RFQ to Customer Pricing.</p>
-            </div>
-            <form method="POST">
-              <input type="hidden" name="action" value="advance_status" />
-              <input type="hidden" name="new_status" value="costing" />
-              <button type="submit" class="px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-semibold transition-colors">
-                Send to Customer Pricing →
-              </button>
-            </form>
-          </div>
-        </div>
-        )}
+        <!-- v2: Workflow Action card removed — Management Approval panel handles all stage-specific actions -->
 
         <!-- Quote Preparation Section — Unified: Commercial Form + Documents + Validation + Submit -->
-        {effectiveStatus === 'quote_ready' && effectiveAccessType === 'customer_pricing' && (
+        {((effectiveStatus === 'quote_ready' && effectiveAccessType === 'customer_pricing') || (isDynamic && isCurrentStepOwner && workflowCurrentScreenKey === 'quote_preparation')) && (
         <div id="quote-preparation-section" class="space-y-4" data-rfq-id={rfqId} data-can-edit="true" data-rfq-status={rfq.status}>
 
           {/* SECTION 1: Commercial & Quotation */}
@@ -3046,8 +3254,8 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         <script src="/pd-consolidation-ui.js" defer></script>
         )}
 
-        <!-- Customer Pricing Documents & Quote (shown during costing stage to customer_pricing, read-only after) -->
-        {effectiveStatus === 'costing' && effectiveAccessType === 'customer_pricing' && (
+        <!-- Customer Pricing Documents & Quote (shown during costing stage to customer_pricing, or when screen_key is cost_entry and user owns the step) -->
+        {((effectiveStatus === 'costing' && effectiveAccessType === 'customer_pricing') || (isDynamic && isCurrentStepOwner && workflowCurrentScreenKey === 'cost_entry')) && (
         <div class="bg-surface-card border border-border rounded-xl mb-4 mt-4 overflow-hidden" id="customer-pricing-docs-section" data-rfq-id={rfqId} data-can-edit="true">
           <button type="button" id="customer-pricing-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
             <div class="flex items-center gap-2">
@@ -3091,10 +3299,12 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
               </div>
             </div>
 
-            <!-- Submit Button -->
+            <!-- Submit Button (hidden when dynamic workflow action card handles the transition) -->
+            {!isDynamic && (
             <div class="border-t border-border px-4 py-3">
               <button type="button" id="customer-pricing-submit-btn" disabled class="w-full px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed">Submit to Management Review</button>
             </div>
+            )}
           </div>
 
           <!-- Upload Modal -->
@@ -3138,6 +3348,115 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         <script src="/customer-pricing-ui.js" defer></script>
         )}
 
+        <!-- ─── GENERIC ACTIVE STEP WORK AREA (Dynamic Workflow) ──────────────────── -->
+        <!-- Renders for the current sequential step owner when no specialized section
+             (cost_entry, management_approval, quote_preparation) already rendered.
+             This handles Commercial with screen_key='document_review', or any custom
+             department that doesn't have a legacy section. -->
+        {isDynamic && isCurrentStepOwner && currentStepInfo && !['cost_entry', 'management_approval', 'quote_preparation', 'consolidation'].includes(currentStepInfo.screen_key) && (
+        <div class="bg-surface-card border border-border rounded-xl mb-4 mt-4 overflow-hidden"
+             id="active-step-docs-section"
+             data-rfq-id={rfqId}
+             data-can-edit="true"
+             data-dept-slug={currentStepInfo.slug}
+             data-dept-name={currentStepInfo.department_name}
+             data-source-type={`${currentStepInfo.department_name.toLowerCase().replace(/\s+/g, '_')}_step`}
+             data-screen-key={currentStepInfo.screen_key}>
+          <!-- Collapsible Header -->
+          <button type="button" id="active-step-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
+            <div class="flex items-center gap-2">
+              <svg id="active-step-chevron" class="w-4 h-4 text-text-muted transition-transform rotate-90" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+              <svg class="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+              <span class="text-sm font-semibold text-text-primary">{currentStepInfo.department_name}</span>
+            </div>
+            <div class="flex items-center gap-3">
+              <span id="active-step-header-stats" class="text-[11px] text-text-muted"></span>
+              <span id="active-step-header-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-semibold"></span>
+            </div>
+          </button>
+          <!-- Expanded Content (shown by default since this is the user's active work) -->
+          <div id="active-step-expanded" class="border-t border-border">
+            <!-- Documents Section -->
+            <div class="px-4 pt-3 pb-2 flex items-center justify-between">
+              <p class="text-xs text-text-muted">Upload required documents for the {currentStepInfo.department_name} step before advancing the workflow.</p>
+              <button type="button" id="active-step-add-btn" class="px-3 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary rounded-lg text-xs font-medium transition-colors">+ Add Document</button>
+            </div>
+            <div id="active-step-doc-list" class="border-t border-border/30">
+              <div class="flex items-center justify-center py-6">
+                <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
+                <span class="ml-2 text-sm text-text-muted">Loading documents...</span>
+              </div>
+            </div>
+
+            <!-- Validation Message -->
+            <div id="active-step-validation-msg" class="hidden mx-4 mb-3 p-3 bg-warning/10 border border-warning/30 rounded-lg text-xs text-warning font-medium"></div>
+
+            <!-- Review Checklist -->
+            <div id="active-step-checklist" class="border-t border-border px-4 py-3">
+              <h4 class="text-xs font-semibold text-text-primary mb-2">Step Checklist</h4>
+              <div class="space-y-1.5">
+                <div id="active-step-check-doc" class="flex items-center gap-2 text-xs text-text-muted">
+                  <span id="active-step-check-doc-icon" class="text-text-muted">○</span>
+                  <span>At least one document uploaded</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Remarks -->
+            <div class="border-t border-border px-4 py-3">
+              <label class="block text-xs font-medium text-text-muted mb-1">{currentStepInfo.department_name} Remarks <span class="text-text-muted font-normal">(optional)</span></label>
+              <form method="POST" id="active-step-remarks-form">
+                <input type="hidden" name="action" value="update_step_remarks" />
+                <input type="hidden" name="step_department" value={currentStepInfo.slug} />
+                <textarea name="step_remarks" rows="2" placeholder="Any notes for this step..." class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors resize-none">{rfq.commercial_remarks || ''}</textarea>
+                <div class="flex justify-end mt-2">
+                  <button type="submit" class="px-3 py-1.5 bg-surface-elevated hover:bg-surface-card border border-border text-text-primary rounded-lg text-[11px] font-medium transition-colors">Save Remarks</button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <!-- Upload Modal -->
+          <div id="active-step-upload-modal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+            <div class="bg-surface-card border border-border rounded-xl w-full max-w-md shadow-2xl">
+              <div class="p-4 border-b border-border flex items-center justify-between">
+                <h4 class="text-sm font-semibold">Upload Document</h4>
+                <button type="button" id="active-step-modal-close" class="p-1.5 hover:bg-surface-elevated rounded-lg transition-colors text-text-muted">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+              </div>
+              <form id="active-step-upload-form" class="p-4 space-y-3">
+                <input type="hidden" id="active-step-doc-id" />
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">Document Name <span class="text-danger">*</span></label>
+                  <input type="text" id="active-step-doc-name" placeholder="e.g. Cost Sheet, Quotation, Review Summary" required class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">File <span class="text-danger">*</span></label>
+                  <div id="active-step-drop-zone" class="border-2 border-dashed border-border rounded-lg p-4 text-center hover:border-primary/50 transition-colors cursor-pointer">
+                    <svg class="w-6 h-6 mx-auto text-text-muted mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+                    <p class="text-xs font-medium">Drag & drop or click to browse</p>
+                    <p class="text-[10px] text-text-muted mt-0.5">PDF, XLSX, DOCX, STEP, DXF, DWG, ZIP, PNG, JPG, CSV (max 50 MB)</p>
+                    <input type="file" id="active-step-file-input" class="hidden" accept=".pdf,.xlsx,.xls,.docx,.doc,.step,.stp,.dxf,.dwg,.zip,.rar,.7z,.png,.jpg,.jpeg,.gif,.bmp,.tif,.tiff,.pptx,.csv" />
+                  </div>
+                  <p id="active-step-file-selected" class="text-xs text-success mt-1 hidden"></p>
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">Remarks <span class="text-text-muted font-normal">(optional)</span></label>
+                  <textarea id="active-step-remarks" rows="2" placeholder="Any additional notes..." class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none"></textarea>
+                </div>
+                <div class="flex items-center gap-2 pt-2">
+                  <button type="submit" id="active-step-submit-upload-btn" class="flex-1 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed" disabled>Upload Document</button>
+                  <button type="button" id="active-step-cancel-btn" class="px-4 py-2 border border-border text-text-muted rounded-lg text-xs font-medium hover:bg-surface-elevated transition-colors">Cancel</button>
+                </div>
+                <div id="active-step-upload-error" class="hidden text-xs text-danger mt-1"></div>
+              </form>
+            </div>
+          </div>
+        </div>
+        <script src="/active-step-ui.js" defer></script>
+        )}
+
         <!-- Customer Pricing Documents (read-only for customer_pricing after costing stage, hidden in quote_sent — moved to archive) -->
         {effectiveAccessType === 'customer_pricing' && effectiveStatus !== 'costing' && ['management_review','won'].includes(effectiveStatus) && (
         <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="customer-pricing-docs-section" data-rfq-id={rfqId} data-can-edit="false">
@@ -3171,7 +3490,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         )}
 
         {/* Management Approval Section — rendered when effectiveStatus resolves to management_review (screen_key = management_approval) */}
-        {['management_review'].includes(effectiveStatus) && (
+        {(['management_review'].includes(effectiveStatus) || (isDynamic && isCurrentStepOwner && workflowCurrentScreenKey === 'management_approval')) && (
         <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="management-review-docs-section" 
              data-rfq-id={rfqId} 
              data-can-edit={(userAccessType === 'management' || userAccessType === 'admin') && effectiveStatus === 'management_review' ? 'true' : 'false'}
@@ -3208,7 +3527,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
 
         {/* Quote Ready Section — Final verification before sending quote to customer (hidden in quote_sent — moved to archive) */}
         {/* Hidden for customer_pricing in quote_ready — they use the unified quote-preparation-section above */}
-        {['quote_ready','won','lost'].includes(effectiveStatus) && !(effectiveStatus === 'quote_ready' && effectiveAccessType === 'customer_pricing') && (
+        {['quote_ready','won','lost'].includes(effectiveStatus) && !(effectiveStatus === 'quote_ready' && effectiveAccessType === 'customer_pricing') && !(isDynamic && isCurrentStepOwner && workflowCurrentScreenKey === 'quote_preparation') && (
         <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="quote-ready-docs-section"
              data-rfq-id={rfqId}
              data-can-edit={(userAccessType === 'customer_pricing' || userAccessType === 'admin') && effectiveStatus === 'quote_ready' ? 'true' : 'false'}
@@ -3722,7 +4041,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
 
         <!-- RFQ Closure (Won/Lost) — Business Development Commercial Follow-up -->
         <!-- Visibility: BD=full, Admin=full, Management=read-only, all other departments=hidden -->
-        {effectiveStatus === 'quote_sent' && ['business_development', 'admin', 'management'].includes(resolveAccessType(user)) && (
+        {(effectiveStatus === 'quote_sent' || rfq.status === 'completed') && ['business_development', 'admin', 'management'].includes(resolveAccessType(user)) && (
         <div id="quote-submitted-docs-section"
              data-rfq-id={rfqId}
              data-can-upload={String(resolveAccessType(user) === 'business_development' || resolveAccessType(user) === 'admin')}

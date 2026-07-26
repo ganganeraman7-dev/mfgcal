@@ -48,8 +48,8 @@ async function processReminders(db: D1Database, env: Env): Promise<number> {
 
   for (const schedule of REMINDER_SCHEDULE) {
     const dateExpr = schedule.days_before === 0
-      ? `date('now')`
-      : `date('now', '+${schedule.days_before} days')`;
+      ? `date('now','+5 hours','+30 minutes')`
+      : `date('now','+5 hours','+30 minutes', '+${schedule.days_before} days')`;
 
     const tasks = await db.prepare(`
       SELECT dt.id, dt.company_id, dt.rfq_id, dt.assigned_to, dt.target_date, dt.department_id,
@@ -103,11 +103,12 @@ async function processEscalations(db: D1Database, env: Env): Promise<number> {
     JOIN rfqs r ON dt.rfq_id = r.id
     JOIN departments d ON dt.department_id = d.id
     WHERE dt.status NOT IN ('completed', 'rejected', 'revision_pending')
-    AND dt.target_date < date('now')
+    AND dt.target_date < date('now','+5 hours','+30 minutes')
   `).all<any>();
 
   for (const task of overdueTasks.results || []) {
-    const overdueDays = Math.floor((Date.now() - new Date(task.target_date).getTime()) / 86400000);
+    const istNow = new Date(Date.now() + 5.5 * 3600_000);
+    const overdueDays = Math.floor((istNow.getTime() - new Date(task.target_date + 'T00:00:00+05:30').getTime()) / 86400000);
 
     // Find highest matching escalation level
     let matchedLevel: typeof ESCALATION_MATRIX[number] = ESCALATION_MATRIX[0];
@@ -176,8 +177,8 @@ async function processRfqOverdue(db: D1Database, env: Env): Promise<void> {
     SELECT r.id, r.company_id, r.internal_rfq_number, r.rfq_owner_id, r.quote_due_date,
            u.email, u.first_name || ' ' || u.last_name as name, c.customer_name
     FROM rfqs r JOIN users u ON r.rfq_owner_id = u.id LEFT JOIN customers c ON r.customer_id = c.id
-    WHERE r.quote_due_date = date('now', '-1 day')
-    AND r.current_status NOT IN ('won','lost','cancelled','quote_submitted')
+    WHERE r.quote_due_date = date('now','+5 hours','+30 minutes', '-1 day')
+    AND r.status NOT IN ('won','lost','cancelled','quote_submitted')
   `).all<any>();
 
   for (const rfq of overdueRfqs.results || []) {

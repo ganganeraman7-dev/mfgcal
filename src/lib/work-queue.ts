@@ -216,7 +216,20 @@ export async function loadWorkQueue(db: D1Database, user: { id: string; company_
     .filter(([stage, at]) => at === accessType && !NON_QUEUE_STAGES.has(stage))
     .map(([stage]) => stage);
 
-  if (ownedStatuses.length === 0 && accessType !== 'admin') return [];
+  if (ownedStatuses.length === 0 && accessType !== 'admin') {
+    // ──────────────────────────────────────────────────────────────────────────
+    // TEMPLATE-DRIVEN FALLBACK: Sequential departments not in the legacy
+    // STAGE_TO_ACCESS map (e.g., "Design", "QA", "Sales" from new industry
+    // templates) won't match any hardcoded stage. Instead, query workflow_instances
+    // to find RFQs where the current step is owned by this user's department.
+    // This path is ONLY reached for access_types that are:
+    //   1. NOT admin
+    //   2. NOT a parallel reviewer (already handled above)
+    //   3. NOT in STAGE_TO_ACCESS (existing legacy roles like BD, PD, pricing, mgmt)
+    // i.e., exclusively NEW sequential departments from workflow templates.
+    // ──────────────────────────────────────────────────────────────────────────
+    return loadTemplateSequentialQueue(db, user, accessType, today);
+  }
 
   // Build query — admin sees all active, others see only their owned statuses
   let sql: string;
@@ -317,6 +330,114 @@ export async function loadWorkQueue(db: D1Database, user: { id: string; company_
     const vD = (b.estimated_value || 0) - (a.estimated_value || 0);
     if (vD !== 0) return vD;
     // 4. Oldest waiting first
+    return b.days_in_department - a.days_in_department;
+  });
+
+  return items;
+}
+
+// ============================================================
+// TEMPLATE-DRIVEN SEQUENTIAL QUEUE — for departments not in STAGE_TO_ACCESS
+// Queries workflow_instances to find RFQs where the current step is owned by
+// this user's department. Only reached for NEW sequential departments from
+// workflow templates that don't exist in the legacy ownership matrix.
+// ============================================================
+
+async function loadTemplateSequentialQueue(
+  db: D1Database,
+  user: { id: string; company_id: string | null },
+  accessType: string,
+  today: string
+): Promise<QueueItem[]> {
+  if (!user.company_id) return [];
+
+  // Find RFQs where workflow_instances.current_step matches this department.
+  // Resolution: JOIN workflow_template_steps and match by department_name.
+  const sql = `
+    SELECT r.id, r.rfq_number, r.part_name, r.priority, r.status,
+           COALESCE(r.total_quote_value, r.estimated_value) as estimated_value, r.currency_code,
+           r.quote_submission_due_date, r.updated_at, r.created_at,
+           c.company_name as customer_name, p.name as project_name,
+           wts.department_name as step_department
+    FROM workflow_instances wi
+    JOIN workflow_template_steps wts ON wi.current_step_id = wts.id
+    JOIN rfqs r ON wi.rfq_id = r.id
+    LEFT JOIN customers c ON r.customer_id = c.id
+    LEFT JOIN projects p ON r.project_id = p.id
+    WHERE wi.company_id = ? AND wi.status = 'active'
+      AND LOWER(REPLACE(wts.department_name, ' ', '_')) = ?
+      AND r.status NOT IN ('won','lost','cancelled','archived','completed')
+      AND COALESCE(r.is_draft, 0) = 0
+    ORDER BY r.updated_at DESC
+    LIMIT 100`;
+
+  let results: any[];
+  try {
+    const res = await db.prepare(sql).bind(user.company_id, accessType).all<any>();
+    results = res.results || [];
+  } catch {
+    // workflow_instances table may not exist (pre-migration) — return empty queue
+    return [];
+  }
+
+  if (results.length === 0) return [];
+
+  // Build queue items (same structure as the legacy path)
+  const items: QueueItem[] = results.map((r: any) => {
+    const targetDate = r.quote_submission_due_date || null;
+    const enteredDate = (r.updated_at || r.created_at || today).slice(0, 10);
+    const daysInDept = Math.max(0, Math.floor(
+      (new Date(today + 'T00:00:00Z').getTime() - new Date(enteredDate + 'T00:00:00Z').getTime()) / 86400000
+    ));
+
+    let remainingDays: number | null = null;
+    if (targetDate) {
+      const td = targetDate.slice(0, 10);
+      remainingDays = Math.floor(
+        (new Date(td + 'T00:00:00Z').getTime() - new Date(today + 'T00:00:00Z').getTime()) / 86400000
+      );
+    }
+
+    const sla = computeSla(remainingDays, r.priority || 'medium');
+    const deptLabel = (r.step_department || accessType).replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase());
+
+    return {
+      id: r.id,
+      rfq_number: r.rfq_number,
+      customer_name: r.customer_name,
+      project_name: r.project_name,
+      part_name: r.part_name,
+      priority: r.priority || 'medium',
+      status: r.status,
+      action_required: `Review ${deptLabel}`,
+      days_in_department: daysInDept,
+      remaining_days: remainingDays,
+      target_date: targetDate ? targetDate.slice(0, 10) : null,
+      sla,
+      estimated_value: r.estimated_value ? Number(r.estimated_value) : null,
+      currency_code: r.currency_code || 'INR',
+      has_unread_comments: false,
+      has_attachments: false,
+      revision_pending: false,
+      waiting_customer: false,
+      escalated: false,
+    };
+  });
+
+  // Sort: Critical Overdue → Overdue → Due Today → Due Tomorrow → High Priority → Highest Value → Oldest
+  const PRIORITY_WEIGHT: Record<string, number> = { critical: 4, high: 3, medium: 2, low: 1 };
+  const SLA_WEIGHT: Record<SlaBadge, number> = {
+    'Critical': 7, 'Overdue': 6, 'Due Today': 5, 'Due Tomorrow': 4,
+    'At Risk': 3, 'Blocked': 2, 'Waiting Customer': 1, 'Waiting Another Department': 1, 'On Track': 0,
+  };
+
+  items.sort((a, b) => {
+    const slaD = (SLA_WEIGHT[b.sla] || 0) - (SLA_WEIGHT[a.sla] || 0);
+    if (slaD !== 0) return slaD;
+    const pD = (PRIORITY_WEIGHT[b.priority] || 0) - (PRIORITY_WEIGHT[a.priority] || 0);
+    if (pD !== 0) return pD;
+    const vD = (b.estimated_value || 0) - (a.estimated_value || 0);
+    if (vD !== 0) return vD;
     return b.days_in_department - a.days_in_department;
   });
 

@@ -89,7 +89,10 @@ const navLinks = [
   <body class="bg-surface text-text font-sans antialiased min-h-screen flex flex-col">
     <header class="border-b border-border sticky top-0 z-50 bg-surface/80 backdrop-blur-md">
       <nav class="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between">
-        <a href="/" class="text-lg font-semibold tracking-tight hover:text-primary transition-colors">MfgCal</a>
+        <a href="/" class="flex items-center gap-2 hover:opacity-80 transition-opacity">
+          <img src="/MfgCal-logo2.svg" alt="MfgCal" class="h-10 w-auto logo-dark" />
+          <img src="/MfgCal-logo1.svg" alt="MfgCal" class="h-10 w-auto logo-light hidden" />
+        </a>
         <div class="flex items-center gap-6">
           <ul class="hidden sm:flex items-center gap-4 text-sm">
             {navLinks.map(link => (
@@ -176,6 +179,8 @@ const navLinks = [
           const isLight = html.classList.contains('light');
           sun.classList.toggle('hidden', !isLight);
           moon.classList.toggle('hidden', isLight);
+          document.querySelectorAll('.logo-dark').forEach(el => el.classList.toggle('hidden', isLight));
+          document.querySelectorAll('.logo-light').forEach(el => el.classList.toggle('hidden', !isLight));
         }
         update();
         toggle.addEventListener('click', () => {

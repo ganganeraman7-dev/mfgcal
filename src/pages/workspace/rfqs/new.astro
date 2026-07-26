@@ -1270,9 +1270,12 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
         return rd ? { valid: true, message: '' } : { valid: false, message: 'RFQ Received Date is required.' };
       }
       case 6: {
-        // Time Planning: quote_submission_due_date required
+        // Time Planning: quote_submission_due_date required AND timeline departments must be loaded
         const qsd = (document.getElementById('timeline_submission_date') as HTMLInputElement).value;
-        return qsd ? { valid: true, message: '' } : { valid: false, message: 'Target Quote Submission Date is required.' };
+        if (!qsd) return { valid: false, message: 'Target Quote Submission Date is required.' };
+        const tlInputs = document.querySelectorAll('input[name="timeline_dept_id[]"]');
+        if (tlInputs.length === 0) return { valid: false, message: 'Department planning not loaded. Please wait for the timeline to load or re-select the project.' };
+        return { valid: true, message: '' };
       }
       case 7: {
         // Technical Info: at least one checkbox checked
@@ -1374,6 +1377,15 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
 
     // Skip validation for drafts
     if (isDraft) return;
+
+    // Block submission if timeline API is still loading
+    if (timelineLoading) {
+      e.preventDefault();
+      const section = document.querySelector('[data-section="6"]') as HTMLDetailsElement;
+      if (section && !section.open) section.setAttribute('open', '');
+      setTimeout(() => section?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 100);
+      return;
+    }
 
     // Run full section validation
     const { allValid, firstFailure } = validateAllSections();
@@ -1483,6 +1495,7 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
   const customerSelect = document.getElementById('customer_id') as HTMLSelectElement;
   const projectSelectTl = document.getElementById('project_id') as HTMLSelectElement;
   let currentTimeline: any[] = [];
+  let timelineLoading = false;
 
   // Generate timeline when project or submission date changes
   if (projectSelectTl) {
@@ -1490,6 +1503,14 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
   }
   if (tlSubmission) {
     tlSubmission.addEventListener('change', () => { if (projectSelectTl?.value) generateTimeline(); });
+    // Also listen to input event for browsers that don't fire change on manual date entry
+    tlSubmission.addEventListener('input', () => { if (projectSelectTl?.value && tlSubmission.value) generateTimeline(); });
+  }
+
+  // Auto-generate timeline on page load if both project and date are already set
+  // (handles page re-render after failed validation)
+  if (projectSelectTl?.value && tlSubmission?.value) {
+    generateTimeline();
   }
 
   async function generateTimeline() {
@@ -1506,6 +1527,7 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
       return;
     }
     tlNoTemplate.classList.add('hidden');
+    timelineLoading = true;
     try {
       // Use the first available template for date calculation (or pass without template for project-based load)
       const res = await fetch('/workspace/api/timeline', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'calculate_from_project', project_id: projectId, submission_date: submissionDate }) });
@@ -1513,6 +1535,7 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
       if (data.timeline) { currentTimeline = data.timeline; renderTimeline(); }
       else if (data.error) { tlNoTemplate.textContent = data.error; tlNoTemplate.classList.remove('hidden'); }
     } catch {}
+    timelineLoading = false;
   }
 
   function renderTimeline() {

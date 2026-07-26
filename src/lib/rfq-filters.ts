@@ -235,7 +235,7 @@ export function computeMetrics(rfqs: RfqRow[], today = todayIST()) {
   for (const r of rfqs) {
     const active = isActive(r);
     if (active) activeCount++;
-    if (r.status === 'won') { wonCount++; wonValue += Number(r.estimated_value) || 0; }
+    if (r.status === 'won') { wonCount++; wonValue += resolveQuoteValue(r as any); }
     if (r.status === 'lost') lostCount++;
     if (r.quote_submission_due_date && r.quote_submission_due_date < today) {
       if (active) overdueCount++;
@@ -243,7 +243,7 @@ export function computeMetrics(rfqs: RfqRow[], today = todayIST()) {
     }
     if (active && r.quote_submission_due_date && r.quote_submission_due_date >= today && r.quote_submission_due_date <= endOfWeek) dueThisWeekCount++;
     // Pipeline Value = ONLY quotations already submitted to the customer.
-    if (isQuoted(r)) pipelineValue += Number(r.estimated_value) || 0;
+    if (isQuoted(r)) pipelineValue += resolveQuoteValue(r as any);
   }
 
   const allOverdueCount = overdueCount + closedOverdueCount;
@@ -269,12 +269,44 @@ export const SQL = {
   pipeline: "(status IN ('quote_sent','quote_submitted') OR (quote_submitted_at IS NOT NULL AND status NOT IN ('won','lost','archived','cancelled')))",
 } as const;
 
+// ============================================================
+// CANONICAL QUOTE VALUE — Single Source of Truth
+// ============================================================
+//
+// Every surface that needs "the quote value" for an RFQ MUST use these
+// constants/functions. The canonical column priority is:
+//   total_quote_value  → set by Commercial form (update_commercial action)
+//   estimated_value    → fallback set during RFQ creation or costing stage
+//
+// SQL consumers use SQL_QUOTE_VALUE. TypeScript consumers use resolveQuoteValue().
+
+/**
+ * SQL expression for the canonical per-RFQ quote value.
+ * Use inside SELECT or SUM() expressions. Alias the table as `r` or adjust prefix.
+ * Examples:
+ *   SELECT ${SQL_QUOTE_VALUE} as value FROM rfqs r ...
+ *   SUM(CASE WHEN r.status='won' THEN ${SQL_QUOTE_VALUE} ELSE 0 END)
+ */
+export const SQL_QUOTE_VALUE = `COALESCE(r.total_quote_value, r.estimated_value)`;
+
+/** Same as SQL_QUOTE_VALUE but without table prefix (for use when table alias not needed). */
+export const SQL_QUOTE_VALUE_NO_PREFIX = `COALESCE(total_quote_value, estimated_value)`;
+
+/**
+ * TypeScript resolver for canonical quote value from an RFQ row object.
+ * Use this in all in-memory calculations instead of accessing estimated_value directly.
+ */
+export function resolveQuoteValue(rfq: { total_quote_value?: number | null; estimated_value?: number | null }): number {
+  return Number(rfq.total_quote_value) || Number(rfq.estimated_value) || 0;
+}
+
 /** SQL fragment that sums Pipeline Value (only quoted RFQs contribute).
  * Includes dynamic workflow compatibility via quote_submitted_at fallback. */
 export const SQL_PIPELINE_VALUE = `COALESCE(SUM(CASE WHEN (status IN ('quote_sent','quote_submitted') OR (quote_submitted_at IS NOT NULL AND status NOT IN ('won','lost','archived','cancelled'))) THEN COALESCE(total_quote_value, estimated_value) ELSE 0 END), 0)`;
 
-/** SQL fragment that sums Revenue Won (only won RFQs contribute). */
-export const SQL_WON_VALUE = `COALESCE(SUM(CASE WHEN status = 'won' THEN estimated_value ELSE 0 END), 0)`;
+/** SQL fragment that sums Revenue Won (only won RFQs contribute).
+ * Uses canonical COALESCE(total_quote_value, estimated_value). */
+export const SQL_WON_VALUE = `COALESCE(SUM(CASE WHEN status = 'won' THEN COALESCE(total_quote_value, estimated_value) ELSE 0 END), 0)`;
 
 /** Reminder Center classification — mutually exclusive categories for active RFQs */
 export function classifyForReminder(r: RfqRow, today: string): 'overdue' | 'due_today' | 'due_tomorrow' | 'upcoming' | null {

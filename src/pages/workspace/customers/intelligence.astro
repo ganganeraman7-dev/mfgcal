@@ -9,10 +9,9 @@ const db = env.DB;
 const { results: customers } = await db.prepare(`
   SELECT c.id, c.company_name, c.health_score, c.status,
     COUNT(r.id) as total_rfqs,
-    SUM(CASE WHEN o.outcome = 'won' THEN o.final_value ELSE 0 END) as total_revenue
+    COALESCE(SUM(CASE WHEN r.status = 'won' THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END), 0) as total_revenue
   FROM customers c
   LEFT JOIN rfqs r ON r.customer_id = c.id
-  LEFT JOIN rfq_outcomes o ON o.rfq_id = r.id
   WHERE c.company_id = ?
   GROUP BY c.id
   ORDER BY total_revenue DESC

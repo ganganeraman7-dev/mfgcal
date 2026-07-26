@@ -306,46 +306,12 @@
   }
 
   // --- Render Management Remarks ---
+  // REMOVED: The separate "Management Remarks" section is no longer needed.
+  // Remarks are captured in the Approve/Reject/Send Back modals and stored
+  // on the RFQ (management_remarks for approval, management_rejection_reason for send-back).
   function renderRemarks() {
     if (!remarksEl) return;
-    if (!canEdit) {
-      remarksEl.innerHTML = '';
-      return;
-    }
-
-    let html = `<p class="text-xs font-semibold text-text-primary mb-2">📝 Management Remarks</p>`;
-    html += `<textarea id="mgmt-remarks-textarea" rows="3" class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-xs text-text-primary placeholder-text-muted focus:outline-none focus:border-primary resize-none" placeholder="Add your remarks or observations about this RFQ..."></textarea>`;
-    html += `<div class="flex justify-end mt-1.5">`;
-    html += `<button id="mgmt-save-remarks-btn" class="px-3 py-1.5 bg-surface-elevated border border-border text-text-primary text-[10px] font-semibold rounded-lg hover:bg-surface-card transition-colors">Save Remarks</button>`;
-    html += `</div>`;
-    remarksEl.innerHTML = html;
-
-    // Bind save remarks
-    const saveBtn = document.getElementById('mgmt-save-remarks-btn');
-    const textarea = document.getElementById('mgmt-remarks-textarea');
-    if (saveBtn && textarea) {
-      saveBtn.addEventListener('click', async () => {
-        const comment = textarea.value.trim();
-        if (!comment) return;
-        saveBtn.disabled = true;
-        saveBtn.textContent = 'Saving...';
-        try {
-          const res = await fetch(API_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'clarification', comment }),
-          });
-          if (!res.ok) throw new Error('Failed to save');
-          saveBtn.textContent = '✓ Saved';
-          textarea.value = '';
-          setTimeout(() => { saveBtn.textContent = 'Save Remarks'; saveBtn.disabled = false; }, 2000);
-        } catch {
-          saveBtn.textContent = 'Save Remarks';
-          saveBtn.disabled = false;
-          alert('Failed to save remarks.');
-        }
-      });
-    }
+    remarksEl.innerHTML = '';
   }
 
   // --- Render Action Buttons ---

@@ -18,11 +18,11 @@ export async function getManagementKpis(db: D1Database, f: AnalyticsFilters): Pr
     db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id = ? AND status NOT IN ('won','lost','cancelled','hold')`).bind(f.company_id).first<{v:number}>(),
     db.prepare(`SELECT COUNT(*) as v FROM rfq_outcomes WHERE company_id = ? AND outcome = 'won' AND strftime('%Y', outcome_date) = ?`).bind(f.company_id, String(yr)).first<{v:number}>().catch(()=>({v:0})),
     db.prepare(`SELECT COUNT(*) as v FROM rfq_outcomes WHERE company_id = ? AND outcome = 'lost' AND strftime('%Y', outcome_date) = ?`).bind(f.company_id, String(yr)).first<{v:number}>().catch(()=>({v:0})),
-    db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id = ? AND quote_submission_due_date < date('now') AND status NOT IN ('won','lost','cancelled','hold','quote_sent') AND quote_submitted_at IS NULL`).bind(f.company_id).first<{v:number}>(),
+    db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id = ? AND quote_submission_due_date < date('now','+5 hours','+30 minutes') AND status NOT IN ('won','lost','cancelled','hold','quote_sent') AND quote_submitted_at IS NULL`).bind(f.company_id).first<{v:number}>(),
     db.prepare(`SELECT 0 as v`).first<{v:number}>(),
     db.prepare(`SELECT COUNT(*) as v FROM rfqs WHERE company_id = ? AND priority = 'critical' AND status NOT IN ('won','lost','cancelled')`).bind(f.company_id).first<{v:number}>(),
-    db.prepare(`SELECT COALESCE(SUM(annual_business_potential),0) as v FROM rfqs WHERE company_id = ? AND (status IN ('quote_sent','quote_submitted') OR (quote_submitted_at IS NOT NULL AND status NOT IN ('won','lost','archived','cancelled')))`).bind(f.company_id).first<{v:number}>(),
-    db.prepare(`SELECT COALESCE(AVG(ROUND(julianday('now') - julianday(created_at))),0) as v FROM rfqs WHERE company_id = ? AND status NOT IN ('won','lost','cancelled')`).bind(f.company_id).first<{v:number}>(),
+    db.prepare(`SELECT COALESCE(SUM(COALESCE(total_quote_value, estimated_value, annual_business_potential)),0) as v FROM rfqs WHERE company_id = ? AND (status IN ('quote_sent','quote_submitted') OR (quote_submitted_at IS NOT NULL AND status NOT IN ('won','lost','archived','cancelled')))`).bind(f.company_id).first<{v:number}>(),
+    db.prepare(`SELECT COALESCE(AVG(ROUND(julianday('now','+5 hours','+30 minutes') - julianday(created_at))),0) as v FROM rfqs WHERE company_id = ? AND status NOT IN ('won','lost','cancelled')`).bind(f.company_id).first<{v:number}>(),
     db.prepare(`SELECT COALESCE(AVG(julianday(o.outcome_date) - julianday(r.created_at)),0) as v FROM rfq_outcomes o JOIN rfqs r ON o.rfq_id = r.id WHERE o.company_id = ? AND o.outcome IN ('won','lost')`).bind(f.company_id).first<{v:number}>().catch(()=>({v:0})),
   ]);
 
@@ -56,8 +56,8 @@ export async function getAgeingAnalytics(db: D1Database, f: AnalyticsFilters): P
   const totalCount = totalResult?.cnt || 1;
 
   for (const bucket of AGEING_BUCKETS) {
-    const maxClause = bucket.max ? `AND ROUND(julianday('now') - julianday(created_at)) <= ${bucket.max}` : '';
-    const row = await db.prepare(`SELECT COUNT(*) as cnt, COALESCE(SUM(annual_business_potential),0) as val FROM rfqs WHERE company_id = ? AND ROUND(julianday('now') - julianday(created_at)) >= ? ${maxClause} AND status NOT IN ('won','lost','cancelled')`).bind(f.company_id, bucket.min).first<{cnt:number;val:number}>();
+    const maxClause = bucket.max ? `AND ROUND(julianday('now','+5 hours','+30 minutes') - julianday(created_at)) <= ${bucket.max}` : '';
+    const row = await db.prepare(`SELECT COUNT(*) as cnt, COALESCE(SUM(COALESCE(total_quote_value, estimated_value, annual_business_potential)),0) as val FROM rfqs WHERE company_id = ? AND ROUND(julianday('now','+5 hours','+30 minutes') - julianday(created_at)) >= ? ${maxClause} AND status NOT IN ('won','lost','cancelled')`).bind(f.company_id, bucket.min).first<{cnt:number;val:number}>();
     results.push({
       label: bucket.label, min_days: bucket.min, max_days: bucket.max ?? null,
       count: row?.cnt || 0, value: row?.val || 0, percentage: Math.round(((row?.cnt || 0) / totalCount) * 100),
@@ -78,10 +78,10 @@ export async function getCustomerIntelligence(db: D1Database, f: AnalyticsFilter
       SUM(CASE WHEN r.status NOT IN ('won','lost','cancelled','hold') THEN 1 ELSE 0 END) as open_rfqs,
       SUM(CASE WHEN o.outcome = 'won' THEN 1 ELSE 0 END) as won_rfqs,
       SUM(CASE WHEN o.outcome = 'lost' THEN 1 ELSE 0 END) as lost_rfqs,
-      COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') THEN r.annual_business_potential ELSE 0 END),0) as pipeline_value,
-      COALESCE(SUM(CASE WHEN o.outcome = 'won' THEN o.business_value ELSE 0 END),0) as revenue_potential,
-      COALESCE(AVG(r.annual_business_potential),0) as avg_rfq_value,
-      COALESCE(AVG(CASE WHEN r.status NOT IN ('won','lost','cancelled') THEN ROUND(julianday('now') - julianday(r.created_at)) END),0) as avg_rfq_age,
+      COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') OR (r.quote_submitted_at IS NOT NULL AND r.status NOT IN ('won','lost','archived','cancelled')) THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END),0) as pipeline_value,
+      COALESCE(SUM(CASE WHEN r.status = 'won' THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END),0) as revenue_potential,
+      COALESCE(AVG(COALESCE(r.total_quote_value, r.estimated_value)),0) as avg_rfq_value,
+      COALESCE(AVG(CASE WHEN r.status NOT IN ('won','lost','cancelled') THEN ROUND(julianday('now','+5 hours','+30 minutes') - julianday(r.created_at)) END),0) as avg_rfq_age,
       MAX(r.created_at) as last_rfq_date,
       SUM(CASE WHEN strftime('%Y', r.created_at) = ? THEN 1 ELSE 0 END) as current_year_rfqs,
       SUM(CASE WHEN strftime('%Y', r.created_at) = ? THEN 1 ELSE 0 END) as previous_year_rfqs
@@ -122,7 +122,7 @@ export async function getDeptPerformance(db: D1Database, f: AnalyticsFilters): P
         COUNT(dt.id) as assigned_rfqs,
         SUM(CASE WHEN dt.status = 'completed' THEN 1 ELSE 0 END) as completed_rfqs,
         SUM(CASE WHEN dt.status IN ('assigned','in_progress','not_started') THEN 1 ELSE 0 END) as pending_rfqs,
-        SUM(CASE WHEN dt.target_date < date('now') AND dt.status NOT IN ('completed') THEN 1 ELSE 0 END) as overdue_rfqs
+        SUM(CASE WHEN dt.target_date < date('now','+5 hours','+30 minutes') AND dt.status NOT IN ('completed') THEN 1 ELSE 0 END) as overdue_rfqs
       FROM workflow_template_steps d
       LEFT JOIN rfq_department_targets dt ON dt.department_name = d.department_name AND dt.company_id = ?
       WHERE d.template_id IN (SELECT id FROM workflow_templates WHERE company_id = ?)
@@ -186,10 +186,10 @@ export async function getWinLossAnalysis(db: D1Database, f: AnalyticsFilters): P
 export async function getPipelineBreakdown(db: D1Database, f: AnalyticsFilters): Promise<PipelineBreakdown> {
   const active = `AND r.status NOT IN ('won','lost','cancelled')`;
   const [byStatus, byIndustry, byProduct, byCustomer, byPriority] = await Promise.all([
-    db.prepare(`SELECT current_status as status, COUNT(*) as count, COALESCE(SUM(business_potential),0) as value FROM rfqs r WHERE company_id = ? GROUP BY current_status`).bind(f.company_id).all<any>(),
-    db.prepare(`SELECT industry, COUNT(*) as count, COALESCE(SUM(business_potential),0) as value FROM rfqs r WHERE company_id = ? ${active} GROUP BY industry`).bind(f.company_id).all<any>(),
-    db.prepare(`SELECT product_type, COUNT(*) as count, COALESCE(SUM(business_potential),0) as value FROM rfqs r WHERE company_id = ? ${active} GROUP BY product_type`).bind(f.company_id).all<any>(),
-    db.prepare(`SELECT c.customer_name as customer, COUNT(*) as count, COALESCE(SUM(r.annual_business_potential),0) as value FROM rfqs r JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? ${active} GROUP BY c.id ORDER BY count DESC LIMIT 10`).bind(f.company_id).all<any>(),
+    db.prepare(`SELECT r.status, COUNT(*) as count, COALESCE(SUM(COALESCE(r.total_quote_value, r.estimated_value)),0) as value FROM rfqs r WHERE company_id = ? GROUP BY r.status`).bind(f.company_id).all<any>(),
+    db.prepare(`SELECT industry, COUNT(*) as count, COALESCE(SUM(COALESCE(r.total_quote_value, r.estimated_value)),0) as value FROM rfqs r WHERE company_id = ? ${active} GROUP BY industry`).bind(f.company_id).all<any>(),
+    db.prepare(`SELECT product_type, COUNT(*) as count, COALESCE(SUM(COALESCE(r.total_quote_value, r.estimated_value)),0) as value FROM rfqs r WHERE company_id = ? ${active} GROUP BY product_type`).bind(f.company_id).all<any>(),
+    db.prepare(`SELECT c.customer_name as customer, COUNT(*) as count, COALESCE(SUM(COALESCE(r.total_quote_value, r.estimated_value)),0) as value FROM rfqs r JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? ${active} GROUP BY c.id ORDER BY count DESC LIMIT 10`).bind(f.company_id).all<any>(),
     db.prepare(`SELECT priority, COUNT(*) as count FROM rfqs r WHERE company_id = ? ${active} GROUP BY priority`).bind(f.company_id).all<any>(),
   ]);
 
@@ -238,8 +238,8 @@ export async function getMonthlyTrends(db: D1Database, f: AnalyticsFilters): Pro
       COUNT(*) as received,
       SUM(CASE WHEN o.outcome = 'won' THEN 1 ELSE 0 END) as won,
       SUM(CASE WHEN o.outcome = 'lost' THEN 1 ELSE 0 END) as lost,
-      COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') THEN r.annual_business_potential ELSE 0 END),0) as pipeline,
-      COALESCE(SUM(CASE WHEN o.outcome = 'won' THEN o.business_value ELSE 0 END),0) as revenue
+      COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') OR (r.quote_submitted_at IS NOT NULL AND r.status NOT IN ('won','lost','archived','cancelled')) THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END),0) as pipeline,
+      COALESCE(SUM(CASE WHEN r.status = 'won' THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END),0) as revenue
     FROM rfqs r LEFT JOIN rfq_outcomes o ON o.rfq_id = r.id
     WHERE r.company_id = ? AND strftime('%Y', r.created_at) = ?
     GROUP BY month ORDER BY month
@@ -274,8 +274,8 @@ async function getYearMetrics(db: D1Database, companyId: string, year: number) {
     SELECT COUNT(*) as received,
       SUM(CASE WHEN o.outcome = 'won' THEN 1 ELSE 0 END) as won,
       SUM(CASE WHEN o.outcome = 'lost' THEN 1 ELSE 0 END) as lost,
-      COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') THEN r.annual_business_potential ELSE 0 END),0) as pipeline,
-      COALESCE(SUM(CASE WHEN o.outcome = 'won' THEN o.business_value ELSE 0 END),0) as revenue
+      COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') OR (r.quote_submitted_at IS NOT NULL AND r.status NOT IN ('won','lost','archived','cancelled')) THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END),0) as pipeline,
+      COALESCE(SUM(CASE WHEN r.status = 'won' THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END),0) as revenue
     FROM rfqs r LEFT JOIN rfq_outcomes o ON o.rfq_id = r.id
     WHERE r.company_id = ? AND strftime('%Y', r.created_at) = ?
   `).bind(companyId, String(year)).first<any>();
@@ -292,14 +292,14 @@ export async function getCriticalRfqs(db: D1Database, f: AnalyticsFilters): Prom
   try {
     const rows = await db.prepare(`
       SELECT r.id as rfq_id, r.rfq_number, c.company_name as customer,
-        r.priority, r.status as status, CAST(julianday('now') - julianday(r.created_at) AS INTEGER) as rfq_age_days,
-        CAST(julianday('now') - julianday(r.quote_submission_due_date) AS INTEGER) as overdue_days,
+        r.priority, r.status as status, CAST(julianday('now','+5 hours','+30 minutes') - julianday(r.created_at) AS INTEGER) as rfq_age_days,
+        CAST(julianday('now','+5 hours','+30 minutes') - julianday(r.quote_submission_due_date) AS INTEGER) as overdue_days,
         u.name as owner
       FROM rfqs r
       LEFT JOIN customers c ON r.customer_id = c.id
       LEFT JOIN users u ON r.user_id = u.id
       WHERE r.company_id = ? AND r.status NOT IN ('won','lost','cancelled','hold')
-      AND (r.priority IN ('high','critical') OR r.quote_submission_due_date < date('now') OR ROUND(julianday('now') - julianday(r.created_at)) > 15)
+      AND (r.priority IN ('high','critical') OR r.quote_submission_due_date < date('now','+5 hours','+30 minutes') OR ROUND(julianday('now','+5 hours','+30 minutes') - julianday(r.created_at)) > 15)
       ORDER BY overdue_days DESC, r.priority DESC LIMIT 20
     `).bind(f.company_id).all<any>();
     return (rows.results || []).map((r: any) => ({ ...r, overdue_days: Math.max(0, r.overdue_days || 0) }));
@@ -314,7 +314,7 @@ export async function getPricingAnalytics(db: D1Database, f: AnalyticsFilters): 
   const row = await db.prepare(`
     SELECT
       COALESCE(SUM(CASE WHEN r.status IN ('quote_sent','quote_submitted') THEN r.annual_business_potential ELSE 0 END),0) as pipeline,
-      COALESCE(SUM(CASE WHEN o.outcome = 'won' THEN o.business_value ELSE 0 END),0) as won_val,
+      COALESCE(SUM(CASE WHEN r.status = 'won' THEN COALESCE(r.total_quote_value, r.estimated_value) ELSE 0 END),0) as won_val,
       COALESCE(SUM(CASE WHEN o.outcome = 'lost' THEN r.annual_business_potential ELSE 0 END),0) as lost_val,
       COALESCE(AVG(r.annual_business_potential),0) as avg_val,
       COUNT(DISTINCT r.customer_id) as cust_count,

@@ -1,0 +1,15 @@
+-- Migration 079: Change DEFAULT for use_dynamic_workflow to 1
+--
+-- SQLite does not support ALTER COLUMN to change a default.
+-- However, all company creation code paths that omit this column
+-- will be updated to explicitly set use_dynamic_workflow = 1.
+--
+-- This migration serves as documentation that the canonical default
+-- for new companies is now 1 (Dynamic Workflow Engine enabled).
+--
+-- The actual enforcement is done in application code:
+--   - src/lib/auth.ts (createUser → company INSERT)
+--   - src/lib/demo/generator.ts (seedDemoWorkspace → company INSERT)
+--
+-- No schema change needed — D1 ALTER TABLE cannot modify defaults.
+-- The INSERT statements are updated to explicitly include the column.

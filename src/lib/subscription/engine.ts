@@ -188,7 +188,7 @@ export async function getSubscriptionInfo(db: D1Database, companyId: string): Pr
 // ============================================================
 
 export async function processTrialExpirations(db: D1Database): Promise<number> {
-  const expired = await db.prepare(`UPDATE subscriptions SET status = 'expired', updated_at = datetime('now') WHERE status = 'trial' AND trial_end_date < datetime('now')`).run();
+  const expired = await db.prepare(`UPDATE subscriptions SET status = 'expired', updated_at = datetime('now') WHERE status = 'trial' AND trial_end_date < datetime('now','+5 hours','+30 minutes')`).run();
   return expired.meta.changes || 0;
 }
 

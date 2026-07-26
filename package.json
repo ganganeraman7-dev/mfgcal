@@ -10,7 +10,8 @@
     "deploy": "astro build && wrangler deploy"
   },
   "dependencies": {
-    "@astrojs/cloudflare": "^14.0.2",
+    "@astrojs/cloudflare": "^14.1.4",
+    "@astrojs/compiler-binding-win32-x64-msvc": "^0.3.1",
     "@astrojs/sitemap": "^3.7.3",
     "@fontsource-variable/inter": "^5.1.1",
     "@prisma/adapter-d1": "7.8.0",
@@ -26,5 +27,13 @@
     "typescript": "^5.9.3",
     "vitest": "^3.2.1",
     "wrangler": "^4.106.0"
+  },
+  "allowScripts": {
+    "workerd@1.20260630.1": true,
+    "workerd@1.20260721.1": true,
+    "esbuild@0.28.1": true,
+    "sharp@0.34.5": true,
+    "@prisma/engines@7.8.0": true,
+    "prisma@7.8.0": true
   }
 }

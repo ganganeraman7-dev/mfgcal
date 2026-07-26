@@ -3,6 +3,8 @@ import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 
+import { todayIST } from '../../../lib/rfq-filters';
+
 const user = Astro.locals.user!;
 const db = env.DB;
 
@@ -22,59 +24,45 @@ if (Astro.request.method === 'POST') {
         await db.prepare("UPDATE rfq_department_tasks SET status = 'in_progress', updated_at = datetime('now') WHERE id = ?").bind(taskId).run();
         await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'status_changed', 'task', ?, ?)").bind(crypto.randomUUID(), user.id, taskId, 'Task started').run();
       } else if (action === 'complete' && task.status === 'in_progress') {
-        // Manufacturing Engineering: validate minimum 1 document before submission
+        // Generic department document validation: resolve source_type from the
+        // department that owns this task, validate ≥1 document, then lock them.
+        // Works for all departments — existing (mfg, tool, material, sourcing)
+        // AND any dynamically created department from the workflow template.
         const { resolveAccessType } = await import('../../../lib/rbac');
-        if (resolveAccessType(user) === 'manufacturing_engineering') {
-          const mfgDocCount = await db.prepare(
-            "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = 'mfg_review'"
-          ).bind(task.rfq_id, user.company_id).first<{ cnt: number }>();
-          if (!mfgDocCount || mfgDocCount.cnt < 1) {
-            return Astro.redirect(`/workspace/rfqs/${task.rfq_id}?error=${encodeURIComponent('Please upload at least one Manufacturing Engineering document before submitting your review.')}`);
-          }
-          // Lock all MFG Engineering review documents upon submission
-          const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
-          await db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = 'mfg_review' AND is_locked = 0")
-            .bind(ts, task.rfq_id, user.company_id).run();
+
+        // Map from access_type to the source_type used in documents table.
+        // Legacy departments have non-obvious source_type values (backward compat).
+        // Dynamic departments use the pattern: {access_type}_review.
+        const LEGACY_SOURCE_TYPES: Record<string, string> = {
+          manufacturing_engineering: 'mfg_review',
+          tool_engineering: 'tool_eng_review',
+          material: 'material_review',
+          sourcing: 'sourcing_review',
+        };
+
+        // Resolve the source_type for this task's department
+        const dept = await db.prepare(
+          "SELECT department_name FROM departments WHERE id = ? AND company_id = ?"
+        ).bind(task.department_id, user.company_id).first<{ department_name: string }>();
+        const deptAccessType = dept
+          ? dept.department_name.toLowerCase().replace(/\s+/g, '_')
+          : resolveAccessType(user);
+        const sourceType = LEGACY_SOURCE_TYPES[deptAccessType] || (deptAccessType + '_review');
+        const deptDisplayName = dept?.department_name || deptAccessType.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase());
+
+        // Validate: require at least 1 document with this source_type
+        const docCount = await db.prepare(
+          "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = ?"
+        ).bind(task.rfq_id, user.company_id, sourceType).first<{ cnt: number }>();
+        if (!docCount || docCount.cnt < 1) {
+          return Astro.redirect(`/workspace/rfqs/${task.rfq_id}?error=${encodeURIComponent(`Please upload at least one ${deptDisplayName} document before submitting your review.`)}`);
         }
-        // Tool Engineering: validate minimum 1 document before submission
-        if (resolveAccessType(user) === 'tool_engineering') {
-          const toolEngDocCount = await db.prepare(
-            "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = 'tool_eng_review'"
-          ).bind(task.rfq_id, user.company_id).first<{ cnt: number }>();
-          if (!toolEngDocCount || toolEngDocCount.cnt < 1) {
-            return Astro.redirect(`/workspace/rfqs/${task.rfq_id}?error=${encodeURIComponent('Please upload at least one Tool Engineering document before submitting your review.')}`);
-          }
-          // Lock all Tool Engineering review documents upon submission
-          const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
-          await db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = 'tool_eng_review' AND is_locked = 0")
-            .bind(ts, task.rfq_id, user.company_id).run();
-        }
-        // Material: validate minimum 1 document before submission
-        if (resolveAccessType(user) === 'material') {
-          const materialDocCount = await db.prepare(
-            "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = 'material_review'"
-          ).bind(task.rfq_id, user.company_id).first<{ cnt: number }>();
-          if (!materialDocCount || materialDocCount.cnt < 1) {
-            return Astro.redirect(`/workspace/rfqs/${task.rfq_id}?error=${encodeURIComponent('Please upload at least one Material document before submitting your review.')}`);
-          }
-          // Lock all Material review documents upon submission
-          const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
-          await db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = 'material_review' AND is_locked = 0")
-            .bind(ts, task.rfq_id, user.company_id).run();
-        }
-        // Sourcing: validate minimum 1 document before submission
-        if (resolveAccessType(user) === 'sourcing') {
-          const sourcingDocCount = await db.prepare(
-            "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = 'sourcing_review'"
-          ).bind(task.rfq_id, user.company_id).first<{ cnt: number }>();
-          if (!sourcingDocCount || sourcingDocCount.cnt < 1) {
-            return Astro.redirect(`/workspace/rfqs/${task.rfq_id}?error=${encodeURIComponent('Please upload at least one Sourcing document before submitting your review.')}`);
-          }
-          // Lock all Sourcing review documents upon submission
-          const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
-          await db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = 'sourcing_review' AND is_locked = 0")
-            .bind(ts, task.rfq_id, user.company_id).run();
-        }
+
+        // Lock all documents of this source_type for this RFQ upon submission
+        const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
+        await db.prepare(
+          "UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = ? AND is_locked = 0"
+        ).bind(ts, task.rfq_id, user.company_id, sourceType).run();
         await db.prepare("UPDATE rfq_department_tasks SET status = 'completed', actual_completion_date = datetime('now'), remarks = ?, updated_at = datetime('now') WHERE id = ?").bind(remarks, taskId).run();
         await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'status_changed', 'task', ?, ?)").bind(crypto.randomUUID(), user.id, taskId, 'Task completed').run();
         // Auto-advance RFQ if all parallel department tasks are now complete
@@ -94,7 +82,7 @@ if (Astro.request.method === 'POST') {
 
 // Filters
 const statusFilter = Astro.url.searchParams.get('status') || '';
-const today = new Date().toISOString().split('T')[0];
+const today = todayIST();
 
 // Fetch all tasks for counts
 const allTasksQuery = `SELECT t.*, r.rfq_number, c.company_name as customer_name, d.department_name
@@ -135,7 +123,8 @@ if (statusFilter === 'overdue') {
 // Helper
 function ageDays(dateStr: string) {
   if (!dateStr) return '-';
-  return Math.max(0, Math.ceil((Date.now() - new Date(dateStr).getTime()) / 86400000));
+  const istNow = Date.now() + 5.5 * 3600_000;
+  return Math.max(0, Math.ceil((istNow - new Date(dateStr + 'T00:00:00+05:30').getTime()) / 86400000));
 }
 
 const tabs = [

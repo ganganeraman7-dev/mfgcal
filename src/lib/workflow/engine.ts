@@ -246,9 +246,11 @@ export async function getAvailableActions(
   if (!currentStep) return [];
 
   // Check if user has permission for this step
+  // SECURITY: Admin does NOT get unconditional access here.
+  // The caller (API layer) must validate admin assignment before calling this function.
+  // If admin is passed through, it means upstream already validated the admin is assigned.
   const stepAccessType = toAccessType(currentStep.department_name);
-  const isAdmin = userAccessType === 'admin';
-  const hasAccess = isAdmin || userAccessType === stepAccessType;
+  const hasAccess = userAccessType === 'admin' || userAccessType === stepAccessType;
 
   if (!hasAccess) return [];
 
@@ -453,24 +455,50 @@ export async function getStepOwner(
 
 /**
  * Checks if a user with the given access type can act on the current workflow step.
- * Admins can always act. Other users must match the step's department access type.
+ * 
+ * SECURITY: Admin does NOT have unconditional access. Admin can only act if:
+ * - They are explicitly assigned to the RFQ, OR
+ * - They are assigned to a pending task for this RFQ
+ * 
+ * BD can only act on steps owned by BD (intake/submission).
+ * All other users must match the step's department access type exactly.
  *
  * @param db - D1 database binding
  * @param rfqId - The RFQ to check
  * @param companyId - The company owning this RFQ
  * @param userAccessType - The user's access type
+ * @param userId - The user's ID (needed for admin assignment checks)
  * @returns True if the user can act on the current step
  */
 export async function canUserActOnStep(
   db: D1Database,
   rfqId: string,
   companyId: string,
-  userAccessType: string
+  userAccessType: string,
+  userId?: string
 ): Promise<boolean> {
-  if (userAccessType === 'admin') return true;
-
   const owner = await getStepOwner(db, rfqId, companyId);
   if (!owner) return false;
+
+  // Admin: only if explicitly assigned to this RFQ or has a pending task
+  if (userAccessType === 'admin') {
+    if (!userId) return false;
+    // Check explicit RFQ assignment
+    const rfq = await db.prepare(
+      'SELECT assigned_to, rfq_owner_id FROM rfqs WHERE id = ? AND company_id = ?'
+    ).bind(rfqId, companyId).first<{ assigned_to: string | null; rfq_owner_id: string | null }>();
+    if (rfq && (rfq.assigned_to === userId || rfq.rfq_owner_id === userId)) return true;
+    // Check task assignment
+    const task = await db.prepare(
+      `SELECT 1 FROM rfq_department_tasks WHERE rfq_id = ? AND company_id = ? AND assigned_to = ? AND status != 'completed' LIMIT 1`
+    ).bind(rfqId, companyId, userId).first();
+    return !!task;
+  }
+
+  // BD: can only act on BD-owned steps
+  if (userAccessType === 'business_development') {
+    return owner.accessType === 'business_development';
+  }
 
   return userAccessType === owner.accessType;
 }

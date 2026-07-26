@@ -32,7 +32,45 @@ if (Astro.request.method === 'POST') {
       const target = await db.prepare("SELECT id, email, role, access_type FROM users WHERE id = ? AND company_id = ?").bind(targetId, user.company_id).first<any>();
       if (target && target.role !== 'owner' && target.id !== user.id) {
         const roleFromAccess = ['admin', 'management'].includes(newAccessType as string) ? 'admin' : newAccessType === 'business_development' ? 'sales' : 'viewer';
-        await db.prepare("UPDATE users SET access_type = ?, role = ?, updated_at = datetime('now') WHERE id = ?").bind(newAccessType, roleFromAccess, targetId).run();
+
+        // Sync department_id: find the matching department row for this access_type.
+        // The department_code (uppercase) corresponds to access_type (lowercase).
+        // Use resolveCanonicalAccessType to handle canonical mappings (e.g., customer_pricing → PRICING).
+        let matchingDeptId: string | null = null;
+        try {
+          // First try: match by department_code (case-insensitive compare to access_type)
+          const deptRow = await db.prepare(
+            `SELECT id, department_name FROM departments WHERE company_id = ? AND is_active = 1 AND LOWER(department_code) = ?`
+          ).bind(user.company_id, newAccessType).first<{ id: string; department_name: string }>();
+          if (deptRow) {
+            matchingDeptId = deptRow.id;
+          } else {
+            // Fallback: match by department_name derived access_type
+            const allDepts = await db.prepare(
+              `SELECT id, department_name, department_code FROM departments WHERE company_id = ? AND is_active = 1`
+            ).bind(user.company_id).all<{ id: string; department_name: string; department_code: string }>();
+            for (const d of allDepts.results || []) {
+              const deptAccessType = d.department_name.toLowerCase().replace(/\s+/g, '_');
+              if (deptAccessType === newAccessType || d.department_code.toLowerCase() === newAccessType) {
+                matchingDeptId = d.id;
+                break;
+              }
+            }
+          }
+        } catch {}
+
+        // Update user: access_type + role + department_id (keeps all in sync)
+        if (matchingDeptId) {
+          try {
+            await db.prepare("UPDATE users SET access_type = ?, role = ?, department_id = ?, updated_at = datetime('now') WHERE id = ?").bind(newAccessType, roleFromAccess, matchingDeptId, targetId).run();
+          } catch {
+            // department_id column may not exist yet (pre-migration 073) — update without it
+            await db.prepare("UPDATE users SET access_type = ?, role = ?, updated_at = datetime('now') WHERE id = ?").bind(newAccessType, roleFromAccess, targetId).run();
+          }
+        } else {
+          await db.prepare("UPDATE users SET access_type = ?, role = ?, updated_at = datetime('now') WHERE id = ?").bind(newAccessType, roleFromAccess, targetId).run();
+        }
+
         await logAudit(db, { userId: user.id, userEmail: user.email, action: 'rfq.updated', entityType: 'user', entityId: targetId, oldValue: { access_type: target.access_type }, newValue: { access_type: newAccessType }, ipAddress: getClientIp(Astro.request) });
         success = `Access type updated for ${target.email}.`;
       }
@@ -98,7 +136,13 @@ if (Astro.request.method === 'POST') {
 }
 
 const successMsg = Astro.url.searchParams.get('success') || '';
-const members = (await db.prepare("SELECT id, name, email, role, department, access_type, status, last_login_at, created_at FROM users WHERE company_id = ? ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, created_at").bind(user.company_id).all<any>()).results || [];
+let members: any[] = [];
+try {
+  members = (await db.prepare("SELECT u.id, u.name, u.email, u.role, COALESCE(d.department_name, u.department) as department, u.access_type, u.status, u.last_login_at, u.created_at FROM users u LEFT JOIN departments d ON u.department_id = d.id WHERE u.company_id = ? ORDER BY CASE u.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, u.created_at").bind(user.company_id).all<any>()).results || [];
+} catch {
+  // Fallback if department_id column doesn't exist yet (pre-migration 073)
+  members = (await db.prepare("SELECT id, name, email, role, department, access_type, status, last_login_at, created_at FROM users WHERE company_id = ? ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, created_at").bind(user.company_id).all<any>()).results || [];
+}
 const pendingInvites = (await db.prepare("SELECT id, email, role, access_type, expires_at, created_at FROM invitations WHERE company_id = ? AND status = 'pending' ORDER BY created_at DESC").bind(user.company_id).all<any>()).results || [];
 const accessRequests = (await db.prepare("SELECT id, email, name, created_at FROM access_requests WHERE company_id = ? AND status = 'pending' ORDER BY created_at DESC").bind(user.company_id).all<any>()).results || [];
 const company = await db.prepare("SELECT name, gst_number, industry, join_code, domain FROM companies WHERE id = ?").bind(user.company_id).first<any>();
@@ -200,12 +244,28 @@ const company = await db.prepare("SELECT name, gst_number, industry, join_code, 
                   <td class="px-4 py-3 text-sm">{m.department || '—'}</td>
                   <td class="px-4 py-3">
                     {canModify ? (
-                      <form method="POST" class="inline"><input type="hidden" name="action" value="update_access_type"/><input type="hidden" name="target_user_id" value={m.id}/>
-                        <select name="access_type" onchange="this.form.submit()" class="px-2 py-1 text-xs bg-surface border border-border rounded cursor-pointer">
-                          {assignableRoles.map(role => <option value={role.code} selected={role.code === resolveAccessType(m)}>{role.label}</option>)}
-                        </select>
+                      <form method="POST" class="role-form" data-user-id={m.id}>
+                        <input type="hidden" name="action" value="update_access_type"/>
+                        <input type="hidden" name="target_user_id" value={m.id}/>
+                        {/* Locked state */}
+                        <div class="role-display flex items-center gap-2">
+                          <span class="px-2 py-1 text-xs bg-surface-elevated border border-border rounded">{labelsMap[resolveAccessType(m)] || resolveAccessType(m)}</span>
+                          <button type="button" class="role-edit-btn w-6 h-6 flex items-center justify-center text-text-muted hover:text-primary hover:bg-primary/10 rounded transition-colors" title="Change role">
+                            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8.5 1.5l2 2M1 11l.5-2L9 1.5l2 2L3.5 11 1 11z"/></svg>
+                          </button>
+                        </div>
+                        {/* Edit state — hidden by default */}
+                        <div class="role-editor" style="display:none;">
+                          <div class="flex items-center gap-1.5">
+                            <select name="access_type" class="role-select px-2 py-1 text-xs bg-surface border-2 border-primary/50 rounded focus:outline-none focus:border-primary">
+                              {assignableRoles.map(role => <option value={role.code} selected={role.code === resolveAccessType(m)}>{role.label}</option>)}
+                            </select>
+                            <button type="submit" class="px-2.5 py-1 text-xs bg-primary hover:bg-primary-hover text-white rounded font-medium transition-colors whitespace-nowrap">Save</button>
+                            <button type="button" class="role-cancel-btn px-2 py-1 text-xs border border-border text-text-muted hover:bg-surface-elevated rounded transition-colors">Cancel</button>
+                          </div>
+                        </div>
                       </form>
-                    ) : <span class={`inline-block px-2 py-0.5 text-xs rounded ${isOwner ? 'bg-primary/10 text-primary' : 'bg-surface-elevated'}`}>{labelsMap[resolveAccessType(m)] || resolveAccessType(m)}</span>}
+                    ) : <span class={`inline-block px-2 py-1 text-xs rounded ${isOwner ? 'bg-primary/10 text-primary' : 'bg-surface-elevated'}`}>{labelsMap[resolveAccessType(m)] || resolveAccessType(m)}</span>}
                   </td>
                   <td class="px-4 py-3">
                     <span class={`inline-block px-2 py-0.5 text-xs rounded ${m.status === 'active' ? 'bg-success/10 text-success' : 'bg-danger/10 text-danger'}`}>{m.status || 'active'}</span>
@@ -251,6 +311,31 @@ const company = await db.prepare("SELECT name, gst_number, industry, join_code, 
         if (data.success) { status.className = 'mt-2 p-2 rounded text-xs bg-success/10 border border-success/30 text-success'; status.textContent = 'Invitation sent! Share link: ' + data.invite_url; form.reset(); }
         else { status.className = 'mt-2 p-2 rounded text-xs bg-danger/10 border border-danger/30 text-danger'; status.textContent = data.error; }
       } catch { status.className = 'mt-2 p-2 rounded text-xs bg-danger/10 border border-danger/30 text-danger'; status.textContent = 'Network error'; }
+    });
+
+    // Role Edit/Save/Cancel logic
+    document.querySelectorAll('.role-form').forEach(function(form) {
+      const display = form.querySelector('.role-display');
+      const editor = form.querySelector('.role-editor');
+      const editBtn = form.querySelector('.role-edit-btn');
+      const cancelBtn = form.querySelector('.role-cancel-btn');
+      const select = form.querySelector('.role-select');
+      if (!display || !editor || !editBtn || !cancelBtn || !select) return;
+
+      // Store original value to revert on cancel
+      const originalValue = select.value;
+
+      editBtn.addEventListener('click', function() {
+        display.style.display = 'none';
+        editor.style.display = 'block';
+        select.focus();
+      });
+
+      cancelBtn.addEventListener('click', function() {
+        select.value = originalValue;
+        editor.style.display = 'none';
+        display.style.display = 'flex';
+      });
     });
   })();
   </script>

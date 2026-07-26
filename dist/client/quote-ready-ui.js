@@ -117,7 +117,6 @@
       { key: 'management_approval', label: 'Management Approval Completed' },
       { key: 'final_document_available', label: 'Final Quote Document Available' },
       { key: 'quote_value_entered', label: 'Quote Value Entered' },
-      { key: 'currency_selected', label: 'Currency Selected' },
       { key: 'submission_date_ready', label: 'Quote Submission Date Ready' },
       { key: 'customer_verified', label: 'Customer Information Verified' },
     ];

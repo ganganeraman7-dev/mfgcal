@@ -117,7 +117,7 @@ function computeStats(rfqs: any[], customerId: string) {
   for (const r of rfqs) {
     if (r.customer_id !== customerId) continue;
     totalRfqs++;
-    const val = Number(r.estimated_value) || 0;
+    const val = Number(r.total_quote_value) || Number(r.estimated_value) || 0;
     totalValue += val;
     if (val > highestRfqValue) highestRfqValue = val;
     if (r.status === 'won') { wonRfqs++; wonRevenue += val; if (!lastWonDate || r.created_at > lastWonDate) lastWonDate = r.created_at; }
@@ -152,7 +152,7 @@ function computeCurrentState(rfqs: any[], customerId: string) {
   for (const r of rfqs) {
     if (r.customer_id !== customerId) continue;
     totalRfqs++;
-    const val = Number(r.estimated_value) || 0;
+    const val = Number(r.total_quote_value) || Number(r.estimated_value) || 0;
     totalValue += val;
     if (r.status === 'won') wonRevenue += val;
     if (!lastRfqDate || r.created_at > lastRfqDate) lastRfqDate = r.created_at;
@@ -226,8 +226,8 @@ for (const c of customers) {
       if (r.customer_id !== c.id) continue;
       const d = r.created_at?.slice(0, 10) || '';
       if (d >= b.start && d <= b.end) {
-        count++; value += Number(r.estimated_value) || 0;
-        if (r.status === 'won') { wonCount++; wonRev += Number(r.estimated_value) || 0; }
+        count++; value += Number(r.total_quote_value) || Number(r.estimated_value) || 0;
+        if (r.status === 'won') { wonCount++; wonRev += Number(r.total_quote_value) || Number(r.estimated_value) || 0; }
         if (r.status === 'lost') lostCount++;
       }
     }

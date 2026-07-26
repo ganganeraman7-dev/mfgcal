@@ -110,12 +110,31 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
     .bind(rfqId, companyId).first<any>();
   if (!rfq) return json({ error: 'RFQ not found' }, 404);
 
+  // ─── ANTI-REPLAY VALIDATION ──────────────────────────────────────────────
+  // If the caller sends an expected_status (or from_status), validate it matches
+  // the actual current RFQ status. This prevents replayed/stale requests where
+  // the workflow has already advanced since the user loaded the page.
+  const expectedStatus = body.expected_status || body.from_status;
+  if (expectedStatus && expectedStatus !== rfq.status) {
+    return json({
+      error: 'Workflow state has changed since you loaded this page. Please refresh and try again.',
+      current_status: rfq.status,
+    }, 409);
+  }
+
+  // Prevent actions on terminal RFQs (except terminal outcomes handled specially)
+  const terminalStatuses = ['won', 'lost', 'cancelled', 'completed'];
+  const isTerminalTarget = terminalStatuses.includes(newStatus);
+  if (terminalStatuses.includes(rfq.status) && !isTerminalTarget) {
+    return json({ error: 'Cannot perform workflow actions on a completed or closed RFQ.' }, 409);
+  }
+
   // Permission check
   const userAccessType = resolveAccessType(user);
 
   if (isDynamic) {
     // Dynamic permission check: use the workflow engine
-    const canAct = await canUserActOnStep(db, rfqId, companyId, userAccessType);
+    const canAct = await canUserActOnStep(db, rfqId, companyId, userAccessType, user.id);
     const isTerminalAction = ['won', 'lost', 'cancelled'].includes(newStatus);
 
     // Diagnostic: log all permission context for debugging
@@ -138,20 +157,32 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
       currentStepDepartment: workflowState?.currentStep?.department_name || null,
       currentStepScreenKey: workflowState?.currentStep?.screen_key || null,
       isTerminal: workflowState?.isTerminal || false,
-      wouldDeny: !canAct && !isTerminalAction && userAccessType !== 'admin' && userAccessType !== 'business_development',
+      wouldDeny: !canAct && !isTerminalAction,
     }));
 
-    // Terminal actions are allowed for intake owners (first step) and admins
-    if (!canAct && !isTerminalAction && userAccessType !== 'admin' && userAccessType !== 'business_development') {
-      console.error('[workflow.ts PERMISSION DENIED]', JSON.stringify({
-        rfqId,
-        userId: user.id,
-        userAccessType,
-        currentStepDepartment: workflowState?.currentStep?.department_name || null,
-        canAct,
-        reason: 'canUserActOnStep returned false',
-      }));
-      return json({ error: 'You do not have permission to perform this action.' }, 403);
+    // SECURITY: canUserActOnStep now properly handles admin/BD restrictions.
+    // No separate admin/BD bypass — if canUserActOnStep denied, the user cannot act.
+    // Terminal actions (won/lost/cancelled) are a special case: they can be set from
+    // any workflow step, but ONLY by BD (RFQ lifecycle owner) or admin (if explicitly assigned).
+    if (!canAct) {
+      if (isTerminalAction) {
+        // Terminal actions: only BD or explicitly-assigned admin can set these from any step
+        const canSetTerminal = userAccessType === 'business_development' ||
+          (userAccessType === 'admin' && (rfq.assigned_to === user.id || rfq.rfq_owner_id === user.id));
+        if (!canSetTerminal) {
+          return json({ error: 'Only Business Development or the assigned admin can set workflow outcomes.' }, 403);
+        }
+      } else {
+        console.error('[workflow.ts PERMISSION DENIED]', JSON.stringify({
+          rfqId,
+          userId: user.id,
+          userAccessType,
+          currentStepDepartment: workflowState?.currentStep?.department_name || null,
+          canAct,
+          reason: 'canUserActOnStep returned false',
+        }));
+        return json({ error: 'You do not have permission to perform this action.' }, 403);
+      }
     }
   } else {
     // Legacy permission check
@@ -202,8 +233,9 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
     : (rfq.status === 'management_review' && newStatus === 'quote_ready');
   if (isApprove) {
     const approvedAt = new Date().toISOString().replace('T', ' ').slice(0, 19);
-    await db.prepare("UPDATE rfqs SET management_approved_at = ?, management_approved_by = ?, management_rejection_reason = NULL WHERE id = ? AND company_id = ?")
-      .bind(approvedAt, user.id, rfqId, companyId).run();
+    const approvalRemarks = (body.remarks as string | undefined)?.trim() || null;
+    await db.prepare("UPDATE rfqs SET management_approved_at = ?, management_approved_by = ?, management_rejection_reason = NULL, management_remarks = ? WHERE id = ? AND company_id = ?")
+      .bind(approvedAt, user.id, approvalRemarks, rfqId, companyId).run();
 
     // Lock all management_review documents
     await db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = 'management_review' AND is_locked = 0")
@@ -351,6 +383,31 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
   const updatedRfq = await db.prepare('SELECT status FROM rfqs WHERE id = ? AND company_id = ?')
     .bind(rfqId, companyId).first<{ status: string }>();
   const actualNewStatus = updatedRfq?.status || newStatus;
+
+  // Create rfq_outcomes record when RFQ is marked as Won or Lost
+  if (actualNewStatus === 'won' || actualNewStatus === 'lost') {
+    try {
+      const outcomeDate = new Date().toISOString().replace('T', ' ').slice(0, 19);
+      const businessValue = rfq.total_quote_value || rfq.estimated_value || null;
+      const lossReason = actualNewStatus === 'lost' ? (body.reason || null) : null;
+
+      await db.prepare(
+        `INSERT INTO rfq_outcomes (id, company_id, rfq_id, outcome, outcome_date, business_value, loss_reason, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        crypto.randomUUID(),
+        companyId,
+        rfqId,
+        actualNewStatus,
+        outcomeDate,
+        businessValue,
+        lossReason,
+        user.id
+      ).run();
+    } catch (e: any) {
+      console.error('[workflow API] rfq_outcomes insert failed', rfqId, e?.message);
+    }
+  }
 
   // Audit (non-critical)
   try {

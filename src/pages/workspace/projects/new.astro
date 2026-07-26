@@ -3,6 +3,7 @@ import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 import { ensureDefaultDepartments } from '../../../lib/departments';
+import { resolveCanonicalAccessType, toAccessType } from '../../../lib/workflow/template-service';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
@@ -32,37 +33,30 @@ try {
   } catch {}
 }
 
-// Map department_code → access_type for filtering users by department
-const DEPT_CODE_TO_ACCESS_TYPE: Record<string, string> = {
-  'BD': 'business_development',
-  'PD': 'product_development',
-  'MFG_ENG': 'manufacturing_engineering',
-  'TOOL_ENG': 'tool_engineering',
-  'MATERIAL': 'material',
-  'SOURCING': 'sourcing',
-  'PRICING': 'customer_pricing',
-  'MGMT': 'management',
-};
-const DEPT_NAME_TO_ACCESS_TYPE: Record<string, string> = {
-  'Business Development': 'business_development',
-  'Product Development': 'product_development',
-  'Manufacturing Engineering': 'manufacturing_engineering',
-  'Tool Engineering': 'tool_engineering',
-  'Material': 'material',
-  'Sourcing': 'sourcing',
-  'Customer Pricing': 'customer_pricing',
-  'Management': 'management',
-};
+/**
+ * Dynamically resolve department → access_type.
+ * Uses the canonical mapping from template-service to handle both legacy
+ * departments (BD→business_development) and dynamic ones (MOLD_ENGINEER→mold_engineer).
+ */
+function deptToAccessType(dept: any): string {
+  // Derive access_type from department_name (same logic as template-service)
+  const derived = toAccessType(dept.department_name);
+  // Apply canonical mapping (e.g., 'costing' → 'customer_pricing')
+  return resolveCanonicalAccessType(dept.department_name);
+}
 
 /** Get users eligible for a specific department */
 function usersForDepartment(dept: any): any[] {
-  const accessType = DEPT_CODE_TO_ACCESS_TYPE[dept.department_code] || DEPT_NAME_TO_ACCESS_TYPE[dept.department_name];
-  if (!accessType) return users;
+  const accessType = deptToAccessType(dept);
+  if (!accessType) return [];
   const filtered = users.filter((u: any) => {
+    // Primary: match by access_type (the single source of truth after refactor)
     if (u.access_type === accessType) return true;
-    const ud = (u.department || '').toLowerCase();
-    const deptName = (dept.department_name || '').toLowerCase();
-    return ud === deptName || ud.includes(deptName) || deptName.includes(ud);
+    // Secondary: also match the raw derived code (handles edge cases where
+    // canonical mapping doesn't apply, e.g. 'mold_engineer' stays 'mold_engineer')
+    const rawDerived = toAccessType(dept.department_name);
+    if (rawDerived !== accessType && u.access_type === rawDerived) return true;
+    return false;
   });
   return filtered;
 }

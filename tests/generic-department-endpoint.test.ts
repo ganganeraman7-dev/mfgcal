@@ -616,7 +616,6 @@ describe('handleDELETE — Remove Document', () => {
     db.rfqs = [{ id: RFQ_ID, company_id: COMPANY_ID, status: 'parallel_review' }];
     db.documents = [
       { id: 'doc-del', rfq_id: RFQ_ID, company_id: COMPANY_ID, source_type: 'sourcing_review', is_locked: 0, original_name: 'quote.pdf', document_name: 'Supplier Quote' },
-      { id: 'doc-locked', rfq_id: RFQ_ID, company_id: COMPANY_ID, source_type: 'sourcing_review', is_locked: 1, original_name: 'locked.pdf', document_name: 'Locked Doc' },
     ];
     db.document_versions = [
       { id: 'v1', document_id: 'doc-del', storage_path: 'docs/co/rfq/sourcing-review/doc-del_v1.pdf' },
@@ -645,6 +644,10 @@ describe('handleDELETE — Remove Document', () => {
   });
 
   it('rejects delete on locked document', async () => {
+    // Add a locked document to trigger the batch lock check
+    db.documents.push(
+      { id: 'doc-locked', rfq_id: RFQ_ID, company_id: COMPANY_ID, source_type: 'sourcing_review', is_locked: 1, original_name: 'locked.pdf', document_name: 'Locked Doc' },
+    );
     const response = await handleDELETE(db as any, storage as any, {
       params: { id: RFQ_ID, department: 'sourcing-review' },
       locals: { user: makeUser('sourcing') },
