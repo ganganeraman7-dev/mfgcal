@@ -1854,7 +1854,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         </div>
 
         <!-- Workflow Action Buttons — rendered from filteredWorkflowActions -->
-        {filteredWorkflowActions.length > 0 && !['won','lost','cancelled','completed'].includes(rfq.status) && (
+        {filteredWorkflowActions.length > 0 && !['won','lost','cancelled','completed'].includes(rfq.status) && workflowCurrentScreenKey !== 'management_approval' && effectiveStatus !== 'management_review' && (
         <div class="bg-surface-card border border-border rounded-xl p-4">
           <div class="flex items-center justify-between flex-wrap gap-3">
             <div>
@@ -3947,7 +3947,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
             <div class="p-4 space-y-3 max-h-[400px] overflow-y-auto">
               {activityLog.slice(0, 20).map((a: any) => {
                 const ts = a.created_at || a.performed_at;
-                const date = ts ? new Date(ts) : null;
+                const date = ts ? new Date(ts.includes('Z') || ts.includes('+') ? ts : ts + 'Z') : null;
                 return (
                   <div class="flex gap-3">
                     <div class="flex flex-col items-center">
@@ -3958,7 +3958,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
                       <p class="text-xs">{a.description || a.action_type || 'Activity'}</p>
                       <p class="text-[11px] text-text-muted mt-0.5">
                         {a.user_name || 'System'}
-                        {date && ` · ${date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })} ${date.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })}`}
+                        {date && ` · ${date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' })} ${date.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })}`}
                       </p>
                     </div>
                   </div>

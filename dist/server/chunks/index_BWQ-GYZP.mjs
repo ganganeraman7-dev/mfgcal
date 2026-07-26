@@ -1409,7 +1409,7 @@ var $$Index = createComponent(async ($$result, $$props, $$slots) => {
 		"lost",
 		"cancelled",
 		"completed"
-	].includes(rfq.status) && renderTemplate`<div class="bg-surface-card border border-border rounded-xl p-4"><div class="flex items-center justify-between flex-wrap gap-3"><div><h2 class="text-xs font-semibold uppercase text-text-muted">Workflow Action</h2><p class="text-xs text-text-muted mt-0.5">${filteredWorkflowActions[0] ? getWorkflowActionDescription(filteredWorkflowActions[0]) : ""}</p></div><div class="flex items-center gap-2 flex-wrap">${filteredWorkflowActions.map((action) => renderTemplate`<form method="POST"><input type="hidden" name="action" value="advance_status"><input type="hidden" name="new_status"${addAttribute(action.targetStatus, "value")}><input type="hidden" name="expected_status"${addAttribute(rfq.status, "value")}><button type="submit"${addAttribute([
+	].includes(rfq.status) && workflowCurrentScreenKey !== "management_approval" && effectiveStatus !== "management_review" && renderTemplate`<div class="bg-surface-card border border-border rounded-xl p-4"><div class="flex items-center justify-between flex-wrap gap-3"><div><h2 class="text-xs font-semibold uppercase text-text-muted">Workflow Action</h2><p class="text-xs text-text-muted mt-0.5">${filteredWorkflowActions[0] ? getWorkflowActionDescription(filteredWorkflowActions[0]) : ""}</p></div><div class="flex items-center gap-2 flex-wrap">${filteredWorkflowActions.map((action) => renderTemplate`<form method="POST"><input type="hidden" name="action" value="advance_status"><input type="hidden" name="new_status"${addAttribute(action.targetStatus, "value")}><input type="hidden" name="expected_status"${addAttribute(rfq.status, "value")}><button type="submit"${addAttribute([
 		"px-4 py-2.5 rounded-lg text-xs font-semibold transition-colors",
 		action.style === "primary" && "bg-primary hover:bg-primary-hover text-white",
 		action.style === "success" && "bg-success hover:bg-success/90 text-white",
@@ -1697,14 +1697,16 @@ var $$Index = createComponent(async ($$result, $$props, $$slots) => {
 		year: "numeric"
 	}) : "—"}</span></div><div><span class="text-text-muted block">Days Overdue</span><span class="font-bold text-danger text-sm">${bottleneck.overdue_days}</span></div><div><span class="text-text-muted block">Impact</span><span class="font-medium text-warning">Product Development Consolidation blocked</span></div></div></div>`}<!-- Activity Timeline (hidden in quote_sent — replaced by quote-submitted-ui.js timeline) -->${activityLog.length > 0 && effectiveStatus !== "quote_sent" && renderTemplate`<div class="bg-surface-card border border-border rounded-xl mb-4"><div class="p-4 border-b border-border"><h2 class="text-sm font-semibold">RFQ Timeline</h2></div><div class="p-4 space-y-3 max-h-[400px] overflow-y-auto">${activityLog.slice(0, 20).map((a) => {
 		const ts = a.created_at || a.performed_at;
-		const date = ts ? new Date(ts) : null;
+		const date = ts ? new Date(ts.includes("Z") || ts.includes("+") ? ts : ts + "Z") : null;
 		return renderTemplate`<div class="flex gap-3"><div class="flex flex-col items-center"><div class="w-2 h-2 rounded-full bg-primary mt-1.5"></div><div class="w-0.5 flex-1 bg-border"></div></div><div class="pb-3"><p class="text-xs">${a.description || a.action_type || "Activity"}</p><p class="text-[11px] text-text-muted mt-0.5">${a.user_name || "System"}${date && ` · ${date.toLocaleDateString("en-IN", {
 			day: "2-digit",
-			month: "short"
+			month: "short",
+			timeZone: "Asia/Kolkata"
 		})} ${date.toLocaleTimeString("en-IN", {
 			hour: "2-digit",
 			minute: "2-digit",
-			hour12: true
+			hour12: true,
+			timeZone: "Asia/Kolkata"
 		})}`}</p></div></div>`;
 	})}</div></div>`}<!-- Parallel Reviews Panel -->${parallelReviews.length > 0 && renderTemplate`<div class="bg-surface-card border border-border rounded-xl mb-4"><div class="p-4 border-b border-border flex items-center justify-between"><h2 class="heading-2-workspace">Parallel Reviews</h2><span class="text-xs px-2 py-0.5 bg-purple-500/10 text-purple-400 rounded-full">${parallelReviews.filter((r) => r.status === "completed").length}/${parallelReviews.length} Complete</span></div><div class="grid sm:grid-cols-2 gap-3 p-4">${parallelReviews.map((review) => {
 		return renderTemplate`<div class="border border-border rounded-lg p-3"><div class="flex items-center justify-between mb-2"><span class="text-sm font-medium">${deptLabelsMap[review.review_type] || review.review_type.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())}</span><span${addAttribute(["text-[11px] px-2 py-0.5 rounded-full font-medium capitalize", {
