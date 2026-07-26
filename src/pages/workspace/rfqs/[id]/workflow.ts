@@ -2,11 +2,9 @@ import { env } from 'cloudflare:workers';
 export const prerender = false;
 import type { APIRoute } from 'astro';
 import { resolveAccessType } from '../../../../lib/rbac';
-import { canPerformAction } from '../../../../lib/workflow/permissions';
 import { advanceWorkflow } from '../../../../lib/rfq-pipeline';
 import { logAudit, getClientIp } from '../../../../lib/audit';
 import { getRecipientsByDept, dispatch } from '../../../../lib/notifications/service';
-import { useDynamicWorkflow, getTemplateSteps } from '../../../../lib/workflow/template-service';
 import { getWorkflowState, canUserActOnStep } from '../../../../lib/workflow/engine';
 
 /**
@@ -19,22 +17,6 @@ import { getWorkflowState, canUserActOnStep } from '../../../../lib/workflow/eng
  * When dynamic workflow is enabled (feature flag ON), actions are resolved from
  * the template. The legacy ACTION_MAP is used only when the flag is OFF.
  */
-
-// Legacy action → status map (used when dynamic workflow is OFF)
-const LEGACY_ACTION_MAP: Record<string, string> = {
-  advance_mgmt: 'management_review',
-  advance_reviewing: 'reviewing',
-  advance_parallel: 'parallel_review',
-  advance_costing: 'costing',
-  approve: 'quote_ready',
-  reject: 'costing',
-  send_back_pd: 'reviewing',
-  send_back_pricing: 'costing',
-  resubmit_to_mgmt: 'management_review',
-  submit_quote: 'quote_sent',
-  mark_won: 'won',
-  mark_lost: 'lost',
-};
 
 export const POST: APIRoute = async ({ params, request, locals }) => {
   const db = env.DB;
@@ -55,50 +37,46 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
   }
 
   const action = body.action as string;
-  const isDynamic = await useDynamicWorkflow(db, companyId);
 
   // Resolve target status based on engine mode
   let newStatus: string;
-  if (isDynamic) {
-    // ─── DYNAMIC ENGINE PATH ─────────────────────────────────────────────
-    // The dynamic engine determines progression SOLELY from:
-    //   workflow_instances.current_step_id → current_sequence → resolveNextSteps()
-    //
-    // Legacy status codes (management_review, costing, quote_ready, etc.) are NEVER
-    // used to select the next step. Only explicit step_ids or '__advance_next__' are valid.
-    //
-    // Special actions (reject, send_back) need backward navigation — these use
-    // engine-level step resolution, not legacy status codes.
-    // ─────────────────────────────────────────────────────────────────────
 
-    // If caller provides an explicit step_id, use it directly (trusted)
-    if (body.step_id) {
-      newStatus = body.step_id;
-    }
-    // Terminal actions bypass step progression entirely
-    else if (action === 'mark_won' || body.new_status === 'won') {
-      newStatus = 'won';
-    } else if (action === 'mark_lost' || body.new_status === 'lost') {
-      newStatus = 'lost';
-    } else if (body.new_status === 'cancelled') {
-      newStatus = 'cancelled';
-    }
-    // Backward/special actions: reject, send_back — resolved to specific step via engine
-    else if (action === 'reject' || action === 'send_back_pricing') {
-      // Management rejects → go back to the Commercial/cost_entry step (previous step)
-      newStatus = '__go_back_one__';
-    } else if (action === 'send_back_pd') {
-      // Management sends back to PD → go back two steps
-      newStatus = '__go_back_two__';
-    }
-    // ALL forward actions use the engine's natural next step:
-    // advance, advance_mgmt, advance_reviewing, advance_parallel,
-    // advance_costing, approve, submit_quote, resubmit_to_mgmt
-    else {
-      newStatus = '__advance_next__';
-    }
-  } else {
-    newStatus = body.new_status || LEGACY_ACTION_MAP[action];
+  // ─── DYNAMIC ENGINE PATH ─────────────────────────────────────────────
+  // The dynamic engine determines progression SOLELY from:
+  //   workflow_instances.current_step_id → current_sequence → resolveNextSteps()
+  //
+  // Legacy status codes (management_review, costing, quote_ready, etc.) are NEVER
+  // used to select the next step. Only explicit step_ids or '__advance_next__' are valid.
+  //
+  // Special actions (reject, send_back) need backward navigation — these use
+  // engine-level step resolution, not legacy status codes.
+  // ─────────────────────────────────────────────────────────────────────
+
+  // If caller provides an explicit step_id, use it directly (trusted)
+  if (body.step_id) {
+    newStatus = body.step_id;
+  }
+  // Terminal actions bypass step progression entirely
+  else if (action === 'mark_won' || body.new_status === 'won') {
+    newStatus = 'won';
+  } else if (action === 'mark_lost' || body.new_status === 'lost') {
+    newStatus = 'lost';
+  } else if (body.new_status === 'cancelled') {
+    newStatus = 'cancelled';
+  }
+  // Backward/special actions: reject, send_back — resolved to specific step via engine
+  else if (action === 'reject' || action === 'send_back_pricing') {
+    // Management rejects → go back to the Commercial/cost_entry step (previous step)
+    newStatus = '__go_back_one__';
+  } else if (action === 'send_back_pd') {
+    // Management sends back to PD → go back two steps
+    newStatus = '__go_back_two__';
+  }
+  // ALL forward actions use the engine's natural next step:
+  // advance, advance_mgmt, advance_reviewing, advance_parallel,
+  // advance_costing, approve, submit_quote, resubmit_to_mgmt
+  else {
+    newStatus = '__advance_next__';
   }
 
   if (!newStatus) {
@@ -132,86 +110,64 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
   // Permission check
   const userAccessType = resolveAccessType(user);
 
-  if (isDynamic) {
-    // Dynamic permission check: use the workflow engine
-    const canAct = await canUserActOnStep(db, rfqId, companyId, userAccessType, user.id);
-    const isTerminalAction = ['won', 'lost', 'cancelled'].includes(newStatus);
+  // Dynamic permission check: use the workflow engine
+  const canAct = await canUserActOnStep(db, rfqId, companyId, userAccessType, user.id);
+  const isTerminalAction = ['won', 'lost', 'cancelled'].includes(newStatus);
 
-    // Diagnostic: log all permission context for debugging
-    const workflowState = await getWorkflowState(db, rfqId, companyId);
-    console.log('[workflow.ts PERMISSION DEBUG]', JSON.stringify({
-      rfqId,
-      userId: user.id,
-      userEmail: user.email,
-      userAccessType,
-      userRawAccessType: user.access_type,
-      action,
-      newStatus,
-      isDynamic,
-      canAct,
-      isTerminalAction,
-      rfqStatus: rfq.status,
-      workflowInstanceId: workflowState?.instance?.id || null,
-      currentStepId: workflowState?.instance?.current_step_id || null,
-      currentSequence: workflowState?.instance?.current_sequence || null,
-      currentStepDepartment: workflowState?.currentStep?.department_name || null,
-      currentStepScreenKey: workflowState?.currentStep?.screen_key || null,
-      isTerminal: workflowState?.isTerminal || false,
-      wouldDeny: !canAct && !isTerminalAction,
-    }));
+  // Diagnostic: log all permission context for debugging
+  const workflowState = await getWorkflowState(db, rfqId, companyId);
+  console.log('[workflow.ts PERMISSION DEBUG]', JSON.stringify({
+    rfqId,
+    userId: user.id,
+    userEmail: user.email,
+    userAccessType,
+    userRawAccessType: user.access_type,
+    action,
+    newStatus,
+    canAct,
+    isTerminalAction,
+    rfqStatus: rfq.status,
+    workflowInstanceId: workflowState?.instance?.id || null,
+    currentStepId: workflowState?.instance?.current_step_id || null,
+    currentSequence: workflowState?.instance?.current_sequence || null,
+    currentStepDepartment: workflowState?.currentStep?.department_name || null,
+    currentStepScreenKey: workflowState?.currentStep?.screen_key || null,
+    isTerminal: workflowState?.isTerminal || false,
+    wouldDeny: !canAct && !isTerminalAction,
+  }));
 
-    // SECURITY: canUserActOnStep now properly handles admin/BD restrictions.
-    // No separate admin/BD bypass — if canUserActOnStep denied, the user cannot act.
-    // Terminal actions (won/lost/cancelled) are a special case: they can be set from
-    // any workflow step, but ONLY by BD (RFQ lifecycle owner) or admin (if explicitly assigned).
-    if (!canAct) {
-      if (isTerminalAction) {
-        // Terminal actions: only BD or explicitly-assigned admin can set these from any step
-        const canSetTerminal = userAccessType === 'business_development' ||
-          (userAccessType === 'admin' && (rfq.assigned_to === user.id || rfq.rfq_owner_id === user.id));
-        if (!canSetTerminal) {
-          return json({ error: 'Only Business Development or the assigned admin can set workflow outcomes.' }, 403);
-        }
-      } else {
-        console.error('[workflow.ts PERMISSION DENIED]', JSON.stringify({
-          rfqId,
-          userId: user.id,
-          userAccessType,
-          currentStepDepartment: workflowState?.currentStep?.department_name || null,
-          canAct,
-          reason: 'canUserActOnStep returned false',
-        }));
-        return json({ error: 'You do not have permission to perform this action.' }, 403);
+  // SECURITY: canUserActOnStep now properly handles admin/BD restrictions.
+  // No separate admin/BD bypass — if canUserActOnStep denied, the user cannot act.
+  // Terminal actions (won/lost/cancelled) are a special case: they can be set from
+  // any workflow step, but ONLY by BD (RFQ lifecycle owner) or admin (if explicitly assigned).
+  if (!canAct) {
+    if (isTerminalAction) {
+      // Terminal actions: only BD or explicitly-assigned admin can set these from any step
+      const canSetTerminal = userAccessType === 'business_development' ||
+        (userAccessType === 'admin' && (rfq.assigned_to === user.id || rfq.rfq_owner_id === user.id));
+      if (!canSetTerminal) {
+        return json({ error: 'Only Business Development or the assigned admin can set workflow outcomes.' }, 403);
       }
-    }
-  } else {
-    // Legacy permission check
-    // Special case: allow resubmit to management after send-back (PD or Pricing)
-    const isResubmitToMgmt = (rfq.status === 'reviewing' || rfq.status === 'costing') 
-      && newStatus === 'management_review' 
-      && rfq.management_rejection_reason;
-    
-    if (!isResubmitToMgmt && !canPerformAction({ currentStatus: rfq.status, userAccessType, userId: user.id, assignedUserId: rfq.assigned_to || rfq.rfq_owner_id || null }, newStatus)) {
+    } else {
+      console.error('[workflow.ts PERMISSION DENIED]', JSON.stringify({
+        rfqId,
+        userId: user.id,
+        userAccessType,
+        currentStepDepartment: workflowState?.currentStep?.department_name || null,
+        canAct,
+        reason: 'canUserActOnStep returned false',
+      }));
       return json({ error: 'You do not have permission to perform this action.' }, 403);
     }
-
-    // For resubmit, verify user is the stage owner
-    if (isResubmitToMgmt) {
-      const expectedType = rfq.status === 'reviewing' ? 'product_development' : 'customer_pricing';
-      if (userAccessType !== expectedType && userAccessType !== 'admin') {
-        return json({ error: 'You do not have permission to perform this action.' }, 403);
-      }
-    }
   }
+  // If canAct is true, fall through to side-effects and workflow advancement below.
 
-  // ─── Side Effects (action-based for dynamic, status-based for legacy) ────────
+  // ─── Side Effects (action-based) ──────────────────────────────────────────
   // These handle document locking, approval recording, validation, etc.
-  // In dynamic mode, we check by `action` (semantic intent) rather than legacy status codes.
+  // We check by `action` (semantic intent) rather than legacy status codes.
 
   // Customer Pricing → Management Review: validate and lock documents
-  const isAdvanceToMgmt = isDynamic
-    ? (action === 'advance_mgmt')
-    : (rfq.status === 'costing' && newStatus === 'management_review');
+  const isAdvanceToMgmt = action === 'advance_mgmt';
   if (isAdvanceToMgmt) {
     // Check minimum 1 customer pricing document
     const cpDocCount = await db.prepare(
@@ -228,9 +184,7 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
   }
 
   // Management Review → Approve: record approval and lock documents
-  const isApprove = isDynamic
-    ? (action === 'approve')
-    : (rfq.status === 'management_review' && newStatus === 'quote_ready');
+  const isApprove = action === 'approve';
   if (isApprove) {
     const approvedAt = new Date().toISOString().replace('T', ' ').slice(0, 19);
     const approvalRemarks = (body.remarks as string | undefined)?.trim() || null;
@@ -243,11 +197,8 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
   }
 
   // Resubmit to Management (after send-back correction): clear rejection reason
-  const isResubmitToMgmt = isDynamic
-    ? (action === 'resubmit_to_mgmt' && rfq.management_rejection_reason)
-    : ((rfq.status === 'reviewing' || rfq.status === 'costing') && newStatus === 'management_review' && rfq.management_rejection_reason);
+  const isResubmitToMgmt = action === 'resubmit_to_mgmt' && rfq.management_rejection_reason;
   if (isResubmitToMgmt) {
-    const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
     await db.prepare("UPDATE rfqs SET management_rejection_reason = NULL WHERE id = ? AND company_id = ?")
       .bind(rfqId, companyId).run();
 
@@ -267,16 +218,13 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
   }
 
   // Management Review → Send back: require reason
-  const isSendBack = isDynamic
-    ? (action === 'reject' || action === 'send_back_pd' || action === 'send_back_pricing')
-    : (rfq.status === 'management_review' && (newStatus === 'costing' || newStatus === 'reviewing'));
+  const isSendBack = action === 'reject' || action === 'send_back_pd' || action === 'send_back_pricing';
   if (isSendBack) {
     const reason = body.reason as string | undefined;
     if (!reason || reason.trim().length === 0) {
       return json({ error: 'A reason is required when sending back for revision.' }, 400);
     }
 
-    const rejectedAt = new Date().toISOString().replace('T', ' ').slice(0, 19);
     await db.prepare("UPDATE rfqs SET management_rejection_reason = ?, management_approved_at = NULL, management_approved_by = NULL WHERE id = ? AND company_id = ?")
       .bind(reason.trim(), rfqId, companyId).run();
 
@@ -296,9 +244,7 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
   }
 
   // Quote Ready → Quote Sent: lock documents, record submission timestamp, finalize quote value
-  const isSubmitQuote = isDynamic
-    ? (action === 'submit_quote')
-    : (rfq.status === 'quote_ready' && newStatus === 'quote_sent');
+  const isSubmitQuote = action === 'submit_quote';
   if (isSubmitQuote) {
     const submittedAt = new Date().toISOString().replace('T', ' ').slice(0, 19);
 
@@ -369,11 +315,8 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
   }
 
   // Perform the transition
-  // Dynamic engine: pass the signal directly. '__advance_next__' = forward, '__go_back_*' = backward.
-  // Legacy engine: pass the resolved legacy status code.
-  const transitionTarget = isDynamic
-    ? newStatus  // Pass signal as-is: __advance_next__, __go_back_one__, __go_back_two__, step_id, or terminal
-    : newStatus; // Legacy status code (management_review, costing, etc.)
+  // Pass the signal directly: '__advance_next__' = forward, '__go_back_*' = backward, step_id, or terminal.
+  const transitionTarget = newStatus;
   const result = await advanceWorkflow(db, rfqId, rfq.status, transitionTarget, user.id, companyId);
   if (!result.success) {
     return json({ error: result.error || 'Transition failed.' }, 400);

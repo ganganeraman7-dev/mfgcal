@@ -27,7 +27,7 @@ import {
   nextAction as computeNextAction,
   daysInStage as computeDaysInStage,
 } from '../lib/pd-monitor';
-import { useDynamicWorkflow, getDepartmentLabelsMap } from '../lib/workflow/template-service';
+import { getDepartmentLabelsMap } from '../lib/workflow/template-service';
 
 interface Props {
   user: any;
@@ -37,11 +37,8 @@ const { user, db } = Astro.props;
 const companyId = user.company_id;
 const today = todayIST();
 
-// Dynamic labels: resolve department display names from template when feature flag is ON
-const isDynamic = await useDynamicWorkflow(db, companyId);
-const deptLabelsMap: Record<string, string> | undefined = isDynamic
-  ? await getDepartmentLabelsMap(db, companyId)
-  : undefined;
+// Dynamic labels: resolve department display names from template
+const deptLabelsMap: Record<string, string> = await getDepartmentLabelsMap(db, companyId);
 
 // PD owns these workflow stages.
 const PD_STATUS_SQL = "('reviewing','parallel_review','consolidation')";

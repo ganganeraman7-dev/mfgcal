@@ -1,5 +1,4 @@
 import { materials } from './materials';
-import type { MaterialGroup } from './materials';
 
 export interface MaterialDropdownOptions {
   container: HTMLElement;
@@ -7,8 +6,6 @@ export interface MaterialDropdownOptions {
 }
 
 export function createMaterialDropdown({ container, onSelect }: MaterialDropdownOptions) {
-  const allItems = materials.flatMap(g => g.items.map(i => ({ ...i, group: g.group })));
-
   container.innerHTML = `
     <div class="material-dropdown relative">
       <input id="matSearch" type="text" autocomplete="off" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="Search material (e.g. SS304, DP600)" />

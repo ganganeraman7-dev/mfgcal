@@ -7,11 +7,11 @@ import { isOverdue as checkOverdue, todayIST, addDays, formatRfqValue, isRfqValu
 import { formatCurrency } from '../../../../lib/currency';
 import { REVIEW_CATEGORIES, STATUS_LABELS, STATUS_COLORS, computeCompletion, canTransitionToQuoteReady, canTransitionToQuoteSent, isCategoryFullyComplete, getCategoryLabel, type ReviewCategoryRow, type ReviewActivityRow } from '../../../../lib/costing-workflow';
 import { logAudit, getClientIp } from '../../../../lib/audit';
-import { getVisibleActions, canPerformAction, getVisibleActionsDynamic, canPerformActionDynamic } from '../../../../lib/workflow/permissions';
+import { getVisibleActionsDynamic, canPerformActionDynamic } from '../../../../lib/workflow/permissions';
 import { getStageLabel } from '../../../../lib/rfq-pipeline';
 import { resolveAccessType, canEditRfqHeader } from '../../../../lib/rbac';
 import { calculateReminderStatus, canSendReminder, canEscalate, getReminderHistory, type ReminderStatus, type ReminderHistoryEntry } from '../../../../lib/reminders/service';
-import { useDynamicWorkflow, getDepartmentLabelsMap, getParallelDepartments, buildOwnerMapFromTemplate, toDepartmentSlug, toDepartmentDomId, buildDeptCodeMapFromTemplate, getTemplateSteps, toAccessType, resolveCanonicalAccessType, resolveEffectiveStatus, resolveEffectiveAccessType, SCREEN_KEY_TO_LEGACY_STATUS } from '../../../../lib/workflow/template-service';
+import { getDepartmentLabelsMap, getParallelDepartments, buildOwnerMapFromTemplate, toDepartmentSlug, toDepartmentDomId, buildDeptCodeMapFromTemplate, getTemplateSteps, toAccessType, resolveCanonicalAccessType, resolveEffectiveStatus, resolveEffectiveAccessType, SCREEN_KEY_TO_LEGACY_STATUS } from '../../../../lib/workflow/template-service';
 import { getWorkflowState } from '../../../../lib/workflow/engine';
 
 const user = Astro.locals.user!;
@@ -82,16 +82,12 @@ if (deptTargetRows.some(r => r.assigned_to)) {
 }
 
 // Feature flag + department labels (used by POST handlers and template rendering)
-let isDynamic = false;
+const isDynamic = true; // Dynamic workflow is always ON (all companies)
 let deptLabelsMap: Record<string, string> = { manufacturing_engineering: 'Manufacturing Engineering', tool_engineering: 'Tool Engineering', material: 'Material', sourcing: 'Sourcing' };
 try {
-  isDynamic = await useDynamicWorkflow(db, user.company_id!);
-  if (isDynamic) {
-    deptLabelsMap = await getDepartmentLabelsMap(db, user.company_id!);
-  }
+  deptLabelsMap = await getDepartmentLabelsMap(db, user.company_id!);
 } catch (e) {
-  // Template tables may not exist yet — fall back to legacy mode
-  isDynamic = false;
+  // Template tables may not exist yet — fall back to defaults
 }
 
 // Load template steps for dynamic workflow progress rendering
@@ -100,23 +96,22 @@ let dynamicWorkflowSteps: { id: string; department_name: string; sequence: numbe
 let workflowCurrentStepId: string | null = null;
 let workflowCurrentSequence: number | null = null;
 let workflowCurrentScreenKey: string | null = null;
-if (isDynamic) {
-  try {
-    const steps = await getTemplateSteps(db, user.company_id!);
-    dynamicWorkflowSteps = steps;
-  } catch {}
-  // Load workflow_instances.current_step_id — the single source of truth for stage identity.
-  // This MUST NOT be derived from rfq.status or department_name matching.
-  try {
-    const wfState = await getWorkflowState(db, rfqId, user.company_id!);
-    if (wfState && wfState.instance && wfState.currentStep) {
-      workflowCurrentStepId = wfState.instance.current_step_id;
-      workflowCurrentSequence = wfState.instance.current_sequence;
-      workflowCurrentScreenKey = wfState.currentStep.screen_key || null;
-    }
-  } catch (e) {
-    console.error('[RFQ Detail] Failed to load workflow state', JSON.stringify({ rfqId, error: (e as any)?.message }));
+try {
+  const steps = await getTemplateSteps(db, user.company_id!);
+  dynamicWorkflowSteps = steps;
+} catch {}
+// Load workflow_instances.current_step_id — the single source of truth for stage identity.
+// This MUST NOT be derived from rfq.status or department_name matching.
+try {
+  const wfState = await getWorkflowState(db, rfqId, user.company_id!);
+  if (wfState && wfState.instance && wfState.currentStep) {
+    workflowCurrentStepId = wfState.instance.current_step_id;
+    workflowCurrentSequence = wfState.instance.current_sequence;
+    workflowCurrentScreenKey = wfState.currentStep.screen_key || null;
   }
+} catch (e) {
+  console.error('[RFQ Detail] Failed to load workflow state', JSON.stringify({ rfqId, error: (e as any)?.message }));
+}
 
   // ─── EARLY SCREEN_KEY FALLBACK ────────────────────────────────────────────
   // Correct screen_key for steps that weren't seeded correctly by migration 072.
@@ -157,7 +152,6 @@ if (isDynamic) {
       }
     }
   }
-}
 
 // Handle POST actions
 if (Astro.request.method === 'POST') {
@@ -374,8 +368,8 @@ if (Astro.request.method === 'POST') {
           hasPermission = true;
         }
       } else {
-        const permAccess = resolveAccessType(user);
-        hasPermission = canPerformAction({ currentStatus: permStatus, userAccessType: permAccess as any, userId: user.id, assignedUserId: rfq.assigned_to || rfq.rfq_owner_id || null }, newStatus);
+        // Legacy permission path removed — all companies use dynamic workflow (migrations 078/079)
+        hasPermission = false;
       }
       if (!hasPermission) {
         return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('You do not have permission to perform this action.')}`);
@@ -1427,12 +1421,7 @@ try {
         userAccessType: userAccessType,
         userId: user.id,
       })
-    : getVisibleActions({
-        currentStatus: effectiveStatus,
-        userAccessType: effectiveAccessType as any,
-        userId: user.id,
-        assignedUserId: rfq.assigned_to || rfq.rfq_owner_id || null,
-      });
+    : []; // Legacy path removed — all companies use dynamic workflow (migrations 078/079)
 } catch (e: any) {
   console.error('[RFQ Detail] Failed to compute workflow actions', JSON.stringify({ rfqId, isDynamic, effectiveStatus, error: e?.message || String(e) }));
   workflowActions = [];

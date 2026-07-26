@@ -16,20 +16,17 @@ const user = Astro.locals.user!;
 const db = env.DB;
 import { getWorkflowRole } from '../../lib/rbac';
 import { getUserTier } from '../../lib/workspaces';
-import { getKpiProfile, useDynamicWorkflow } from '../../lib/workflow/template-service';
+import { getKpiProfile } from '../../lib/workflow/template-service';
 const wfRole = getWorkflowRole(user);
 const userTier = getUserTier(user.role);
 const isDeptUser = userTier === 'department';
 
 // Template-driven dashboard routing (Task #12)
-const isDynamicKpi = await useDynamicWorkflow(db, user.company_id);
 let kpiProfile: string = 'generic';
-if (isDynamicKpi) {
-  if (['management', 'admin', 'read_only'].includes(wfRole)) {
-    kpiProfile = 'approval';
-  } else {
-    kpiProfile = await getKpiProfile(db, user.company_id, wfRole);
-  }
+if (['management', 'admin', 'read_only'].includes(wfRole)) {
+  kpiProfile = 'approval';
+} else {
+  kpiProfile = await getKpiProfile(db, user.company_id, wfRole);
 }
 
 // Role-specific queries
@@ -56,29 +53,6 @@ if (wfRole === 'business_development') {
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status IN ('reviewing','parallel_review','consolidation') AND quote_submission_due_date < ${DATE_NOW_IST}`).bind(user.company_id).first<{c:number}>(),
   ]);
   roleData = { assigned: assigned?.c||0, preparation: preparation?.c||0, consolidation: consolidation?.c||0, clarifications: clarifications?.c||0, rejections: rejections?.c||0, overdue: overdue?.c||0 };
-} else if (!isDynamicKpi && await (async () => {
-  const DEPT_REVIEWER_ROLES = ['manufacturing_engineering','tool_engineering','material','sourcing'];
-  try {
-    // NOTE: workflow_template_steps.department_id is NOT a FK to departments.id.
-    // Resolution goes through wts.department_name directly.
-    const r = await db.prepare(
-      `SELECT COUNT(*) as cnt FROM workflow_template_steps wts
-       JOIN workflow_templates wt ON wts.template_id = wt.id
-       WHERE wt.company_id = ? AND wt.is_active = 1 AND wts.is_parallel = 1
-         AND LOWER(REPLACE(wts.department_name, ' ', '_')) = ?`
-    ).bind(user.company_id, wfRole).first<{ cnt: number }>();
-    if ((r?.cnt || 0) > 0) return true;
-    // No active template found — fall back to hardcoded department list
-    return DEPT_REVIEWER_ROLES.includes(wfRole);
-  } catch { return DEPT_REVIEWER_ROLES.includes(wfRole); }
-})()) {
-  const [myAssigned, myProgress, myCompleted, myOverdue] = await Promise.all([
-    db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to = ? AND company_id = ? AND status = 'assigned'`).bind(user.id, user.company_id).first<{c:number}>().catch(()=>({c:0})),
-    db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to = ? AND company_id = ? AND status = 'in_progress'`).bind(user.id, user.company_id).first<{c:number}>().catch(()=>({c:0})),
-    db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to = ? AND company_id = ? AND status = 'completed'`).bind(user.id, user.company_id).first<{c:number}>().catch(()=>({c:0})),
-    db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to = ? AND company_id = ? AND status IN ('assigned','in_progress') AND target_date < ${DATE_NOW_IST}`).bind(user.id, user.company_id).first<{c:number}>().catch(()=>({c:0})),
-  ]);
-  roleData = { assigned: myAssigned?.c||0, inProgress: myProgress?.c||0, completed: myCompleted?.c||0, overdue: myOverdue?.c||0 };
 } else if (wfRole === 'customer_pricing') {
   const [awaitingCost, awaitingQuote, submitted] = await Promise.all([
     db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'costing'`).bind(user.company_id).first<{c:number}>(),
@@ -87,9 +61,6 @@ if (wfRole === 'business_development') {
   ]);
   roleData = { awaitingCost: awaitingCost?.c||0, awaitingQuote: awaitingQuote?.c||0, submitted: submitted?.c||0 };
 }
-
-// Determine if this user is a department reviewer (for dashboard component routing)
-const isDeptReviewerRole = roleData.assigned !== undefined && roleData.inProgress !== undefined && wfRole !== 'business_development' && wfRole !== 'product_development' && wfRole !== 'customer_pricing' && wfRole !== 'management' && wfRole !== 'admin' && wfRole !== 'read_only';
 
 // KPI queries — only for admin/management (department users see only their own work)
 let totalRfqs: {c:number}|null = null, activeRfqs: {c:number}|null = null, dueThisWeek: {c:number}|null = null, overdueRfqs: {c:number}|null = null, wonRfqs: {c:number}|null = null, lostRfqs: {c:number}|null = null;
@@ -209,22 +180,14 @@ function humanizeActivity(desc: string): string {
     </div>
 
     <!-- ROLE-BASED KPIs -->
-    {isDynamicKpi ? (
+    {
       kpiProfile === 'intake' ? <BdDashboard user={user} db={db} /> :
       kpiProfile === 'technical' ? <PdDashboard user={user} db={db} /> :
       kpiProfile === 'reviewer' ? <DeptReviewerDashboard user={user} db={db} deptType={wfRole} /> :
       kpiProfile === 'pricing' ? <PricingDashboard user={user} db={db} /> :
       kpiProfile === 'approval' ? <MgmtDashboard user={user} db={db} /> :
       <DeptReviewerDashboard user={user} db={db} deptType={wfRole} />
-    ) : (
-      <>
-        {wfRole === 'business_development' && <BdDashboard user={user} db={db} />}
-        {wfRole === 'product_development' && <PdDashboard user={user} db={db} />}
-        {isDeptReviewerRole && <DeptReviewerDashboard user={user} db={db} deptType={wfRole} />}
-        {wfRole === 'customer_pricing' && <PricingDashboard user={user} db={db} />}
-        {(wfRole === 'management' || wfRole === 'admin' || wfRole === 'read_only') && <MgmtDashboard user={user} db={db} />}
-      </>
-    )}
+    }
 
   </div>
 

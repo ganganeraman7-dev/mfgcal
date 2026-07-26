@@ -4,7 +4,7 @@
   const section = document.getElementById('parallel-review-readiness');
   if (!section) return;
   const rfqId = section.dataset.rfqId;
-  const API_URL = `/workspace/rfqs/${rfqId}/documents/department-handoff`;
+  const API_URL = `/workspace/rfqs/${rfqId}/documents/department-handoff/`;
 
   // Find the "Send to Department Review" advance button
   const advanceForms = document.querySelectorAll('form');

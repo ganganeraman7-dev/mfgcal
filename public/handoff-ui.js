@@ -6,7 +6,7 @@
   const deptList = document.getElementById('handoff-dept-list');
   if (!deptList) return;
 
-  const API_URL = `/workspace/rfqs/${rfqId}/documents/department-handoff`;
+  const API_URL = `/workspace/rfqs/${rfqId}/documents/department-handoff/`;
   const DOC_URL = `/workspace/rfqs/${rfqId}/documents`;
   const ALLOWED_EXT = new Set(['pdf','xlsx','xls','docx','doc','step','stp','dxf','dwg','zip','rar','7z','png','jpg','jpeg','gif','bmp','tif','tiff','pptx','csv']);
   const MAX_SIZE = 50 * 1024 * 1024;

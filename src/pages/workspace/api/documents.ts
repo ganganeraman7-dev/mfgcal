@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 export const prerender = false;
 import type { APIRoute } from 'astro';
-import { uploadDocument, downloadDocument, searchDocuments, getVersionHistory, getDocumentMetrics } from '../../../lib/documents/service';
+import { uploadDocument, searchDocuments, getVersionHistory, getDocumentMetrics } from '../../../lib/documents/service';
 
 const json = (d: any, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json' } });
 

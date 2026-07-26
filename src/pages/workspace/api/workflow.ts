@@ -1,10 +1,10 @@
 import { env } from 'cloudflare:workers';
 export const prerender = false;
 import type { APIRoute } from 'astro';
-import { transitionRfqStatus, transitionTaskStatus, managementAction, createRevision, recordOutcome } from '../../../lib/workflow/service';
+import { transitionTaskStatus, managementAction, createRevision, recordOutcome } from '../../../lib/workflow/service';
 import { getWorkflowRole, resolveAccessType } from '../../../lib/rbac';
-import { canPerformAction, canPerformActionDynamic, isWorkflowOwnerDynamic } from '../../../lib/workflow/permissions';
-import { useDynamicWorkflow } from '../../../lib/workflow/template-service';
+import { canPerformActionDynamic, isWorkflowOwnerDynamic } from '../../../lib/workflow/permissions';
+import { advanceWorkflow } from '../../../lib/rfq-pipeline';
 
 const json = (d: any, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json' } });
 
@@ -27,7 +27,6 @@ export const POST: APIRoute = async ({ locals, request }) => {
   try {
     const dept = getWorkflowRole(user).toUpperCase() as any;
     const userAccessType = resolveAccessType(user);
-    const isDynamic = await useDynamicWorkflow(db, companyId);
 
     if (action === 'transition') {
       if (!body.rfq_id || !body.to_status) return json({ error: 'Missing rfq_id or to_status' }, 400);
@@ -42,24 +41,14 @@ export const POST: APIRoute = async ({ locals, request }) => {
         return json({ error: 'Workflow state has changed. Please refresh and try again.' }, 409);
       }
 
-      if (isDynamic) {
-        const hasPermission = await canPerformActionDynamic(db, {
-          rfqId: body.rfq_id, companyId, userAccessType, userId: user.id,
-        }, body.to_status);
-        if (!hasPermission) {
-          return json({ error: 'You do not have permission to perform this transition.' }, 403);
-        }
-      } else {
-        const hasPermission = canPerformAction({
-          currentStatus: rfq.status, userAccessType: userAccessType as any,
-          userId: user.id, assignedUserId: rfq.assigned_to || rfq.rfq_owner_id || null,
-        }, body.to_status);
-        if (!hasPermission) {
-          return json({ error: 'You do not have permission to perform this transition.' }, 403);
-        }
+      const hasPermission = await canPerformActionDynamic(db, {
+        rfqId: body.rfq_id, companyId, userAccessType, userId: user.id,
+      }, body.to_status);
+      if (!hasPermission) {
+        return json({ error: 'You do not have permission to perform this transition.' }, 403);
       }
 
-      const result = await transitionRfqStatus(db, env, body.rfq_id, body.to_status, user.id, dept, companyId, body.reason);
+      const result = await advanceWorkflow(db, body.rfq_id, rfq.status, body.to_status, user.id, companyId);
       return json(result, result.success ? 200 : 400);
     }
 
@@ -91,22 +80,11 @@ export const POST: APIRoute = async ({ locals, request }) => {
         .bind(body.rfq_id, companyId).first<{ status: string }>();
       if (!rfq) return json({ error: 'RFQ not found' }, 404);
 
-      if (isDynamic) {
-        const hasPermission = await isWorkflowOwnerDynamic(db, {
-          rfqId: body.rfq_id, companyId, userAccessType, userId: user.id,
-        });
-        if (!hasPermission) {
-          return json({ error: 'You do not have permission to perform this management action.' }, 403);
-        }
-      } else {
-        // Legacy: only management or admin can approve/reject
-        if (userAccessType !== 'management' && userAccessType !== 'admin') {
-          return json({ error: 'Only Management can perform this action.' }, 403);
-        }
-        // Verify RFQ is actually in management_review state
-        if (rfq.status !== 'management_review') {
-          return json({ error: 'RFQ is not in management review state.' }, 409);
-        }
+      const hasPermission = await isWorkflowOwnerDynamic(db, {
+        rfqId: body.rfq_id, companyId, userAccessType, userId: user.id,
+      });
+      if (!hasPermission) {
+        return json({ error: 'You do not have permission to perform this management action.' }, 403);
       }
 
       const result = await managementAction(db, env, body.rfq_id, body.mgmt_action, user.id, companyId, body.reason);
@@ -133,19 +111,12 @@ export const POST: APIRoute = async ({ locals, request }) => {
     if (action === 'outcome') {
       if (!body.rfq_id || !body.outcome) return json({ error: 'Missing rfq_id or outcome' }, 400);
 
-      // ─── AUTHORIZATION: Only BD, admin, or current step owner can record outcomes ──
-      if (isDynamic) {
-        const hasPermission = await canPerformActionDynamic(db, {
-          rfqId: body.rfq_id, companyId, userAccessType, userId: user.id,
-        }, body.outcome);
-        if (!hasPermission) {
-          return json({ error: 'You do not have permission to record this outcome.' }, 403);
-        }
-      } else {
-        // Legacy: only BD or admin can record outcomes
-        if (userAccessType !== 'business_development' && userAccessType !== 'admin') {
-          return json({ error: 'Only Business Development can record outcomes.' }, 403);
-        }
+      // ─── AUTHORIZATION: Only current step owner can record outcomes ──
+      const hasPermission = await canPerformActionDynamic(db, {
+        rfqId: body.rfq_id, companyId, userAccessType, userId: user.id,
+      }, body.outcome);
+      if (!hasPermission) {
+        return json({ error: 'You do not have permission to record this outcome.' }, 403);
       }
 
       // Verify RFQ exists

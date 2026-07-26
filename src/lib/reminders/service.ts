@@ -13,7 +13,7 @@
  */
 
 import type { AccessType } from '../rbac';
-import { dispatch, getRecipientById, getDeptHead } from '../notifications/service';
+import { getDeptHead } from '../notifications/service';
 import { sendEmail } from '../email';
 
 // ============================================================

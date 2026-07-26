@@ -12,7 +12,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { generateActionsFromStep, type WorkflowAction } from '../src/lib/workflow/permissions';
+import { generateActionsFromStep } from '../src/lib/workflow/permissions';
 
 // ─── Step Factories ──────────────────────────────────────────────────────────
 

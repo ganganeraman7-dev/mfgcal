@@ -1,4 +1,3 @@
-import { env } from 'cloudflare:workers';
 /**
  * Reminder & Escalation Cron Worker
  * Runs daily: processes reminders, overdue checks, escalations, email queue.
@@ -44,7 +43,6 @@ export async function processNotificationCron(env: Env): Promise<{ reminders: nu
 
 async function processReminders(db: D1Database, env: Env): Promise<number> {
   let count = 0;
-  const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
 
   for (const schedule of REMINDER_SCHEDULE) {
     const dateExpr = schedule.days_before === 0

@@ -4,10 +4,9 @@
  * Channel-agnostic dispatch pattern (future: Teams, Slack, WhatsApp, Push).
  */
 
-import type { NotificationType, NotificationPayload, Recipient, TemplateVars, NotificationChannel } from './types';
-import { ACTIVE_CHANNELS, TYPE_CATEGORY } from './types';
+import type { NotificationPayload, Recipient, TemplateVars } from './types';
+import { ACTIVE_CHANNELS } from './types';
 import { renderTemplate } from './templates';
-import { sendEmail } from '../email';
 
 function id() { return crypto.randomUUID(); }
 function now() { return new Date().toISOString().replace('T', ' ').slice(0, 19); }

@@ -4,16 +4,15 @@
  */
 
 import type { RfqStatus, TaskStatus, DepartmentCode, ManagementAction } from './types';
-import { STAGE_OWNER } from './types';
 import { validateTransition, validateEntryConditions, validateTaskTransition, validateRevision } from './validation';
 import type { TransitionRequest, RfqContext, TaskTransitionRequest, RevisionRequest } from './validation';
 import {
-  notifyRfqCreated, notifyRfqAssigned, notifyRfqCompleted,
+  notifyRfqCreated, notifyRfqCompleted,
   notifyClarificationRequested, notifyClarificationResolved, notifyRejected,
   notifyRevisionCreated, notifyManagementApprovalRequired,
   notifyManagementApproved, notifyManagementRejected,
   notifyQuoteSubmitted, notifyRfqOutcome,
-  getRecipientsByDept, getRecipientById, getParticipatingDepts, dispatch,
+  getRecipientsByDept, getRecipientById, dispatch,
 } from '../notifications/service';
 
 interface Env { BREVO_API_KEY: string }

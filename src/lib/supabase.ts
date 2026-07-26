@@ -1,4 +1,3 @@
-import { env } from 'cloudflare:workers';
 import { createClient } from '@supabase/supabase-js';
 
 export function getSupabaseClient(env: { SUPABASE_URL: string; SUPABASE_ANON_KEY: string }) {

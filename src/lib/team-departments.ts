@@ -10,8 +10,8 @@
  * This eliminates duplicate feature-flag branching in team.astro and invitations.ts.
  */
 
-import { ASSIGNABLE_ACCESS_TYPES, ACCESS_TYPE_LABELS, type AccessType } from './rbac';
-import { useDynamicWorkflow, getAssignableRoles, isValidAccessType } from './workflow/template-service';
+import { ACCESS_TYPE_LABELS, type AccessType } from './rbac';
+import { getAssignableRoles, isValidAccessType } from './workflow/template-service';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -29,17 +29,7 @@ export interface AssignableRole {
  * Otherwise falls back to the hardcoded manufacturing list.
  */
 export async function getTeamAssignableRoles(db: D1Database, companyId: string): Promise<AssignableRole[]> {
-  const dynamic = await useDynamicWorkflow(db, companyId);
-
-  if (dynamic) {
-    return getAssignableRoles(db, companyId);
-  }
-
-  // Hardcoded fallback — existing manufacturing behavior
-  return ASSIGNABLE_ACCESS_TYPES.map(at => ({
-    code: at,
-    label: ACCESS_TYPE_LABELS[at],
-  }));
+  return getAssignableRoles(db, companyId);
 }
 
 /**
@@ -49,14 +39,7 @@ export async function getTeamAssignableRoles(db: D1Database, companyId: string):
  * Otherwise validates against the hardcoded ASSIGNABLE_ACCESS_TYPES list.
  */
 export async function validateTeamAccessType(db: D1Database, companyId: string, accessType: string): Promise<boolean> {
-  const dynamic = await useDynamicWorkflow(db, companyId);
-
-  if (dynamic) {
-    return isValidAccessType(db, companyId, accessType);
-  }
-
-  // Hardcoded fallback
-  return ASSIGNABLE_ACCESS_TYPES.includes(accessType as AccessType);
+  return isValidAccessType(db, companyId, accessType);
 }
 
 /**

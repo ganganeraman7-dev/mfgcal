@@ -293,8 +293,6 @@ export const DELETE: APIRoute = async ({ params, request, locals }) => {
   if (!doc) return json({ error: 'Document not found' }, 404);
 
   // Only the department that uploaded can delete
-  // Check: user must belong to the same department as the document
-  const userAccessType = resolveAccessType(user);
   let canDelete = false;
 
   if (doc.uploaded_by === user.id) {

@@ -179,31 +179,6 @@ export function getStage(status: string | null | undefined): WorkflowStage | und
   return WORKFLOW_MATRIX[resolveStage(status)];
 }
 
-/** Owning department access_type for a status, or undefined if unknown. */
-export function ownerAccessTypeFor(status: string): AccessType | undefined {
-  return getStage(status)?.ownerAccessType;
-}
-
-/** Owning department display label for a status. */
-export function ownerLabelFor(status: string): string {
-  return getStage(status)?.ownerLabel ?? status;
-}
-
-/** Actions available at a status for the owning department. */
-export function actionsFor(status: string): MatrixAction[] {
-  return getStage(status)?.actions ?? [];
-}
-
-/** Legal next stages for a status. */
-export function nextStagesFor(status: string): string[] {
-  return getStage(status)?.next ?? [];
-}
-
-/** Human-readable stage label for a status. */
-export function stageLabelFor(status: string): string {
-  return getStage(status)?.label ?? status;
-}
-
 /**
  * Build a record keyed by BOTH canonical stages and their legacy aliases,
  * picking a value from each stage definition. Used to derive the lookup maps
@@ -221,7 +196,3 @@ function expand<T>(pick: (s: WorkflowStage) => T): Record<string, T> {
 
 /** status (canonical + alias) → owning access_type. */
 export const STAGE_OWNER_ACCESS_TYPE_MAP: Record<string, AccessType> = expand((s) => s.ownerAccessType);
-/** status (canonical + alias) → owning department label. */
-export const STAGE_OWNER_LABEL_MAP: Record<string, string> = expand((s) => s.ownerLabel);
-/** status (canonical + alias) → available actions. */
-export const STAGE_ACTIONS_MAP: Record<string, MatrixAction[]> = expand((s) => s.actions);

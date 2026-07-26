@@ -8,8 +8,7 @@
  * - Feature flag ON  → seeds from the company's active workflow template
  */
 
-import { useDynamicWorkflow, getActiveTemplate, getStepsByTemplateId } from './workflow/template-service';
-import type { TemplateStep } from './workflow/template-service';
+import { getActiveTemplate, getStepsByTemplateId } from './workflow/template-service';
 
 function id() { return crypto.randomUUID(); }
 function now() { return new Date().toISOString().replace('T', ' ').slice(0, 19); }
@@ -141,15 +140,8 @@ export async function ensureDefaultDepartments(db: D1Database, companyId: string
   } catch { count = 0; }
   if (count > 0) return count;
 
-  // 3. Determine department source: template (dynamic) or hardcoded (legacy).
-  const dynamic = await useDynamicWorkflow(db, companyId);
-
-  if (dynamic) {
-    return seedDepartmentsFromTemplate(db, companyId);
-  }
-
-  // Legacy path: seed from DEFAULT_DEPARTMENTS
-  return seedDepartmentsFromList(db, companyId, DEFAULT_DEPARTMENTS);
+  // 3. Seed departments from the company's active workflow template.
+  return seedDepartmentsFromTemplate(db, companyId);
 }
 
 /**

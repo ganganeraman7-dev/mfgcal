@@ -4,7 +4,7 @@
  * Designed for realistic multi-year manufacturing demo environment.
  */
 
-import { DEMO_COMPANY, DEMO_DEPARTMENTS, DEMO_USERS, DEMO_CUSTOMERS, PRODUCT_TYPES, PROCESSES, PRIORITIES, STATUSES, PART_NAMES, REVISION_REASONS, REJECTION_REASONS, CLARIFICATION_REASONS, LOSS_CATEGORIES } from './constants';
+import { DEMO_COMPANY, DEMO_DEPARTMENTS, DEMO_USERS, DEMO_CUSTOMERS, PRODUCT_TYPES, PROCESSES, PRIORITIES, STATUSES, PART_NAMES, REVISION_REASONS, REJECTION_REASONS, LOSS_CATEGORIES } from './constants';
 
 function id() { return crypto.randomUUID(); }
 function pick<T>(arr: T[]): T { return arr[Math.floor(Math.random() * arr.length)]; }
@@ -103,7 +103,6 @@ export async function seedDemoWorkspace(db: D1Database): Promise<SeedResult> {
       const value = randInt(50000, 25000000);
       const ownerId = pick(usersByDept['BD']);
       const devId = pick(usersByDept['PD']);
-      const age = Math.floor((Date.now() - new Date(receivedDate).getTime()) / 86400000);
 
       await db.prepare(`INSERT INTO rfqs (id, company_id, internal_rfq_number, customer_id, customer_rfq_number, customer_part_number, customer_drawing_number, industry, product_type, manufacturing_process, part_name, annual_volume, rfq_received_date, quote_due_date, business_potential, priority, current_status, revision_count, rfq_owner_id, assigned_development_user_id, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?)`)
         .bind(rfqId, companyId, rfqNumber, customerId, `CUST-RFQ-${randInt(1000, 9999)}`, `PN-${randInt(10000, 99999)}`, `DWG-${randInt(1000, 9999)}-A`, pick(['automotive', 'commercial_vehicle', 'agriculture', 'industrial']), productType, process, partName, randInt(5000, 500000), receivedDate, dueDate, value, priority, status, ownerId, devId, ownerId, `${receivedDate} 09:${String(randInt(0, 59)).padStart(2, '0')}:00`).run();

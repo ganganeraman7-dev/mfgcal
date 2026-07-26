@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadWorkQueue } from '../src/lib/work-queue';
-import { ownerAccessTypeFor } from '../src/lib/workflow/ownership-matrix';
+import { WORKFLOW_MATRIX } from '../src/lib/workflow/ownership-matrix';
 
 /**
  * INSTANT RFQ → PRODUCT DEVELOPMENT HANDOFF
@@ -79,10 +79,10 @@ beforeEach(() => {
 
 describe('Ownership matrix', () => {
   it('a saved RFQ at the entry hand-off (reviewing) is owned by Product Development', () => {
-    expect(ownerAccessTypeFor('reviewing')).toBe('product_development');
+    expect(WORKFLOW_MATRIX.reviewing.ownerAccessType).toBe('product_development');
   });
   it("the entry stage 'new' is still defined as Business Development (drafts only)", () => {
-    expect(ownerAccessTypeFor('new')).toBe('business_development');
+    expect(WORKFLOW_MATRIX.new.ownerAccessType).toBe('business_development');
   });
 });
 

@@ -244,7 +244,6 @@ function generateAllRfqs(rand: () => number): GeneratedRfq[] {
   // Active customers: ensure at least one RFQ in last 20 days
   const activeCustomers = [0, 1, 2, 3, 4, 5, 6, 7, 8];
   for (const ci of activeCustomers) {
-    const recentDate = randomDateInMonth(2026, 4, rand); // May 2026
     const d = new Date(2026, 5, Math.floor(rand() * 10) + 15, 10, 30); // June 15-25
     const part = pick(PARTS, rand);
     const qty = pick(QUANTITIES, rand);

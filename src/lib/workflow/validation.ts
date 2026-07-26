@@ -3,8 +3,8 @@
  * No hardcoded review department names. Only core roles checked for stage ownership.
  */
 
-import type { RfqStatus, TaskStatus, DepartmentCode, RejectionCategory, CoreRole } from './types';
-import { VALID_TRANSITIONS, VALID_TASK_TRANSITIONS, STAGE_OWNER, CORE_ROLES } from './types';
+import type { RfqStatus, TaskStatus, DepartmentCode, RejectionCategory } from './types';
+import { VALID_TRANSITIONS, VALID_TASK_TRANSITIONS, STAGE_OWNER } from './types';
 
 // ============================================================
 // TRANSITION VALIDATION

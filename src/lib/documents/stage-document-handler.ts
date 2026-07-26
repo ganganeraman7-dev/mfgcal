@@ -27,7 +27,7 @@
 import type { APIRoute } from 'astro';
 import { resolveAccessType } from '../rbac';
 import { getClientIp } from '../audit';
-import { useDynamicWorkflow, resolveCanonicalAccessType } from '../workflow/template-service';
+import { resolveCanonicalAccessType } from '../workflow/template-service';
 import { getWorkflowState } from '../workflow/engine';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -295,7 +295,12 @@ export function createStageHandlers(config: StageDocumentConfig) {
 
   const POST: APIRoute = async (context) => {
     const { env } = await import('cloudflare:workers');
-    return stagePOST(env.DB, env.STORAGE, config, context);
+    try {
+      return await stagePOST(env.DB, env.STORAGE, config, context);
+    } catch (err: any) {
+      console.error('[stagePOST crash]', config.slug, err?.message, err?.stack);
+      return new Response(JSON.stringify({ error: err?.message || 'Internal server error', _debug_stack: err?.stack?.split('\n').slice(0, 5) }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+    }
   };
 
   const handlers: Record<string, APIRoute> = { GET, POST };
@@ -406,21 +411,18 @@ async function stagePOST(db: D1Database, storage: R2Bucket, config: StageDocumen
   let dynamicWriteAllowed = false;
   if (config.allowed_screen_keys && config.allowed_screen_keys.length > 0) {
     try {
-      const isDynamic = await useDynamicWorkflow(db, companyId);
-      if (isDynamic) {
-        // Admin always has write access
-        if (userAccessType === 'admin') {
-          dynamicWriteAllowed = true;
-        } else {
-          // Check if user's access_type matches the current workflow step's department
-          const rfqForPerm = await db.prepare('SELECT id, status FROM rfqs WHERE id = ? AND company_id = ?')
-            .bind(rfqId, companyId).first<{ id: string; status: string }>() || { id: rfqId, status: '' };
-          const state = await getWorkflowState(db, rfqForPerm.id, companyId);
-          if (state && state.currentStep) {
-            const stepOwnerAccessType = resolveCanonicalAccessType(state.currentStep.department_name);
-            if (userAccessType === stepOwnerAccessType) {
-              dynamicWriteAllowed = true;
-            }
+      // Admin always has write access
+      if (userAccessType === 'admin') {
+        dynamicWriteAllowed = true;
+      } else {
+        // Check if user's access_type matches the current workflow step's department
+        const rfqForPerm = await db.prepare('SELECT id, status FROM rfqs WHERE id = ? AND company_id = ?')
+          .bind(rfqId, companyId).first<{ id: string; status: string }>() || { id: rfqId, status: '' };
+        const state = await getWorkflowState(db, rfqForPerm.id, companyId);
+        if (state && state.currentStep) {
+          const stepOwnerAccessType = resolveCanonicalAccessType(state.currentStep.department_name);
+          if (userAccessType === stepOwnerAccessType) {
+            dynamicWriteAllowed = true;
           }
         }
       }
@@ -575,21 +577,18 @@ async function stagePUT(db: D1Database, storage: R2Bucket, config: StageDocument
   let dynamicWriteAllowed = false;
   if (config.allowed_screen_keys && config.allowed_screen_keys.length > 0) {
     try {
-      const isDynamic = await useDynamicWorkflow(db, companyId);
-      if (isDynamic) {
-        // Admin always has write access
-        if (userAccessType === 'admin') {
-          dynamicWriteAllowed = true;
-        } else {
-          // Check if user's access_type matches the current workflow step's department
-          const rfqForPerm = await db.prepare('SELECT id, status FROM rfqs WHERE id = ? AND company_id = ?')
-            .bind(rfqId, companyId).first<{ id: string; status: string }>() || { id: rfqId, status: '' };
-          const state = await getWorkflowState(db, rfqForPerm.id, companyId);
-          if (state && state.currentStep) {
-            const stepOwnerAccessType = resolveCanonicalAccessType(state.currentStep.department_name);
-            if (userAccessType === stepOwnerAccessType) {
-              dynamicWriteAllowed = true;
-            }
+      // Admin always has write access
+      if (userAccessType === 'admin') {
+        dynamicWriteAllowed = true;
+      } else {
+        // Check if user's access_type matches the current workflow step's department
+        const rfqForPerm = await db.prepare('SELECT id, status FROM rfqs WHERE id = ? AND company_id = ?')
+          .bind(rfqId, companyId).first<{ id: string; status: string }>() || { id: rfqId, status: '' };
+        const state = await getWorkflowState(db, rfqForPerm.id, companyId);
+        if (state && state.currentStep) {
+          const stepOwnerAccessType = resolveCanonicalAccessType(state.currentStep.department_name);
+          if (userAccessType === stepOwnerAccessType) {
+            dynamicWriteAllowed = true;
           }
         }
       }
@@ -726,21 +725,18 @@ async function stageDELETE(db: D1Database, storage: R2Bucket, config: StageDocum
   let dynamicDeleteAllowed = false;
   if (config.allowed_screen_keys && config.allowed_screen_keys.length > 0) {
     try {
-      const isDynamic = await useDynamicWorkflow(db, companyId);
-      if (isDynamic) {
-        // Admin always has delete access
-        if (userAccessType === 'admin') {
-          dynamicDeleteAllowed = true;
-        } else {
-          // Check if user's access_type matches the current workflow step's department
-          const rfqForPerm = await db.prepare('SELECT id, status FROM rfqs WHERE id = ? AND company_id = ?')
-            .bind(rfqId, companyId).first<{ id: string; status: string }>() || { id: rfqId, status: '' };
-          const state = await getWorkflowState(db, rfqForPerm.id, companyId);
-          if (state && state.currentStep) {
-            const stepOwnerAccessType = resolveCanonicalAccessType(state.currentStep.department_name);
-            if (userAccessType === stepOwnerAccessType) {
-              dynamicDeleteAllowed = true;
-            }
+      // Admin always has delete access
+      if (userAccessType === 'admin') {
+        dynamicDeleteAllowed = true;
+      } else {
+        // Check if user's access_type matches the current workflow step's department
+        const rfqForPerm = await db.prepare('SELECT id, status FROM rfqs WHERE id = ? AND company_id = ?')
+          .bind(rfqId, companyId).first<{ id: string; status: string }>() || { id: rfqId, status: '' };
+        const state = await getWorkflowState(db, rfqForPerm.id, companyId);
+        if (state && state.currentStep) {
+          const stepOwnerAccessType = resolveCanonicalAccessType(state.currentStep.department_name);
+          if (userAccessType === stepOwnerAccessType) {
+            dynamicDeleteAllowed = true;
           }
         }
       }

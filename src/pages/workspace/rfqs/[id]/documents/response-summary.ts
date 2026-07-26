@@ -3,7 +3,7 @@ export const prerender = false;
 import type { APIRoute } from 'astro';
 import { resolveAccessType } from '../../../../../lib/rbac';
 import { logAudit, getClientIp } from '../../../../../lib/audit';
-import { resolveEffectiveStatus, useDynamicWorkflow } from '../../../../../lib/workflow/template-service';
+import { resolveEffectiveStatus } from '../../../../../lib/workflow/template-service';
 
 /**
  * Customer Response Summary API
@@ -99,11 +99,8 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
 
   if (!rfq) return json({ error: 'RFQ not found' }, 404);
 
-  // Resolve workflow state from screen_key → effectiveStatus, NOT from quote_submitted_at
-  const isDynamic = await useDynamicWorkflow(db, companyId);
-  const effectiveStatus = isDynamic
-    ? await resolveEffectiveStatus(db, companyId, rfq.status, rfqId)
-    : rfq.status;
+  // Resolve workflow state from screen_key → effectiveStatus
+  const effectiveStatus = await resolveEffectiveStatus(db, companyId, rfq.status, rfqId);
 
   if (effectiveStatus !== 'quote_sent') {
     return json({ error: 'Customer Response Summary can only be updated while RFQ is in Quote Submitted stage.' }, 400);

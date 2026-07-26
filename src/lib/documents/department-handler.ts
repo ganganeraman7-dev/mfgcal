@@ -9,16 +9,15 @@
  *   const { GET, POST, PUT, DELETE } = createDepartmentHandlers('mfg-review');
  *   export { GET, POST, PUT, DELETE };
  *
- * Feature flag:
- *   - use_dynamic_workflow OFF → uses DEPARTMENT_MAP (hardcoded, matches old behavior exactly)
- *   - use_dynamic_workflow ON  → resolves from template (future departments work automatically)
+ * Resolution:
+ *   - Known slugs (mfg-review, tool-eng-review, material-review, sourcing-review) use DEPARTMENT_MAP
+ *   - Unknown slugs are resolved dynamically from the workflow template
  */
 
 import type { APIRoute } from 'astro';
 import { resolveAccessType } from '../rbac';
 import { getClientIp } from '../audit';
 import {
-  useDynamicWorkflow,
   getStepByDepartmentCode,
   toAccessType,
   resolveCanonicalAccessType,
@@ -102,13 +101,6 @@ export async function resolveDepartmentConfig(
   // Always check static map first (covers existing 4 departments regardless of flag)
   if (DEPARTMENT_MAP[slug]) {
     return DEPARTMENT_MAP[slug];
-  }
-
-  // If slug not in static map, check feature flag for dynamic resolution
-  const dynamic = await useDynamicWorkflow(db, companyId);
-  if (!dynamic) {
-    // Feature flag OFF and slug not recognized → not a valid department
-    return null;
   }
 
   // Dynamic resolution: convert slug to department code and look up in template
@@ -240,52 +232,45 @@ export async function handlePOST(db: D1Database, storage: R2Bucket, { params, re
   if (!config) return json({ error: 'Department not found' }, 404);
 
   // Only the owning department can upload their review documents
-  // In dynamic mode: check if user is assigned to a task for this department
-  const isDynamicForPermCheck = await useDynamicWorkflow(db, companyId);
-  if (isDynamicForPermCheck) {
-    // Check 1: user has an active parallel department task (parallel review)
-    const hasTaskForDept = await db.prepare(
-      `SELECT dt.id FROM rfq_department_tasks dt
-       JOIN departments d ON dt.department_id = d.id
-       WHERE dt.rfq_id = ? AND dt.company_id = ? AND dt.assigned_to = ?
-         AND LOWER(REPLACE(d.department_name, ' ', '_')) = ?
-         AND dt.status NOT IN ('completed', 'rejected')`
-    ).bind(rfqId, companyId, user.id, config.access_type).first<{ id: string }>();
+  // Dynamic mode: check if user is assigned to a task for this department
+  // Check 1: user has an active parallel department task (parallel review)
+  const hasTaskForDept = await db.prepare(
+    `SELECT dt.id FROM rfq_department_tasks dt
+     JOIN departments d ON dt.department_id = d.id
+     WHERE dt.rfq_id = ? AND dt.company_id = ? AND dt.assigned_to = ?
+       AND LOWER(REPLACE(d.department_name, ' ', '_')) = ?
+       AND dt.status NOT IN ('completed', 'rejected')`
+  ).bind(rfqId, companyId, user.id, config.access_type).first<{ id: string }>();
 
-    // Check 2: user is the current sequential step owner (active step work area)
-    let isSequentialStepOwner = false;
-    if (!hasTaskForDept) {
-      try {
-        const stepOwnerCheck = await db.prepare(
-          `SELECT wts.department_name, wts.is_parallel
-           FROM workflow_instances wi
-           JOIN workflow_template_steps wts ON wi.current_step_id = wts.id
-           WHERE wi.rfq_id = ? AND wi.company_id = ? AND wi.status = 'active'
-           LIMIT 1`
-        ).bind(rfqId, companyId).first<{ department_name: string; is_parallel: number }>();
-        if (stepOwnerCheck && stepOwnerCheck.is_parallel === 0) {
-          const stepAccessType = stepOwnerCheck.department_name.toLowerCase().replace(/\s+/g, '_');
-          // Match user against step via direct code OR canonical equivalence.
-          // e.g. userAccessType='customer_pricing' matches stepAccessType='commercial'
-          // because resolveCanonicalAccessType('Commercial') → 'customer_pricing'.
-          const stepCanonical = resolveCanonicalAccessType(stepOwnerCheck.department_name);
-          if (userAccessType === stepAccessType
-            || userAccessType === config.access_type
-            || userAccessType === stepCanonical
-            || (CANONICAL_ACCESS_TYPE_MAP[config.access_type] && userAccessType === CANONICAL_ACCESS_TYPE_MAP[config.access_type])) {
-            isSequentialStepOwner = true;
-          }
+  // Check 2: user is the current sequential step owner (active step work area)
+  let isSequentialStepOwner = false;
+  if (!hasTaskForDept) {
+    try {
+      const stepOwnerCheck = await db.prepare(
+        `SELECT wts.department_name, wts.is_parallel
+         FROM workflow_instances wi
+         JOIN workflow_template_steps wts ON wi.current_step_id = wts.id
+         WHERE wi.rfq_id = ? AND wi.company_id = ? AND wi.status = 'active'
+         LIMIT 1`
+      ).bind(rfqId, companyId).first<{ department_name: string; is_parallel: number }>();
+      if (stepOwnerCheck && stepOwnerCheck.is_parallel === 0) {
+        const stepAccessType = stepOwnerCheck.department_name.toLowerCase().replace(/\s+/g, '_');
+        // Match user against step via direct code OR canonical equivalence.
+        // e.g. userAccessType='customer_pricing' matches stepAccessType='commercial'
+        // because resolveCanonicalAccessType('Commercial') → 'customer_pricing'.
+        const stepCanonical = resolveCanonicalAccessType(stepOwnerCheck.department_name);
+        if (userAccessType === stepAccessType
+          || userAccessType === config.access_type
+          || userAccessType === stepCanonical
+          || (CANONICAL_ACCESS_TYPE_MAP[config.access_type] && userAccessType === CANONICAL_ACCESS_TYPE_MAP[config.access_type])) {
+          isSequentialStepOwner = true;
         }
-      } catch { /* workflow tables may not exist */ }
-    }
+      }
+    } catch { /* workflow tables may not exist */ }
+  }
 
-    if (!hasTaskForDept && !isSequentialStepOwner && userAccessType !== 'admin' && userAccessType !== 'business_development') {
-      return json({ error: `Only assigned ${config.display_name} reviewers can upload documents` }, 403);
-    }
-  } else {
-    if (userAccessType !== config.access_type) {
-      return json({ error: `Only ${config.display_name} can upload review documents` }, 403);
-    }
+  if (!hasTaskForDept && !isSequentialStepOwner && userAccessType !== 'admin' && userAccessType !== 'business_development') {
+    return json({ error: `Only assigned ${config.display_name} reviewers can upload documents` }, 403);
   }
 
   // Verify RFQ belongs to this company
@@ -294,41 +279,34 @@ export async function handlePOST(db: D1Database, storage: R2Bucket, { params, re
   if (!rfq) return json({ error: 'RFQ not found' }, 404);
 
   // Only allow uploads during the relevant workflow stage.
-  // Parallel reviews: status must be 'parallel_review' (legacy) or user has active task (dynamic).
-  // Sequential steps: the current workflow step must be owned by the user's department.
-  if (!isDynamicForPermCheck && rfq.status !== 'parallel_review') {
-    return json({ error: `Cannot upload review documents in current status: ${rfq.status}` }, 400);
-  }
-  if (isDynamicForPermCheck) {
-    // In dynamic mode, allow uploads if the user has an active department task OR is the sequential step owner
-    const activeTask = await db.prepare(
-      `SELECT id FROM rfq_department_tasks WHERE rfq_id = ? AND company_id = ? AND assigned_to = ? AND status NOT IN ('completed', 'rejected')`
-    ).bind(rfqId, companyId, user.id).first<{ id: string }>();
-    if (!activeTask) {
-      // Check if the user is the current sequential step owner
-      let isActiveStepOwner = false;
-      try {
-        const stepCheck = await db.prepare(
-          `SELECT wts.department_name, wts.is_parallel
-           FROM workflow_instances wi
-           JOIN workflow_template_steps wts ON wi.current_step_id = wts.id
-           WHERE wi.rfq_id = ? AND wi.company_id = ? AND wi.status = 'active'
-           LIMIT 1`
-        ).bind(rfqId, companyId).first<{ department_name: string; is_parallel: number }>();
-        if (stepCheck && stepCheck.is_parallel === 0) {
-          const stepAccessType = stepCheck.department_name.toLowerCase().replace(/\s+/g, '_');
-          const stepCanonical2 = resolveCanonicalAccessType(stepCheck.department_name);
-          if (userAccessType === stepAccessType
-            || userAccessType === config.access_type
-            || userAccessType === stepCanonical2
-            || (CANONICAL_ACCESS_TYPE_MAP[config.access_type] && userAccessType === CANONICAL_ACCESS_TYPE_MAP[config.access_type])) {
-            isActiveStepOwner = true;
-          }
+  // Dynamic: allow uploads if the user has an active department task OR is the sequential step owner
+  const activeTask = await db.prepare(
+    `SELECT id FROM rfq_department_tasks WHERE rfq_id = ? AND company_id = ? AND assigned_to = ? AND status NOT IN ('completed', 'rejected')`
+  ).bind(rfqId, companyId, user.id).first<{ id: string }>();
+  if (!activeTask) {
+    // Check if the user is the current sequential step owner
+    let isActiveStepOwner = false;
+    try {
+      const stepCheck = await db.prepare(
+        `SELECT wts.department_name, wts.is_parallel
+         FROM workflow_instances wi
+         JOIN workflow_template_steps wts ON wi.current_step_id = wts.id
+         WHERE wi.rfq_id = ? AND wi.company_id = ? AND wi.status = 'active'
+         LIMIT 1`
+      ).bind(rfqId, companyId).first<{ department_name: string; is_parallel: number }>();
+      if (stepCheck && stepCheck.is_parallel === 0) {
+        const stepAccessType = stepCheck.department_name.toLowerCase().replace(/\s+/g, '_');
+        const stepCanonical2 = resolveCanonicalAccessType(stepCheck.department_name);
+        if (userAccessType === stepAccessType
+          || userAccessType === config.access_type
+          || userAccessType === stepCanonical2
+          || (CANONICAL_ACCESS_TYPE_MAP[config.access_type] && userAccessType === CANONICAL_ACCESS_TYPE_MAP[config.access_type])) {
+          isActiveStepOwner = true;
         }
-      } catch { /* workflow tables may not exist */ }
-      if (!isActiveStepOwner) {
-        return json({ error: `Cannot upload documents: no active task assigned to you for this RFQ.` }, 400);
       }
+    } catch { /* workflow tables may not exist */ }
+    if (!isActiveStepOwner) {
+      return json({ error: `Cannot upload documents: no active task assigned to you for this RFQ.` }, 400);
     }
   }
 
@@ -455,23 +433,16 @@ export async function handlePUT(db: D1Database, storage: R2Bucket, { params, req
   const config = await resolveDepartmentConfig(db, companyId, deptSlug);
   if (!config) return json({ error: 'Department not found' }, 404);
 
-  // Permission check — matches POST: dynamic workflow uses task assignment, legacy uses access_type
-  const isDynamicForPermCheck = await useDynamicWorkflow(db, companyId);
-  if (isDynamicForPermCheck) {
-    const hasTaskForDept = await db.prepare(
-      `SELECT dt.id FROM rfq_department_tasks dt
-       JOIN departments d ON dt.department_id = d.id
-       WHERE dt.rfq_id = ? AND dt.company_id = ? AND dt.assigned_to = ?
-         AND LOWER(REPLACE(d.department_name, ' ', '_')) = ?
-         AND dt.status NOT IN ('completed', 'rejected')`
-    ).bind(rfqId, companyId, user.id, config.access_type).first<{ id: string }>();
-    if (!hasTaskForDept && userAccessType !== 'admin' && userAccessType !== 'business_development') {
-      return json({ error: `Only assigned ${config.display_name} reviewers can replace documents` }, 403);
-    }
-  } else {
-    if (userAccessType !== config.access_type) {
-      return json({ error: `Only ${config.display_name} can replace review documents` }, 403);
-    }
+  // Permission check — matches POST: dynamic workflow uses task assignment
+  const hasTaskForDept = await db.prepare(
+    `SELECT dt.id FROM rfq_department_tasks dt
+     JOIN departments d ON dt.department_id = d.id
+     WHERE dt.rfq_id = ? AND dt.company_id = ? AND dt.assigned_to = ?
+       AND LOWER(REPLACE(d.department_name, ' ', '_')) = ?
+       AND dt.status NOT IN ('completed', 'rejected')`
+  ).bind(rfqId, companyId, user.id, config.access_type).first<{ id: string }>();
+  if (!hasTaskForDept && userAccessType !== 'admin' && userAccessType !== 'business_development') {
+    return json({ error: `Only assigned ${config.display_name} reviewers can replace documents` }, 403);
   }
 
   // Verify RFQ belongs to this company
@@ -479,17 +450,12 @@ export async function handlePUT(db: D1Database, storage: R2Bucket, { params, req
     .bind(rfqId, companyId).first<{ id: string; status: string }>();
   if (!rfq) return json({ error: 'RFQ not found' }, 404);
 
-  // Status check — matches POST: legacy requires parallel_review, dynamic requires active task
-  if (!isDynamicForPermCheck && rfq.status !== 'parallel_review') {
-    return json({ error: `Cannot replace review documents in current status: ${rfq.status}` }, 400);
-  }
-  if (isDynamicForPermCheck) {
-    const activeTask = await db.prepare(
-      `SELECT id FROM rfq_department_tasks WHERE rfq_id = ? AND company_id = ? AND assigned_to = ? AND status NOT IN ('completed', 'rejected')`
-    ).bind(rfqId, companyId, user.id).first<{ id: string }>();
-    if (!activeTask) {
-      return json({ error: `Cannot replace review documents: no active task assigned to you for this RFQ.` }, 400);
-    }
+  // Status check — requires active task
+  const activeTask = await db.prepare(
+    `SELECT id FROM rfq_department_tasks WHERE rfq_id = ? AND company_id = ? AND assigned_to = ? AND status NOT IN ('completed', 'rejected')`
+  ).bind(rfqId, companyId, user.id).first<{ id: string }>();
+  if (!activeTask) {
+    return json({ error: `Cannot replace review documents: no active task assigned to you for this RFQ.` }, 400);
   }
 
   // Check if documents are already locked (review already submitted)
@@ -623,23 +589,16 @@ export async function handleDELETE(db: D1Database, storage: R2Bucket, { params, 
   const config = await resolveDepartmentConfig(db, companyId, deptSlug);
   if (!config) return json({ error: 'Department not found' }, 404);
 
-  // Permission check — matches POST: dynamic workflow uses task assignment, legacy uses access_type
-  const isDynamicForPermCheck = await useDynamicWorkflow(db, companyId);
-  if (isDynamicForPermCheck) {
-    const hasTaskForDept = await db.prepare(
-      `SELECT dt.id FROM rfq_department_tasks dt
-       JOIN departments d ON dt.department_id = d.id
-       WHERE dt.rfq_id = ? AND dt.company_id = ? AND dt.assigned_to = ?
-         AND LOWER(REPLACE(d.department_name, ' ', '_')) = ?
-         AND dt.status NOT IN ('completed', 'rejected')`
-    ).bind(rfqId, companyId, user.id, config.access_type).first<{ id: string }>();
-    if (!hasTaskForDept && userAccessType !== 'admin' && userAccessType !== 'business_development') {
-      return json({ error: `Only assigned ${config.display_name} reviewers can delete documents` }, 403);
-    }
-  } else {
-    if (userAccessType !== config.access_type) {
-      return json({ error: `Only ${config.display_name} can delete review documents` }, 403);
-    }
+  // Permission check — matches POST: dynamic workflow uses task assignment
+  const hasTaskForDept = await db.prepare(
+    `SELECT dt.id FROM rfq_department_tasks dt
+     JOIN departments d ON dt.department_id = d.id
+     WHERE dt.rfq_id = ? AND dt.company_id = ? AND dt.assigned_to = ?
+       AND LOWER(REPLACE(d.department_name, ' ', '_')) = ?
+       AND dt.status NOT IN ('completed', 'rejected')`
+  ).bind(rfqId, companyId, user.id, config.access_type).first<{ id: string }>();
+  if (!hasTaskForDept && userAccessType !== 'admin' && userAccessType !== 'business_development') {
+    return json({ error: `Only assigned ${config.display_name} reviewers can delete documents` }, 403);
   }
 
   // Verify RFQ belongs to this company
@@ -647,17 +606,12 @@ export async function handleDELETE(db: D1Database, storage: R2Bucket, { params, 
     .bind(rfqId, companyId).first<{ id: string; status: string }>();
   if (!rfq) return json({ error: 'RFQ not found' }, 404);
 
-  // Status check — matches POST: legacy requires parallel_review, dynamic requires active task
-  if (!isDynamicForPermCheck && rfq.status !== 'parallel_review') {
-    return json({ error: `Cannot delete review documents in current status: ${rfq.status}` }, 400);
-  }
-  if (isDynamicForPermCheck) {
-    const activeTask = await db.prepare(
-      `SELECT id FROM rfq_department_tasks WHERE rfq_id = ? AND company_id = ? AND assigned_to = ? AND status NOT IN ('completed', 'rejected')`
-    ).bind(rfqId, companyId, user.id).first<{ id: string }>();
-    if (!activeTask) {
-      return json({ error: `Cannot delete review documents: no active task assigned to you for this RFQ.` }, 400);
-    }
+  // Status check — requires active task
+  const activeTask = await db.prepare(
+    `SELECT id FROM rfq_department_tasks WHERE rfq_id = ? AND company_id = ? AND assigned_to = ? AND status NOT IN ('completed', 'rejected')`
+  ).bind(rfqId, companyId, user.id).first<{ id: string }>();
+  if (!activeTask) {
+    return json({ error: `Cannot delete review documents: no active task assigned to you for this RFQ.` }, 400);
   }
 
   // Check if documents are already locked (review already submitted)
