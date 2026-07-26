@@ -1853,7 +1853,39 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
           </div>
         </div>
 
-        <!-- v2: Workflow Action card removed — Management Approval panel handles all stage-specific actions -->
+        <!-- Workflow Action Buttons — rendered from filteredWorkflowActions -->
+        {filteredWorkflowActions.length > 0 && !['won','lost','cancelled','completed'].includes(rfq.status) && (
+        <div class="bg-surface-card border border-border rounded-xl p-4">
+          <div class="flex items-center justify-between flex-wrap gap-3">
+            <div>
+              <h2 class="text-xs font-semibold uppercase text-text-muted">Workflow Action</h2>
+              <p class="text-xs text-text-muted mt-0.5">{filteredWorkflowActions[0] ? getWorkflowActionDescription(filteredWorkflowActions[0]) : ''}</p>
+            </div>
+            <div class="flex items-center gap-2 flex-wrap">
+              {filteredWorkflowActions.map((action: any) => (
+                <form method="POST">
+                  <input type="hidden" name="action" value="advance_status" />
+                  <input type="hidden" name="new_status" value={action.targetStatus} />
+                  <input type="hidden" name="expected_status" value={rfq.status} />
+                  <button
+                    type="submit"
+                    class:list={[
+                      "px-4 py-2.5 rounded-lg text-xs font-semibold transition-colors",
+                      action.style === 'primary' && "bg-primary hover:bg-primary-hover text-white",
+                      action.style === 'success' && "bg-success hover:bg-success/90 text-white",
+                      action.style === 'warning' && "bg-warning hover:bg-warning/90 text-black",
+                      action.style === 'danger' && "bg-danger hover:bg-danger/90 text-white",
+                      !['primary','success','warning','danger'].includes(action.style) && "bg-primary hover:bg-primary-hover text-white",
+                    ]}
+                  >
+                    {action.label}
+                  </button>
+                </form>
+              ))}
+            </div>
+          </div>
+        </div>
+        )}
 
         <!-- Quote Preparation Section — Unified: Commercial Form + Documents + Validation + Submit -->
         {((effectiveStatus === 'quote_ready' && effectiveAccessType === 'customer_pricing') || (isDynamic && isCurrentStepOwner && workflowCurrentScreenKey === 'quote_preparation')) && (

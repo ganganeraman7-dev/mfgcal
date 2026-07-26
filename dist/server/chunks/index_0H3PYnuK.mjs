@@ -3,7 +3,7 @@ globalThis.process.env ??= {};
 import { n as __exportAll } from "./rolldown-runtime_Upwk45wU.mjs";
 import { _ as addAttribute, d as renderTemplate, h as maybeRenderHead, i as renderComponent, w as createAstro } from "./server_fpG5QRiL.mjs";
 import { t as createComponent } from "./compiler_CVfhnrbZ.mjs";
-import { l as forceLogoutSession, m as listSessions, p as invalidateAllSessions } from "./auth_CJAwCoPt.mjs";
+import { l as forceLogoutSession, m as listSessions, p as invalidateAllSessions } from "./auth_734dXayg.mjs";
 import { s as canManageTeam } from "./rbac_DRrRTgag.mjs";
 import { t as $$WorkspaceLayout } from "./WorkspaceLayout_CyPCMqYm.mjs";
 import { n as logAudit, t as getClientIp } from "./audit_eI0ID59Q.mjs";
@@ -71,10 +71,10 @@ var $$Index = createComponent(async ($$result, $$props, $$slots) => {
 			if (!currentPassword) error = "Current password is required.";
 			else if (newPassword.length < 8) error = "New password must be at least 8 characters.";
 			else {
-				const { authenticateUser } = await import("./auth_CJAwCoPt.mjs").then((n) => n.t);
+				const { authenticateUser } = await import("./auth_734dXayg.mjs").then((n) => n.t);
 				if (!await authenticateUser(db, userRow.email, currentPassword)) error = "Current password is incorrect.";
 				else {
-					const { hashPassword } = await import("./auth_CJAwCoPt.mjs").then((n) => n.t);
+					const { hashPassword } = await import("./auth_734dXayg.mjs").then((n) => n.t);
 					const password_hash = await hashPassword(newPassword);
 					await db.prepare("UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?").bind(password_hash, user.id).run();
 					await invalidateAllSessions(db, user.id, Astro.locals.session?.id);

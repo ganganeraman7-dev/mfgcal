@@ -1,7 +1,7 @@
 globalThis.process ??= {};
 globalThis.process.env ??= {};
 import { E as defineMiddleware, v as sequence } from "./chunks/render_gQtLnPpY.mjs";
-import { d as getSessionIdFromCookie, g as validateSession } from "./chunks/auth_CJAwCoPt.mjs";
+import { d as getSessionIdFromCookie, g as validateSession } from "./chunks/auth_734dXayg.mjs";
 import { a as can } from "./chunks/rbac_DRrRTgag.mjs";
 import { n as getUserTier } from "./chunks/workspaces_C-GxcbG7.mjs";
 //#region src/middleware.ts

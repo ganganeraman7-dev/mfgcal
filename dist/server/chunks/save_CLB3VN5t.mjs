@@ -3,7 +3,7 @@ globalThis.process.env ??= {};
 import { n as __exportAll } from "./rolldown-runtime_Upwk45wU.mjs";
 import { w as createAstro } from "./server_fpG5QRiL.mjs";
 import { t as createComponent } from "./compiler_CVfhnrbZ.mjs";
-import { d as getSessionIdFromCookie, g as validateSession } from "./auth_CJAwCoPt.mjs";
+import { d as getSessionIdFromCookie, g as validateSession } from "./auth_734dXayg.mjs";
 import { env } from "cloudflare:workers";
 //#region src/pages/workspace/calculations/api/save.astro
 var save_exports = /* @__PURE__ */ __exportAll({

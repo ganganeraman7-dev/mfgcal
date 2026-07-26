@@ -3,7 +3,7 @@ globalThis.process.env ??= {};
 import { n as __exportAll } from "./rolldown-runtime_Upwk45wU.mjs";
 import { a as Fragment, d as renderTemplate, g as renderHead, i as renderComponent, w as createAstro } from "./server_fpG5QRiL.mjs";
 import { t as createComponent } from "./compiler_CVfhnrbZ.mjs";
-import { h as resetPassword } from "./auth_CJAwCoPt.mjs";
+import { h as resetPassword } from "./auth_734dXayg.mjs";
 /* empty css                 */
 import { env } from "cloudflare:workers";
 //#region src/pages/workspace/reset-password/index.astro

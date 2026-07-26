@@ -3,7 +3,7 @@ globalThis.process.env ??= {};
 import { n as __exportAll } from "./rolldown-runtime_Upwk45wU.mjs";
 import { d as renderTemplate, g as renderHead, w as createAstro } from "./server_fpG5QRiL.mjs";
 import { t as createComponent } from "./compiler_CVfhnrbZ.mjs";
-import { o as createSession, s as createUser, u as getSessionCookie } from "./auth_CJAwCoPt.mjs";
+import { o as createSession, s as createUser, u as getSessionCookie } from "./auth_734dXayg.mjs";
 /* empty css                 */
 import { env } from "cloudflare:workers";
 //#region src/pages/workspace/signup/index.astro

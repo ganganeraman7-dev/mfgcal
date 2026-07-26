@@ -77,7 +77,7 @@ async function createUser(db, email, password, name, company) {
 	const password_hash = await hashPassword(password);
 	const joinCode = generateJoinCode(companyName);
 	await db.batch([
-		db.prepare("INSERT INTO companies (id, name, owner_id, join_code) VALUES (?, ?, ?, ?)").bind(companyId, companyName, id, joinCode),
+		db.prepare("INSERT INTO companies (id, name, owner_id, join_code, use_dynamic_workflow) VALUES (?, ?, ?, ?, 1)").bind(companyId, companyName, id, joinCode),
 		db.prepare("INSERT INTO users (id, email, password_hash, name, company, company_id, role, onboarding_completed) VALUES (?, ?, ?, ?, ?, ?, ?, 0)").bind(id, email.toLowerCase(), password_hash, name, company || null, companyId, "owner"),
 		db.prepare("INSERT INTO user_settings (user_id) VALUES (?)").bind(id)
 	]);

@@ -657,7 +657,7 @@ async function seedDemoWorkspace(db) {
 		quotations: 0,
 		revisions: 0
 	};
-	await db.prepare(`INSERT OR REPLACE INTO companies (id, company_code, company_name, industry, gst_number, city, state, country, contact_person, contact_email, contact_phone, subscription_plan, workspace_status) VALUES (?,?,?,?,?,?,?,'India',?,?,?,'professional','active')`).bind(companyId, DEMO_COMPANY.code, DEMO_COMPANY.name, DEMO_COMPANY.industry, DEMO_COMPANY.gst, DEMO_COMPANY.city, DEMO_COMPANY.state, DEMO_COMPANY.contact, DEMO_COMPANY.email, DEMO_COMPANY.phone).run();
+	await db.prepare(`INSERT OR REPLACE INTO companies (id, company_code, company_name, industry, gst_number, city, state, country, contact_person, contact_email, contact_phone, subscription_plan, workspace_status, use_dynamic_workflow) VALUES (?,?,?,?,?,?,?,'India',?,?,?,'professional','active',1)`).bind(companyId, DEMO_COMPANY.code, DEMO_COMPANY.name, DEMO_COMPANY.industry, DEMO_COMPANY.gst, DEMO_COMPANY.city, DEMO_COMPANY.state, DEMO_COMPANY.contact, DEMO_COMPANY.email, DEMO_COMPANY.phone).run();
 	const deptIds = {};
 	for (const dept of DEMO_DEPARTMENTS) {
 		const did = id();
