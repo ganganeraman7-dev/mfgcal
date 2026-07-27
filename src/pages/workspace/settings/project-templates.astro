@@ -1,0 +1,483 @@
+---
+/**
+ * Project Templates — Admin Settings Page
+ *
+ * Phase 2.1: Full CRUD management for project templates.
+ * Supports: List, Create, Edit, View, Archive, Activate, Deactivate, Search, Filtering, Sorting, Pagination.
+ *
+ * Pattern: Follows workflow-templates.astro style with server-side form handling.
+ * Permission: Admin only (via isOwnerOrAdmin).
+ */
+import { env } from 'cloudflare:workers';
+export const prerender = false;
+import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
+import { isOwnerOrAdmin } from '../../../lib/rbac';
+import { getClientIp } from '../../../lib/audit';
+import {
+  createProjectTemplate,
+  listProjectTemplates,
+  getProjectTemplate,
+  updateProjectTemplate,
+  archiveProjectTemplate,
+  activateProjectTemplate,
+  deactivateProjectTemplate,
+  restoreProjectTemplate,
+  deleteProjectTemplate,
+  setDefaultProjectTemplate,
+} from '../../../lib/project/template-engine';
+import { PAGINATION_DEFAULTS } from '../../../lib/project/types';
+import type { ProjectTemplateSortField, SortDirection } from '../../../lib/project/types';
+
+const user = Astro.locals.user!;
+if (!isOwnerOrAdmin(user.access_type || user.role)) return Astro.redirect('/workspace/403/');
+
+const db = env.DB;
+const companyId = user.company_id;
+let success = '';
+let error = '';
+
+// ─── Handle POST Actions ──────────────────────────────────────────────────────
+
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const action = form.get('action')?.toString();
+  const ip = getClientIp(Astro.request);
+
+  if (action === 'create') {
+    const result = await createProjectTemplate(db, companyId, {
+      template_code: form.get('template_code')?.toString().trim() || '',
+      template_name: form.get('template_name')?.toString().trim() || '',
+      description: form.get('description')?.toString().trim() || null,
+      industry_id: form.get('industry_id')?.toString() || null,
+      product_type_id: form.get('product_type_id')?.toString() || null,
+      default_project_duration_days: form.get('default_project_duration_days')?.toString()
+        ? parseInt(form.get('default_project_duration_days')!.toString())
+        : null,
+      is_default: form.get('is_default') === '1',
+    }, user.id, user.email, ip);
+
+    if (result.success) {
+      success = `Template "${result.data!.template_name}" created successfully.`;
+    } else {
+      error = result.errors?.map(e => e.message).join(' ') || result.error || 'Failed to create template.';
+    }
+  }
+
+  if (action === 'update') {
+    const templateId = form.get('template_id')?.toString();
+    if (templateId) {
+      const input: any = {};
+      const code = form.get('template_code')?.toString().trim();
+      const name = form.get('template_name')?.toString().trim();
+      const desc = form.get('description')?.toString().trim();
+      const industryId = form.get('industry_id')?.toString();
+      const productTypeId = form.get('product_type_id')?.toString();
+      const duration = form.get('default_project_duration_days')?.toString();
+      const isDefault = form.get('is_default');
+
+      if (code !== undefined && code !== '') input.template_code = code;
+      if (name !== undefined && name !== '') input.template_name = name;
+      if (desc !== undefined) input.description = desc || null;
+      if (industryId !== undefined) input.industry_id = industryId || null;
+      if (productTypeId !== undefined) input.product_type_id = productTypeId || null;
+      if (duration !== undefined && duration !== '') input.default_project_duration_days = parseInt(duration);
+      else if (duration === '') input.default_project_duration_days = null;
+      if (isDefault !== undefined) input.is_default = isDefault === '1';
+
+      const result = await updateProjectTemplate(db, companyId, templateId, input, user.id, user.email, ip);
+      if (result.success) {
+        success = 'Template updated successfully.';
+      } else {
+        error = result.errors?.map(e => e.message).join(' ') || result.error || 'Failed to update template.';
+      }
+    }
+  }
+
+  if (action === 'archive') {
+    const templateId = form.get('template_id')?.toString();
+    if (templateId) {
+      const result = await archiveProjectTemplate(db, companyId, templateId, user.id, user.email, ip);
+      if (result.success) success = 'Template archived.';
+      else error = result.error || 'Failed to archive template.';
+    }
+  }
+
+  if (action === 'activate') {
+    const templateId = form.get('template_id')?.toString();
+    if (templateId) {
+      const result = await activateProjectTemplate(db, companyId, templateId, user.id, user.email, ip);
+      if (result.success) success = 'Template activated.';
+      else error = result.error || 'Failed to activate template.';
+    }
+  }
+
+  if (action === 'deactivate') {
+    const templateId = form.get('template_id')?.toString();
+    if (templateId) {
+      const result = await deactivateProjectTemplate(db, companyId, templateId, user.id, user.email, ip);
+      if (result.success) success = 'Template deactivated.';
+      else error = result.error || 'Failed to deactivate template.';
+    }
+  }
+
+  if (action === 'restore') {
+    const templateId = form.get('template_id')?.toString();
+    if (templateId) {
+      const result = await restoreProjectTemplate(db, companyId, templateId, user.id, user.email, ip);
+      if (result.success) success = 'Template restored.';
+      else error = result.error || 'Failed to restore template.';
+    }
+  }
+
+  if (action === 'delete') {
+    const templateId = form.get('template_id')?.toString();
+    if (templateId) {
+      const result = await deleteProjectTemplate(db, companyId, templateId, user.id, user.email, ip);
+      if (result.success) success = 'Template permanently deleted.';
+      else error = result.error || 'Failed to delete template.';
+    }
+  }
+
+  if (action === 'set_default') {
+    const templateId = form.get('template_id')?.toString();
+    if (templateId) {
+      const result = await setDefaultProjectTemplate(db, companyId, templateId, user.id, user.email, ip);
+      if (result.success) success = 'Default template updated.';
+      else error = result.error || 'Failed to set default template.';
+    }
+  }
+
+  // PRG redirect for POST
+  if (success || error) {
+    const params = new URLSearchParams(Astro.url.searchParams);
+    if (success) params.set('msg', success);
+    if (error) params.set('err', error);
+    return Astro.redirect(`/workspace/settings/project-templates/?${params.toString()}`);
+  }
+}
+
+// ─── Read Query Parameters ────────────────────────────────────────────────────
+
+const url = Astro.url;
+success = url.searchParams.get('msg') || '';
+error = url.searchParams.get('err') || '';
+
+const search = url.searchParams.get('q') || '';
+const filterActive = url.searchParams.get('status') || 'active'; // 'active', 'archived', 'all'
+const sortBy = (url.searchParams.get('sort') as ProjectTemplateSortField) || 'created_at';
+const sortDir = (url.searchParams.get('dir') as SortDirection) || 'desc';
+const page = Math.max(1, parseInt(url.searchParams.get('page') || '1'));
+const perPage = PAGINATION_DEFAULTS.PER_PAGE;
+
+// ─── Fetch Templates ──────────────────────────────────────────────────────────
+
+const listResult = await listProjectTemplates(db, companyId, {
+  search: search || undefined,
+  is_active: filterActive === 'active' ? true : filterActive === 'archived' ? false : undefined,
+  sort_by: sortBy,
+  sort_dir: sortDir,
+  page,
+  per_page: perPage,
+});
+
+const templates = listResult.items;
+const total = listResult.total;
+const totalPages = listResult.total_pages;
+
+// ─── Edit mode ────────────────────────────────────────────────────────────────
+
+const editId = url.searchParams.get('edit') || '';
+let editTemplate: any = null;
+if (editId) {
+  editTemplate = await getProjectTemplate(db, companyId, editId);
+}
+
+// ─── Helper: build sort URL ───────────────────────────────────────────────────
+
+function sortUrl(field: string): string {
+  const params = new URLSearchParams();
+  if (search) params.set('q', search);
+  if (filterActive !== 'active') params.set('status', filterActive);
+  params.set('sort', field);
+  params.set('dir', sortBy === field && sortDir === 'asc' ? 'desc' : 'asc');
+  return `/workspace/settings/project-templates/?${params.toString()}`;
+}
+
+function sortIndicator(field: string): string {
+  if (sortBy !== field) return '';
+  return sortDir === 'asc' ? ' ↑' : ' ↓';
+}
+
+const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary";
+---
+
+<WorkspaceLayout title="Project Templates" user={user}>
+  <div class="max-w-5xl space-y-6">
+    <!-- Header -->
+    <div>
+      <a href="/workspace/settings/" class="text-sm text-text-muted hover:text-primary transition-colors">← Back to Settings</a>
+      <h1 class="heading-1-workspace mt-2">Project Templates</h1>
+      <p class="text-text-muted text-sm mt-1">Define reusable project structures. Templates will be used to create projects from Won RFQs.</p>
+    </div>
+
+    <!-- Flash Messages -->
+    {success && <div class="p-3 bg-success/10 border border-success/30 rounded-lg text-sm text-success">{success}</div>}
+    {error && <div class="p-3 bg-danger/10 border border-danger/30 rounded-lg text-sm text-danger">{error}</div>}
+
+    <!-- Search & Filters -->
+    <div class="flex flex-col sm:flex-row gap-3">
+      <form method="GET" class="flex-1 relative">
+        <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+        <input type="text" name="q" value={search} placeholder="Search templates..." class="w-full pl-10 pr-4 py-2.5 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+        {filterActive !== 'active' && <input type="hidden" name="status" value={filterActive} />}
+      </form>
+      <div class="flex gap-2">
+        <a href={`/workspace/settings/project-templates/?status=active${search ? '&q=' + encodeURIComponent(search) : ''}`}
+          class:list={["px-3 py-2 rounded-lg text-sm border transition-colors", filterActive === 'active' ? 'bg-primary/10 border-primary/30 text-primary' : 'border-border text-text-muted hover:text-text hover:bg-surface-elevated']}>
+          Active
+        </a>
+        <a href={`/workspace/settings/project-templates/?status=archived${search ? '&q=' + encodeURIComponent(search) : ''}`}
+          class:list={["px-3 py-2 rounded-lg text-sm border transition-colors", filterActive === 'archived' ? 'bg-warning/10 border-warning/30 text-warning' : 'border-border text-text-muted hover:text-text hover:bg-surface-elevated']}>
+          Archived
+        </a>
+        <a href={`/workspace/settings/project-templates/?status=all${search ? '&q=' + encodeURIComponent(search) : ''}`}
+          class:list={["px-3 py-2 rounded-lg text-sm border transition-colors", filterActive === 'all' ? 'bg-surface-elevated border-border text-text' : 'border-border text-text-muted hover:text-text hover:bg-surface-elevated']}>
+          All
+        </a>
+      </div>
+    </div>
+
+    <!-- Template List -->
+    {templates.length > 0 ? (
+      <div class="bg-surface-card border border-border rounded-xl overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead class="bg-surface text-text-muted text-xs uppercase">
+              <tr>
+                <th class="px-4 py-3 text-left"><a href={sortUrl('template_code')} class="hover:text-text">Code{sortIndicator('template_code')}</a></th>
+                <th class="px-4 py-3 text-left"><a href={sortUrl('template_name')} class="hover:text-text">Name{sortIndicator('template_name')}</a></th>
+                <th class="px-4 py-3 text-left">Duration</th>
+                <th class="px-4 py-3 text-left"><a href={sortUrl('is_default')} class="hover:text-text">Default{sortIndicator('is_default')}</a></th>
+                <th class="px-4 py-3 text-left">Status</th>
+                <th class="px-4 py-3 text-left"><a href={sortUrl('updated_at')} class="hover:text-text">Updated{sortIndicator('updated_at')}</a></th>
+                <th class="px-4 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-border">
+              {templates.map((t) => (
+                <tr class="hover:bg-surface group">
+                  <td class="px-4 py-3 font-mono text-xs text-text-muted">{t.template_code}</td>
+                  <td class="px-4 py-3">
+                    <div class="font-medium">{t.template_name}</div>
+                    {t.description && <div class="text-xs text-text-muted mt-0.5 line-clamp-1">{t.description}</div>}
+                  </td>
+                  <td class="px-4 py-3 text-text-muted text-xs">
+                    {t.default_project_duration_days ? `${t.default_project_duration_days} days` : '—'}
+                  </td>
+                  <td class="px-4 py-3">
+                    {t.is_default === 1
+                      ? <span class="text-xs px-2 py-0.5 bg-primary/10 text-primary rounded-full">Default</span>
+                      : <span class="text-xs text-text-muted">—</span>}
+                  </td>
+                  <td class="px-4 py-3">
+                    {t.is_active === 1
+                      ? <span class="text-xs px-2 py-0.5 bg-success/10 text-success rounded-full">Active</span>
+                      : <span class="text-xs px-2 py-0.5 bg-warning/10 text-warning rounded-full">Archived</span>}
+                  </td>
+                  <td class="px-4 py-3 text-text-muted text-xs whitespace-nowrap">
+                    {new Date(t.updated_at + 'Z').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                  </td>
+                  <td class="px-4 py-3">
+                    <div class="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      {/* Edit */}
+                      <a href={`/workspace/settings/project-templates/?edit=${t.id}${search ? '&q=' + encodeURIComponent(search) : ''}&status=${filterActive}`}
+                        class="px-2 py-1 text-xs border border-border rounded hover:bg-surface-elevated" title="Edit">Edit</a>
+
+                      {/* Set Default (only for active, non-default) */}
+                      {t.is_active === 1 && t.is_default !== 1 && (
+                        <form method="POST" class="inline">
+                          <input type="hidden" name="action" value="set_default" />
+                          <input type="hidden" name="template_id" value={t.id} />
+                          <button type="submit" class="px-2 py-1 text-xs border border-border rounded hover:bg-primary/10 hover:border-primary/30 hover:text-primary" title="Set as Default">★</button>
+                        </form>
+                      )}
+
+                      {/* Archive / Restore */}
+                      {t.is_active === 1 ? (
+                        <form method="POST" class="inline">
+                          <input type="hidden" name="action" value="archive" />
+                          <input type="hidden" name="template_id" value={t.id} />
+                          <button type="submit" class="px-2 py-1 text-xs border border-border rounded hover:bg-warning/10 hover:border-warning/30 hover:text-warning" title="Archive">Archive</button>
+                        </form>
+                      ) : (
+                        <form method="POST" class="inline">
+                          <input type="hidden" name="action" value="restore" />
+                          <input type="hidden" name="template_id" value={t.id} />
+                          <button type="submit" class="px-2 py-1 text-xs border border-border rounded hover:bg-success/10 hover:border-success/30 hover:text-success" title="Restore">Restore</button>
+                        </form>
+                      )}
+
+                      {/* Hard Delete (only for archived) */}
+                      {t.is_active === 0 && (
+                        <form method="POST" onsubmit="return confirm('Permanently delete this template? This cannot be undone.')">
+                          <input type="hidden" name="action" value="delete" />
+                          <input type="hidden" name="template_id" value={t.id} />
+                          <button type="submit" class="px-2 py-1 text-xs border border-danger/30 text-danger rounded hover:bg-danger/10" title="Delete Permanently">Delete</button>
+                        </form>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    ) : (
+      <div class="text-center py-12 bg-surface-card border border-border rounded-xl">
+        <div class="w-14 h-14 bg-surface-elevated rounded-full flex items-center justify-center mx-auto mb-3">
+          <svg class="w-7 h-7 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+        </div>
+        <p class="text-text-muted text-sm">
+          {search ? 'No templates match your search.' : filterActive === 'archived' ? 'No archived templates.' : 'No project templates yet.'}
+        </p>
+        {!search && filterActive !== 'archived' && <p class="text-xs text-text-muted mt-1">Create your first template below.</p>}
+      </div>
+    )}
+
+    <!-- Pagination -->
+    {totalPages > 1 && (
+      <div class="flex items-center justify-between">
+        <p class="text-sm text-text-muted">Page {page} of {totalPages} ({total} template{total !== 1 ? 's' : ''})</p>
+        <div class="flex gap-2">
+          {page > 1 && (
+            <a href={`/workspace/settings/project-templates/?${new URLSearchParams({ ...(search ? { q: search } : {}), status: filterActive, sort: sortBy, dir: sortDir, page: String(page - 1) }).toString()}`}
+              class="px-3 py-1.5 border border-border rounded-lg text-sm hover:bg-surface-card transition-colors">← Prev</a>
+          )}
+          {page < totalPages && (
+            <a href={`/workspace/settings/project-templates/?${new URLSearchParams({ ...(search ? { q: search } : {}), status: filterActive, sort: sortBy, dir: sortDir, page: String(page + 1) }).toString()}`}
+              class="px-3 py-1.5 border border-border rounded-lg text-sm hover:bg-surface-card transition-colors">Next →</a>
+          )}
+        </div>
+      </div>
+    )}
+
+    <!-- Edit Template Form -->
+    {editTemplate && (
+      <div class="bg-surface-card border border-primary/30 rounded-xl p-6" id="edit-form">
+        <h2 class="text-lg font-semibold mb-4">Edit Template: {editTemplate.template_name}</h2>
+        <form method="POST" class="space-y-4">
+          <input type="hidden" name="action" value="update" />
+          <input type="hidden" name="template_id" value={editTemplate.id} />
+
+          <div class="grid sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-sm font-medium mb-1">Template Code *</label>
+              <input type="text" name="template_code" value={editTemplate.template_code} required maxlength="50" class={inputClass} />
+              <p class="text-xs text-text-muted mt-1">Alphanumeric, hyphens, underscores. Start with a letter.</p>
+            </div>
+            <div>
+              <label class="block text-sm font-medium mb-1">Template Name *</label>
+              <input type="text" name="template_name" value={editTemplate.template_name} required maxlength="200" class={inputClass} />
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-sm font-medium mb-1">Description</label>
+            <textarea name="description" rows="2" maxlength="1000" class={inputClass}>{editTemplate.description || ''}</textarea>
+          </div>
+
+          <div class="grid sm:grid-cols-3 gap-4">
+            <div>
+              <label class="block text-sm font-medium mb-1">Industry</label>
+              <input type="text" name="industry_id" value={editTemplate.industry_id || ''} placeholder="Optional" class={inputClass} />
+            </div>
+            <div>
+              <label class="block text-sm font-medium mb-1">Product Type</label>
+              <input type="text" name="product_type_id" value={editTemplate.product_type_id || ''} placeholder="Optional" class={inputClass} />
+            </div>
+            <div>
+              <label class="block text-sm font-medium mb-1">Default Duration (days)</label>
+              <input type="number" name="default_project_duration_days" value={editTemplate.default_project_duration_days || ''} min="1" max="3650" placeholder="Optional" class={inputClass} />
+            </div>
+          </div>
+
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" name="is_default" value="1" checked={editTemplate.is_default === 1} class="rounded border-border text-primary focus:ring-primary" />
+            <span class="text-sm">Set as default template</span>
+          </label>
+
+          <div class="flex gap-3">
+            <button type="submit" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Save Changes</button>
+            <a href={`/workspace/settings/project-templates/?status=${filterActive}${search ? '&q=' + encodeURIComponent(search) : ''}`}
+              class="px-5 py-2.5 border border-border rounded-lg text-sm text-text-muted hover:text-text hover:bg-surface-elevated transition-colors">Cancel</a>
+          </div>
+        </form>
+      </div>
+    )}
+
+    <!-- Create New Template -->
+    {!editTemplate && (
+      <details class="bg-surface-card border border-border rounded-xl" open={templates.length === 0}>
+        <summary class="px-6 py-4 cursor-pointer select-none font-semibold hover:text-primary transition-colors">+ Create New Project Template</summary>
+        <div class="px-6 pb-6 border-t border-border pt-4">
+          <form method="POST" class="space-y-4">
+            <input type="hidden" name="action" value="create" />
+
+            <div class="grid sm:grid-cols-2 gap-4">
+              <div>
+                <label class="block text-sm font-medium mb-1">Template Code *</label>
+                <input type="text" name="template_code" required maxlength="50" placeholder="e.g. PROG-TOOL-DEV" class={inputClass} />
+                <p class="text-xs text-text-muted mt-1">Unique identifier. Alphanumeric, hyphens, underscores.</p>
+              </div>
+              <div>
+                <label class="block text-sm font-medium mb-1">Template Name *</label>
+                <input type="text" name="template_name" required maxlength="200" placeholder="e.g. Progressive Tool Development" class={inputClass} />
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-sm font-medium mb-1">Description</label>
+              <textarea name="description" rows="2" maxlength="1000" placeholder="Brief description of when to use this template..." class={inputClass}></textarea>
+            </div>
+
+            <div class="grid sm:grid-cols-3 gap-4">
+              <div>
+                <label class="block text-sm font-medium mb-1">Industry</label>
+                <input type="text" name="industry_id" placeholder="Optional" class={inputClass} />
+              </div>
+              <div>
+                <label class="block text-sm font-medium mb-1">Product Type</label>
+                <input type="text" name="product_type_id" placeholder="Optional" class={inputClass} />
+              </div>
+              <div>
+                <label class="block text-sm font-medium mb-1">Default Duration (days)</label>
+                <input type="number" name="default_project_duration_days" min="1" max="3650" placeholder="Optional" class={inputClass} />
+              </div>
+            </div>
+
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" name="is_default" value="1" class="rounded border-border text-primary focus:ring-primary" />
+              <span class="text-sm">Set as default template</span>
+            </label>
+
+            <button type="submit" class="px-6 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Create Template</button>
+          </form>
+        </div>
+      </details>
+    )}
+
+    <!-- Info Card -->
+    <div class="bg-surface-card border border-border rounded-xl p-5 text-xs text-text-muted space-y-2">
+      <p class="font-medium text-text text-sm">About Project Templates</p>
+      <p>Project Templates define the blueprint for how projects are structured. When an RFQ is won, a template is selected (or suggested) to create the project.</p>
+      <p>Templates store project-level metadata only. Milestones, dependencies, and scheduling will be added in future phases.</p>
+      <ul class="list-disc list-inside space-y-1 mt-2">
+        <li><strong>Template Code</strong> — Unique short identifier (e.g., PROG-TOOL-DEV)</li>
+        <li><strong>Template Name</strong> — Descriptive name (e.g., Progressive Tool Development)</li>
+        <li><strong>Default</strong> — One template can be marked as the company default</li>
+        <li><strong>Archive</strong> — Soft-deletes a template (can be restored later)</li>
+      </ul>
+    </div>
+  </div>
+</WorkspaceLayout>
