@@ -7,7 +7,7 @@ const user = Astro.locals.user!;
 const db = env.DB;
 const { id } = Astro.params;
 
-const calc = await db.prepare("SELECT sc.*, p.name as project_name FROM saved_calculations sc LEFT JOIN projects p ON sc.project_id = p.id WHERE sc.id = ? AND sc.user_id = ?").bind(id, user.id).first<any>();
+const calc = await db.prepare("SELECT sc.*, p.project_name as project_name FROM saved_calculations sc LEFT JOIN projects p ON sc.project_id = p.id WHERE sc.id = ? AND sc.user_id = ?").bind(id, user.id).first<any>();
 
 if (!calc) return Astro.redirect('/workspace/calculations/');
 

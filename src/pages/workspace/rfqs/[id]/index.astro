@@ -13,6 +13,7 @@ import { resolveAccessType, canEditRfqHeader } from '../../../../lib/rbac';
 import { calculateReminderStatus, canSendReminder, canEscalate, getReminderHistory, type ReminderStatus, type ReminderHistoryEntry } from '../../../../lib/reminders/service';
 import { getDepartmentLabelsMap, getParallelDepartments, buildOwnerMapFromTemplate, toDepartmentSlug, toDepartmentDomId, buildDeptCodeMapFromTemplate, getTemplateSteps, toAccessType, resolveCanonicalAccessType, resolveEffectiveStatus, resolveEffectiveAccessType, SCREEN_KEY_TO_LEGACY_STATUS } from '../../../../lib/workflow/template-service';
 import { getWorkflowState } from '../../../../lib/workflow/engine';
+import { validateCommercialDates, formatValidationErrors } from '../../../../lib/validation/commercial-dates';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
@@ -28,7 +29,7 @@ if (!rfqId) {
 
 let rfq: any = null;
 try {
-  rfq = await db.prepare("SELECT r.*, c.company_name, c.contact_person, c.email as customer_email, c.phone, p.name as project_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id LEFT JOIN projects p ON r.project_id = p.id WHERE r.id = ? AND r.company_id = ?")
+  rfq = await db.prepare("SELECT r.*, c.company_name, c.contact_person, c.email as customer_email, c.phone, p.project_name as project_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id LEFT JOIN projects p ON r.project_id = p.id WHERE r.id = ? AND r.company_id = ?")
     .bind(rfqId, user.company_id).first<any>();
 } catch (e: any) {
   console.error('[RFQ Detail] DB error loading rfq', JSON.stringify({ rfqId, companyId: user.company_id, userId: user.id, error: e?.message || String(e) }));
@@ -434,8 +435,9 @@ if (Astro.request.method === 'POST') {
           const stepSlug = currentStep.department_name.toLowerCase().replace(/\s+/g, '_');
           const stepSourceType = stepSlug + '_step';
           // Also check the legacy source_type pattern (slug + '_review') for backward compat
+          // For Product Development: department_handoff documents also count as PD's work product
           const stepDocCount = await db.prepare(
-            "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND (source_type = ? OR source_type = ?)"
+            "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND (source_type = ? OR source_type = ? OR source_type = 'department_handoff')"
           ).bind(rfqId, user.company_id, stepSourceType, stepSlug + '_review').first<{ cnt: number }>();
           if (!stepDocCount || stepDocCount.cnt < 1) {
             return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent(`Please upload at least one ${currentStep.department_name} document before advancing the workflow.`)}`);
@@ -814,6 +816,18 @@ if (Astro.request.method === 'POST') {
     const fixture_cost = parseFloat(form.get('fixture_cost')?.toString() || '0') || null;
     const cnc_programming_cost = parseFloat(form.get('cnc_programming_cost')?.toString() || '0') || null;
     const jig_fixture_cost = parseFloat(form.get('jig_fixture_cost')?.toString() || '0') || null;
+
+    // --- DATE VALIDATION: Enforce chronological business rules ---
+    const dateValidation = validateCommercialDates({
+      rfq_received_date: rfq.rfq_received_date,
+      customer_submission_date,
+      expected_award_date,
+    });
+    if (!dateValidation.valid) {
+      const errorMsg = formatValidationErrors(dateValidation.errors);
+      return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent(errorMsg)}`);
+    }
+    // --- END DATE VALIDATION ---
 
     try {
       await db.prepare(`UPDATE rfqs SET quoted_price=?, total_quote_value=?, quotation_reference=?, customer_submission_date=?, win_probability=?, expected_award_date=?, commercial_remarks=?, press_tool_cost=?, prototype_cost=?, development_cost=?, mold_cost=?, hot_runner_cost=?, prototype_mold_cost=?, fixture_cost=?, cnc_programming_cost=?, jig_fixture_cost=?, updated_at=datetime('now') WHERE id=? AND company_id=?`)
@@ -3373,8 +3387,9 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         <!-- Renders for the current sequential step owner when no specialized section
              (cost_entry, management_approval, quote_preparation) already rendered.
              This handles Commercial with screen_key='document_review', or any custom
-             department that doesn't have a legacy section. -->
-        {isDynamic && isCurrentStepOwner && currentStepInfo && !['cost_entry', 'management_approval', 'quote_preparation', 'consolidation'].includes(currentStepInfo.screen_key) && (
+             department that doesn't have a legacy section.
+             EXCLUDED when: PD at 'reviewing' status (handled by Department Document Handoff section above). -->
+        {isDynamic && isCurrentStepOwner && currentStepInfo && !['cost_entry', 'management_approval', 'quote_preparation', 'consolidation'].includes(currentStepInfo.screen_key) && !(userAccessType === 'product_development' && ['reviewing', 'rfq_preparation'].includes(rfq.status)) && (
         <div class="bg-surface-card border border-border rounded-xl mb-4 mt-4 overflow-hidden"
              id="active-step-docs-section"
              data-rfq-id={rfqId}
@@ -4796,6 +4811,91 @@ MfgCal RFQ Tracker</textarea>
       commercialEditForm?.classList.add('hidden');
       commercialSummary?.classList.remove('hidden');
     });
+
+    // Commercial QP section Edit/Cancel toggle
+    const btnEditCommercialQP = document.getElementById('btn-edit-commercial-qp');
+    const btnCancelCommercialQP = document.getElementById('btn-cancel-commercial-qp');
+    const commercialSummaryQP = document.getElementById('commercial-summary-qp');
+    const commercialEditFormQP = document.getElementById('commercial-edit-form-qp');
+
+    btnEditCommercialQP?.addEventListener('click', () => {
+      commercialSummaryQP?.classList.add('hidden');
+      commercialEditFormQP?.classList.remove('hidden');
+    });
+    btnCancelCommercialQP?.addEventListener('click', () => {
+      commercialEditFormQP?.classList.add('hidden');
+      commercialSummaryQP?.classList.remove('hidden');
+    });
+
+    // ============================================================
+    // CLIENT-SIDE DATE VALIDATION: Commercial Quote Preparation
+    // Prevents form submission if dates are chronologically impossible.
+    // Server-side validation is the authoritative check — this is UX only.
+    // ============================================================
+    function validateCommercialDatesClient(form) {
+      const submissionInput = form.querySelector('input[name="customer_submission_date"]');
+      const awardInput = form.querySelector('input[name="expected_award_date"]');
+      const submissionDate = submissionInput?.value || '';
+      const awardDate = awardInput?.value || '';
+      const errors = [];
+
+      // Clear previous error styling
+      [submissionInput, awardInput].forEach(el => {
+        if (el) { el.classList.remove('border-danger'); el.classList.add('border-border'); }
+      });
+      // Remove any previous error messages
+      form.querySelectorAll('.date-validation-error').forEach(el => el.remove());
+
+      // Rule 1: Customer Submission Date >= RFQ Received Date
+      if (submissionDate && rfqReceivedDate && submissionDate < rfqReceivedDate) {
+        errors.push({ input: submissionInput, message: 'Customer Submission Date cannot be before RFQ Received Date.' });
+      }
+
+      // Rule 2: Expected Award Date >= Customer Submission Date
+      if (awardDate && submissionDate && awardDate < submissionDate) {
+        errors.push({ input: awardInput, message: 'Expected Award Date cannot be before Customer Submission Date.' });
+      }
+
+      // Rule 3: Expected Award Date >= RFQ Received Date
+      if (awardDate && rfqReceivedDate && awardDate < rfqReceivedDate) {
+        errors.push({ input: awardInput, message: 'Expected Award Date cannot be before RFQ Received Date.' });
+      }
+
+      if (errors.length > 0) {
+        errors.forEach(({ input, message }) => {
+          if (input) {
+            input.classList.remove('border-border');
+            input.classList.add('border-danger');
+            const errEl = document.createElement('p');
+            errEl.className = 'date-validation-error text-xs text-danger mt-1';
+            errEl.textContent = message;
+            input.parentElement?.appendChild(errEl);
+          }
+        });
+        return false;
+      }
+      return true;
+    }
+
+    // Attach validation to all forms that submit update_commercial
+    document.querySelectorAll('form').forEach(form => {
+      const actionInput = form.querySelector('input[name="action"][value="update_commercial"]');
+      if (actionInput) {
+        form.addEventListener('submit', (e) => {
+          if (!validateCommercialDatesClient(form)) {
+            e.preventDefault();
+          }
+        });
+
+        // Also validate on change for real-time feedback
+        const submissionInput = form.querySelector('input[name="customer_submission_date"]');
+        const awardInput = form.querySelector('input[name="expected_award_date"]');
+        [submissionInput, awardInput].forEach(input => {
+          input?.addEventListener('change', () => validateCommercialDatesClient(form));
+        });
+      }
+    });
+    // ============================================================
 
     // Auto-dismiss save toast
     const toast = document.getElementById('save-toast');

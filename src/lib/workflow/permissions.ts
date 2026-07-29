@@ -47,8 +47,8 @@ interface DynamicPermissionContext {
  *
  * SECURITY RULES:
  * - Admin: can act ONLY if they are explicitly assigned to the current step (via
- *   assigned_to field), OR if the RFQ has no workflow instance yet (admin override
- *   for uninitialized workflows). Admin is NOT a universal super-user for workflow.
+ *   assigned_to field or task assignment). Admin is NOT a universal super-user for workflow.
+ *   When no workflow_instances record exists, admin must also be explicitly assigned_to.
  * - Business Development: can act ONLY on steps whose department matches BD
  *   (intake/submission steps), OR for terminal outcomes (won/lost/cancelled).
  *   BD does NOT have universal workflow access.
@@ -70,14 +70,12 @@ export async function isWorkflowOwnerDynamic(
   const state = await getWorkflowState(db, rfqId, companyId);
   if (!state || !state.currentStep) {
     // No workflow_instances record yet (legacy RFQ entering dynamic engine for the first time).
-    // Admin can bootstrap; BD can only if step resolves to BD.
-    if (userAccessType === 'admin') {
-      // Admin can initialize workflow for untracked RFQs — this is intentional
-      // since someone needs to push legacy RFQs into the dynamic engine.
-      return true;
-    }
-
-    // For all users (including BD): try to infer the current owner from rfq.status
+    // For ALL users (including admin and BD): infer the current owner from rfq.status
+    // by matching against template steps. Only the step owner can see/perform actions.
+    // Admin does NOT get unconditional access — they must match the current step's
+    // department just like everyone else. This prevents incorrect action buttons from
+    // appearing when no workflow_instances record exists (e.g., immediately after RFQ
+    // creation when the RFQ is at Product Development but BD/admin is viewing).
     try {
       const { getTemplateSteps: getSteps } = await import('./template-service');
       const steps = await getSteps(db, companyId);
@@ -87,6 +85,10 @@ export async function isWorkflowOwnerDynamic(
       // When duplicates exist (from re-seeding), check if ANY of them match the user.
       const candidateSteps = steps.filter(s => SCREEN_KEY_TO_LEGACY_STATUS[s.screen_key] === rfq.status);
       if (candidateSteps.length > 0) {
+        // Admin: can act if they are explicitly assigned_to this RFQ
+        if (userAccessType === 'admin') {
+          return rfq.assigned_to === userId;
+        }
         // Check if the user's access_type matches ANY candidate step's department
         return candidateSteps.some(s => {
           const stepOwner = resolveCanonicalAccessType(s.department_name);

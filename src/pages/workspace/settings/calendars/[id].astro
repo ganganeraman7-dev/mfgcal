@@ -1,0 +1,162 @@
+---
+/**
+ * Calendar Detail — Working Week Editor
+ *
+ * Phase 5.1: Edit the working day pattern for a specific calendar.
+ * Shows a visual weekday editor with checkboxes for each day.
+ *
+ * Pattern: Follows project-template-milestones.astro for detail page.
+ * Permission: Admin only.
+ */
+import { env } from 'cloudflare:workers';
+export const prerender = false;
+import WorkspaceLayout from '../../../../layouts/WorkspaceLayout.astro';
+import { isOwnerOrAdmin } from '../../../../lib/rbac';
+import { getClientIp } from '../../../../lib/audit';
+import { getCalendar, updateWorkingWeek } from '../../../../lib/calendar/calendar-service';
+import { WEEKDAY_LABELS } from '../../../../lib/calendar/types';
+import type { WorkingDayInput } from '../../../../lib/calendar/types';
+
+const user = Astro.locals.user!;
+if (!isOwnerOrAdmin(user.access_type || user.role)) return Astro.redirect('/workspace/403/');
+
+const db = env.DB;
+const companyId = user.company_id;
+const calendarId = Astro.params.id;
+let success = '';
+let error = '';
+
+// Fetch calendar
+const calendar = await getCalendar(db, companyId, calendarId!);
+if (!calendar) return Astro.redirect('/workspace/settings/calendars/');
+
+// ─── Handle POST ──────────────────────────────────────────────────────────────
+
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const action = form.get('action')?.toString();
+  const ip = getClientIp(Astro.request);
+
+  if (action === 'update_working_week') {
+    const workingDays: WorkingDayInput[] = [];
+    for (let i = 0; i <= 6; i++) {
+      workingDays.push({ weekday: i, is_working_day: form.get(`wd_${i}`) === '1' });
+    }
+    const result = await updateWorkingWeek(db, companyId, calendarId!, workingDays, user.id, user.email, ip);
+    if (result.success) {
+      success = 'Working week updated successfully.';
+      // Refresh calendar data
+      const refreshed = await getCalendar(db, companyId, calendarId!);
+      if (refreshed) Object.assign(calendar, refreshed);
+    } else {
+      error = result.errors?.map(e => e.message).join(' ') || result.error || 'Failed to update working week.';
+    }
+  }
+}
+
+// Query params messages
+const url = Astro.url;
+if (!success) success = url.searchParams.get('msg') || '';
+if (!error) error = url.searchParams.get('err') || '';
+
+// Build weekday display order: Mon–Sun (1,2,3,4,5,6,0)
+const displayOrder = [1, 2, 3, 4, 5, 6, 0];
+
+function isWorking(weekday: number): boolean {
+  const day = calendar.working_days.find(d => d.weekday === weekday);
+  return day ? day.is_working_day === 1 : false;
+}
+
+const workingCount = calendar.working_days.filter(d => d.is_working_day === 1).length;
+const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary";
+---
+
+<WorkspaceLayout title={`${calendar.calendar_name} — Working Week`} user={user}>
+  <div class="max-w-3xl space-y-6">
+    <!-- Header -->
+    <div>
+      <a href="/workspace/settings/calendars/" class="text-sm text-text-muted hover:text-primary transition-colors">← Back to Calendars</a>
+      <h1 class="heading-1-workspace mt-2">{calendar.calendar_name}</h1>
+      <p class="text-text-muted text-sm mt-1">
+        Code: <span class="font-mono">{calendar.calendar_code}</span> · Timezone: {calendar.timezone}
+        {calendar.is_default === 1 && <span class="ml-2 px-1.5 py-0.5 bg-primary/10 text-primary text-xs rounded">Default</span>}
+      </p>
+    </div>
+
+    <!-- Flash Messages -->
+    {success && <div class="p-3 bg-success/10 border border-success/30 rounded-lg text-sm text-success">{success}</div>}
+    {error && <div class="p-3 bg-danger/10 border border-danger/30 rounded-lg text-sm text-danger">{error}</div>}
+
+    <!-- Working Week Summary -->
+    <div class="bg-surface-card border border-border rounded-lg p-4">
+      <h2 class="text-sm font-medium text-text mb-3">Working Week Pattern</h2>
+      <p class="text-xs text-text-muted mb-4">{workingCount} working days per week</p>
+
+      <!-- Visual Pattern -->
+      <div class="grid grid-cols-7 gap-2 mb-4">
+        {displayOrder.map(day => (
+          <div class:list={["text-center p-3 rounded-lg border transition-colors", isWorking(day) ? 'bg-success/10 border-success/30' : 'bg-surface-elevated border-border']}>
+            <div class="text-xs font-medium text-text-muted">{WEEKDAY_LABELS[day]?.slice(0, 3)}</div>
+            <div class:list={["text-lg mt-1", isWorking(day) ? 'text-success' : 'text-text-muted']}>
+              {isWorking(day) ? '✓' : '✗'}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+
+    <!-- Edit Working Week Form -->
+    <div class="bg-surface-card border border-border rounded-lg p-4">
+      <h2 class="text-sm font-medium text-text mb-3">Update Working Week</h2>
+      <form method="POST" class="space-y-4">
+        <input type="hidden" name="action" value="update_working_week" />
+        <input type="hidden" name="calendar_id" value={calendar.id} />
+
+        <div class="grid grid-cols-7 gap-3">
+          {displayOrder.map(day => (
+            <label class="flex flex-col items-center gap-2 p-3 border border-border rounded-lg hover:bg-surface-elevated transition-colors cursor-pointer">
+              <span class="text-xs font-medium text-text-muted">{WEEKDAY_LABELS[day]}</span>
+              <input type="hidden" name={`wd_${day}`} value="0" />
+              <input type="checkbox" name={`wd_${day}`} value="1"
+                checked={isWorking(day)}
+                class="w-5 h-5 rounded border-border text-primary focus:ring-primary" />
+            </label>
+          ))}
+        </div>
+
+        <p class="text-xs text-text-muted">Select the days that are working days. At least one day must be marked as working.</p>
+
+        <button type="submit" class="px-4 py-2 bg-primary text-white text-sm rounded-lg hover:bg-primary/90 transition-colors">
+          Save Working Week
+        </button>
+      </form>
+    </div>
+
+    <!-- Calendar Info -->
+    <div class="bg-surface-card border border-border rounded-lg p-4">
+      <h2 class="text-sm font-medium text-text mb-3">Calendar Details</h2>
+      <dl class="grid grid-cols-2 gap-3 text-sm">
+        <dt class="text-text-muted">Code</dt>
+        <dd class="font-mono">{calendar.calendar_code}</dd>
+        <dt class="text-text-muted">Name</dt>
+        <dd>{calendar.calendar_name}</dd>
+        <dt class="text-text-muted">Timezone</dt>
+        <dd>{calendar.timezone}</dd>
+        <dt class="text-text-muted">Status</dt>
+        <dd>{calendar.is_active === 1 ? 'Active' : 'Archived'}</dd>
+        <dt class="text-text-muted">Default</dt>
+        <dd>{calendar.is_default === 1 ? 'Yes' : 'No'}</dd>
+        {calendar.description && (
+          <>
+            <dt class="text-text-muted">Description</dt>
+            <dd>{calendar.description}</dd>
+          </>
+        )}
+        <dt class="text-text-muted">Created</dt>
+        <dd>{new Date(calendar.created_at).toLocaleDateString()}</dd>
+        <dt class="text-text-muted">Updated</dt>
+        <dd>{new Date(calendar.updated_at).toLocaleDateString()}</dd>
+      </dl>
+    </div>
+  </div>
+</WorkspaceLayout>

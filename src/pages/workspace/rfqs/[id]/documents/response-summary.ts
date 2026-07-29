@@ -4,6 +4,7 @@ import type { APIRoute } from 'astro';
 import { resolveAccessType } from '../../../../../lib/rbac';
 import { logAudit, getClientIp } from '../../../../../lib/audit';
 import { resolveEffectiveStatus } from '../../../../../lib/workflow/template-service';
+import { validateCommercialDates, formatValidationErrors } from '../../../../../lib/validation/commercial-dates';
 
 /**
  * Customer Response Summary API
@@ -93,7 +94,7 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
   const rfq = await db.prepare(
     `SELECT id, status, customer_response_status, expected_award_date, 
             customer_decision_date, last_customer_contact_date, next_followup_date,
-            win_probability
+            win_probability, rfq_received_date, customer_submission_date
      FROM rfqs WHERE id = ? AND company_id = ?`
   ).bind(rfqId, companyId).first<any>();
 
@@ -146,7 +147,18 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
     const updates: string[] = [];
     const binds: any[] = [];
     if (body.customer_response_status) { updates.push('customer_response_status = ?'); binds.push(body.customer_response_status); }
-    if (body.expected_award_date) { updates.push('expected_award_date = ?'); binds.push(body.expected_award_date); }
+    if (body.expected_award_date) {
+      // Validate expected_award_date against chronological rules
+      const dateCheck = validateCommercialDates({
+        rfq_received_date: rfq.rfq_received_date,
+        customer_submission_date: rfq.customer_submission_date,
+        expected_award_date: body.expected_award_date,
+      });
+      if (!dateCheck.valid) {
+        return json({ error: formatValidationErrors(dateCheck.errors) }, 400);
+      }
+      updates.push('expected_award_date = ?'); binds.push(body.expected_award_date);
+    }
     if (body.next_followup_date) { updates.push('next_followup_date = ?'); binds.push(body.next_followup_date); }
     if (body.win_probability) { updates.push('win_probability = ?'); binds.push(parseInt(body.win_probability)); }
     if (updates.length > 0) {
@@ -166,6 +178,19 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
     next_followup_date: (body.next_followup_date || '').trim() || null,
     win_probability: body.win_probability != null && body.win_probability !== '' ? parseInt(body.win_probability) : null,
   };
+
+  // --- DATE VALIDATION: Enforce chronological business rules ---
+  if (newValues.expected_award_date) {
+    const dateCheck = validateCommercialDates({
+      rfq_received_date: rfq.rfq_received_date,
+      customer_submission_date: rfq.customer_submission_date,
+      expected_award_date: newValues.expected_award_date,
+    });
+    if (!dateCheck.valid) {
+      return json({ error: formatValidationErrors(dateCheck.errors) }, 400);
+    }
+  }
+  // --- END DATE VALIDATION ---
 
   // Build list of changes for audit trail
   const changes: string[] = [];

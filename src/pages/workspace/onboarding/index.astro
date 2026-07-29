@@ -4,6 +4,7 @@ export const prerender = false;
 import '../../../styles/global.css';
 import { INDUSTRIES, COMPANY_TYPES, MANUFACTURING_PROCESSES } from '../../../lib/company-profile';
 import { ASSIGNABLE_ROLES, ROLE_LABELS } from '../../../lib/rbac';
+import { ensureDefaultCalendar } from '../../../lib/calendar/seed';
 
 const user = Astro.locals.user;
 const db = env.DB;
@@ -35,6 +36,11 @@ if (Astro.request.method === 'POST') {
           .bind(id, user.company_id, email, role, user.id, expires).run();
       } catch {}
     }
+
+    // Provision default working calendar (idempotent — safe to call multiple times)
+    try {
+      await ensureDefaultCalendar(db, user.company_id, user.id, user.email, { profile: 'standard_5day' });
+    } catch { /* Non-blocking — calendar can be provisioned later */ }
   }
 
   // Mark onboarding complete

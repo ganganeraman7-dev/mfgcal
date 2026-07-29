@@ -1,0 +1,436 @@
+---
+/**
+ * Project Template Validation & Preview — Admin Settings Page
+ *
+ * Phase 2.5: Template validation and preview panels.
+ * Provides:
+ *   - Validate button → runs full validation with audit
+ *   - Preview button → generates project preview
+ *   - Validation panel: errors, warnings, info, score, readiness
+ *   - Preview panel: milestones, summary stats, RFQ mapping, duration
+ *
+ * Permission: Admin only (via isOwnerOrAdmin).
+ * Pattern: Follows project-templates.astro style with server-side form handling.
+ */
+import { env } from 'cloudflare:workers';
+export const prerender = false;
+import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
+import { isOwnerOrAdmin } from '../../../lib/rbac';
+import { getClientIp } from '../../../lib/audit';
+import { validateTemplate, getValidationSummary } from '../../../lib/project/validation-engine';
+import { generateTemplatePreview } from '../../../lib/project/preview-engine';
+import type { ValidationSummary, TemplatePreview } from '../../../lib/project/types';
+
+const user = Astro.locals.user!;
+if (!isOwnerOrAdmin(user.access_type || user.role)) return Astro.redirect('/workspace/403/');
+
+const db = env.DB;
+const companyId = user.company_id;
+
+const templateId = Astro.url.searchParams.get('template_id') || '';
+let validationResult: ValidationSummary | null = null;
+let previewResult: TemplatePreview | null = null;
+let error = '';
+let activeTab: 'validation' | 'preview' = 'validation';
+
+// Fetch template info for header
+let templateName = '';
+let templateCode = '';
+if (templateId) {
+  const t = await db.prepare(
+    `SELECT template_name, template_code FROM project_templates WHERE id = ? AND company_id = ?`
+  ).bind(templateId, companyId).first<{ template_name: string; template_code: string }>();
+  if (t) {
+    templateName = t.template_name;
+    templateCode = t.template_code;
+  } else {
+    error = 'Template not found.';
+  }
+}
+
+// ─── Handle POST Actions ──────────────────────────────────────────────────────
+
+if (Astro.request.method === 'POST' && templateId && !error) {
+  const form = await Astro.request.formData();
+  const action = form.get('action')?.toString();
+  const ip = getClientIp(Astro.request);
+
+  if (action === 'validate') {
+    activeTab = 'validation';
+    const result = await validateTemplate(db, companyId, templateId, user.id, user.email, ip);
+    if (result.success && result.data) {
+      validationResult = result.data;
+    } else {
+      error = result.error || 'Validation failed.';
+    }
+  }
+
+  if (action === 'preview') {
+    activeTab = 'preview';
+    const result = await generateTemplatePreview(db, companyId, templateId, user.id, user.email, ip);
+    if (result.success && result.data) {
+      previewResult = result.data;
+      validationResult = result.data.validation;
+    } else {
+      error = result.error || 'Preview generation failed.';
+    }
+  }
+}
+
+// If no POST but has template_id, show lightweight summary
+if (!validationResult && !previewResult && templateId && !error) {
+  const result = await getValidationSummary(db, companyId, templateId);
+  if (result.success && result.data) {
+    validationResult = result.data;
+  }
+}
+
+// Helper functions
+function scoreColor(score: number): string {
+  if (score >= 80) return 'text-success';
+  if (score >= 50) return 'text-warning';
+  return 'text-danger';
+}
+
+function scoreBgColor(score: number): string {
+  if (score >= 80) return 'bg-success/10 border-success/30';
+  if (score >= 50) return 'bg-warning/10 border-warning/30';
+  return 'bg-danger/10 border-danger/30';
+}
+
+function statusIcon(status: string): string {
+  if (status === 'ready') return '🟢';
+  if (status === 'ready_with_warnings') return '🟡';
+  return '🔴';
+}
+
+function statusLabel(status: string): string {
+  if (status === 'ready') return 'Ready';
+  if (status === 'ready_with_warnings') return 'Ready with warnings';
+  return 'Cannot publish';
+}
+
+function levelIcon(level: string): string {
+  if (level === 'error') return '❌';
+  if (level === 'warning') return '⚠️';
+  return 'ℹ️';
+}
+
+function levelColor(level: string): string {
+  if (level === 'error') return 'text-danger bg-danger/5 border-danger/20';
+  if (level === 'warning') return 'text-warning bg-warning/5 border-warning/20';
+  return 'text-info bg-info/5 border-info/20';
+}
+---
+
+<WorkspaceLayout title="Template Validation & Preview" user={user}>
+  <div class="max-w-5xl space-y-6">
+    <!-- Header -->
+    <div>
+      <div class="flex items-center gap-2 text-sm text-text-muted">
+        <a href="/workspace/settings/" class="hover:text-primary transition-colors">Settings</a>
+        <span>→</span>
+        <a href="/workspace/settings/project-templates/" class="hover:text-primary transition-colors">Project Templates</a>
+        <span>→</span>
+        <span>Validation & Preview</span>
+      </div>
+      <h1 class="heading-1-workspace mt-2">Template Validation & Preview</h1>
+      {templateId && templateName && (
+        <p class="text-text-muted text-sm mt-1">
+          Validating: <span class="font-mono text-xs bg-surface-elevated px-1.5 py-0.5 rounded">{templateCode}</span>
+          <span class="font-medium text-text ml-1">{templateName}</span>
+        </p>
+      )}
+    </div>
+
+    <!-- Error Message -->
+    {error && <div class="p-3 bg-danger/10 border border-danger/30 rounded-lg text-sm text-danger">{error}</div>}
+
+    <!-- No template selected -->
+    {!templateId && (
+      <div class="p-6 bg-surface-card border border-border rounded-xl text-center">
+        <p class="text-text-muted">No template selected. Please select a template from the
+          <a href="/workspace/settings/project-templates/" class="text-primary hover:underline">Project Templates</a> page.</p>
+      </div>
+    )}
+
+    {templateId && !error && (
+      <>
+        <!-- Action Buttons -->
+        <div class="flex gap-3">
+          <form method="POST">
+            <input type="hidden" name="action" value="validate" />
+            <button type="submit" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors flex items-center gap-2">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+              Validate Template
+            </button>
+          </form>
+          <form method="POST">
+            <input type="hidden" name="action" value="preview" />
+            <button type="submit" class="px-5 py-2.5 border border-primary text-primary hover:bg-primary/10 rounded-lg text-sm font-medium transition-colors flex items-center gap-2">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+              Preview Template
+            </button>
+          </form>
+        </div>
+
+        <!-- Validation Score Card -->
+        {validationResult && (
+          <div class={`p-4 border rounded-xl flex items-center justify-between ${scoreBgColor(validationResult.validation_score)}`}>
+            <div class="flex items-center gap-4">
+              <div class={`text-3xl font-bold ${scoreColor(validationResult.validation_score)}`}>
+                {validationResult.validation_score}
+              </div>
+              <div>
+                <div class="text-sm font-medium">Validation Score</div>
+                <div class="text-xs text-text-muted">
+                  {validationResult.total_errors} error{validationResult.total_errors !== 1 ? 's' : ''} · {validationResult.total_warnings} warning{validationResult.total_warnings !== 1 ? 's' : ''} · {validationResult.total_info} info
+                </div>
+              </div>
+            </div>
+            <div class="flex items-center gap-4">
+              <div class="text-right">
+                <div class="text-xs text-text-muted">Ready for Publish</div>
+                <div class={`text-sm font-medium ${validationResult.ready_for_publish ? 'text-success' : 'text-text-muted'}`}>
+                  {validationResult.ready_for_publish ? '✓ Yes' : '✗ No'}
+                </div>
+              </div>
+              <div class="text-right">
+                <div class="text-xs text-text-muted">Ready for Projects</div>
+                <div class={`text-sm font-medium ${validationResult.ready_for_project_generation ? 'text-success' : 'text-text-muted'}`}>
+                  {validationResult.ready_for_project_generation ? '✓ Yes' : '✗ No'}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <!-- Tab Navigation -->
+        <div class="flex gap-1 border-b border-border">
+          <button
+            class:list={["px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors",
+              activeTab === 'validation' ? 'border-primary text-primary' : 'border-transparent text-text-muted hover:text-text']}
+            onclick="document.getElementById('tab-validation').classList.remove('hidden'); document.getElementById('tab-preview').classList.add('hidden');">
+            Validation
+          </button>
+          <button
+            class:list={["px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors",
+              activeTab === 'preview' ? 'border-primary text-primary' : 'border-transparent text-text-muted hover:text-text']}
+            onclick="document.getElementById('tab-preview').classList.remove('hidden'); document.getElementById('tab-validation').classList.add('hidden');">
+            Preview
+          </button>
+        </div>
+
+        <!-- Validation Panel -->
+        <div id="tab-validation" class:list={[activeTab === 'validation' ? '' : 'hidden']}>
+          {validationResult && validationResult.items.length > 0 ? (
+            <div class="space-y-3">
+              <!-- Errors -->
+              {validationResult.items.filter(i => i.level === 'error').length > 0 && (
+                <div class="bg-surface-card border border-border rounded-xl overflow-hidden">
+                  <div class="px-4 py-3 bg-danger/5 border-b border-danger/20">
+                    <h3 class="text-sm font-semibold text-danger">❌ Errors ({validationResult.items.filter(i => i.level === 'error').length})</h3>
+                  </div>
+                  <div class="divide-y divide-border">
+                    {validationResult.items.filter(i => i.level === 'error').map(item => (
+                      <div class="px-4 py-3 flex items-start gap-3">
+                        <span class="text-danger text-xs font-mono mt-0.5 shrink-0 bg-danger/10 px-1.5 py-0.5 rounded">{item.category}</span>
+                        <div class="flex-1 min-w-0">
+                          <div class="text-sm">{item.message}</div>
+                          {item.field && <div class="text-xs text-text-muted mt-0.5">Field: {item.field}</div>}
+                        </div>
+                        <span class="text-xs text-text-muted font-mono shrink-0">{item.code}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <!-- Warnings -->
+              {validationResult.items.filter(i => i.level === 'warning').length > 0 && (
+                <div class="bg-surface-card border border-border rounded-xl overflow-hidden">
+                  <div class="px-4 py-3 bg-warning/5 border-b border-warning/20">
+                    <h3 class="text-sm font-semibold text-warning">⚠️ Warnings ({validationResult.items.filter(i => i.level === 'warning').length})</h3>
+                  </div>
+                  <div class="divide-y divide-border">
+                    {validationResult.items.filter(i => i.level === 'warning').map(item => (
+                      <div class="px-4 py-3 flex items-start gap-3">
+                        <span class="text-warning text-xs font-mono mt-0.5 shrink-0 bg-warning/10 px-1.5 py-0.5 rounded">{item.category}</span>
+                        <div class="flex-1 min-w-0">
+                          <div class="text-sm">{item.message}</div>
+                          {item.field && <div class="text-xs text-text-muted mt-0.5">Field: {item.field}</div>}
+                        </div>
+                        <span class="text-xs text-text-muted font-mono shrink-0">{item.code}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <!-- Info -->
+              {validationResult.items.filter(i => i.level === 'info').length > 0 && (
+                <div class="bg-surface-card border border-border rounded-xl overflow-hidden">
+                  <div class="px-4 py-3 bg-info/5 border-b border-info/20">
+                    <h3 class="text-sm font-semibold text-info">ℹ️ Information ({validationResult.items.filter(i => i.level === 'info').length})</h3>
+                  </div>
+                  <div class="divide-y divide-border">
+                    {validationResult.items.filter(i => i.level === 'info').map(item => (
+                      <div class="px-4 py-3 flex items-start gap-3">
+                        <span class="text-info text-xs font-mono mt-0.5 shrink-0 bg-info/10 px-1.5 py-0.5 rounded">{item.category}</span>
+                        <div class="flex-1 min-w-0">
+                          <div class="text-sm">{item.message}</div>
+                          {item.field && <div class="text-xs text-text-muted mt-0.5">Field: {item.field}</div>}
+                        </div>
+                        <span class="text-xs text-text-muted font-mono shrink-0">{item.code}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : validationResult ? (
+            <div class="p-6 bg-surface-card border border-border rounded-xl text-center">
+              <div class="text-3xl mb-2">✅</div>
+              <p class="text-sm text-text-muted">No validation issues found. Template is configured correctly.</p>
+            </div>
+          ) : (
+            <div class="p-6 bg-surface-card border border-border rounded-xl text-center">
+              <p class="text-sm text-text-muted">Click "Validate Template" to check for issues.</p>
+            </div>
+          )}
+        </div>
+
+        <!-- Preview Panel -->
+        <div id="tab-preview" class:list={[activeTab === 'preview' ? '' : 'hidden']}>
+          {previewResult ? (
+            <div class="space-y-4">
+              <!-- Preview Status -->
+              <div class="p-4 bg-surface-card border border-border rounded-xl flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                  <span class="text-2xl">{statusIcon(previewResult.preview_status)}</span>
+                  <div>
+                    <div class="text-sm font-semibold">{statusLabel(previewResult.preview_status)}</div>
+                    <div class="text-xs text-text-muted">
+                      Version {previewResult.version_number || '—'} · {previewResult.version_status || 'unknown'}
+                      {previewResult.is_default && <span class="ml-2 text-primary">★ Default</span>}
+                    </div>
+                  </div>
+                </div>
+                <div class="text-right text-xs text-text-muted">
+                  Generated: {new Date(previewResult.generated_at).toLocaleString('en-IN')}
+                </div>
+              </div>
+
+              <!-- Summary Statistics -->
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div class="p-3 bg-surface-card border border-border rounded-xl text-center">
+                  <div class="text-2xl font-bold text-primary">{previewResult.summary.total_milestones}</div>
+                  <div class="text-xs text-text-muted mt-1">Total Milestones</div>
+                </div>
+                <div class="p-3 bg-surface-card border border-border rounded-xl text-center">
+                  <div class="text-2xl font-bold text-text">{previewResult.summary.total_estimated_duration_days}</div>
+                  <div class="text-xs text-text-muted mt-1">Total Duration (days)</div>
+                </div>
+                <div class="p-3 bg-surface-card border border-border rounded-xl text-center">
+                  <div class="text-2xl font-bold text-success">{previewResult.summary.required_milestones}</div>
+                  <div class="text-xs text-text-muted mt-1">Required</div>
+                </div>
+                <div class="p-3 bg-surface-card border border-border rounded-xl text-center">
+                  <div class="text-2xl font-bold text-text-muted">{previewResult.summary.optional_milestones}</div>
+                  <div class="text-xs text-text-muted mt-1">Optional</div>
+                </div>
+              </div>
+
+              <!-- Additional Info -->
+              <div class="grid sm:grid-cols-3 gap-3">
+                <div class="p-3 bg-surface-card border border-border rounded-xl">
+                  <div class="text-xs text-text-muted uppercase tracking-wide mb-1">RFQ Mapping</div>
+                  <div class="text-sm font-medium">
+                    {previewResult.summary.has_rfq_mapping
+                      ? `${previewResult.summary.rfq_mapping_count} mapping(s)`
+                      : 'Not mapped'}
+                  </div>
+                </div>
+                <div class="p-3 bg-surface-card border border-border rounded-xl">
+                  <div class="text-xs text-text-muted uppercase tracking-wide mb-1">Published Version</div>
+                  <div class="text-sm font-medium">
+                    {previewResult.summary.current_published_version
+                      ? `v${previewResult.summary.current_published_version}`
+                      : 'None'}
+                  </div>
+                </div>
+                <div class="p-3 bg-surface-card border border-border rounded-xl">
+                  <div class="text-xs text-text-muted uppercase tracking-wide mb-1">Categories</div>
+                  <div class="text-sm font-medium">
+                    {previewResult.summary.categories.length > 0
+                      ? previewResult.summary.categories.join(', ')
+                      : 'None defined'}
+                  </div>
+                </div>
+              </div>
+
+              <!-- Milestone List -->
+              <div class="bg-surface-card border border-border rounded-xl overflow-hidden">
+                <div class="px-4 py-3 bg-surface border-b border-border">
+                  <h3 class="text-sm font-semibold">Milestones (Execution Order)</h3>
+                </div>
+                {previewResult.milestones.length > 0 ? (
+                  <div class="overflow-x-auto">
+                    <table class="w-full text-sm">
+                      <thead class="bg-surface text-text-muted text-xs uppercase">
+                        <tr>
+                          <th class="px-4 py-2 text-left">#</th>
+                          <th class="px-4 py-2 text-left">Code</th>
+                          <th class="px-4 py-2 text-left">Name</th>
+                          <th class="px-4 py-2 text-left">Category</th>
+                          <th class="px-4 py-2 text-left">Duration</th>
+                          <th class="px-4 py-2 text-left">Required</th>
+                        </tr>
+                      </thead>
+                      <tbody class="divide-y divide-border">
+                        {previewResult.milestones.map((m, idx) => (
+                          <tr class="hover:bg-surface">
+                            <td class="px-4 py-2 text-text-muted font-mono text-xs">{m.sequence_no}</td>
+                            <td class="px-4 py-2 font-mono text-xs text-text-muted">{m.milestone_code}</td>
+                            <td class="px-4 py-2 font-medium">{m.milestone_name}</td>
+                            <td class="px-4 py-2 text-text-muted text-xs">{m.category || '—'}</td>
+                            <td class="px-4 py-2 text-text-muted text-xs">
+                              {m.estimated_duration_days ? `${m.estimated_duration_days} day${m.estimated_duration_days !== 1 ? 's' : ''}` : '—'}
+                            </td>
+                            <td class="px-4 py-2">
+                              {m.is_required
+                                ? <span class="text-xs px-2 py-0.5 bg-success/10 text-success rounded-full">Required</span>
+                                : <span class="text-xs text-text-muted">Optional</span>}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div class="p-6 text-center text-sm text-text-muted">
+                    No active milestones found. Add milestones to the template.
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div class="p-6 bg-surface-card border border-border rounded-xl text-center">
+              <p class="text-sm text-text-muted">Click "Preview Template" to generate a project preview.</p>
+            </div>
+          )}
+        </div>
+
+        <!-- Quick Links -->
+        <div class="flex gap-3 pt-2">
+          <a href={`/workspace/settings/project-template-milestones/?template_id=${templateId}`}
+            class="text-sm text-text-muted hover:text-primary transition-colors">→ Manage Milestones</a>
+          <a href={`/workspace/settings/project-template-versions/?template_id=${templateId}`}
+            class="text-sm text-text-muted hover:text-primary transition-colors">→ Version History</a>
+          <a href="/workspace/settings/rfq-project-mapping/"
+            class="text-sm text-text-muted hover:text-primary transition-colors">→ RFQ Mappings</a>
+        </div>
+      </>
+    )}
+  </div>
+</WorkspaceLayout>

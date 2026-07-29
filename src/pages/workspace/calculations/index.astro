@@ -8,7 +8,7 @@ const db = env.DB;
 const search = Astro.url.searchParams.get('q') || '';
 const typeFilter = Astro.url.searchParams.get('type') || '';
 
-let query = "SELECT sc.*, p.name as project_name FROM saved_calculations sc LEFT JOIN projects p ON sc.project_id = p.id WHERE sc.company_id = ?";
+let query = "SELECT sc.*, p.project_name as project_name FROM saved_calculations sc LEFT JOIN projects p ON sc.project_id = p.id WHERE sc.company_id = ?";
 const params: any[] = [user.company_id];
 
 if (typeFilter) { query += " AND sc.calculator_type = ?"; params.push(typeFilter); }

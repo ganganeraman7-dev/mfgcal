@@ -222,7 +222,7 @@ Project Instance Generator
 │  ┌────────────────────────────────────────────────────────────────────┐  │
 │  │ project_templates │ project_template_milestones │ projects         │  │
 │  │ project_milestones │ project_template_dependencies │               │  │
-│  │ project_dependencies │ working_calendars │ calendar_exceptions     │  │
+│  │ project_dependencies │ calendar_master │ calendar_exceptions     │  │
 │  │ project_assignments │ project_timeline_events │ project_deliverables│  │
 │  │ project_number_sequences                                           │  │
 │  └────────────────────────────────────────────────────────────────────┘  │
@@ -277,9 +277,9 @@ Manages relationships between milestones. Determines which milestones can start,
 
 **Key Principle:** Dependencies are mathematical relationships between nodes. The engine resolves order and blocking without knowing what the milestones do.
 
-### 4. Working Calendar Engine (NEW)
+### 4. Working Calendar Engine (NEW — Platform Service)
 
-Manages company-specific and department-specific working calendars for accurate date calculation.
+A domain-agnostic platform service that provides reusable working-day calculations. Lives at `src/lib/calendar/` (platform-level, NOT inside `src/lib/project/`). Has zero knowledge of what consumes it — Projects, RFQs, Workflows, Dispatch, and any future module all use the same calendar functions without modification. (See Decision #21.)
 
 **Responsibilities:**
 - Define working days per company (Mon-Fri, Mon-Sat, custom patterns)
@@ -290,6 +290,13 @@ Manages company-specific and department-specific working calendars for accurate 
 - Support multiple calendars per company (company-level + department overrides)
 
 **Key Principle:** Calendars are data, not code. No hardcoded holidays, no hardcoded work weeks. Everything from configuration.
+
+**Platform Service Rules (Decision #21):**
+- Location: `src/lib/calendar/` (own module directory, own types file)
+- Import direction: Domain modules → Calendar. Never Calendar → Domain modules.
+- API namespace: `/api/calendars/` (no domain prefix)
+- Tables: `calendar_master`, `calendar_working_days`, `calendar_exceptions` (no module prefix)
+- The engine answers generic questions (is this a working day? add N days) — it never asks WHY.
 
 ### 5. Workflow Engine (REUSED — existing)
 
@@ -631,6 +638,10 @@ The system provides the **recommendation** ("Ready for Dispatch") but never **fo
 | 15 | 2026-07-27 | Project status model: planning, active, on_hold, completed, cancelled, archived. Status does NOT depend on milestone names. | Project status represents overall execution health, independent of what milestones exist. Status must work for any template in any industry. | Status derived from milestone completion %; Status per milestone only (no project-level); Include "dispatch" as a status | Clean separation: status = project health, milestones = execution work. Dispatch is a separate concept (see Decision 13). |
 | 16 | 2026-07-27 | Project team frozen at project creation. Template/team mapping changes do not auto-modify existing projects. | Project ownership must remain stable. Mid-project team changes via template edits could reassign milestones unexpectedly. | Auto-sync team from template; No default team (always manual); Team linked live to template | Stability for in-progress work. Authorised users can manually reassign if needed. Consistent with Decision #12 (template freeze). |
 | 17 | 2026-07-27 | Phase 1 Architecture approved and frozen at version 1.0. | All critical decisions resolved (16 total). All blocking open questions answered. Architecture reviewed and signed off. | Continue iterating on architecture indefinitely; Partial approval with caveats | Architecture is complete enough to begin implementation. Remaining open questions (4-6) are Phase 2 schema-level details that don't block approval. Freezing provides a stable foundation for implementation. |
+| 18 | 2026-07-28 | Template versioning uses immutable version records within `project_templates` table. Published versions are permanently read-only. | Templates evolve over time. Projects must reference the exact version used at creation. Editing a published template must NEVER modify it. | Separate `project_template_versions` table; Copy-on-write with version suffix in code; Mutable templates with snapshot at project creation | Single table is simpler (no joins for basic queries). Versioning columns + parent_template_id creates a linked family. Published versions are frozen by business rule enforcement in the service layer. |
+| 19 | 2026-07-28 | Only one published version per template family at a time. Publishing a new version auto-archives the previous. | Multiple published versions would create ambiguity about which version to use for new projects. Clear single active version simplifies template selection. | Allow multiple published (user selects); No auto-archive (manual management); Latest-wins without explicit publish action | One active version eliminates confusion. Auto-archive ensures clean state. Projects reference exact version_number so historical traceability is preserved regardless. |
+| 20 | 2026-07-28 | Version lifecycle: draft → published → archived/deprecated. Deprecated is terminal. Archived can be restored to draft. | Need clear lifecycle states for template governance. Deprecated signals "do not use" without deleting historical data. Archived allows re-editing if needed. | Two states only (draft/published); Four states with "retired"; Allow direct draft→deprecated | Four states (draft/published/archived/deprecated) cover all governance needs. Terminal deprecated prevents accidental re-publication of obsolete templates. Restore path (archived→draft) provides flexibility. |
+| 21 | 2026-07-28 | Working Calendar Engine is a Platform Service, not a Project-owned engine. Lives at `src/lib/calendar/` with zero imports from project, workflow, or any domain module. | The calendar engine provides generic working-day calculations consumed by multiple modules (Scheduling, RFQ Target Dates, Workflow Due Dates, Dispatch Planning, Capacity Planning). Placing it inside `src/lib/project/` would create false coupling — every consumer would import from a "project" directory despite having no dependency on the project module. | Place inside src/lib/project/ (original plan); Create as standalone package; Place at src/lib/ root level as single file | Platform-level directory (`src/lib/calendar/`) follows the same pattern as `src/lib/workflow/`, `src/lib/notifications/`, `src/lib/documents/`. Own types file prevents coupling. Generic API namespace (`/api/calendars`) prevents domain assumption. Tables use no module prefix (`calendar_master`, not `project_calendar_master`). Dependency direction is one-way: domain modules import calendar, calendar never imports domain modules. |
 
 ---
 
@@ -654,7 +665,7 @@ The system provides the **recommendation** ("Ready for Dispatch") but never **fo
 | 2 | Resource capacity awareness? | Should the system track resource availability, or just assignment? | Affects scheduling engine complexity | Deferred to Phase 10+ |
 | 3 | Integration with external ERP/systems? | Will projects need to sync with external ERPs, customer portals, or supplier systems? | Affects API design | Deferred |
 | 4 | Deliverable structure within a project? | How are deliverables defined — as a grouping of milestones? Separate entity with its own milestones? Flat list with dispatch linkage? | Affects schema for `project_deliverables` table and milestone assignment | Open — resolve during Phase 2 |
-| 5 | RFQ-to-Project template mapping storage? | Where is the association between an RFQ workflow template and its suggested project template stored? A mapping table? A field on the workflow template? | Affects template engine schema | Open — resolve during Phase 2 |
+| 5 | RFQ-to-Project template mapping storage? | Where is the association between an RFQ workflow template and its suggested project template stored? A mapping table? A field on the workflow template? | Affects template engine schema | Resolved — Phase 2.3 |
 | 6 | Project cancellation rules? | What happens to milestones, assignments, and timeline when a project is cancelled? Soft-delete? Status change only? | Affects lifecycle engine | Open — resolve during Phase 2 |
 
 ---

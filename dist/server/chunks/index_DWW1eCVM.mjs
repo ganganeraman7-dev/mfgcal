@@ -1,0 +1,78 @@
+globalThis.process ??= {};
+globalThis.process.env ??= {};
+import { n as __exportAll } from "./rolldown-runtime_Upwk45wU.mjs";
+import { d as renderTemplate, g as renderHead, w as createAstro } from "./server_fpG5QRiL.mjs";
+import { t as createComponent } from "./compiler_CVfhnrbZ.mjs";
+import { d as getSessionIdFromCookie, g as validateSession, n as authenticateUser, o as createSession, u as getSessionCookie } from "./auth_734dXayg.mjs";
+/* empty css                 */
+import { n as getClientIp, r as logAudit } from "./audit_BpYC0cKo.mjs";
+import { env } from "cloudflare:workers";
+//#region src/pages/workspace/login/index.astro
+var login_exports = /* @__PURE__ */ __exportAll({
+	default: () => $$Index,
+	file: () => $$file,
+	prerender: () => false,
+	url: () => $$url
+});
+createAstro("https://mfgcal.com");
+var $$Index = createComponent(async ($$result, $$props, $$slots) => {
+	const Astro = $$result.createAstro($$props, $$slots);
+	Astro.self = $$Index;
+	let error = "";
+	const db = env.DB;
+	const sessionId = getSessionIdFromCookie(Astro.request.headers.get("cookie"));
+	if (sessionId) {
+		if (await validateSession(db, sessionId)) return Astro.redirect("/workspace");
+	}
+	if (Astro.request.method === "POST") {
+		const form = await Astro.request.formData();
+		const email = form.get("email")?.toString() || "";
+		const password = form.get("password")?.toString() || "";
+		if (!email || !password) error = "Please fill in all fields.";
+		else {
+			const user = await authenticateUser(db, email, password);
+			if (!user) error = "Invalid email or password.";
+			else {
+				const session = await createSession(db, user.id, Astro.request);
+				await logAudit(db, {
+					userId: user.id,
+					userEmail: user.email,
+					action: "auth.login",
+					entityType: "auth",
+					ipAddress: getClientIp(Astro.request)
+				});
+				return new Response(null, {
+					status: 302,
+					headers: {
+						Location: "/workspace",
+						"Set-Cookie": getSessionCookie(session.id)
+					}
+				});
+			}
+		}
+	}
+	return renderTemplate`<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><script>
+      (function() { if (localStorage.getItem('theme') === 'light') document.documentElement.classList.add('light'); })();
+    <\/script><link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin><title>Login — MfgCal Workspace</title><meta name="robots" content="noindex, nofollow"><link rel="icon" type="image/png" href="/favicon-96x96.png" sizes="96x96">${renderHead($$result)}</head><body class="bg-surface text-text font-sans antialiased min-h-screen flex items-center justify-center p-4"><div class="w-full max-w-sm"><div class="text-center mb-8"><a href="/" class="text-2xl font-semibold tracking-tight">MfgCal</a><p class="text-text-muted text-sm mt-1">Sign in to your workspace</p></div><div class="bg-surface-card border border-border rounded-xl p-6">${error && renderTemplate`<div class="mb-4 p-3 bg-danger/10 border border-danger/30 rounded-lg text-sm text-danger">${error}</div>`}<a href="/workspace/auth/google/" class="w-full py-2.5 border border-border rounded-lg text-sm font-medium flex items-center justify-center gap-2 hover:bg-surface-elevated transition-colors no-underline text-text"><svg width="18" height="18" viewBox="0 0 18 18" xmlns="http://www.w3.org/2000/svg"><path d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844a4.14 4.14 0 0 1-1.796 2.716v2.259h2.908c1.702-1.567 2.684-3.875 2.684-6.615z" fill="#4285F4"></path><path d="M9 18c2.43 0 4.467-.806 5.956-2.18l-2.908-2.26c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332A8.997 8.997 0 0 0 9 18z" fill="#34A853"></path><path d="M3.964 10.71A5.41 5.41 0 0 1 3.682 9c0-.593.102-1.17.282-1.71V4.958H.957A8.996 8.996 0 0 0 0 9c0 1.452.348 2.827.957 4.042l3.007-2.332z" fill="#FBBC05"></path><path d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0A8.997 8.997 0 0 0 .957 4.958L3.964 7.29C4.672 5.163 6.656 3.58 9 3.58z" fill="#EA4335"></path></svg>Continue with Google</a><div class="my-4 flex items-center gap-3"><div class="flex-1 h-px bg-border"></div><span class="text-xs text-text-muted">or</span><div class="flex-1 h-px bg-border"></div></div><form method="POST" class="space-y-4"><div><label for="email" class="block text-sm font-medium mb-1.5">Email</label><input type="email" id="email" name="email" required autocomplete="email" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" placeholder="you@company.com"></div><div><label for="password" class="block text-sm font-medium mb-1.5">Password</label><input type="password" id="password" name="password" required autocomplete="current-password" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" placeholder="••••••••"></div><button type="submit" class="w-full py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Sign In</button></form><div class="mt-4 flex items-center justify-between text-xs"><a href="/workspace/forgot-password/" class="text-primary hover:underline">Forgot password?</a><a href="/workspace/signup/" class="text-primary hover:underline">Create account</a></div></div><p class="text-center text-xs text-text-muted mt-6"><a href="/" class="hover:text-primary transition-colors">← Back to MfgCal</a></p></div><script>
+      (function() {
+        var hash = window.location.hash.substring(1);
+        if (!hash) return;
+        var params = new URLSearchParams(hash);
+        var token = params.get('access_token');
+        if (token) {
+          fetch('/workspace/auth/callback', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ access_token: token })
+          }).then(function(r) { if (r.ok) window.location.href = '/workspace'; });
+        }
+      })();
+    <\/script></body></html>`;
+}, "C:/Sheet Metal Calculator/src/pages/workspace/login/index.astro", void 0);
+var $$file = "C:/Sheet Metal Calculator/src/pages/workspace/login/index.astro";
+var $$url = "/workspace/login/";
+//#endregion
+//#region \0virtual:astro:page:src/pages/workspace/login/index@_@astro
+var page = () => login_exports;
+//#endregion
+export { page };

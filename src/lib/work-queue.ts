@@ -237,7 +237,7 @@ export async function loadWorkQueue(db: D1Database, user: { id: string; company_
   if (accessType === 'admin') {
     sql = `SELECT r.id, r.rfq_number, r.part_name, r.priority, r.status, COALESCE(r.total_quote_value, r.estimated_value) as estimated_value, r.currency_code,
               r.quote_submission_due_date, r.updated_at, r.created_at,
-              c.company_name as customer_name, p.name as project_name
+              c.company_name as customer_name, p.project_name as project_name
             FROM rfqs r
             LEFT JOIN customers c ON r.customer_id = c.id
             LEFT JOIN projects p ON r.project_id = p.id
@@ -248,7 +248,7 @@ export async function loadWorkQueue(db: D1Database, user: { id: string; company_
     const placeholders = ownedStatuses.map(() => '?').join(',');
     sql = `SELECT r.id, r.rfq_number, r.part_name, r.priority, r.status, COALESCE(r.total_quote_value, r.estimated_value) as estimated_value, r.currency_code,
               r.quote_submission_due_date, r.updated_at, r.created_at,
-              c.company_name as customer_name, p.name as project_name
+              c.company_name as customer_name, p.project_name as project_name
             FROM rfqs r
             LEFT JOIN customers c ON r.customer_id = c.id
             LEFT JOIN projects p ON r.project_id = p.id
@@ -357,7 +357,7 @@ async function loadTemplateSequentialQueue(
     SELECT r.id, r.rfq_number, r.part_name, r.priority, r.status,
            COALESCE(r.total_quote_value, r.estimated_value) as estimated_value, r.currency_code,
            r.quote_submission_due_date, r.updated_at, r.created_at,
-           c.company_name as customer_name, p.name as project_name,
+           c.company_name as customer_name, p.project_name as project_name,
            wts.department_name as step_department
     FROM workflow_instances wi
     JOIN workflow_template_steps wts ON wi.current_step_id = wts.id
@@ -514,7 +514,7 @@ async function loadParallelReviewQueue(
            r.id, r.rfq_number, r.part_name, r.priority, r.status as rfq_status,
            r.estimated_value, r.currency_code, r.quote_submission_due_date,
            r.updated_at, r.created_at,
-           c.company_name as customer_name, p.name as project_name
+           c.company_name as customer_name, p.project_name as project_name
     FROM rfq_department_tasks dt
     JOIN rfqs r ON dt.rfq_id = r.id
     LEFT JOIN customers c ON r.customer_id = c.id

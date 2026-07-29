@@ -180,8 +180,8 @@ function generateAllRfqs(rand: () => number): GeneratedRfq[] {
         const dueDaysAfterCreate = Math.floor(rand() * 30) + 7;
         const dueDate = addDaysToDate(createdDate, dueDaysAfterCreate);
 
-        // Assign project: customers 0-9 map to projects 0-9, ~60% of their RFQs get a project
-        const projectIdx = custIdx < PROJECTS.length && rand() > 0.4 ? custIdx : null;
+        // Assign project: All RFQs must belong to a project (Project-First architecture)
+        const projectIdx = custIdx < PROJECTS.length ? custIdx : custIdx % PROJECTS.length;
         const customerRfqNum = `${CUSTOMERS[custIdx].company.split(' ')[0].toUpperCase().slice(0, 4)}-${year}-${Math.floor(rand() * 9000 + 1000)}`;
 
         const has2d = rand() > 0.2 ? 1 : 0;
@@ -251,7 +251,7 @@ function generateAllRfqs(rand: () => number): GeneratedRfq[] {
     rfqs.push({
       rfq_number: `RFQ-2026-${rfqCounter++}`,
       customer_idx: ci,
-      project_idx: ci < PROJECTS.length ? ci : null,
+      project_idx: ci < PROJECTS.length ? ci : ci % PROJECTS.length,
       rfq_type: 'single_part', rfq_source: 'Email',
       customer_rfq_number: `${CUSTOMERS[ci].company.split(' ')[0].toUpperCase().slice(0, 4)}-2026-${Math.floor(rand() * 9000 + 1000)}`,
       customer_location: CUSTOMERS[ci].location,
@@ -328,7 +328,7 @@ export async function seedDemoData(db: D1Database): Promise<{ success: boolean; 
       db.prepare('DELETE FROM notes WHERE user_id = ?').bind(DEMO_USER.id),
       db.prepare('DELETE FROM saved_calculations WHERE user_id = ?').bind(DEMO_USER.id),
       db.prepare('DELETE FROM rfqs WHERE user_id = ?').bind(DEMO_USER.id),
-      db.prepare('DELETE FROM projects WHERE user_id = ?').bind(DEMO_USER.id),
+      db.prepare('DELETE FROM projects WHERE created_by = ?').bind(DEMO_USER.id),
       db.prepare('DELETE FROM customers WHERE user_id = ?').bind(DEMO_USER.id),
       db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(DEMO_USER.id),
       db.prepare('DELETE FROM user_settings WHERE user_id = ?').bind(DEMO_USER.id),
@@ -353,13 +353,18 @@ export async function seedDemoData(db: D1Database): Promise<{ success: boolean; 
   });
   await db.batch(custStmts);
 
-  // Create projects
+  // Create projects (uses new schema from migration 087)
+  // Get demo user's company_id (or use 'demo-company' as fallback)
+  const demoUserRecord = await db.prepare('SELECT company_id FROM users WHERE id = ?').bind(DEMO_USER.id).first<{ company_id: string | null }>();
+  const companyId = demoUserRecord?.company_id || 'demo-company';
+
   const projectIds: string[] = [];
   const projStmts = PROJECTS.map((p, i) => {
     const id = `proj-${String(i + 1).padStart(3, '0')}`;
     projectIds.push(id);
-    return db.prepare('INSERT INTO projects (id, user_id, customer_id, name, description, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(id, DEMO_USER.id, customerIds[p.customerIdx], p.name, p.desc, 'active', '2024-01-15 10:00:00');
+    const projectNumber = `PRJ-2024-${String(i + 1).padStart(5, '0')}`;
+    return db.prepare('INSERT INTO projects (id, company_id, project_number, project_name, description, customer_id, calendar_id, status, created_by, updated_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, (SELECT id FROM calendar_master WHERE company_id = ? AND is_default = 1 LIMIT 1), ?, ?, ?, ?, ?)')
+      .bind(id, companyId, projectNumber, p.name, p.desc, customerIds[p.customerIdx], companyId, 'planning', DEMO_USER.id, DEMO_USER.id, '2024-01-15 10:00:00', '2024-01-15 10:00:00');
   });
   await db.batch(projStmts);
 

@@ -202,20 +202,31 @@ Examples of incorrectly scoped tasks:
 ### File Organization
 
 ```
+src/lib/calendar/                — Platform Service (Decision #21)
+├── engine.ts               — Calendar CRUD + working day calculations
+├── types.ts                — Calendar type definitions (own file)
+└── seed.ts                 — Default calendar seeding
+
 src/lib/project/
 ├── template-engine.ts      — Template CRUD and validation
-├── scheduling-engine.ts    — Date calculation and scheduling
+├── scheduling-engine.ts    — Date calculation and scheduling (consumes calendar)
 ├── dependency-engine.ts    — Dependency management and resolution
-├── calendar-engine.ts      — Working calendar operations
 ├── instance-generator.ts   — Project creation orchestrator
 ├── intelligence-engine.ts  — Historical analysis (Phase 10)
 ├── prediction-engine.ts    — Predictive planning (Phase 12)
-└── types.ts                — Shared type definitions
+└── types.ts                — Project-specific type definitions
 ```
+
+**Import Direction Rules:**
+- `src/lib/calendar/` → imports NOTHING from `src/lib/project/`, `src/lib/workflow/`, or any domain module
+- `src/lib/project/` → CAN import from `src/lib/calendar/` (consumer)
+- `src/lib/workflow/` → CAN import from `src/lib/calendar/` (consumer)
+- Any future module → CAN import from `src/lib/calendar/` without modifying it
 
 ### Database Conventions
 
-- All project-specific tables prefixed with `project_`
+- **Project-specific tables** prefixed with `project_` (e.g., `project_templates`, `project_template_milestones`)
+- **Platform service tables** use their own namespace without module prefix (e.g., `calendar_master`, `calendar_working_days`, `calendar_exceptions`) — these are shared across all domain modules
 - All tables include `company_id` for multi-tenancy isolation
 - All tables include `created_at` and `updated_at` timestamps
 - Foreign keys reference UUIDs (consistent with existing schema)
@@ -289,6 +300,295 @@ This ensures:
 - Continuity across chat sessions (no context loss)
 - Decisions are respected, not re-debated
 - The roadmap is followed, not bypassed
+
+---
+
+---
+
+## Large Phase Implementation Strategy
+
+Large roadmap phases shall be implemented as sequential sub-phases. This is an implementation strategy for maintainability and review quality.
+
+### Rules
+
+1. Splitting a phase is only an implementation strategy for maintainability.
+2. Splitting implementation must NEVER reduce the approved scope.
+3. Every approved roadmap feature MUST be implemented.
+4. No approved feature may be skipped, removed, silently simplified, or postponed without an approved architecture review.
+5. Before implementation begins, create a Feature Mapping.
+6. Every approved feature must belong to exactly one implementation sub-phase.
+7. Verify that no feature has been omitted.
+8. Every implementation sub-phase must include:
+   - Database verification
+   - Implementation
+   - Testing
+   - Documentation updates
+   - Self Review
+9. Stop after each sub-phase.
+10. Wait for approval before beginning the next sub-phase.
+11. Final Architecture Sign-off occurs only after every implementation sub-phase has been completed.
+
+---
+
+## Project Detail Workspace
+
+The Project Detail Workspace is the primary UI for viewing and managing a single project. It shall include:
+
+- **Project Overview** — Header, project metadata, customer info, source RFQ link
+- **KPI Summary** — Key performance indicators (on-time %, progress, health)
+- **Planned vs Actual Summary** — Schedule variance visibility
+- **Progress Summary** — Overall project completion status
+- **Milestones** — Key milestone dates and status
+- **Project Documents** — Project-level document management
+- **Activities Grid** — All project activities with status, dates, assignments
+- **Activity Timeline** — Chronological view of activity history
+- **Comments** — Project-level collaboration and notes
+- **Dashboard Widgets** — Configurable summary widgets for the project
+
+---
+
+## Project Documents
+
+Project Documents belong to the entire project. They are optional.
+
+### Display
+
+Project Documents appear in the Project Overview as:
+
+📎 XX Documents
+
+### Buttons
+
+- **View Documents** — Opens the document list
+- **Upload Document** — Uploads a new document to the project
+
+### Supported Actions
+
+- Upload
+- Preview
+- Download
+- Delete (permission-based)
+
+### Viewing
+
+Viewing documents opens a side drawer or modal.
+
+### Separation Rule
+
+Project Documents must remain separate from Activity Documents. These are distinct document collections with different ownership scope.
+
+### Implementation Rule
+
+Reuse the existing Document Engine (platform service). Do not create separate storage systems.
+
+---
+
+## Activity Documents
+
+Every activity contains a Documents column.
+
+### Display Examples
+
+- 📎 0
+- 📎 3
+- 📎 10
+
+### Requirements
+
+- Do NOT place an Upload button in every activity row.
+- Clicking the document count opens an Activity Documents drawer.
+- Documents are optional.
+- Unlimited documents per activity.
+- Future sub-activities inherit the same behaviour.
+- Activities may be completed without documents unless a future template explicitly requires documents.
+
+### Implementation Rules
+
+- Reuse the existing Document Engine (platform service).
+- Do not create separate storage systems.
+- Activity Documents are scoped to individual activities, not the project.
+
+---
+
+## Phase Completion Rule
+
+A roadmap phase cannot be marked COMPLETE until:
+
+1. Every approved feature has been implemented.
+2. Documentation has been updated.
+3. Tests pass.
+4. Self Review is complete.
+5. Final Architecture Sign-off is complete.
+
+Only then may the roadmap status become:
+
+- **COMPLETE**
+- **Production Ready**
+- **Architecture Frozen**
+
+No phase may claim these statuses without satisfying all five criteria above.
+
+---
+
+## Activity Ownership
+
+Activity Ownership is a foundational architecture enhancement implemented as a prerequisite before Phase 7.4 (Timeline & Milestones).
+
+### Business Requirement
+
+Every activity in a Project Template must have an owner. Ownership is department-driven. When Project Execution starts, activities are automatically assigned to team members based on their department.
+
+### Assignment Flow
+
+```
+Project Template
+    ↓
+Activity (project_template_milestones.responsible_department_id)
+    ↓
+Project Team Mapping (project_team_mappings.department_id → primary_owner_id)
+    ↓
+Assigned User (project_tasks.assigned_user_id)
+```
+
+### Auto-Assignment Rules
+
+1. Read `responsible_department_id` from the template milestone
+2. Check `auto_assign` flag (skip if disabled)
+3. Find matching `project_team_mapping` for that department in this project
+4. Assign `primary_owner_id` as the `assigned_user_id`
+5. Set `assignment_source = 'auto'`, `assignment_status = 'assigned'`
+6. If no match: set `assignment_status = 'unassigned'`, leave user null
+7. Record history entry for each assignment
+
+### Manual Reassignment Rules
+
+- Only Project Managers (admin/owner roles) may reassign activities
+- Reassignment records full audit history (from/to department, from/to user, reason, timestamp)
+- Reassigned tasks get `assignment_source = 'manual'`, `assignment_status = 'reassigned'`
+
+### Backward Compatibility
+
+- Existing templates without `responsible_department_id` continue working
+- Auto-assign skips tasks without department configuration (does not fail)
+- Legacy tasks with NULL assignment columns remain functional
+- `start_execution` response includes assignment summary
+
+### Files
+
+| File | Purpose |
+|------|---------|
+| `migrations/092_activity_ownership.sql` | Schema: ownership columns + history table |
+| `src/lib/project-instance/activity-ownership-service.ts` | Engine: auto-assign, reassign, history, summary |
+| `src/lib/project/milestone-engine.ts` | Extended: ownership fields in create/update |
+| `src/lib/project/types.ts` | Extended: ownership fields in Input interfaces |
+| `src/pages/workspace/api/project-activities.ts` | API: reassignment + ownership endpoints |
+| `src/pages/workspace/api/project-instances.ts` | Replaced inline auto-assign with service import |
+| `src/pages/workspace/settings/project-template-milestones.astro` | UI: ownership fields in admin forms |
+| `src/pages/workspace/projects/[id]/index.astro` | UI: assignment columns + status in drawer |
+| `tests/activity-ownership.test.ts` | 75 comprehensive tests |
+
+---
+
+## Project Timeline & Scheduling
+
+Project Timeline & Scheduling is a core execution capability implemented in Phase 7.4. It provides CPM-based scheduling, dependency management, timeline event tracking, critical path analysis, and a visual Timeline/Gantt interface for each project.
+
+### Scheduling Engine
+
+The scheduling engine implements the Critical Path Method (CPM) for project task scheduling:
+
+1. **Forward Pass** — Calculates Early Start (ES) and Early Finish (EF) for all tasks based on dependencies and durations
+2. **Backward Pass** — Calculates Late Start (LS) and Late Finish (LF) from the project deadline or latest task
+3. **Float Calculation** — Total Float = LS − ES (or LF − EF). Tasks with zero float are on the critical path
+4. **Critical Path** — The longest path through the dependency graph; any delay on critical tasks delays the project
+
+Performance target: 1000-task CPM computation in under 5ms (achieved: 4ms).
+
+### Dependency Model
+
+Dependencies define execution order between project tasks:
+
+| Type | Meaning | Example |
+|------|---------|---------|
+| FS (Finish-to-Start) | B starts after A finishes | Default dependency type |
+| SS (Start-to-Start) | B starts when A starts | Parallel work with shared start |
+| FF (Finish-to-Finish) | B finishes when A finishes | Parallel work with shared end |
+| SF (Start-to-Finish) | B finishes when A starts | Rare; handoff scenarios |
+
+Each dependency supports:
+- **Lag** (positive offset) — wait N days after the relationship is satisfied
+- **Lead** (negative lag) — overlap by N days before the relationship requires
+- **is_active** flag — soft-disable a dependency without deletion
+
+Circular dependency detection uses iterative DFS before save.
+
+### Timeline Events
+
+Timeline events record the full history of scheduling-related actions on a project:
+
+| Event Type | Trigger |
+|------------|---------|
+| `schedule_calculated` | Initial schedule generation or recalculation |
+| `dependency_added` | New dependency created |
+| `dependency_updated` | Dependency type/lag modified |
+| `dependency_removed` | Dependency deleted |
+| `duration_changed` | Task duration updated |
+| `critical_path_changed` | Critical path composition changed |
+| `milestone_reached` | Milestone date achieved |
+| `schedule_drift` | Actual dates diverge from planned |
+
+Events support filtering by type, date range, and pagination.
+
+### Auto-Recalculation Rules
+
+The schedule is automatically recalculated when:
+
+1. A dependency is added, updated, or removed (CRUD triggers)
+2. A project transitions to active status (`start_execution`)
+3. A task duration is changed
+4. The user clicks "Recalculate" manually
+
+Each recalculation increments `schedule_version` on the project and updates `last_scheduled_at`.
+
+### Critical Path & Float
+
+- **Critical Path tasks**: Float = 0. Any delay directly delays project completion.
+- **Non-critical tasks**: Float > 0. Can be delayed by up to their float value without impacting the project end date.
+- The UI highlights critical path tasks with distinct styling and provides a toggle to show/hide the critical path overlay.
+
+### UI Components
+
+The Timeline/Gantt tab on the Project Detail page includes:
+
+- **Activity bars** — Horizontal bars representing task start/end with progress fill
+- **Milestones** — Diamond markers for milestone dates
+- **Today marker** — Vertical line showing current date position
+- **Zoom controls** — Day, Week, Month granularity
+- **Critical path toggle** — Highlight/dim critical vs non-critical tasks
+- **Recalculate button** — Manual schedule recalculation trigger
+- **Timeline events section** — Chronological event feed with pagination and type filtering
+- **Dependency arrows** — Visual connections between dependent tasks
+
+### Database Schema (Migration 093)
+
+| Table/Column | Purpose |
+|--------------|---------|
+| `project_timeline_events` | Stores all scheduling-related events per project |
+| `projects.schedule_version` | Incremented on each recalculation |
+| `projects.last_scheduled_at` | Timestamp of most recent schedule computation |
+| `project_task_dependencies.is_active` | Soft-disable flag for dependencies |
+
+### Files
+
+| File | Purpose |
+|------|---------|
+| `migrations/093_project_timeline_scheduling.sql` | Schema: timeline events table, scheduling columns |
+| `src/lib/project-instance/project-scheduling-service.ts` | Engine: CPM scheduling, forward/backward pass, float, recalculation |
+| `src/lib/project-instance/project-dependency-service.ts` | Engine: dependency CRUD, validation, circular detection, cascade |
+| `src/lib/project-instance/project-timeline-service.ts` | Engine: timeline event recording, retrieval, filtering, counts |
+| `src/pages/workspace/api/project-scheduling.ts` | API: GET/POST scheduling, dependencies, timeline endpoints |
+| `src/pages/workspace/projects/[id]/index.astro` | UI: Timeline/Gantt tab, activity bars, milestones, controls |
+| `tests/project-scheduling.test.ts` | 56 comprehensive tests |
 
 ---
 

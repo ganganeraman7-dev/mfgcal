@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 export const prerender = false;
 import type { APIRoute } from 'astro';
-import { calculateTimeline, recalculateFromOverride } from '../../../lib/workflow/timeline';
+import { calculateTimeline, calculateTimelineWithValidation, recalculateFromOverride } from '../../../lib/workflow/timeline';
 import type { TemplateStep } from '../../../lib/workflow/timeline';
 
 const json = (d: any, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json' } });
@@ -91,77 +91,78 @@ export const POST: APIRoute = async ({ locals, request }) => {
   }
 
   if (action === 'calculate_from_project') {
-    const { project_id: projId, submission_date } = body;
+    const { project_id: projId, submission_date, rfq_received_date } = body;
     if (!projId || !submission_date) return json({ error: 'project_id and submission_date required' }, 400);
 
-    // Load team from project_team_mappings
-    const { results: teamRows } = await db.prepare(
-      `SELECT ptm.department_id, d.department_name, d.department_code, ptm.primary_owner_id, u.name as owner_name
-       FROM project_team_mappings ptm
-       JOIN departments d ON ptm.department_id = d.id
-       JOIN users u ON ptm.primary_owner_id = u.id
-       WHERE ptm.project_id = ? AND ptm.company_id = ?
-       ORDER BY d.department_name`
-    ).bind(projId, user.company_id).all<any>();
-
-    if (!teamRows || teamRows.length === 0) {
-      return json({ error: 'No team mapping found for this project. Please configure the Team in the Project\'s Team tab.' }, 400);
-    }
-
-    // Use the first/default template for date calculation (duration_days per department)
+    // 1. Load active workflow template (single source of truth for workflow structure)
     const defaultTemplate = await db.prepare(
       `SELECT id FROM workflow_templates WHERE company_id = ? AND is_active = 1 ORDER BY is_default DESC, name LIMIT 1`
     ).bind(user.company_id).first<{ id: string }>();
-
-    // Build timeline steps from template if available, otherwise use 1-day defaults
-    let deptDurations: Record<string, { sequence: number; duration_days: number; is_parallel: boolean; parallel_group: number | null }> = {};
-    if (defaultTemplate) {
-      const { results: templateSteps } = await db.prepare(
-        `SELECT department_id, department_name, sequence, duration_days, is_parallel, parallel_group
-         FROM workflow_template_steps WHERE template_id = ? ORDER BY sequence`
-      ).bind(defaultTemplate.id).all<any>();
-      for (const s of templateSteps || []) {
-        deptDurations[s.department_id] = { sequence: s.sequence, duration_days: s.duration_days || 1, is_parallel: s.is_parallel === 1, parallel_group: s.parallel_group };
-        // Also map by name for fallback matching
-        deptDurations[s.department_name] = { sequence: s.sequence, duration_days: s.duration_days || 1, is_parallel: s.is_parallel === 1, parallel_group: s.parallel_group };
-      }
+    if (!defaultTemplate) {
+      return json({ error: 'No active workflow template found. Please create one in Settings → Workflow Templates.' }, 400);
     }
 
-    // Define department ordering
-    const DEPT_ORDER = ['Business Development', 'Product Development', 'Manufacturing Engineering', 'Tool Engineering', 'Material', 'Sourcing', 'Customer Pricing', 'Management'];
-    const PARALLEL_DEPTS = new Set(['Manufacturing Engineering', 'Tool Engineering', 'Material', 'Sourcing']);
+    // 2. Load ALL workflow_template_steps ordered by sequence — this is the source of truth
+    //    Do NOT collapse repeated departments. Every template step becomes a planning step.
+    const { results: templateSteps } = await db.prepare(
+      `SELECT department_id, department_name, sequence, duration_days, is_parallel, parallel_group, screen_key
+       FROM workflow_template_steps WHERE template_id = ? ORDER BY sequence`
+    ).bind(defaultTemplate.id).all<any>();
+    if (!templateSteps || templateSteps.length === 0) {
+      return json({ error: 'Workflow template has no steps configured.' }, 400);
+    }
 
-    // Build steps
-    const steps: TemplateStep[] = teamRows.map((row: any, idx: number) => {
-      const tmpl = deptDurations[row.department_id] || deptDurations[row.department_name];
-      const isParallel = PARALLEL_DEPTS.has(row.department_name);
-      return {
-        department_id: row.department_id,
-        department_name: row.department_name,
-        sequence: tmpl?.sequence ?? (DEPT_ORDER.indexOf(row.department_name) + 1) || (idx + 1),
-        duration_days: tmpl?.duration_days ?? 1,
-        is_parallel: tmpl?.is_parallel ?? isParallel,
-        parallel_group: tmpl?.parallel_group ?? (isParallel ? 1 : null),
-      };
-    });
+    // 3. Load project_team_mappings separately — used ONLY for owner resolution
+    const ownerMap: Record<string, { owner_id: string; owner_name: string }> = {};
+    const ownerByName: Record<string, { owner_id: string; owner_name: string }> = {};
+    try {
+      const { results: teamRows } = await db.prepare(
+        `SELECT ptm.department_id, d.department_name, ptm.primary_owner_id, u.name as owner_name
+         FROM project_team_mappings ptm
+         JOIN departments d ON ptm.department_id = d.id
+         JOIN users u ON ptm.primary_owner_id = u.id
+         WHERE ptm.project_id = ? AND ptm.company_id = ?`
+      ).bind(projId, user.company_id).all<any>();
+      for (const row of teamRows || []) {
+        ownerMap[row.department_id] = { owner_id: row.primary_owner_id, owner_name: row.owner_name };
+        // Also index by department name (lowercase) for fallback matching
+        if (row.department_name) {
+          ownerByName[row.department_name.toLowerCase()] = { owner_id: row.primary_owner_id, owner_name: row.owner_name };
+        }
+      }
+    } catch {}
 
-    // Sort by sequence
-    steps.sort((a, b) => a.sequence - b.sequence);
+    if (Object.keys(ownerMap).length === 0) {
+      return json({ error: 'No team mapping found for this project. Please configure the Team in the Project\'s Team tab.' }, 400);
+    }
 
-    // Calculate dates
-    const timeline = calculateTimeline(steps, submission_date);
+    // 4. Build planning steps directly from workflow_template_steps
+    //    Repeated departments (e.g. PD at seq 2 and seq 4) are preserved as separate steps.
+    const steps: TemplateStep[] = templateSteps.map((s: any) => ({
+      department_id: s.department_id,
+      department_name: s.department_name,
+      sequence: s.sequence,
+      duration_days: s.duration_days || 1,
+      is_parallel: s.is_parallel === 1,
+      parallel_group: s.parallel_group,
+      screen_key: s.screen_key || 'document_review',
+    }));
 
-    // Enrich with owners
+    // 5. Calculate target dates with validation against rfq_received_date
+    const { timeline, valid, error } = calculateTimelineWithValidation(steps, submission_date, rfq_received_date || undefined);
+
+    // 6. Attach owners from project_team_mappings (lookup by department_id, fallback to name)
+    //    Repeated steps using the same department receive the same owner — this is expected.
     const enriched = timeline.map((step) => {
-      const teamRow = teamRows.find((t: any) => t.department_id === step.department_id);
+      const owner = ownerMap[step.department_id] || ownerByName[step.department_name.toLowerCase()];
       return {
         ...step,
-        owner_id: teamRow?.primary_owner_id || null,
-        owner_name: teamRow?.owner_name || null,
+        owner_id: owner?.owner_id || null,
+        owner_name: owner?.owner_name || null,
       };
     });
 
-    return json({ timeline: enriched });
+    return json({ timeline: enriched, valid, error: error || undefined });
   }
 
   if (action === 'recalculate') {

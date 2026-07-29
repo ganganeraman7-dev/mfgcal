@@ -2,6 +2,7 @@ import { env } from 'cloudflare:workers';
 export const prerender = false;
 import type { APIRoute } from 'astro';
 import { resolveAccessType } from '../../../../../lib/rbac';
+import { validateCommercialDates, formatValidationErrors } from '../../../../../lib/validation/commercial-dates';
 
 /**
  * Customer Pricing Quote Information API
@@ -68,8 +69,8 @@ async function handleUpdate(params: any, request: Request, locals: any): Promise
     return json({ error: 'Only Customer Pricing, Admin, or Management can update quote information' }, 403);
   }
 
-  const rfq = await db.prepare('SELECT id, status FROM rfqs WHERE id = ? AND company_id = ?')
-    .bind(rfqId, companyId).first<{ id: string; status: string }>();
+  const rfq = await db.prepare('SELECT id, status, rfq_received_date, expected_award_date, customer_submission_date FROM rfqs WHERE id = ? AND company_id = ?')
+    .bind(rfqId, companyId).first<{ id: string; status: string; rfq_received_date: string | null; expected_award_date: string | null; customer_submission_date: string | null }>();
   if (!rfq) return json({ error: 'RFQ not found' }, 404);
 
   if (rfq.status !== 'costing') {
@@ -85,6 +86,19 @@ async function handleUpdate(params: any, request: Request, locals: any): Promise
 
   const updates: string[] = [];
   const bindings: any[] = [];
+
+  // --- DATE VALIDATION: Enforce chronological business rules ---
+  if (body.customer_submission_date !== undefined && body.customer_submission_date) {
+    const dateCheck = validateCommercialDates({
+      rfq_received_date: rfq.rfq_received_date,
+      customer_submission_date: body.customer_submission_date,
+      expected_award_date: rfq.expected_award_date,
+    });
+    if (!dateCheck.valid) {
+      return json({ error: formatValidationErrors(dateCheck.errors) }, 400);
+    }
+  }
+  // --- END DATE VALIDATION ---
 
   if (body.estimated_value !== undefined) {
     updates.push('estimated_value = ?');

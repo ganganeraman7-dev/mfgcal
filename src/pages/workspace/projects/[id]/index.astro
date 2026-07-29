@@ -2,969 +2,2028 @@
 import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../../layouts/WorkspaceLayout.astro';
-import { ensureDefaultDepartments, DEFAULT_DEPARTMENTS } from '../../../../lib/departments';
-import { resolveQuoteValue } from '../../../../lib/rfq-filters';
-import { resolveCanonicalAccessType, toAccessType } from '../../../../lib/workflow/template-service';
+import { getProjectDetail } from '../../../../lib/project-instance/project-execution-service';
+import type { ProjectDetailData, ProjectHealth, MilestoneSummaryItem, LinkedRfqSummary } from '../../../../lib/project-instance/project-execution-service';
+import { listActivities, getActivitiesSummary } from '../../../../lib/project-instance/activity-execution-service';
+import type { ActivityTask, ActivityPriority } from '../../../../lib/project-instance/activity-execution-service';
+import { getProjectDocumentCount, getActivityDocumentCounts } from '../../../../lib/documents/service';
+import { getProjectCommentCount } from '../../../../lib/project-instance/comments-service';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
 if (!can('projects', 'view')) return Astro.redirect('/workspace/403/');
+
 const db = env.DB;
 const projectId = Astro.params.id!;
-const tab = Astro.url.searchParams.get('tab') || 'overview';
-const rfqStatusFilter = Astro.url.searchParams.get('status') || 'all';
 
-const project = await db.prepare("SELECT p.*, c.company_name as customer_name FROM projects p LEFT JOIN customers c ON p.customer_id = c.id WHERE p.id = ? AND p.company_id = ?")
-  .bind(projectId, user.company_id).first<any>();
+// Load project detail with all KPI/progress/milestone data
+const result = await getProjectDetail(db, user.company_id, projectId);
+if (!result.success || !result.data) return Astro.redirect('/workspace/projects/');
 
-if (!project) return Astro.redirect('/workspace/projects/');
+const detail: ProjectDetailData = result.data;
+const { project, kpi, schedule_variance, progress, milestones, template_name, calendar_name, customer, rfqs } = detail;
 
-// Handle note addition
-if (Astro.request.method === 'POST') {
-  const form = await Astro.request.formData();
-  const action = form.get('action')?.toString();
+// ─── Planning Workspace Detection ─────────────────────────────────────────────
+const isPlanning = project.status === 'planning';
+const hasWonRfq = rfqs.some(r => r.status === 'won');
+const canStartExecution = isPlanning && hasWonRfq && project.source_template_id;
 
-  if (action === 'add_note') {
-    const content = form.get('content')?.toString().trim();
-    if (content) {
-      await db.prepare("INSERT INTO notes (id, user_id, project_id, content) VALUES (?, ?, ?, ?)")
-        .bind(crypto.randomUUID(), user.id, projectId, content).run();
-      await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'note_added', 'project', ?, ?)")
-        .bind(crypto.randomUUID(), user.id, projectId, `Added note to "${project.name}"`).run();
-    }
-    return Astro.redirect(`/workspace/projects/${projectId}/?tab=notes`);
-  }
+// ─── Load Activities for Grid ─────────────────────────────────────────────────
+const activitiesResult = await listActivities(db, user.company_id, { project_id: projectId, per_page: 50 });
+const activities: ActivityTask[] = activitiesResult.success ? activitiesResult.data!.items : [];
+const activitiesPagination = activitiesResult.success ? activitiesResult.data! : { total: 0, page: 1, per_page: 50, total_pages: 0 };
 
-  if (action === 'update_status') {
-    const status = form.get('status')?.toString() || 'active';
-    await db.prepare("UPDATE projects SET status = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?").bind(status, projectId, user.id).run();
-    return Astro.redirect(`/workspace/projects/${projectId}`);
-  }
+const summaryResult = await getActivitiesSummary(db, user.company_id, projectId);
+const activitySummary = summaryResult.success ? summaryResult.data! : null;
 
-  if (action === 'delete') {
-    await db.prepare("DELETE FROM projects WHERE id = ? AND user_id = ?").bind(projectId, user.id).run();
-    return Astro.redirect('/workspace/projects/');
-  }
+// ─── Load Document & Comment Counts (Phase 7.3) ──────────────────────────────
+const projectDocCount = await getProjectDocumentCount(db, user.company_id, projectId);
+const projectCommentCount = await getProjectCommentCount(db, user.company_id, projectId);
 
-  if (action === 'save_team') {
-    // Ensure departments exist
-    try { await ensureDefaultDepartments(db, user.company_id); } catch {}
-    const departments = await db.prepare("SELECT id, department_name, department_code FROM departments WHERE company_id = ? AND is_active = 1 AND department_code NOT IN ('ADMIN') ORDER BY sort_order, department_name").bind(user.company_id).all<any>();
-    // Delete existing mappings for this project and re-insert
-    await db.prepare("DELETE FROM project_team_mappings WHERE company_id = ? AND project_id = ?").bind(user.company_id, projectId).run();
-    for (const dept of (departments.results || []) as any[]) {
-      const primaryId = form.get(`primary_${dept.id}`)?.toString();
-      const backupId = form.get(`backup_${dept.id}`)?.toString() || null;
-      if (primaryId) {
-        await db.prepare("INSERT INTO project_team_mappings (id, company_id, project_id, department_id, primary_owner_id, backup_owner_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, datetime('now'))")
-          .bind(crypto.randomUUID(), user.company_id, projectId, dept.id, primaryId, backupId || null).run();
-      }
-    }
-    await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'team_updated', 'project', ?, ?)")
-      .bind(crypto.randomUUID(), user.id, projectId, `Updated team configuration for "${project.name}"`).run();
-    return Astro.redirect(`/workspace/projects/${projectId}/?tab=team`);
+// Get activity document counts (batch)
+const activityIds = activities.map(a => a.id);
+const activityDocCounts = activityIds.length > 0
+  ? await getActivityDocumentCounts(db, user.company_id, activityIds)
+  : {};
+
+const canEdit = can('projects', 'edit');
+const canDelete = can('projects', 'delete');
+const todayStr = new Date().toISOString().slice(0, 10);
+
+// ─── Helper Functions ─────────────────────────────────────────────────────────
+
+function healthColor(health: ProjectHealth): string {
+  switch (health) {
+    case 'on_track': return 'bg-success/10 text-success';
+    case 'at_risk': return 'bg-warning/10 text-warning';
+    case 'delayed': return 'bg-danger/10 text-danger';
+    case 'completed': return 'bg-primary/10 text-primary';
+    case 'on_hold': return 'bg-text-muted/10 text-text-muted';
   }
 }
 
-// Load tab data
-const rfqs = tab === 'overview' || tab === 'rfqs' || tab === 'activity' ? await db.prepare("SELECT * FROM rfqs WHERE project_id = ? AND user_id = ? ORDER BY created_at DESC").bind(projectId, user.id).all<any>() : null;
-const calculations = tab === 'calculations' || tab === 'activity' ? await db.prepare("SELECT * FROM saved_calculations WHERE project_id = ? AND user_id = ? ORDER BY created_at DESC").bind(projectId, user.id).all<any>() : null;
-const notes = tab === 'notes' ? await db.prepare("SELECT * FROM notes WHERE project_id = ? AND user_id = ? ORDER BY created_at DESC").bind(projectId, user.id).all<any>() : null;
-
-// Team data (loaded for overview and team tabs)
-let teamMappings: any[] = [];
-let teamDepartments: any[] = [];
-let teamUsers: any[] = [];
-let teamLastUpdated: string | null = null;
-let teamConfiguredCount = 0;
-let teamBackupCount = 0;
-const isEditingTeam = Astro.url.searchParams.get('edit') === '1';
-
-if (tab === 'team' || tab === 'overview') {
-  try { await ensureDefaultDepartments(db, user.company_id); } catch {}
-  try {
-    const deptRes = await db.prepare("SELECT id, department_name, department_code FROM departments WHERE company_id = ? AND is_active = 1 AND department_code NOT IN ('ADMIN') ORDER BY sort_order, department_name").bind(user.company_id).all<any>();
-    teamDepartments = deptRes.results || [];
-  } catch {}
-  try {
-    const res = await db.prepare(
-      `SELECT ptm.department_id, d.department_name, ptm.primary_owner_id, u1.name as primary_name,
-              ptm.backup_owner_id, u2.name as backup_name, ptm.updated_at
-       FROM project_team_mappings ptm
-       JOIN departments d ON ptm.department_id = d.id
-       JOIN users u1 ON ptm.primary_owner_id = u1.id
-       LEFT JOIN users u2 ON ptm.backup_owner_id = u2.id
-       WHERE ptm.project_id = ? AND ptm.company_id = ?
-       ORDER BY d.sort_order, d.department_name`
-    ).bind(projectId, user.company_id).all<any>();
-    teamMappings = res.results || [];
-    teamConfiguredCount = teamMappings.length;
-    teamBackupCount = teamMappings.filter((m: any) => m.backup_owner_id).length;
-    if (teamMappings.length > 0) {
-      teamLastUpdated = teamMappings.reduce((latest: string, m: any) => m.updated_at > latest ? m.updated_at : latest, teamMappings[0].updated_at || '');
-    }
-  } catch {}
-  if (tab === 'team') {
-    try {
-      const userRes = await db.prepare("SELECT id, name, email, department, access_type FROM users WHERE company_id = ? AND (status IS NULL OR status != 'disabled') ORDER BY name").bind(user.company_id).all<any>();
-      teamUsers = userRes.results || [];
-    } catch {
-      try {
-        const userRes = await db.prepare("SELECT u.id, u.first_name || ' ' || u.last_name as name, u.email, d.department_name as department, u.access_type FROM users u LEFT JOIN departments d ON u.department_id = d.id WHERE u.company_id = ? AND u.is_active = 1 ORDER BY u.first_name").bind(user.company_id).all<any>();
-        teamUsers = userRes.results || [];
-      } catch {}
-    }
+function healthLabel(health: ProjectHealth): string {
+  switch (health) {
+    case 'on_track': return 'On Track';
+    case 'at_risk': return 'At Risk';
+    case 'delayed': return 'Delayed';
+    case 'completed': return 'Completed';
+    case 'on_hold': return 'On Hold';
   }
 }
 
-/**
- * Dynamically resolve department → access_type.
- * Uses the canonical mapping from template-service to handle both legacy
- * departments (BD→business_development) and dynamic ones (MOLD_ENGINEER→mold_engineer).
- */
-function deptToAccessType(dept: any): string {
-  // Derive access_type from department_name (same logic as template-service)
-  const derived = toAccessType(dept.department_name);
-  // Apply canonical mapping (e.g., 'costing' → 'customer_pricing')
-  return resolveCanonicalAccessType(dept.department_name);
+function healthIcon(health: ProjectHealth): string {
+  switch (health) {
+    case 'on_track': return '✓';
+    case 'at_risk': return '⚠';
+    case 'delayed': return '✕';
+    case 'completed': return '✓';
+    case 'on_hold': return '⏸';
+  }
 }
 
-/** Get users eligible for a specific department */
-function usersForDepartment(dept: any): any[] {
-  const accessType = deptToAccessType(dept);
-  if (!accessType) return [];
-  const filtered = teamUsers.filter((u: any) => {
-    // Primary: match by access_type (the single source of truth after refactor)
-    if (u.access_type === accessType) return true;
-    // Secondary: also match the raw derived code (handles edge cases where
-    // canonical mapping doesn't apply, e.g. 'mold_engineer' stays 'mold_engineer')
-    const rawDerived = toAccessType(dept.department_name);
-    if (rawDerived !== accessType && u.access_type === rawDerived) return true;
-    return false;
-  });
-  return filtered;
+function statusColor(status: string): string {
+  switch (status) {
+    case 'planning': return 'bg-blue-500/10 text-blue-400';
+    case 'active': return 'bg-success/10 text-success';
+    case 'on_hold': return 'bg-warning/10 text-warning';
+    case 'completed': return 'bg-primary/10 text-primary';
+    case 'cancelled': return 'bg-danger/10 text-danger';
+    case 'archived': return 'bg-text-muted/10 text-text-muted';
+    default: return 'bg-primary/10 text-primary';
+  }
 }
 
-// Overview dashboard data
-let overviewData = { totalRfqs: 0, activeRfqs: 0, wonRfqs: 0, lostRfqs: 0, totalValue: 0, activeValue: 0, wonValue: 0, lostValue: 0, winRate: 0, lossRate: 0, avgValue: 0, avgResponseDays: 0, recentRfqs: [] as any[], recentActivity: [] as any[] };
-if (tab === 'overview' && rfqs) {
-  const allRfqs = rfqs.results;
-  overviewData.totalRfqs = allRfqs.length;
-  overviewData.wonRfqs = allRfqs.filter((r: any) => r.status === 'won').length;
-  overviewData.lostRfqs = allRfqs.filter((r: any) => r.status === 'lost').length;
-  overviewData.activeRfqs = allRfqs.filter((r: any) => !['won', 'lost'].includes(r.status)).length;
-  overviewData.totalValue = allRfqs.reduce((s: number, r: any) => s + resolveQuoteValue(r), 0);
-  overviewData.wonValue = allRfqs.filter((r: any) => r.status === 'won').reduce((s: number, r: any) => s + resolveQuoteValue(r), 0);
-  overviewData.lostValue = allRfqs.filter((r: any) => r.status === 'lost').reduce((s: number, r: any) => s + resolveQuoteValue(r), 0);
-  overviewData.activeValue = allRfqs.filter((r: any) => !['won', 'lost'].includes(r.status)).reduce((s: number, r: any) => s + resolveQuoteValue(r), 0);
-  const decided = overviewData.wonRfqs + overviewData.lostRfqs;
-  overviewData.winRate = decided > 0 ? Math.round((overviewData.wonRfqs / decided) * 100) : 0;
-  overviewData.lossRate = decided > 0 ? Math.round((overviewData.lostRfqs / decided) * 100) : 0;
-  overviewData.avgValue = overviewData.totalRfqs > 0 ? Math.round(overviewData.totalValue / overviewData.totalRfqs) : 0;
-  // Avg response time (days between created_at and first status change from 'new')
-  let totalDays = 0; let responded = 0;
-  for (const r of allRfqs) {
-    const log = await db.prepare("SELECT created_at FROM rfq_status_log WHERE rfq_id = ? AND old_status = 'new' ORDER BY created_at ASC LIMIT 1").bind(r.id).first<any>();
-    if (log) { totalDays += (new Date(log.created_at + 'Z').getTime() - new Date(r.created_at + 'Z').getTime()) / 86400000; responded++; }
+function milestoneStatusColor(status: string): string {
+  switch (status) {
+    case 'reached': return 'text-success';
+    case 'pending': return 'text-blue-400';
+    case 'missed': return 'text-danger';
+    case 'skipped': return 'text-text-muted';
+    default: return 'text-text-muted';
   }
-  overviewData.avgResponseDays = responded > 0 ? Math.round(totalDays / responded) : -1;
-  overviewData.recentRfqs = allRfqs.slice(0, 5);
-  // Recent activity - aggregated from project, rfqs, and calculations
-  const projectActs = (await db.prepare("SELECT * FROM activity WHERE entity_type = 'project' AND entity_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 5").bind(projectId, user.id).all<any>()).results;
-  let rfqActs: any[] = [];
-  for (const r of allRfqs.slice(0, 10)) {
-    const res = await db.prepare("SELECT * FROM activity WHERE entity_type = 'rfq' AND entity_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 3").bind(r.id, user.id).all<any>();
-    rfqActs.push(...res.results);
-  }
-  const calcs = await db.prepare("SELECT id FROM saved_calculations WHERE project_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 5").bind(projectId, user.id).all<any>();
-  let calcActs: any[] = [];
-  for (const c of calcs.results) {
-    const res = await db.prepare("SELECT * FROM activity WHERE entity_type = 'calculation' AND entity_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 3").bind(c.id, user.id).all<any>();
-    calcActs.push(...res.results);
-  }
-  overviewData.recentActivity = [...projectActs, ...rfqActs, ...calcActs]
-    .sort((a: any, b: any) => b.created_at.localeCompare(a.created_at))
-    .slice(0, 5);
 }
 
-// Consolidated activity for the Activity tab
-const activityFilter = tab === 'activity' ? (Astro.url.searchParams.get('filter') || 'all') : 'all';
-let allActivities: any[] = [];
-let activityCounts = { all: 0, project: 0, rfq: 0, calculation: 0, customer: 0 };
-let dateGroups: { label: string; items: any[] }[] = [];
-
-if (tab === 'activity') {
-  const rfqList = rfqs?.results || [];
-  const calcList = calculations?.results || [];
-  const rfqMap = Object.fromEntries(rfqList.map((r: any) => [r.id, r]));
-  const calcMap = Object.fromEntries(calcList.map((c: any) => [c.id, c]));
-
-  // Build customer lookup
-  const customerMap: Record<string, string> = {};
-  if (project.customer_id && project.customer_name) customerMap[project.customer_id] = project.customer_name;
-  for (const r of rfqList) {
-    if (r.customer_id && !customerMap[r.customer_id]) {
-      const c = await db.prepare("SELECT company_name FROM customers WHERE id = ?").bind(r.customer_id).first<any>();
-      if (c) customerMap[r.customer_id] = c.company_name;
-    }
-  }
-
-  // Project activities
-  const projectActs = (await db.prepare("SELECT id, type, entity_type, entity_id, description, metadata, created_at FROM activity WHERE entity_type = 'project' AND entity_id = ? AND user_id = ?").bind(projectId, user.id).all<any>()).results.map((a: any) => ({
-    ...a, source_type: 'project', user_name: user.name, link: null,
-  }));
-
-  // RFQ activities
-  let rfqActs: any[] = [];
-  for (const r of rfqList) {
-    const res = await db.prepare("SELECT id, type, entity_type, entity_id, description, metadata, created_at FROM activity WHERE entity_type = 'rfq' AND entity_id = ? AND user_id = ?").bind(r.id, user.id).all<any>();
-    rfqActs.push(...res.results.map((a: any) => ({
-      ...a, source_type: 'rfq', user_name: user.name,
-      rfq_number: r.rfq_number, rfq_id: r.id,
-      customer_name: customerMap[r.customer_id] || null,
-      estimated_value: r.estimated_value,
-      link: `/workspace/rfqs/${r.id}/`,
-    })));
-  }
-
-  // RFQ status log (rich: old→new, rfq_number, customer, value)
-  let statusLogActs: any[] = [];
-  for (const r of rfqList) {
-    const res = await db.prepare("SELECT id, old_status, new_status, reason, created_at FROM rfq_status_log WHERE rfq_id = ? AND user_id = ?").bind(r.id, user.id).all<any>();
-    statusLogActs.push(...res.results.map((sl: any) => ({
-      id: sl.id, type: 'status_change', entity_type: 'rfq', entity_id: r.id,
-      source_type: 'rfq', user_name: user.name,
-      rfq_number: r.rfq_number, rfq_id: r.id,
-      customer_name: customerMap[r.customer_id] || null,
-      estimated_value: r.estimated_value,
-      old_status: sl.old_status, new_status: sl.new_status,
-      reason: sl.reason, created_at: sl.created_at,
-      link: `/workspace/rfqs/${r.id}/`,
-      description: null,
-    })));
-  }
-
-  // Calculation activities
-  let calcActs: any[] = [];
-  for (const c of calcList) {
-    const res = await db.prepare("SELECT id, type, entity_type, entity_id, description, metadata, created_at FROM activity WHERE entity_type = 'calculation' AND entity_id = ? AND user_id = ?").bind(c.id, user.id).all<any>();
-    calcActs.push(...res.results.map((a: any) => ({
-      ...a, source_type: 'calculation', user_name: user.name,
-      calc_name: c.name || c.calculator_type, calc_id: c.id,
-      link: `/workspace/calculations/${c.id}`,
-    })));
-  }
-
-  // Customer activities
-  let customerActs: any[] = [];
-  if (project.customer_id) {
-    const res = await db.prepare("SELECT id, type, entity_type, entity_id, description, metadata, created_at FROM activity WHERE entity_type = 'customer' AND entity_id = ? AND user_id = ?").bind(project.customer_id, user.id).all<any>();
-    customerActs = res.results.map((a: any) => ({
-      ...a, source_type: 'customer', user_name: user.name,
-      customer_name: project.customer_name,
-      link: `/workspace/customers/${project.customer_id}`,
-    }));
-  }
-
-  activityCounts.project = projectActs.length;
-  activityCounts.rfq = rfqActs.length + statusLogActs.length;
-  activityCounts.calculation = calcActs.length;
-  activityCounts.customer = customerActs.length;
-  activityCounts.all = activityCounts.project + activityCounts.rfq + activityCounts.calculation + activityCounts.customer;
-
-  allActivities = [...projectActs, ...rfqActs, ...statusLogActs, ...calcActs, ...customerActs];
-
-  if (activityFilter !== 'all') {
-    allActivities = allActivities.filter((a: any) => a.source_type === activityFilter);
-  }
-
-  allActivities.sort((a: any, b: any) => b.created_at.localeCompare(a.created_at));
-
-  // Date grouping
-  const now = new Date();
-  const todayStr = now.toISOString().slice(0, 10);
-  const yesterday = new Date(now); yesterday.setDate(now.getDate() - 1);
-  const yesterdayStr = yesterday.toISOString().slice(0, 10);
-  const weekAgo = new Date(now); weekAgo.setDate(now.getDate() - 7);
-
-  const groupMap = new Map<string, any[]>();
-  for (const a of allActivities) {
-    const d = new Date(a.created_at + 'Z');
-    const dateStr = d.toISOString().slice(0, 10);
-    let label: string;
-    if (dateStr === todayStr) label = 'Today';
-    else if (dateStr === yesterdayStr) label = 'Yesterday';
-    else if (d >= weekAgo) label = 'Last 7 Days';
-    else label = d.toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });
-    if (!groupMap.has(label)) groupMap.set(label, []);
-    groupMap.get(label)!.push(a);
-  }
-  dateGroups = Array.from(groupMap.entries()).map(([label, items]) => ({ label, items }));
+function milestoneStatusIcon(status: string, isOverdue: boolean): string {
+  if (status === 'reached') return '✓';
+  if (status === 'missed') return '✕';
+  if (status === 'skipped') return '–';
+  if (isOverdue) return '⚠';
+  return '○';
 }
 
-// Helper: format currency
-function formatINR(v: number | null) {
-  if (!v) return null;
-  return '₹' + v.toLocaleString('en-IN');
+function formatDate(d: string | null): string {
+  if (!d) return '—';
+  return new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
 }
 
-// Helper: status display name
-function statusLabel(s: string) {
+function formatVariance(days: number | null): string {
+  if (days === null) return '—';
+  if (days === 0) return 'On time';
+  if (days > 0) return `${days}d ahead`;
+  return `${Math.abs(days)}d late`;
+}
+
+function varianceColor(days: number | null): string {
+  if (days === null) return 'text-text-muted';
+  if (days > 0) return 'text-success';
+  if (days < 0) return 'text-danger';
+  return 'text-text';
+}
+
+function statusLabel(s: string): string {
   return s.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 }
-
-const tabs = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'rfqs', label: 'RFQs' },
-  { id: 'team', label: 'Team' },
-  { id: 'calculations', label: 'Calculations' },
-  { id: 'notes', label: 'Notes' },
-  { id: 'activity', label: 'Activity' },
-];
-
-const statusColors: Record<string, string> = {
-  active: 'bg-success/10 text-success',
-  completed: 'bg-primary/10 text-primary',
-  on_hold: 'bg-warning/10 text-warning',
-  cancelled: 'bg-danger/10 text-danger',
-};
 ---
 
-<WorkspaceLayout title={project.name} user={user}>
-  <div class="space-y-6">
-    <!-- Header -->
+
+<WorkspaceLayout title={project.project_name} user={user}>
+  <div class="space-y-6 max-w-7xl mx-auto">
+
+    <!-- ─── Navigation & Breadcrumbs ─────────────────────────────────────── -->
+    <nav class="flex items-center gap-2 text-sm text-text-muted">
+      <a href="/workspace/projects/" class="hover:text-primary transition-colors">Projects</a>
+      <span>›</span>
+      <span class="text-text font-medium truncate max-w-[200px] sm:max-w-none">{project.project_name}</span>
+    </nav>
+
+    <!-- ─── Project Header ───────────────────────────────────────────────── -->
     <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-      <div>
-        <a href="/workspace/projects/" class="text-sm text-text-muted hover:text-primary transition-colors">← Projects</a>
-        <h1 class="heading-1-workspace mt-1">{project.name}</h1>
-        <div class="flex items-center gap-3 mt-2">
-          <span class:list={["text-xs px-2 py-0.5 rounded-full", statusColors[project.status] || statusColors.active]}>{project.status}</span>
-          {project.customer_name && <span class="text-xs text-text-muted">{project.customer_name}</span>}
-          <span class="text-xs text-text-muted">{new Date(project.created_at + 'Z').toLocaleDateString()}</span>
+      <div class="min-w-0">
+        <div class="flex items-center gap-3 flex-wrap">
+          <h1 class="heading-1-workspace truncate">{project.project_name}</h1>
+          <span class:list={["text-xs px-2.5 py-1 rounded-full font-medium", statusColor(project.status)]}>{statusLabel(project.status)}</span>
+          <span class:list={["text-xs px-2.5 py-1 rounded-full font-medium", healthColor(kpi.health)]}>
+            {healthIcon(kpi.health)} {healthLabel(kpi.health)}
+          </span>
         </div>
+        <div class="flex items-center gap-4 mt-2 text-sm text-text-muted flex-wrap">
+          <span class="font-mono text-xs bg-surface-elevated px-2 py-0.5 rounded">{project.project_number}</span>
+          {customer && <span>Customer: <strong class="text-text">{customer.company_name}</strong></span>}
+          {template_name && <span>Template: {template_name}</span>}
+          {calendar_name && <span>Calendar: {calendar_name}</span>}
+        </div>
+        {project.description && <p class="text-sm text-text-muted mt-2 max-w-2xl">{project.description}</p>}
       </div>
-      <div class="flex gap-2">
-        <form method="POST">
-          <input type="hidden" name="action" value="update_status" />
-          <select name="status" onchange="this.form.submit()" class="px-3 py-2 bg-surface-card border border-border rounded-lg text-xs focus:outline-none focus:border-primary transition-colors">
-            <option value="active" selected={project.status === 'active'}>Active</option>
-            <option value="on_hold" selected={project.status === 'on_hold'}>On Hold</option>
-            <option value="completed" selected={project.status === 'completed'}>Completed</option>
-            <option value="cancelled" selected={project.status === 'cancelled'}>Cancelled</option>
-          </select>
-        </form>
-        <form method="POST" onsubmit="return confirm('Delete this project?')">
-          <input type="hidden" name="action" value="delete" />
-          <button type="submit" class="px-3 py-2 border border-danger/30 text-danger rounded-lg text-xs hover:bg-danger/10 transition-colors">Delete</button>
-        </form>
-      </div>
-    </div>
-
-    <!-- Tabs -->
-    <div class="border-b border-border overflow-x-auto">
-      <nav class="flex gap-0 min-w-max">
-        {tabs.map(t => (
-          <a href={`/workspace/projects/${projectId}/?tab=${t.id}`} class:list={["px-4 py-3 text-sm border-b-2 transition-colors whitespace-nowrap", tab === t.id ? "border-primary text-primary font-medium" : "border-transparent text-text-muted hover:text-text"]}>
-            {t.label}
+      <div class="flex items-center gap-2 flex-shrink-0">
+        {canEdit && (
+          <a href={`/workspace/rfqs/new/?project_id=${project.id}`} class="px-3 py-2 border border-border text-sm rounded-lg hover:bg-surface-card transition-colors inline-flex items-center gap-1.5">
+            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+            New RFQ
           </a>
-        ))}
-      </nav>
+        )}
+      </div>
     </div>
 
-    <!-- Tab Content -->
-    {tab === 'overview' && (
-      <div class="space-y-6">
-        {/* Description */}
-        {project.description && (
-          <div class="bg-surface-card border border-border rounded-xl p-4">
-            <p class="text-sm text-text-muted">{project.description}</p>
+    <!-- ─── Planning Workspace Info Panel (when status=planning) ──────────── -->
+    {isPlanning && (
+      <div class="bg-blue-500/5 border border-blue-500/20 rounded-xl p-5">
+        <div class="flex items-start gap-3">
+          <div class="w-8 h-8 flex items-center justify-center rounded-full bg-blue-500/10 text-blue-400 flex-shrink-0 mt-0.5">
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
           </div>
-        )}
-
-        {/* Project Health Widget */}
-        <div class="bg-surface-card border border-border rounded-xl p-5">
-          <h3 class="text-sm font-semibold text-text mb-3">Project Health</h3>
-          <div class="space-y-2">
-            {teamConfiguredCount >= teamDepartments.length && teamDepartments.length > 0 ? (
-              <div class="flex items-center gap-2">
-                <span class="text-success">✓</span>
-                <span class="text-sm">Team Configured</span>
-              </div>
-            ) : (
-              <div class="flex items-center gap-2">
-                <span class="text-warning">⚠</span>
-                <span class="text-sm text-warning">Team Configuration Incomplete — {teamConfiguredCount} of {teamDepartments.length} Departments Assigned</span>
-                <a href={`/workspace/projects/${projectId}/?tab=team&edit=1`} class="text-xs text-primary hover:underline ml-auto">Complete Team</a>
+          <div class="flex-1">
+            <h3 class="text-sm font-semibold text-blue-300">Project Execution has not started.</h3>
+            <p class="text-sm text-text-muted mt-1">Execution will become available after the linked RFQ is Won and you confirm project start.</p>
+            {canStartExecution && (
+              <div class="mt-3">
+                <button id="start-execution-btn" class="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors inline-flex items-center gap-2">
+                  <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M5 3l14 9-14 9V3z"/></svg>
+                  Start Project Execution
+                </button>
+                <p class="text-xs text-text-muted mt-2">This will instantiate the project template, generate activities with scheduling, and transition the project to Active.</p>
               </div>
             )}
-            <div class="flex items-center gap-2">
-              <span class="text-success">✓</span>
-              <span class="text-sm">{statusLabel(project.status || 'active')}</span>
-            </div>
-            <div class="flex items-center gap-4 mt-2 pt-2 border-t border-border/50">
-              <div>
-                <span class="text-xs text-text-muted">RFQs</span>
-                <span class="text-sm font-semibold ml-1">{overviewData.totalRfqs}</span>
-              </div>
-              {overviewData.recentRfqs.length > 0 && (
-                <div>
-                  <span class="text-xs text-text-muted">Last RFQ Created</span>
-                  <span class="text-sm font-semibold ml-1">{(() => {
-                    const d = new Date(overviewData.recentRfqs[0].created_at + 'Z');
-                    const now = new Date();
-                    const diffDays = Math.round((now.getTime() - d.getTime()) / 86400000);
-                    return diffDays === 0 ? 'Today' : diffDays === 1 ? '1 Day Ago' : `${diffDays} Days Ago`;
-                  })()}</span>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
 
-        {/* Team Summary Card (Compact) */}
-        <div class="bg-surface-card border border-border rounded-xl p-5">
-          <div class="flex items-center justify-between mb-3">
-            <h3 class="text-sm font-semibold text-text">Project Team</h3>
-            <a href={`/workspace/projects/${projectId}/?tab=team`} class="text-xs text-primary hover:underline">View Team →</a>
-          </div>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <p class="text-xs text-text-muted">Departments Configured</p>
-              <p class="text-lg font-bold mt-0.5">{teamConfiguredCount} / {teamDepartments.length}</p>
-            </div>
-            <div>
-              <p class="text-xs text-text-muted">Backup Owners</p>
-              <p class="text-lg font-bold mt-0.5">{teamBackupCount}</p>
-            </div>
-            <div>
-              <p class="text-xs text-text-muted">Last Updated</p>
-              <p class="text-lg font-bold mt-0.5">{teamLastUpdated ? new Date(teamLastUpdated + 'Z').toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</p>
-            </div>
-          </div>
-        </div>
+            <!-- Start Execution Dialog (Modal) -->
+            {canStartExecution && (
+              <div id="start-execution-modal" class="fixed inset-0 z-50 hidden" role="dialog" aria-modal="true" aria-labelledby="exec-modal-title">
+                <div id="exec-modal-backdrop" class="absolute inset-0 bg-black/60 backdrop-blur-sm"></div>
+                <div class="absolute inset-0 flex items-center justify-center p-4">
+                  <div class="bg-surface-card border border-border rounded-2xl shadow-xl w-full max-w-md p-6 relative">
+                    <h3 id="exec-modal-title" class="text-lg font-semibold mb-1">Start Project Execution</h3>
+                    <p class="text-sm text-text-muted mb-5">Enter the scheduling parameters before generating activities.</p>
 
-        {/* Section 1: RFQ Summary */}
-        <div>
-          <h3 class="text-sm font-semibold text-text mb-3">RFQ Summary</h3>
-          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <a href={`/workspace/projects/${projectId}/?tab=rfqs&status=all`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
-              <p class="text-xs text-text-muted">Total RFQs</p>
-              <p class="text-2xl font-bold text-text mt-1">{overviewData.totalRfqs}</p>
-            </a>
-            <a href={`/workspace/projects/${projectId}/?tab=rfqs&status=active`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
-              <p class="text-xs text-text-muted">Active</p>
-              <p class="text-2xl font-bold text-blue-400 mt-1">{overviewData.activeRfqs}</p>
-            </a>
-            <a href={`/workspace/projects/${projectId}/?tab=rfqs&status=won`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
-              <p class="text-xs text-text-muted">Won</p>
-              <p class="text-2xl font-bold text-success mt-1">{overviewData.wonRfqs}</p>
-            </a>
-            <a href={`/workspace/projects/${projectId}/?tab=rfqs&status=lost`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
-              <p class="text-xs text-text-muted">Lost</p>
-              <p class="text-2xl font-bold text-danger mt-1">{overviewData.lostRfqs}</p>
-            </a>
-          </div>
-        </div>
+                    <div class="space-y-4">
+                      <div>
+                        <label for="exec-start-date" class="block text-sm font-medium mb-1.5">Planned Start Date *</label>
+                        <input type="date" id="exec-start-date" required class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+                        <p class="text-xs text-text-muted mt-1">When project execution should begin. Used as the scheduling anchor.</p>
+                      </div>
 
-        {/* Section 2: Value Summary */}
-        <div>
-          <h3 class="text-sm font-semibold text-text mb-3">Value Summary</h3>
-          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <a href={`/workspace/projects/${projectId}/?tab=rfqs&status=all`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
-              <p class="text-xs text-text-muted">Total RFQ Value</p>
-              <p class="text-lg font-bold text-text mt-1">{formatINR(overviewData.totalValue) || '₹0'}</p>
-            </a>
-            <a href={`/workspace/projects/${projectId}/?tab=rfqs&status=active`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
-              <p class="text-xs text-text-muted">Active Pipeline</p>
-              <p class="text-lg font-bold text-blue-400 mt-1">{formatINR(overviewData.activeValue) || '₹0'}</p>
-            </a>
-            <a href={`/workspace/projects/${projectId}/?tab=rfqs&status=won`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
-              <p class="text-xs text-text-muted">Won Value</p>
-              <p class="text-lg font-bold text-success mt-1">{formatINR(overviewData.wonValue) || '₹0'}</p>
-            </a>
-            <a href={`/workspace/projects/${projectId}/?tab=rfqs&status=lost`} class="bg-surface-card border border-border rounded-xl p-4 kpi-card">
-              <p class="text-xs text-text-muted">Lost Value</p>
-              <p class="text-lg font-bold text-danger mt-1">{formatINR(overviewData.lostValue) || '₹0'}</p>
-            </a>
-          </div>
-        </div>
-
-        {/* Section 3: Performance */}
-        <div>
-          <h3 class="text-sm font-semibold text-text mb-3">Performance</h3>
-          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <div class="bg-surface-card border border-border rounded-xl p-4">
-              <p class="text-xs text-text-muted">Win Rate (Closed RFQs)</p>
-              <p class="text-2xl font-bold text-success mt-1">{overviewData.winRate}%</p>
-              <p class="text-xs text-text-muted mt-0.5">Won: {overviewData.wonRfqs}/{overviewData.wonRfqs + overviewData.lostRfqs}</p>
-            </div>
-            <div class="bg-surface-card border border-border rounded-xl p-4">
-              <p class="text-xs text-text-muted">Loss Rate (Closed RFQs)</p>
-              <p class="text-2xl font-bold text-danger mt-1">{overviewData.lossRate}%</p>
-              <p class="text-xs text-text-muted mt-0.5">Lost: {overviewData.lostRfqs}/{overviewData.wonRfqs + overviewData.lostRfqs}</p>
-            </div>
-            <div class="bg-surface-card border border-border rounded-xl p-4">
-              <p class="text-xs text-text-muted">Avg RFQ Value</p>
-              <p class="text-lg font-bold text-text mt-1">{formatINR(overviewData.avgValue) || '₹0'}</p>
-            </div>
-            <div class="bg-surface-card border border-border rounded-xl p-4">
-              <p class="text-xs text-text-muted">Avg Response Time</p>
-              <p class="text-2xl font-bold text-text mt-1">{overviewData.avgResponseDays >= 0 ? <>{overviewData.avgResponseDays}<span class="text-sm font-normal text-text-muted ml-1">days</span></> : <span class="text-lg text-text-muted">N/A</span>}</p>
-            </div>
-          </div>
-        </div>
-
-        {/* Section 4: Recent RFQs */}
-        <div>
-          <h3 class="text-sm font-semibold text-text mb-3">Recent RFQs</h3>
-          {overviewData.recentRfqs.length === 0 ? (
-            <div class="bg-surface-card border border-border rounded-xl p-6 text-center">
-              <p class="text-sm text-text-muted">No RFQs linked to this project.</p>
-            </div>
-          ) : (
-            <div class="bg-surface-card border border-border rounded-xl overflow-hidden">
-              <div class="overflow-x-auto">
-                <table class="w-full text-sm">
-                  <thead><tr class="border-b border-border text-left">
-                    <th class="px-4 py-2.5 text-xs font-medium text-text-muted">RFQ Number</th>
-                    <th class="px-4 py-2.5 text-xs font-medium text-text-muted">Name</th>
-                    <th class="px-4 py-2.5 text-xs font-medium text-text-muted">Status</th>
-                    <th class="px-4 py-2.5 text-xs font-medium text-text-muted">Value</th>
-                    <th class="px-4 py-2.5 text-xs font-medium text-text-muted">Date</th>
-                  </tr></thead>
-                  <tbody>
-                    {overviewData.recentRfqs.map((r: any) => (
-                      <tr class="border-b border-border last:border-0 hover:bg-surface-elevated/50">
-                        <td class="px-4 py-2.5"><a href={`/workspace/rfqs/${r.id}/`} class="text-primary hover:underline font-medium">{r.rfq_number}</a></td>
-                        <td class="px-4 py-2.5 text-text">{r.part_name || '-'}</td>
-                        <td class="px-4 py-2.5"><span class:list={["text-xs px-2 py-0.5 rounded-full", r.status === 'won' ? 'bg-success/10 text-success' : r.status === 'lost' ? 'bg-danger/10 text-danger' : 'bg-primary/10 text-primary']}>{statusLabel(r.status)}</span></td>
-                        <td class="px-4 py-2.5 text-text">{formatINR(r.estimated_value) || '-'}</td>
-                        <td class="px-4 py-2.5 text-text-muted">{new Date(r.created_at + 'Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Section 6: Recent Activity */}
-        <div>
-          <div class="flex items-center justify-between mb-3">
-            <h3 class="text-sm font-semibold text-text">Recent Activity</h3>
-            <a href={`/workspace/projects/${projectId}/?tab=activity`} class="text-xs text-primary hover:underline">View Full Activity</a>
-          </div>
-          {overviewData.recentActivity.length === 0 ? (
-            <div class="bg-surface-card border border-border rounded-xl p-6 text-center">
-              <p class="text-sm text-text-muted">No activity recorded yet.</p>
-            </div>
-          ) : (
-            <div class="space-y-2">
-              {overviewData.recentActivity.map((a: any) => (
-                <div class="bg-surface-card border border-border rounded-xl p-3.5 flex items-center gap-3">
-                  <div class="w-2 h-2 rounded-full bg-primary flex-shrink-0"></div>
-                  <div class="flex-1 min-w-0">
-                    <p class="text-sm text-text truncate">{a.description}</p>
-                    <p class="text-xs text-text-muted mt-0.5">{new Date(a.created_at + 'Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' })}, {new Date(a.created_at + 'Z').toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-    )}
-
-    {tab === 'calculations' && (
-      <div>
-        {calculations?.results.length === 0 ? (
-          <div class="text-center py-12 bg-surface-card border border-border rounded-xl">
-            <p class="text-text-muted text-sm">No calculations linked to this project.</p>
-            <a href="/" class="inline-block mt-3 text-sm text-primary hover:underline">Go to calculators →</a>
-          </div>
-        ) : (
-          <div class="space-y-3">
-            {calculations?.results.map((c: any) => (
-              <div class="bg-surface-card border border-border rounded-xl p-4">
-                <div class="flex items-center justify-between">
-                  <div>
-                    <p class="text-sm font-medium">{c.name || c.calculator_type}</p>
-                    <p class="text-xs text-text-muted mt-0.5">{c.calculator_type} · {new Date(c.created_at + 'Z').toLocaleDateString()}</p>
-                  </div>
-                  <a href={`/workspace/calculations/${c.id}/`} class="text-xs text-primary hover:underline">View</a>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    )}
-
-    {tab === 'rfqs' && (
-      <div class="space-y-4">
-        {/* Filter pills */}
-        <div class="flex flex-wrap gap-2">
-          {[
-            { id: 'all', label: 'All' },
-            { id: 'active', label: 'Active' },
-            { id: 'won', label: 'Won' },
-            { id: 'lost', label: 'Lost' },
-          ].map(f => (
-            <a href={`/workspace/projects/${projectId}/?tab=rfqs&status=${f.id}`}
-              class:list={["px-3 py-1.5 rounded-full text-xs font-medium border transition-colors",
-                rfqStatusFilter === f.id
-                  ? "bg-primary/10 text-primary border-primary/30"
-                  : "bg-surface-card text-text-muted border-border hover:border-border-hover"]}>
-              {f.label}
-            </a>
-          ))}
-        </div>
-        {(() => {
-          const filtered = rfqStatusFilter === 'all' ? rfqs?.results :
-            rfqStatusFilter === 'active' ? rfqs?.results.filter((r: any) => !['won','lost'].includes(r.status)) :
-            rfqs?.results.filter((r: any) => r.status === rfqStatusFilter);
-          return filtered?.length === 0 ? (
-            <div class="text-center py-12 bg-surface-card border border-border rounded-xl">
-              <p class="text-text-muted text-sm">No RFQs match this filter.</p>
-              {can('rfqs', 'create') && <a href="/workspace/rfqs/new/" class="inline-block mt-3 text-sm text-primary hover:underline">Create an RFQ →</a>}
-            </div>
-          ) : (
-            <div class="space-y-3">
-              {filtered?.map((r: any) => (
-                <a href={`/workspace/rfqs/${r.id}/`} class="block bg-surface-card border border-border rounded-xl p-4 hover:border-border-hover transition-colors">
-                  <div class="flex items-center justify-between">
-                    <div>
-                      <p class="text-sm font-medium">{r.rfq_number}</p>
-                      <p class="text-xs text-text-muted mt-0.5">{r.part_name} · {statusLabel(r.status)}</p>
+                      <div>
+                        <label for="exec-deadline" class="block text-sm font-medium mb-1.5">Customer Deadline</label>
+                        <input type="date" id="exec-deadline" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+                        <p class="text-xs text-text-muted mt-1">Optional. Enables backward scheduling and deadline compliance tracking.</p>
+                      </div>
                     </div>
-                    {r.due_date && <span class="text-xs text-text-muted">{new Date(r.due_date).toLocaleDateString()}</span>}
+
+                    <div id="exec-modal-error" class="hidden mt-4 p-3 bg-danger/10 border border-danger/30 rounded-lg text-sm text-danger"></div>
+
+                    <div class="bg-surface-elevated/50 border border-border rounded-lg p-3 mt-5">
+                      <p class="text-xs font-medium text-text-muted mb-1.5">This action will:</p>
+                      <ul class="text-xs text-text-muted space-y-1 list-disc list-inside">
+                        <li>Generate Activities from the project template</li>
+                        <li>Generate Milestones</li>
+                        <li>Run the Scheduling Engine</li>
+                        <li>Calculate the Critical Path</li>
+                        <li>Activate the Timeline</li>
+                      </ul>
+                    </div>
+
+                    <div class="flex gap-3 mt-5">
+                      <button id="exec-modal-confirm" class="flex-1 px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors inline-flex items-center justify-center gap-2">
+                        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M5 3l14 9-14 9V3z"/></svg>
+                        Confirm &amp; Start Execution
+                      </button>
+                      <button id="exec-modal-cancel" class="px-4 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-elevated transition-colors">
+                        Cancel
+                      </button>
+                    </div>
                   </div>
-                </a>
-              ))}
-            </div>
-          );
-        })()}
+                </div>
+              </div>
+            )}
+            {!hasWonRfq && rfqs.length > 0 && (
+              <p class="text-xs text-text-muted mt-2">Waiting for an RFQ to reach Won status. Current RFQs: {rfqs.length}</p>
+            )}
+            {rfqs.length === 0 && (
+              <p class="text-xs text-text-muted mt-2">No RFQs created yet. <a href={`/workspace/rfqs/new/?project_id=${project.id}`} class="text-primary hover:underline">Create an RFQ</a> to begin the quoting process.</p>
+            )}
+          </div>
+        </div>
       </div>
     )}
 
-    {tab === 'notes' && (
-      <div class="space-y-4">
-        <form method="POST" class="bg-surface-card border border-border rounded-xl p-4">
-          <input type="hidden" name="action" value="add_note" />
-          <textarea name="content" rows="3" required placeholder="Add a note..." class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none mb-3"></textarea>
-          <button type="submit" class="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-medium transition-colors">Add Note</button>
-        </form>
-        {notes?.results.length === 0 ? (
-          <p class="text-center py-8 text-sm text-text-muted">No notes yet.</p>
-        ) : (
-          <div class="space-y-3">
-            {notes?.results.map((n: any) => (
-              <div class="bg-surface-card border border-border rounded-xl p-4">
-                <p class="text-sm whitespace-pre-wrap">{n.content}</p>
-                <p class="text-xs text-text-muted mt-2">{new Date(n.created_at + 'Z').toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })} {new Date(n.created_at + 'Z').toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })}</p>
-              </div>
-            ))}
-          </div>
+    <!-- ─── RFQs Tab ─────────────────────────────────────────────────────── -->
+    <div class="bg-surface-card border border-border rounded-xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-border flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <h2 class="text-sm font-semibold">RFQs</h2>
+          <span class="text-xs bg-surface-elevated px-2 py-0.5 rounded-full text-text-muted">{rfqs.length}</span>
+        </div>
+        {canEdit && (
+          <a href={`/workspace/rfqs/new/?project_id=${project.id}`} class="text-xs text-primary hover:underline inline-flex items-center gap-1">
+            <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+            New RFQ
+          </a>
         )}
       </div>
-    )}
+      {rfqs.length === 0 ? (
+        <div class="px-5 py-8 text-center">
+          <p class="text-sm text-text-muted">No RFQs linked to this project yet.</p>
+          {canEdit && (
+            <a href={`/workspace/rfqs/new/?project_id=${project.id}`} class="inline-flex items-center gap-1.5 mt-3 px-4 py-2 bg-primary/10 text-primary text-sm rounded-lg hover:bg-primary/20 transition-colors">
+              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+              Create First RFQ
+            </a>
+          )}
+        </div>
+      ) : (
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead>
+              <tr class="bg-surface-elevated/50 text-text-muted">
+                <th class="text-left px-4 py-2.5 text-xs font-medium">RFQ #</th>
+                <th class="text-left px-4 py-2.5 text-xs font-medium">Part</th>
+                <th class="text-left px-4 py-2.5 text-xs font-medium">Status</th>
+                <th class="text-left px-4 py-2.5 text-xs font-medium">Priority</th>
+                <th class="text-right px-4 py-2.5 text-xs font-medium">Value</th>
+                <th class="text-left px-4 py-2.5 text-xs font-medium">Created</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-border/50">
+              {rfqs.map((rfq: LinkedRfqSummary) => (
+                <tr class="hover:bg-surface-elevated/30 transition-colors">
+                  <td class="px-4 py-3">
+                    <a href={`/workspace/rfqs/${rfq.id}/`} class="text-primary hover:underline font-mono text-xs">{rfq.rfq_number}</a>
+                  </td>
+                  <td class="px-4 py-3 text-text max-w-[200px] truncate">{rfq.part_name || '—'}</td>
+                  <td class="px-4 py-3">
+                    <span class:list={["text-xs px-2 py-0.5 rounded-full font-medium",
+                      rfq.status === 'won' ? 'bg-success/10 text-success' :
+                      rfq.status === 'lost' ? 'bg-danger/10 text-danger' :
+                      rfq.status === 'cancelled' ? 'bg-text-muted/10 text-text-muted' :
+                      'bg-blue-500/10 text-blue-400'
+                    ]}>{statusLabel(rfq.status)}</span>
+                  </td>
+                  <td class="px-4 py-3 text-xs">{statusLabel(rfq.priority)}</td>
+                  <td class="px-4 py-3 text-right text-xs">{rfq.estimated_value ? `${rfq.currency_code} ${rfq.estimated_value.toLocaleString()}` : '—'}</td>
+                  <td class="px-4 py-3 text-xs text-text-muted">{formatDate(rfq.created_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
 
-    {tab === 'team' && (
-      <div class="space-y-6">
-        {/* Summary Card */}
+    <!-- ─── Execution Content (hidden when planning) ─────────────────────── -->
+    {!isPlanning && (
+    <>
+    <!-- ─── KPI Summary Cards ────────────────────────────────────────────── -->
+    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div class="bg-surface-card border border-border rounded-xl p-4">
+        <p class="text-xs text-text-muted">Progress</p>
+        <p class="text-2xl font-bold mt-1">{kpi.progress_percentage}%</p>
+        <div class="mt-2 h-1.5 bg-surface-elevated rounded-full overflow-hidden">
+          <div class="h-full bg-primary rounded-full transition-all" style={`width: ${kpi.progress_percentage}%`}></div>
+        </div>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-4">
+        <p class="text-xs text-text-muted">On-Time</p>
+        <p class:list={["text-2xl font-bold mt-1", kpi.on_time_percentage >= 80 ? 'text-success' : kpi.on_time_percentage >= 60 ? 'text-warning' : 'text-danger']}>{kpi.on_time_percentage}%</p>
+        <p class="text-xs text-text-muted mt-1">{kpi.completed_tasks} of {kpi.total_tasks} done</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-4">
+        <p class="text-xs text-text-muted">In Progress</p>
+        <p class="text-2xl font-bold text-blue-400 mt-1">{kpi.in_progress_tasks}</p>
+        <p class="text-xs text-text-muted mt-1">tasks active</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-4">
+        <p class="text-xs text-text-muted">Overdue</p>
+        <p class:list={["text-2xl font-bold mt-1", kpi.overdue_tasks > 0 ? 'text-danger' : 'text-success']}>{kpi.overdue_tasks}</p>
+        <p class="text-xs text-text-muted mt-1">tasks late</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-4">
+        <p class="text-xs text-text-muted">Critical Path</p>
+        <p class="text-2xl font-bold text-warning mt-1">{kpi.critical_path_tasks}</p>
+        <p class="text-xs text-text-muted mt-1">critical tasks</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-4">
+        <p class="text-xs text-text-muted">Deadline</p>
+        {kpi.days_to_deadline !== null ? (
+          <p class:list={["text-2xl font-bold mt-1", kpi.days_to_deadline >= 7 ? 'text-success' : kpi.days_to_deadline >= 0 ? 'text-warning' : 'text-danger']}>
+            {kpi.days_to_deadline >= 0 ? kpi.days_to_deadline : Math.abs(kpi.days_to_deadline)}
+          </p>
+        ) : (
+          <p class="text-2xl font-bold text-text-muted mt-1">—</p>
+        )}
+        <p class="text-xs text-text-muted mt-1">{kpi.days_to_deadline !== null ? (kpi.days_to_deadline >= 0 ? 'days left' : 'days overdue') : 'no deadline'}</p>
+      </div>
+    </div>
+
+    <!-- ─── Main Content: Two columns on desktop ─────────────────────────── -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+      <!-- Left Column: Schedule Variance + Progress -->
+      <div class="lg:col-span-2 space-y-6">
+
+        <!-- Planned vs Actual Summary -->
+        <div class="bg-surface-card border border-border rounded-xl p-5">
+          <h2 class="text-sm font-semibold text-text mb-4">Planned vs Actual</h2>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div class="space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="text-xs text-text-muted">Planned Start</span>
+                <span class="text-sm font-medium">{formatDate(schedule_variance.planned_start)}</span>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="text-xs text-text-muted">Actual Start</span>
+                <span class="text-sm font-medium">{formatDate(schedule_variance.actual_start)}</span>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="text-xs text-text-muted">Start Variance</span>
+                <span class:list={["text-sm font-medium", varianceColor(schedule_variance.start_variance_days)]}>{formatVariance(schedule_variance.start_variance_days)}</span>
+              </div>
+            </div>
+            <div class="space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="text-xs text-text-muted">Planned End</span>
+                <span class="text-sm font-medium">{formatDate(schedule_variance.planned_end)}</span>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="text-xs text-text-muted">Estimated End</span>
+                <span class="text-sm font-medium">{formatDate(schedule_variance.estimated_end)}</span>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="text-xs text-text-muted">End Variance</span>
+                <span class:list={["text-sm font-medium", varianceColor(schedule_variance.end_variance_days)]}>{formatVariance(schedule_variance.end_variance_days)}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Task timing breakdown */}
+          {(schedule_variance.tasks_early + schedule_variance.tasks_on_time + schedule_variance.tasks_late) > 0 && (
+            <div class="mt-4 pt-4 border-t border-border/50">
+              <div class="flex items-center gap-6 text-xs">
+                <div class="flex items-center gap-1.5">
+                  <span class="w-2.5 h-2.5 rounded-full bg-success"></span>
+                  <span class="text-text-muted">Early</span>
+                  <span class="font-medium">{schedule_variance.tasks_early}</span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <span class="w-2.5 h-2.5 rounded-full bg-primary"></span>
+                  <span class="text-text-muted">On Time</span>
+                  <span class="font-medium">{schedule_variance.tasks_on_time}</span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <span class="w-2.5 h-2.5 rounded-full bg-danger"></span>
+                  <span class="text-text-muted">Late</span>
+                  <span class="font-medium">{schedule_variance.tasks_late}</span>
+                </div>
+                {schedule_variance.average_task_delay_days !== 0 && (
+                  <div class="ml-auto">
+                    <span class="text-text-muted">Avg delay:</span>
+                    <span class:list={["font-medium ml-1", schedule_variance.average_task_delay_days > 0 ? 'text-danger' : 'text-success']}>
+                      {schedule_variance.average_task_delay_days > 0 ? '+' : ''}{schedule_variance.average_task_delay_days}d
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {schedule_variance.deadline && (
+            <div class="mt-4 pt-4 border-t border-border/50 flex items-center justify-between">
+              <span class="text-xs text-text-muted">Customer Deadline</span>
+              <span class="text-sm font-medium">{formatDate(schedule_variance.deadline)}</span>
+            </div>
+          )}
+        </div>
+
+        <!-- Progress Summary -->
         <div class="bg-surface-card border border-border rounded-xl p-5">
           <div class="flex items-center justify-between mb-4">
-            <h2 class="text-sm font-semibold">Project Team</h2>
-            {!isEditingTeam && teamMappings.length > 0 && (
-              <a href={`/workspace/projects/${projectId}/?tab=team&edit=1`} class="inline-flex items-center gap-1.5 px-3 py-1.5 border border-primary/30 text-primary rounded-lg text-xs hover:bg-primary/10 transition-colors">
-                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
-                Edit Team
-              </a>
+            <h2 class="text-sm font-semibold text-text">Progress Summary</h2>
+            {progress.last_completion && (
+              <span class="text-xs text-text-muted">Last completed: {formatDate(progress.last_completion)}</span>
             )}
           </div>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <p class="text-xs text-text-muted">Departments Configured</p>
-              <p class="text-lg font-bold mt-0.5">{teamConfiguredCount} / {teamDepartments.length}</p>
+
+          {/* Overall progress bar */}
+          <div class="mb-4">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs text-text-muted">Overall Completion</span>
+              <span class="text-sm font-bold">{progress.overall_percentage}%</span>
             </div>
-            <div>
-              <p class="text-xs text-text-muted">Backup Owners</p>
-              <p class="text-lg font-bold mt-0.5">{teamBackupCount} Assigned</p>
-            </div>
-            <div>
-              <p class="text-xs text-text-muted">Last Updated</p>
-              <p class="text-lg font-bold mt-0.5">{teamLastUpdated ? new Date(teamLastUpdated + 'Z').toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</p>
+            <div class="h-3 bg-surface-elevated rounded-full overflow-hidden">
+              <div class="h-full bg-primary rounded-full transition-all" style={`width: ${progress.overall_percentage}%`}></div>
             </div>
           </div>
-          {teamConfiguredCount < teamDepartments.length && (
-            <div class="mt-4 p-3 bg-warning/10 border border-warning/30 rounded-lg">
-              <p class="text-xs text-warning font-medium">⚠ Team Configuration Incomplete — {teamConfiguredCount} of {teamDepartments.length} Departments Assigned</p>
-              {!isEditingTeam && (
-                <a href={`/workspace/projects/${projectId}/?tab=team&edit=1`} class="inline-block mt-2 text-xs text-primary hover:underline">Complete Team →</a>
+
+          {/* Status breakdown */}
+          <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 mb-4">
+            <div class="text-center p-2 rounded-lg bg-surface-elevated/50">
+              <p class="text-lg font-bold text-success">{progress.status_breakdown.completed}</p>
+              <p class="text-xs text-text-muted">Done</p>
+            </div>
+            <div class="text-center p-2 rounded-lg bg-surface-elevated/50">
+              <p class="text-lg font-bold text-blue-400">{progress.status_breakdown.in_progress}</p>
+              <p class="text-xs text-text-muted">Active</p>
+            </div>
+            <div class="text-center p-2 rounded-lg bg-surface-elevated/50">
+              <p class="text-lg font-bold text-text-muted">{progress.status_breakdown.not_started}</p>
+              <p class="text-xs text-text-muted">Pending</p>
+            </div>
+            <div class="text-center p-2 rounded-lg bg-surface-elevated/50">
+              <p class="text-lg font-bold text-danger">{progress.status_breakdown.blocked}</p>
+              <p class="text-xs text-text-muted">Blocked</p>
+            </div>
+            <div class="text-center p-2 rounded-lg bg-surface-elevated/50">
+              <p class="text-lg font-bold text-text-muted">{progress.status_breakdown.skipped}</p>
+              <p class="text-xs text-text-muted">Skipped</p>
+            </div>
+          </div>
+
+          {/* Category breakdown */}
+          {progress.category_breakdown.length > 1 && (
+            <div class="space-y-2">
+              <p class="text-xs text-text-muted font-medium uppercase tracking-wide">By Category</p>
+              {progress.category_breakdown.map(cat => (
+                <div class="flex items-center gap-3">
+                  <span class="text-xs text-text-muted w-28 truncate">{cat.category}</span>
+                  <div class="flex-1 h-2 bg-surface-elevated rounded-full overflow-hidden">
+                    <div class="h-full bg-primary/70 rounded-full" style={`width: ${cat.percentage}%`}></div>
+                  </div>
+                  <span class="text-xs font-medium w-16 text-right">{cat.completed}/{cat.total}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {progress.completed_last_7_days > 0 && (
+            <div class="mt-4 pt-3 border-t border-border/50">
+              <span class="text-xs text-text-muted">Velocity: <span class="font-medium text-text">{progress.completed_last_7_days} tasks completed in last 7 days</span></span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <!-- Right Column: Milestones -->
+      <div class="space-y-6">
+
+        <!-- Milestone Overview -->
+        <div class="bg-surface-card border border-border rounded-xl p-5">
+          <h2 class="text-sm font-semibold text-text mb-4">Milestones</h2>
+
+          {milestones.total === 0 ? (
+            <p class="text-sm text-text-muted text-center py-4">No milestones defined.</p>
+          ) : (
+            <div>
+              {/* Milestone stats */}
+              <div class="grid grid-cols-2 gap-3 mb-4">
+                <div class="text-center p-2 rounded-lg bg-surface-elevated/50">
+                  <p class="text-lg font-bold text-success">{milestones.reached}</p>
+                  <p class="text-xs text-text-muted">Reached</p>
+                </div>
+                <div class="text-center p-2 rounded-lg bg-surface-elevated/50">
+                  <p class="text-lg font-bold text-blue-400">{milestones.pending}</p>
+                  <p class="text-xs text-text-muted">Pending</p>
+                </div>
+              </div>
+
+              {milestones.missed > 0 && (
+                <div class="mb-4 p-2.5 rounded-lg bg-danger/5 border border-danger/20">
+                  <p class="text-xs text-danger font-medium">{milestones.missed} milestone{milestones.missed > 1 ? 's' : ''} missed</p>
+                </div>
               )}
+
+              {/* Next milestone highlight */}
+              {milestones.next_milestone && (
+                <div class="mb-4 p-3 rounded-lg bg-primary/5 border border-primary/20">
+                  <p class="text-xs text-text-muted mb-0.5">Next Milestone</p>
+                  <p class="text-sm font-medium">{milestones.next_milestone.milestone_name}</p>
+                  <p class="text-xs text-text-muted mt-1">
+                    {formatDate(milestones.next_milestone.planned_date)}
+                    {milestones.next_milestone.is_critical && <span class="ml-1.5 text-warning">● Critical</span>}
+                  </p>
+                </div>
+              )}
+
+              {/* Milestone list */}
+              <div class="space-y-2 max-h-80 overflow-y-auto">
+                {milestones.milestones.map((m: MilestoneSummaryItem) => (
+                  <div class:list={["flex items-start gap-2.5 p-2 rounded-lg", m.is_overdue ? 'bg-danger/5' : '']}>
+                    <span class:list={["text-sm mt-0.5 flex-shrink-0", milestoneStatusColor(m.status), m.is_overdue && m.status === 'pending' ? 'text-danger' : '']}>
+                      {milestoneStatusIcon(m.status, m.is_overdue)}
+                    </span>
+                    <div class="min-w-0 flex-1">
+                      <p class="text-sm truncate">{m.milestone_name}</p>
+                      <div class="flex items-center gap-2 mt-0.5">
+                        <span class="text-xs text-text-muted">{formatDate(m.planned_date)}</span>
+                        {m.days_variance !== null && m.days_variance !== 0 && (
+                          <span class:list={["text-xs font-medium", m.days_variance > 0 ? 'text-danger' : 'text-success']}>
+                            {m.days_variance > 0 ? `+${m.days_variance}d` : `${m.days_variance}d`}
+                          </span>
+                        )}
+                        {m.is_critical && <span class="text-xs text-warning">● Critical</span>}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>
 
-        {/* View Team Table (when not editing) */}
-        {!isEditingTeam && teamMappings.length > 0 && (
-          <div class="bg-surface-card border border-border rounded-xl overflow-hidden">
-            <table class="w-full text-sm">
-              <thead>
-                <tr class="border-b border-border bg-surface-elevated/50">
-                  <th class="text-left py-3 px-4 text-xs font-medium text-text-muted">Department</th>
-                  <th class="text-left py-3 px-4 text-xs font-medium text-text-muted">Primary Owner</th>
-                  <th class="text-left py-3 px-4 text-xs font-medium text-text-muted">Backup Owner</th>
-                </tr>
-              </thead>
-              <tbody>
-                {teamMappings.map((m: any) => (
-                  <tr class="border-b border-border/50 hover:bg-surface-elevated/30 transition-colors">
-                    <td class="py-3 px-4 font-medium">{m.department_name}</td>
-                    <td class="py-3 px-4">{m.primary_name}</td>
-                    <td class="py-3 px-4 text-text-muted">{m.backup_name || '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {/* Empty State (no team configured yet) */}
-        {!isEditingTeam && teamMappings.length === 0 && (
-          <div class="text-center py-12 bg-surface-card border border-border rounded-xl">
-            <svg class="w-12 h-12 mx-auto text-text-muted/40" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
-              <path d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>
-            </svg>
-            <p class="text-text-muted text-sm mt-4">No team configured for this project yet.</p>
-            <p class="text-text-muted text-xs mt-1">Assign department owners to enable auto-loading during RFQ creation.</p>
-            <a href={`/workspace/projects/${projectId}/?tab=team&edit=1`} class="inline-flex items-center gap-2 mt-4 px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">
-              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 6v6m0 0v6m0-6h6m-6 0H6"/></svg>
-              Configure Team
-            </a>
-          </div>
-        )}
-
-        {/* Edit Team Form */}
-        {isEditingTeam && (
-          <div class="bg-surface-card border border-primary/30 rounded-xl p-5">
-            <div class="flex items-center justify-between mb-4">
-              <h3 class="text-sm font-semibold">Edit Team Assignments</h3>
-              <a href={`/workspace/projects/${projectId}/?tab=team`} class="text-xs text-text-muted hover:text-text transition-colors">Cancel</a>
+        <!-- Project Info Card -->
+        <div class="bg-surface-card border border-border rounded-xl p-5">
+          <h2 class="text-sm font-semibold text-text mb-3">Project Info</h2>
+          <div class="space-y-2.5 text-sm">
+            <div class="flex items-center justify-between">
+              <span class="text-text-muted">Status</span>
+              <span class:list={["text-xs px-2 py-0.5 rounded-full font-medium", statusColor(project.status)]}>{statusLabel(project.status)}</span>
             </div>
-            <p class="text-xs text-text-muted mb-4">Assign a Primary Owner (mandatory) and optional Backup Owner for each department. Changes only affect future RFQs.</p>
-            <form method="POST" class="space-y-4">
-              <input type="hidden" name="action" value="save_team" />
-              <div class="overflow-x-auto">
-                <table class="w-full text-sm">
-                  <thead>
-                    <tr class="border-b border-border">
-                      <th class="text-left py-2 pr-3 text-xs font-medium text-text-muted w-[160px]">Department</th>
-                      <th class="text-left py-2 pr-3 text-xs font-medium text-text-muted">Primary Owner *</th>
-                      <th class="text-left py-2 text-xs font-medium text-text-muted">Backup Owner</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {teamDepartments.map((dept: any) => {
-                      const existing = teamMappings.find((m: any) => m.department_id === dept.id);
-                      const deptUsers = usersForDepartment(dept);
-                      const primaryMismatch = existing && deptUsers.length > 0 && !deptUsers.find((u: any) => u.id === existing.primary_owner_id);
-                      return (
-                        <tr class="border-b border-border/50">
-                          <td class="py-2.5 pr-3 font-medium text-sm">{dept.department_name}</td>
-                          <td class="py-2.5 pr-3">
-                            {primaryMismatch && (
-                              <p class="text-xs text-warning mb-1">⚠ Current owner does not belong to {dept.department_name}.</p>
-                            )}
-                            <select name={`primary_${dept.id}`} required class="w-full min-w-[180px] px-2 py-1.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
-                              <option value="">— Select —</option>
-                              {deptUsers.map((u: any) => (
-                                <option value={u.id} selected={existing?.primary_owner_id === u.id}>{u.name}{u.email ? ` · ${u.email}` : ''}</option>
-                              ))}
-                            </select>
-                            {deptUsers.length === 0 && (
-                              <p class="text-xs text-text-muted mt-1">No users assigned to {dept.department_name}. Add users via Settings → Team Management.</p>
-                            )}
-                          </td>
-                          <td class="py-2.5">
-                            <select name={`backup_${dept.id}`} class="w-full min-w-[180px] px-2 py-1.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
-                              <option value="">— None —</option>
-                              {deptUsers.map((u: any) => (
-                                <option value={u.id} selected={existing?.backup_owner_id === u.id}>{u.name}{u.email ? ` · ${u.email}` : ''}</option>
-                              ))}
-                            </select>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+            <div class="flex items-center justify-between">
+              <span class="text-text-muted">Total Tasks</span>
+              <span class="font-medium">{project.total_tasks}</span>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="text-text-muted">Completed</span>
+              <span class="font-medium">{project.completed_tasks}</span>
+            </div>
+            {schedule_variance.planned_duration_days !== null && (
+              <div class="flex items-center justify-between">
+                <span class="text-text-muted">Duration</span>
+                <span class="font-medium">{schedule_variance.planned_duration_days} days</span>
               </div>
-              <div class="flex gap-3 pt-2">
-                <button type="submit" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Save Team</button>
-                <a href={`/workspace/projects/${projectId}/?tab=team`} class="px-5 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-elevated transition-colors">Cancel</a>
+            )}
+            {template_name && (
+              <div class="flex items-center justify-between">
+                <span class="text-text-muted">Template</span>
+                <span class="font-medium truncate max-w-[140px]">{template_name}</span>
               </div>
-            </form>
+            )}
+            <div class="flex items-center justify-between">
+              <span class="text-text-muted">Created</span>
+              <span class="font-medium">{formatDate(project.created_at)}</span>
+            </div>
           </div>
-        )}
+        </div>
+
+        <!-- Project Documents Card (Phase 7.3) -->
+        <div class="bg-surface-card border border-border rounded-xl p-5">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-sm font-semibold text-text">Documents</h2>
+            <span class="text-xs text-text-muted">📎 {projectDocCount}</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <button
+              id="view-project-docs-btn"
+              class="flex-1 px-3 py-2 text-xs font-medium border border-border rounded-lg hover:bg-surface-elevated transition-colors text-center"
+            >View Documents</button>
+            {canEdit && (
+              <button
+                id="upload-project-doc-btn"
+                class="flex-1 px-3 py-2 text-xs font-medium bg-primary text-white rounded-lg hover:bg-primary/90 transition-colors text-center"
+              >Upload Document</button>
+            )}
+          </div>
+        </div>
+
+        <!-- Comments Card (Phase 7.3) -->
+        <div class="bg-surface-card border border-border rounded-xl p-5">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-sm font-semibold text-text">Comments</h2>
+            <span class="text-xs text-text-muted">💬 {projectCommentCount}</span>
+          </div>
+          <div id="comments-section">
+            <div id="comments-list" class="space-y-3 max-h-64 overflow-y-auto mb-3">
+              <p class="text-xs text-text-muted text-center py-2">Loading comments...</p>
+            </div>
+            <div class="border-t border-border/50 pt-3">
+              <div class="flex gap-2">
+                <input
+                  type="text"
+                  id="comment-input"
+                  placeholder="Add a comment..."
+                  class="flex-1 px-3 py-2 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary"
+                />
+                <button
+                  id="add-comment-btn"
+                  class="px-3 py-2 text-xs font-medium bg-primary text-white rounded-lg hover:bg-primary/90 transition-colors"
+                >Post</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
       </div>
-    )}
+    </div>
 
-    {tab === 'activity' && (
-      <div class="space-y-4">
-        {/* Conditional filters - only show when 2+ categories have data */}
-        {(() => {
-          const activeCats = [activityCounts.project, activityCounts.rfq, activityCounts.calculation, activityCounts.customer].filter(c => c > 0).length;
-          if (activeCats >= 2) {
-            return (
-              <div class="flex flex-wrap gap-2">
-                {([
-                  { id: 'all', label: 'All Activity', count: activityCounts.all },
-                  { id: 'project', label: 'Project', count: activityCounts.project },
-                  { id: 'rfq', label: 'RFQ', count: activityCounts.rfq },
-                  { id: 'calculation', label: 'Calculation', count: activityCounts.calculation },
-                  { id: 'customer', label: 'Customer', count: activityCounts.customer },
-                ].filter(f => f.id === 'all' || f.count > 0)).map(f => (
-                  <a href={`/workspace/projects/${projectId}/?tab=activity&filter=${f.id}`}
-                    class:list={["px-3 py-1.5 rounded-full text-xs font-medium border transition-colors",
-                      activityFilter === f.id
-                        ? "bg-primary/10 text-primary border-primary/30"
-                        : "bg-surface-card text-text-muted border-border hover:border-border-hover"]}>
-                    {f.label} <span class="ml-1 opacity-70">{f.count}</span>
-                  </a>
-                ))}
-              </div>
-            );
-          } else if (activityCounts.all > 0) {
-            return <p class="text-sm font-medium text-text">Activity Timeline <span class="text-text-muted">({activityCounts.all})</span></p>;
-          }
-          return null;
-        })()}
+    <!-- ─── Activities Grid ────────────────────────────────────────────────── -->
+    <div class="bg-surface-card border border-border rounded-xl p-5" id="activities-section">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+        <div>
+          <h2 class="text-sm font-semibold text-text">Activities</h2>
+          {activitySummary && (
+            <div class="flex items-center gap-3 mt-1 text-xs text-text-muted flex-wrap">
+              <span>{activitySummary.total} total</span>
+              <span class="text-success">{activitySummary.by_status.completed} done</span>
+              <span class="text-blue-400">{activitySummary.by_status.in_progress} active</span>
+              {activitySummary.overdue > 0 && <span class="text-danger">{activitySummary.overdue} overdue</span>}
+              {activitySummary.critical > 0 && <span class="text-warning">{activitySummary.critical} critical</span>}
+            </div>
+          )}
+        </div>
+        <div class="flex items-center gap-2">
+          <input
+            type="text"
+            id="activity-search"
+            placeholder="Search activities..."
+            class="px-3 py-1.5 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary w-48"
+          />
+          <select id="activity-status-filter" class="px-2 py-1.5 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary">
+            <option value="">All Statuses</option>
+            <option value="not_started">Not Started</option>
+            <option value="in_progress">In Progress</option>
+            <option value="completed">Completed</option>
+            <option value="blocked">Blocked</option>
+            <option value="skipped">Skipped</option>
+          </select>
+          <select id="activity-priority-filter" class="hidden sm:block px-2 py-1.5 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary">
+            <option value="">All Priorities</option>
+            <option value="critical">Critical</option>
+            <option value="high">High</option>
+            <option value="medium">Medium</option>
+            <option value="low">Low</option>
+          </select>
+        </div>
+      </div>
 
-        {/* Timeline */}
-        {allActivities.length === 0 ? (
-          <div class="text-center py-16 bg-surface-card border border-border rounded-xl">
-            <svg class="mx-auto mb-3 w-10 h-10 text-text-muted opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-            <p class="text-sm text-text-muted">No activity recorded yet.</p>
-            <p class="text-xs text-text-muted mt-1">Activities from RFQs, calculations and project updates will appear here.</p>
+      {activities.length === 0 ? (
+        <p class="text-sm text-text-muted text-center py-8">No activities in this project.</p>
+      ) : (
+        <div class="overflow-x-auto -mx-5">
+          <table class="w-full text-sm min-w-[1000px]">
+            <thead>
+              <tr class="border-b border-border text-left text-xs text-text-muted uppercase tracking-wide">
+                <th class="px-5 py-3 font-medium w-10">#</th>
+                <th class="px-3 py-3 font-medium">Activity</th>
+                <th class="px-3 py-3 font-medium w-24">Status</th>
+                <th class="px-3 py-3 font-medium w-16 text-center">Progress</th>
+                <th class="px-3 py-3 font-medium w-20">Priority</th>
+                <th class="px-3 py-3 font-medium w-28">Department</th>
+                <th class="px-3 py-3 font-medium w-28">Assigned To</th>
+                <th class="px-3 py-3 font-medium w-16 text-center">Docs</th>
+                <th class="px-3 py-3 font-medium w-24">Planned Start</th>
+                <th class="px-3 py-3 font-medium w-24">Planned End</th>
+                <th class="px-3 py-3 font-medium w-20 text-center">Duration</th>
+                <th class="px-3 py-3 font-medium w-16 text-center">Deps</th>
+                <th class="px-3 py-3 font-medium w-20 text-center">Indicators</th>
+                <th class="px-5 py-3 font-medium w-16 text-center">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="activities-tbody">
+              {activities.map((activity: ActivityTask) => {
+                const isOverdue = !!(activity.planned_finish && activity.planned_finish < todayStr && activity.status !== 'completed' && activity.status !== 'skipped');
+                const isCritical = activity.is_critical === 1;
+                return (
+                  <tr
+                    class:list={[
+                      "border-b border-border/50 hover:bg-surface-elevated/30 transition-colors cursor-pointer activity-row",
+                      isOverdue && "bg-danger/5",
+                    ]}
+                    data-task-id={activity.id}
+                    data-status={activity.status}
+                    data-priority={activity.priority}
+                    data-department={activity.assigned_department || ''}
+                  >
+                    <td class="px-5 py-3 text-text-muted font-mono text-xs">{activity.sequence_no}</td>
+                    <td class="px-3 py-3">
+                      <div class="flex items-center gap-2 min-w-0">
+                        <span class="truncate font-medium text-text">{activity.task_name}</span>
+                        {activity.is_milestone === 1 && <span class="text-xs text-primary" title="Milestone">◆</span>}
+                      </div>
+                      <span class="text-xs text-text-muted font-mono">{activity.task_code}</span>
+                    </td>
+                    <td class="px-3 py-3">
+                      <span class:list={[
+                        "text-xs px-2 py-0.5 rounded-full font-medium whitespace-nowrap",
+                        activity.status === 'completed' && 'bg-success/10 text-success',
+                        activity.status === 'in_progress' && 'bg-blue-500/10 text-blue-400',
+                        activity.status === 'not_started' && 'bg-surface-elevated text-text-muted',
+                        activity.status === 'blocked' && 'bg-danger/10 text-danger',
+                        activity.status === 'skipped' && 'bg-surface-elevated text-text-muted',
+                      ]}>
+                        {activity.status.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase())}
+                      </span>
+                    </td>
+                    <td class="px-3 py-3 text-center">
+                      <div class="flex items-center gap-1.5">
+                        <div class="flex-1 h-1.5 bg-surface-elevated rounded-full overflow-hidden">
+                          <div class="h-full bg-primary rounded-full" style={`width: ${activity.progress_percentage}%`}></div>
+                        </div>
+                        <span class="text-xs text-text-muted w-8 text-right">{activity.progress_percentage}%</span>
+                      </div>
+                    </td>
+                    <td class="px-3 py-3">
+                      <span class:list={[
+                        "text-xs px-1.5 py-0.5 rounded font-medium",
+                        activity.priority === 'critical' && 'bg-danger/10 text-danger',
+                        activity.priority === 'high' && 'bg-warning/10 text-warning',
+                        activity.priority === 'medium' && 'bg-surface-elevated text-text-muted',
+                        activity.priority === 'low' && 'bg-surface-elevated text-text-muted',
+                      ]}>
+                        {activity.priority.charAt(0).toUpperCase() + activity.priority.slice(1)}
+                      </span>
+                    </td>
+                    <td class="px-3 py-3 text-xs text-text-muted truncate max-w-[120px]">
+                      <div class="flex items-center gap-1">
+                        {activity.assigned_department ? activity.assigned_department.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase()) : '—'}
+                        {(activity as any).assignment_status === 'unassigned' && <span class="text-warning" title="Needs Assignment">⚠</span>}
+                      </div>
+                    </td>
+                    <td class="px-3 py-3 text-xs text-text-muted truncate max-w-[120px]">
+                      {activity.assigned_user_id
+                        ? <span class="flex items-center gap-1">
+                            <span class="w-1.5 h-1.5 rounded-full bg-success inline-block"></span>
+                            <span>{(activity as any).assignment_source === 'auto' ? 'Auto' : 'Manual'}</span>
+                          </span>
+                        : <span class="text-warning/70">Unassigned</span>}
+                    </td>
+                    <td class="px-3 py-3 text-center">
+                      <button
+                        class="text-xs text-text-muted hover:text-primary transition-colors activity-docs-btn"
+                        data-task-id={activity.id}
+                        data-task-name={activity.task_name}
+                        title="View activity documents"
+                      >📎 {activityDocCounts[activity.id] || 0}</button>
+                    </td>
+                    <td class="px-3 py-3 text-xs text-text-muted whitespace-nowrap">{formatDate(activity.planned_start)}</td>
+                    <td class="px-3 py-3 text-xs text-text-muted whitespace-nowrap">{formatDate(activity.planned_finish)}</td>
+                    <td class="px-3 py-3 text-xs text-text-muted text-center">{activity.estimated_duration_days}d</td>
+                    <td class="px-3 py-3 text-center">
+                      {/* Dependencies indicator — populated client-side or via count */}
+                      <span class="text-xs text-text-muted">—</span>
+                    </td>
+                    <td class="px-3 py-3 text-center">
+                      <div class="flex items-center justify-center gap-1">
+                        {isOverdue && <span class="text-danger text-xs" title="Overdue">⚠</span>}
+                        {isCritical && <span class="text-warning text-xs" title="Critical Path">★</span>}
+                      </div>
+                    </td>
+                    <td class="px-5 py-3 text-center">
+                      <button
+                        class="text-xs text-primary hover:text-primary/80 font-medium activity-detail-btn"
+                        data-task-id={activity.id}
+                        title="View Details"
+                      >View</button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Pagination */}
+      {activitiesPagination.total_pages > 1 && (
+        <div class="flex items-center justify-between mt-4 pt-4 border-t border-border/50">
+          <span class="text-xs text-text-muted">
+            Showing {(activitiesPagination.page - 1) * activitiesPagination.per_page + 1}–{Math.min(activitiesPagination.page * activitiesPagination.per_page, activitiesPagination.total)} of {activitiesPagination.total}
+          </span>
+          <div class="flex items-center gap-1">
+            {activitiesPagination.page > 1 && (
+              <a href={`?page=${activitiesPagination.page - 1}#activities-section`} class="px-2.5 py-1 text-xs border border-border rounded hover:bg-surface-elevated">← Prev</a>
+            )}
+            {activitiesPagination.page < activitiesPagination.total_pages && (
+              <a href={`?page=${activitiesPagination.page + 1}#activities-section`} class="px-2.5 py-1 text-xs border border-border rounded hover:bg-surface-elevated">Next →</a>
+            )}
           </div>
-        ) : (
-          <div class="space-y-6">
-            {dateGroups.map(group => (
-              <div>
-                <p class="text-xs font-semibold text-text-muted uppercase tracking-wide mb-3 px-1">{group.label}</p>
-                <div class="space-y-2">
-                  {group.items.map((a: any) => (
-                    <div class="flex gap-3 bg-surface-card border border-border rounded-xl p-3.5">
-                      {/* Icon */}
-                      <div class:list={["w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0",
-                        a.type === 'status_change' && a.new_status === 'won' ? 'bg-success/10' :
-                        a.type === 'status_change' && a.new_status === 'lost' ? 'bg-danger/10' :
-                        a.type === 'status_change' ? 'bg-blue-500/10' :
-                        a.type === 'won' ? 'bg-success/10' :
-                        a.type === 'lost' ? 'bg-danger/10' :
-                        a.type === 'quote_sent' ? 'bg-purple-500/10' :
-                        a.type === 'created' ? 'bg-primary/10' :
-                        a.type === 'note_added' ? 'bg-warning/10' :
-                        a.source_type === 'calculation' ? 'bg-success/10' :
-                        a.source_type === 'customer' ? 'bg-purple-500/10' :
-                        'bg-primary/10']}>
-                        {a.type === 'status_change' && a.new_status === 'won' && <svg class="w-4 h-4 text-success" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>}
-                        {a.type === 'status_change' && a.new_status === 'lost' && <svg class="w-4 h-4 text-danger" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>}
-                        {a.type === 'status_change' && !['won','lost'].includes(a.new_status) && <svg class="w-4 h-4 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4"/></svg>}
-                        {a.type === 'won' && <svg class="w-4 h-4 text-success" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>}
-                        {a.type === 'lost' && <svg class="w-4 h-4 text-danger" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>}
-                        {a.type === 'quote_sent' && <svg class="w-4 h-4 text-purple-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>}
-                        {a.type === 'created' && <svg class="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>}
-                        {a.type === 'note_added' && <svg class="w-4 h-4 text-warning" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>}
-                        {!['status_change','won','lost','quote_sent','created','note_added'].includes(a.type) && a.source_type === 'calculation' && <svg class="w-4 h-4 text-success" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>}
-                        {!['status_change','won','lost','quote_sent','created','note_added'].includes(a.type) && a.source_type === 'customer' && <svg class="w-4 h-4 text-purple-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>}
-                        {!['status_change','won','lost','quote_sent','created','note_added'].includes(a.type) && !['calculation','customer'].includes(a.source_type) && a.source_type === 'rfq' && <svg class="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>}
-                        {!['status_change','won','lost','quote_sent','created','note_added'].includes(a.type) && a.source_type === 'project' && <svg class="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/></svg>}
-                      </div>
+        </div>
+      )}
+    </div>
 
-                      {/* Content */}
-                      <div class="flex-1 min-w-0">
-                        {/* RFQ number as clickable link */}
-                        {a.rfq_number && a.link && (
-                          <a href={a.link} class="text-xs font-semibold text-primary hover:underline">{a.rfq_number}</a>
-                        )}
-                        {a.calc_name && a.link && !a.rfq_number && (
-                          <a href={a.link} class="text-xs font-semibold text-primary hover:underline">{a.calc_name}</a>
-                        )}
-                        {a.source_type === 'customer' && a.link && !a.rfq_number && (
-                          <a href={a.link} class="text-xs font-semibold text-primary hover:underline">{a.customer_name}</a>
-                        )}
+    <!-- ─── Timeline & Gantt Chart (Phase 7.4) ────────────────────────────── -->
+    <div class="bg-surface-card border border-border rounded-xl overflow-hidden" id="timeline-section">
+      <div class="px-5 py-4 border-b border-border flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <h2 class="text-sm font-semibold text-text">Timeline</h2>
+          <span class="text-xs bg-surface-elevated px-2 py-0.5 rounded-full text-text-muted" id="timeline-task-count">{activities.length} activities</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <!-- Zoom controls -->
+          <div class="flex items-center gap-1 border border-border rounded-lg overflow-hidden">
+            <button id="gantt-zoom-out" class="px-2 py-1 text-xs hover:bg-surface-elevated transition-colors" title="Zoom Out">−</button>
+            <span id="gantt-zoom-label" class="px-2 py-1 text-xs text-text-muted border-x border-border">Week</span>
+            <button id="gantt-zoom-in" class="px-2 py-1 text-xs hover:bg-surface-elevated transition-colors" title="Zoom In">+</button>
+          </div>
+          <!-- Toggle critical path highlight -->
+          <button id="gantt-toggle-critical" class="px-2.5 py-1 text-xs border border-border rounded-lg hover:bg-surface-elevated transition-colors inline-flex items-center gap-1" title="Highlight Critical Path">
+            <span class="text-warning">★</span> Critical
+          </button>
+          <!-- Today button -->
+          <button id="gantt-goto-today" class="px-2.5 py-1 text-xs border border-border rounded-lg hover:bg-surface-elevated transition-colors" title="Scroll to Today">Today</button>
+          {canEdit && (
+            <button id="gantt-recalculate" class="px-2.5 py-1 text-xs bg-primary/10 text-primary border border-primary/30 rounded-lg hover:bg-primary/20 transition-colors inline-flex items-center gap-1" title="Recalculate Schedule">
+              <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+              Recalculate
+            </button>
+          )}
+        </div>
+      </div>
 
-                        {/* Activity type label */}
-                        <p class="text-sm font-medium text-text mt-0.5">
-                          {a.type === 'status_change' && a.new_status === 'won' ? 'Won' :
-                           a.type === 'status_change' && a.new_status === 'lost' ? 'Lost' :
-                           a.type === 'status_change' ? 'Status Changed' :
-                           a.type === 'won' ? 'Won' :
-                           a.type === 'lost' ? 'Lost' :
-                           a.type === 'quote_sent' ? 'Quote Sent' :
-                           a.type === 'created' ? 'Created' :
-                           a.type === 'note_added' ? 'Note Added' :
-                           a.type?.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase()) || 'Activity'}
-                        </p>
-
-                        {/* Old → New for status changes */}
-                        {a.type === 'status_change' && a.old_status && (
-                          <p class="text-xs text-text-muted mt-0.5">
-                            <span class="inline-flex items-center gap-1">
-                              {statusLabel(a.old_status)} <span class="text-text-muted">→</span> {statusLabel(a.new_status)}
-                            </span>
-                          </p>
-                        )}
-
-                        {/* Description for non-status-change */}
-                        {a.description && a.type !== 'status_change' && (
-                          <p class="text-xs text-text-muted mt-0.5">{a.description}</p>
-                        )}
-
-                        {/* Value + Customer for won/lost */}
-                        {(a.type === 'won' || a.type === 'lost' || (a.type === 'status_change' && ['won','lost'].includes(a.new_status))) && (
-                          <div class="flex flex-wrap gap-x-3 gap-y-0.5 mt-1">
-                            {a.estimated_value && <span class="text-xs text-text-muted">Value: {formatINR(a.estimated_value)}</span>}
-                            {a.customer_name && <span class="text-xs text-text-muted">Customer: {a.customer_name}</span>}
-                          </div>
-                        )}
-
-                        {/* Quote sent details */}
-                        {a.type === 'quote_sent' && a.estimated_value && (
-                          <span class="text-xs text-text-muted mt-0.5 block">Quote Value: {formatINR(a.estimated_value)}</span>
-                        )}
-
-                        {/* User + Time */}
-                        <p class="text-xs text-text-muted mt-1.5">
-                          By {a.user_name} · {new Date(a.created_at + 'Z').toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' })}, {new Date(a.created_at + 'Z').toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true })}
-                        </p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+      <!-- Gantt Chart Container -->
+      <div class="relative overflow-hidden" id="gantt-container" style="min-height: 300px;">
+        <!-- Left panel: Activity labels (fixed) -->
+        <div class="absolute left-0 top-0 bottom-0 w-[200px] bg-surface-card border-r border-border z-10 overflow-y-auto" id="gantt-labels">
+          <div class="h-8 border-b border-border bg-surface-elevated/50 flex items-center px-3">
+            <span class="text-xs text-text-muted font-medium">Activity</span>
+          </div>
+          <div id="gantt-label-rows">
+            {activities.filter(a => a.planned_start && a.planned_finish).map((activity: ActivityTask) => (
+              <div class:list={["h-7 flex items-center px-3 border-b border-border/30 text-xs truncate", activity.is_critical === 1 ? 'font-medium' : 'text-text-muted']} title={activity.task_name}>
+                {activity.is_milestone === 1 && <span class="text-primary mr-1">◆</span>}
+                <span class="truncate">{activity.task_name}</span>
               </div>
             ))}
           </div>
+        </div>
+
+        <!-- Right panel: Gantt timeline (scrollable) -->
+        <div class="ml-[200px] overflow-x-auto overflow-y-auto" id="gantt-timeline-scroll" style="max-height: 500px;">
+          <!-- Time scale header -->
+          <div class="h-8 bg-surface-elevated/50 border-b border-border sticky top-0 z-5" id="gantt-timescale">
+            <!-- Populated via JS -->
+          </div>
+
+          <!-- Activity bars -->
+          <div class="relative" id="gantt-bars-container">
+            <!-- Today marker (positioned via JS) -->
+            <div id="gantt-today-marker" class="absolute top-0 bottom-0 w-px bg-primary/60 z-5 hidden" style="left: 0;">
+              <div class="absolute -top-0 -left-2.5 text-[9px] text-primary font-medium bg-primary/10 px-1 rounded">Today</div>
+            </div>
+
+            <!-- Activity bar rows -->
+            {activities.filter(a => a.planned_start && a.planned_finish).map((activity: ActivityTask) => {
+              const isCrit = activity.is_critical === 1;
+              const isMilestone = activity.is_milestone === 1;
+              const progress = activity.progress_percentage || 0;
+              return (
+                <div
+                  class="h-7 flex items-center border-b border-border/30 relative gantt-row"
+                  data-task-id={activity.id}
+                  data-start={activity.planned_start}
+                  data-finish={activity.planned_finish}
+                  data-actual-start={activity.actual_start || ''}
+                  data-actual-finish={activity.actual_finish || ''}
+                  data-progress={progress}
+                  data-critical={isCrit ? '1' : '0'}
+                  data-milestone={isMilestone ? '1' : '0'}
+                  data-status={activity.status}
+                  data-float={activity.total_float}
+                >
+                  {/* Bar will be positioned via JS based on dates */}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <!-- Empty state (if no scheduled activities) -->
+        {activities.filter(a => a.planned_start && a.planned_finish).length === 0 && (
+          <div class="absolute inset-0 flex items-center justify-center">
+            <div class="text-center">
+              <p class="text-sm text-text-muted">No scheduled activities to display.</p>
+              <p class="text-xs text-text-muted mt-1">Run the scheduling engine to generate timeline dates.</p>
+            </div>
+          </div>
         )}
       </div>
+
+      <!-- Legend -->
+      <div class="px-5 py-3 border-t border-border flex items-center gap-4 text-xs text-text-muted flex-wrap">
+        <div class="flex items-center gap-1.5">
+          <span class="w-4 h-2.5 rounded-sm bg-primary/70 inline-block"></span> Normal
+        </div>
+        <div class="flex items-center gap-1.5">
+          <span class="w-4 h-2.5 rounded-sm bg-danger/70 inline-block"></span> Critical Path
+        </div>
+        <div class="flex items-center gap-1.5">
+          <span class="w-4 h-2.5 rounded-sm bg-success/70 inline-block"></span> Completed
+        </div>
+        <div class="flex items-center gap-1.5">
+          <span class="text-primary">◆</span> Milestone
+        </div>
+        <div class="flex items-center gap-1.5">
+          <span class="w-px h-4 bg-primary/60 inline-block"></span> Today
+        </div>
+        <div class="flex items-center gap-1.5">
+          <span class="w-4 h-0.5 border-t border-dashed border-text-muted inline-block"></span> Dependency
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── Project Timeline Events (Phase 7.4) ───────────────────────────── -->
+    <div class="bg-surface-card border border-border rounded-xl overflow-hidden" id="timeline-events-section">
+      <div class="px-5 py-4 border-b border-border flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <h2 class="text-sm font-semibold text-text">Activity History</h2>
+        </div>
+        <div class="flex items-center gap-2">
+          <select id="timeline-event-filter" class="px-2 py-1.5 text-xs bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary">
+            <option value="">All Events</option>
+            <option value="schedule_generated,schedule_recalculated">Schedule</option>
+            <option value="task_started,task_completed,task_status_changed">Task Status</option>
+            <option value="dependency_added,dependency_removed,dependency_updated">Dependencies</option>
+            <option value="milestone_reached,milestone_missed,milestone_date_changed">Milestones</option>
+            <option value="task_assigned,task_reassigned">Assignments</option>
+          </select>
+        </div>
+      </div>
+      <div id="timeline-events-list" class="divide-y divide-border/50 max-h-96 overflow-y-auto">
+        <div class="px-5 py-6 text-center text-sm text-text-muted">Loading timeline events...</div>
+      </div>
+      <div id="timeline-events-pagination" class="px-5 py-3 border-t border-border flex items-center justify-between hidden">
+        <span id="timeline-events-info" class="text-xs text-text-muted"></span>
+        <div class="flex items-center gap-1">
+          <button id="timeline-prev-btn" class="px-2.5 py-1 text-xs border border-border rounded hover:bg-surface-elevated disabled:opacity-50" disabled>← Prev</button>
+          <button id="timeline-next-btn" class="px-2.5 py-1 text-xs border border-border rounded hover:bg-surface-elevated disabled:opacity-50" disabled>Next →</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── Activity Detail Drawer ─────────────────────────────────────────── -->
+    <div id="activity-drawer" class="fixed inset-y-0 right-0 w-full sm:w-[480px] bg-surface-card border-l border-border shadow-2xl transform translate-x-full transition-transform duration-300 ease-in-out z-50 overflow-hidden" aria-hidden="true">
+      <div class="h-full flex flex-col">
+        <!-- Drawer header -->
+        <div class="flex items-center justify-between px-5 py-4 border-b border-border flex-shrink-0">
+          <h3 class="text-sm font-semibold text-text" id="drawer-title">Activity Details</h3>
+          <button id="drawer-close-btn" class="text-text-muted hover:text-text p-1 rounded-lg hover:bg-surface-elevated transition-colors">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
+          </button>
+        </div>
+        <!-- Drawer body (populated via JS) -->
+        <div class="flex-1 overflow-y-auto px-5 py-4" id="drawer-body">
+          <div class="text-center py-8 text-text-muted text-sm">Loading...</div>
+        </div>
+      </div>
+    </div>
+    <!-- Drawer backdrop -->
+    <div id="drawer-backdrop" class="fixed inset-0 bg-black/40 z-40 hidden" aria-hidden="true"></div>
+
+    <!-- ─── Reusable Document Drawer (Phase 7.3) ─────────────────────────── -->
+    <div id="document-drawer" class="fixed inset-y-0 right-0 w-full sm:w-[520px] bg-surface-card border-l border-border shadow-2xl transform translate-x-full transition-transform duration-300 ease-in-out z-50 overflow-hidden" aria-hidden="true">
+      <div class="h-full flex flex-col">
+        <!-- Drawer header -->
+        <div class="flex items-center justify-between px-5 py-4 border-b border-border flex-shrink-0">
+          <div>
+            <h3 class="text-sm font-semibold text-text" id="doc-drawer-title">Documents</h3>
+            <p class="text-xs text-text-muted" id="doc-drawer-subtitle"></p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="doc-upload-btn" class="text-xs px-3 py-1.5 bg-primary text-white rounded-lg hover:bg-primary/90 transition-colors hidden">Upload</button>
+            <button id="doc-drawer-close-btn" class="text-text-muted hover:text-text p-1 rounded-lg hover:bg-surface-elevated transition-colors">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
+            </button>
+          </div>
+        </div>
+        <!-- Search & filter bar -->
+        <div class="px-5 py-3 border-b border-border/50 flex items-center gap-2 flex-shrink-0">
+          <input
+            type="text"
+            id="doc-search-input"
+            placeholder="Search documents..."
+            class="flex-1 px-3 py-1.5 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary"
+          />
+          <select id="doc-category-filter" class="px-2 py-1.5 text-xs bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary">
+            <option value="">All Categories</option>
+            <option value="2d_drawing">2D Drawing</option>
+            <option value="3d_model">3D Model</option>
+            <option value="step_file">STEP File</option>
+            <option value="pdf_drawing">PDF Drawing</option>
+            <option value="customer_specification">Specification</option>
+            <option value="technical_requirement">Technical</option>
+            <option value="other">Other</option>
+          </select>
+        </div>
+        <!-- Document list -->
+        <div class="flex-1 overflow-y-auto px-5 py-4" id="doc-drawer-body">
+          <div class="text-center py-8 text-text-muted text-sm">Loading...</div>
+        </div>
+        <!-- Upload form (hidden by default) -->
+        <div id="doc-upload-form" class="px-5 py-4 border-t border-border hidden flex-shrink-0">
+          <form id="doc-upload-form-element" enctype="multipart/form-data">
+            <div class="flex items-center gap-2">
+              <input type="file" id="doc-file-input" class="flex-1 text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-primary/10 file:text-primary hover:file:bg-primary/20" />
+              <select id="doc-upload-category" class="px-2 py-1.5 text-xs bg-surface-elevated border border-border rounded-lg">
+                <option value="other">Other</option>
+                <option value="2d_drawing">2D Drawing</option>
+                <option value="3d_model">3D Model</option>
+                <option value="step_file">STEP File</option>
+                <option value="pdf_drawing">PDF Drawing</option>
+                <option value="customer_specification">Specification</option>
+                <option value="technical_requirement">Technical</option>
+              </select>
+              <button type="submit" class="px-3 py-1.5 text-xs font-medium bg-primary text-white rounded-lg hover:bg-primary/90 transition-colors">Upload</button>
+            </div>
+            <input type="text" id="doc-upload-reason" placeholder="Reason (optional)" class="mt-2 w-full px-3 py-1.5 text-xs bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary" />
+          </form>
+        </div>
+      </div>
+    </div>
+    <!-- Document drawer backdrop -->
+    <div id="doc-drawer-backdrop" class="fixed inset-0 bg-black/40 z-40 hidden" aria-hidden="true"></div>
+
+    </>
     )}
+
   </div>
+
+  <!-- ─── Client-side Activity Grid Interactions ─────────────────────────── -->
+  <script define:vars={{ projectId, canEdit, canDelete }}>
+    // ─── Start Project Execution Handler ──────────────────────────────────
+    const startExecBtn = document.getElementById('start-execution-btn');
+    const execModal = document.getElementById('start-execution-modal');
+    const execBackdrop = document.getElementById('exec-modal-backdrop');
+    const execStartDate = document.getElementById('exec-start-date');
+    const execDeadline = document.getElementById('exec-deadline');
+    const execConfirmBtn = document.getElementById('exec-modal-confirm');
+    const execCancelBtn = document.getElementById('exec-modal-cancel');
+    const execModalError = document.getElementById('exec-modal-error');
+
+    function openExecModal() {
+      if (!execModal) return;
+      // Default start date to today
+      if (execStartDate) execStartDate.value = new Date().toISOString().slice(0, 10);
+      if (execDeadline) execDeadline.value = '';
+      if (execModalError) { execModalError.classList.add('hidden'); execModalError.textContent = ''; }
+      execModal.classList.remove('hidden');
+    }
+
+    function closeExecModal() {
+      if (!execModal) return;
+      execModal.classList.add('hidden');
+    }
+
+    if (startExecBtn) {
+      startExecBtn.addEventListener('click', openExecModal);
+    }
+    if (execCancelBtn) {
+      execCancelBtn.addEventListener('click', closeExecModal);
+    }
+    if (execBackdrop) {
+      execBackdrop.addEventListener('click', closeExecModal);
+    }
+
+    if (execConfirmBtn) {
+      execConfirmBtn.addEventListener('click', async () => {
+        const startDate = execStartDate?.value;
+        const deadline = execDeadline?.value || null;
+
+        // Validate start date
+        if (!startDate) {
+          if (execModalError) {
+            execModalError.textContent = 'Planned Start Date is required.';
+            execModalError.classList.remove('hidden');
+          }
+          execStartDate?.focus();
+          return;
+        }
+
+        // Validate deadline is after start date
+        if (deadline && deadline < startDate) {
+          if (execModalError) {
+            execModalError.textContent = 'Customer Deadline cannot be before the Planned Start Date.';
+            execModalError.classList.remove('hidden');
+          }
+          execDeadline?.focus();
+          return;
+        }
+
+        execConfirmBtn.disabled = true;
+        execConfirmBtn.textContent = 'Starting...';
+        if (execModalError) execModalError.classList.add('hidden');
+
+        try {
+          const res = await fetch('/workspace/api/project-instances', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'start_execution',
+              project_id: projectId,
+              start_date: startDate,
+              deadline: deadline,
+            }),
+          });
+          const data = await res.json();
+          if (data.success) {
+            window.location.reload();
+          } else {
+            if (execModalError) {
+              execModalError.textContent = data.error || 'Failed to start execution.';
+              execModalError.classList.remove('hidden');
+            }
+            execConfirmBtn.disabled = false;
+            execConfirmBtn.innerHTML = '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M5 3l14 9-14 9V3z"/></svg> Confirm & Start Execution';
+          }
+        } catch (err) {
+          if (execModalError) {
+            execModalError.textContent = 'Network error. Please try again.';
+            execModalError.classList.remove('hidden');
+          }
+          execConfirmBtn.disabled = false;
+          execConfirmBtn.innerHTML = '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M5 3l14 9-14 9V3z"/></svg> Confirm & Start Execution';
+        }
+      });
+    }
+
+    // ─── Filtering ────────────────────────────────────────────────────────
+    const searchInput = document.getElementById('activity-search');
+    const statusFilter = document.getElementById('activity-status-filter');
+    const priorityFilter = document.getElementById('activity-priority-filter');
+    const rows = document.querySelectorAll('.activity-row');
+
+    function applyFilters() {
+      const search = searchInput?.value?.toLowerCase() || '';
+      const status = statusFilter?.value || '';
+      const priority = priorityFilter?.value || '';
+
+      rows.forEach(row => {
+        const taskName = row.querySelector('td:nth-child(2)')?.textContent?.toLowerCase() || '';
+        const rowStatus = row.dataset.status || '';
+        const rowPriority = row.dataset.priority || '';
+
+        let show = true;
+        if (search && !taskName.includes(search)) show = false;
+        if (status && rowStatus !== status) show = false;
+        if (priority && rowPriority !== priority) show = false;
+
+        row.style.display = show ? '' : 'none';
+      });
+    }
+
+    searchInput?.addEventListener('input', applyFilters);
+    statusFilter?.addEventListener('change', applyFilters);
+    priorityFilter?.addEventListener('change', applyFilters);
+
+    // ─── Activity Detail Drawer ───────────────────────────────────────────
+    const drawer = document.getElementById('activity-drawer');
+    const backdrop = document.getElementById('drawer-backdrop');
+    const drawerBody = document.getElementById('drawer-body');
+    const drawerTitle = document.getElementById('drawer-title');
+    const closeBtn = document.getElementById('drawer-close-btn');
+
+    function openDrawer(taskId) {
+      if (!drawer || !backdrop || !drawerBody) return;
+
+      drawer.classList.remove('translate-x-full');
+      drawer.setAttribute('aria-hidden', 'false');
+      backdrop.classList.remove('hidden');
+      drawerBody.innerHTML = '<div class="text-center py-8 text-text-muted text-sm">Loading...</div>';
+
+      fetch(`/workspace/api/project-activities?task_id=${taskId}`)
+        .then(r => r.json())
+        .then(res => {
+          if (!res.success) {
+            drawerBody.innerHTML = `<p class="text-danger text-sm">${res.error || 'Failed to load'}</p>`;
+            return;
+          }
+          renderDrawerContent(res.data);
+        })
+        .catch(() => {
+          drawerBody.innerHTML = '<p class="text-danger text-sm">Network error</p>';
+        });
+    }
+
+    function closeDrawer() {
+      if (!drawer || !backdrop) return;
+      drawer.classList.add('translate-x-full');
+      drawer.setAttribute('aria-hidden', 'true');
+      backdrop.classList.add('hidden');
+    }
+
+    closeBtn?.addEventListener('click', closeDrawer);
+    backdrop?.addEventListener('click', closeDrawer);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeDrawer(); closeDocDrawer(); } });
+
+    // Click on row or view button to open drawer
+    document.querySelectorAll('.activity-detail-btn').forEach(btn => {
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        openDrawer(btn.dataset.taskId);
+      });
+    });
+
+    rows.forEach(row => {
+      row.addEventListener('click', () => openDrawer(row.dataset.taskId));
+    });
+
+    // ─── Render Drawer Content ────────────────────────────────────────────
+    function renderDrawerContent(detail) {
+      const { task, project_name, project_number, predecessors, successors, is_overdue, delay_days, schedule_variance_days, can_start, blocking_predecessors } = detail;
+      if (drawerTitle) drawerTitle.textContent = task.task_name;
+
+      const statusLabel = task.status.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+      const priorityLabel = task.priority.charAt(0).toUpperCase() + task.priority.slice(1);
+      const dept = task.assigned_department ? task.assigned_department.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : 'Unassigned';
+
+      const fmtDate = d => d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+
+      let html = `
+        <div class="space-y-5">
+          <!-- Status & Health Badges -->
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-xs px-2.5 py-1 rounded-full font-medium ${statusColorClass(task.status)}">${statusLabel}</span>
+            <span class="text-xs px-2 py-0.5 rounded font-medium ${priorityColorClass(task.priority)}">${priorityLabel}</span>
+            ${is_overdue ? '<span class="text-xs px-2 py-0.5 rounded bg-danger/10 text-danger font-medium">⚠ Overdue</span>' : ''}
+            ${task.is_critical === 1 ? '<span class="text-xs px-2 py-0.5 rounded bg-warning/10 text-warning font-medium">★ Critical Path</span>' : ''}
+            ${task.is_milestone === 1 ? '<span class="text-xs px-2 py-0.5 rounded bg-primary/10 text-primary font-medium">◆ Milestone</span>' : ''}
+          </div>
+
+          <!-- Description -->
+          ${task.description ? `<div><p class="text-xs text-text-muted font-medium uppercase tracking-wide mb-1">Description</p><p class="text-sm text-text">${task.description}</p></div>` : ''}
+
+          <!-- Progress -->
+          <div>
+            <p class="text-xs text-text-muted font-medium uppercase tracking-wide mb-2">Progress</p>
+            <div class="flex items-center gap-3">
+              <div class="flex-1 h-2.5 bg-surface-elevated rounded-full overflow-hidden">
+                <div class="h-full bg-primary rounded-full" style="width: ${task.progress_percentage}%"></div>
+              </div>
+              <span class="text-sm font-bold">${task.progress_percentage}%</span>
+            </div>
+          </div>
+
+          <!-- Dates -->
+          <div>
+            <p class="text-xs text-text-muted font-medium uppercase tracking-wide mb-2">Schedule</p>
+            <div class="grid grid-cols-2 gap-3">
+              <div class="p-2.5 rounded-lg bg-surface-elevated/50">
+                <p class="text-xs text-text-muted">Planned Start</p>
+                <p class="text-sm font-medium mt-0.5">${fmtDate(task.planned_start)}</p>
+              </div>
+              <div class="p-2.5 rounded-lg bg-surface-elevated/50">
+                <p class="text-xs text-text-muted">Planned Finish</p>
+                <p class="text-sm font-medium mt-0.5">${fmtDate(task.planned_finish)}</p>
+              </div>
+              <div class="p-2.5 rounded-lg bg-surface-elevated/50">
+                <p class="text-xs text-text-muted">Actual Start</p>
+                <p class="text-sm font-medium mt-0.5">${fmtDate(task.actual_start)}</p>
+              </div>
+              <div class="p-2.5 rounded-lg bg-surface-elevated/50">
+                <p class="text-xs text-text-muted">Actual Finish</p>
+                <p class="text-sm font-medium mt-0.5">${fmtDate(task.actual_finish)}</p>
+              </div>
+            </div>
+            <div class="flex items-center gap-4 mt-2 text-xs">
+              <span class="text-text-muted">Duration: <span class="font-medium text-text">${task.estimated_duration_days} days</span></span>
+              ${delay_days !== null ? `<span class="${delay_days > 0 ? 'text-danger' : 'text-success'}">Delay: ${delay_days > 0 ? '+' : ''}${delay_days}d</span>` : ''}
+              ${schedule_variance_days !== null ? `<span class="${schedule_variance_days > 0 ? 'text-danger' : 'text-success'}">Start variance: ${schedule_variance_days > 0 ? '+' : ''}${schedule_variance_days}d</span>` : ''}
+            </div>
+          </div>
+
+          <!-- Assignment -->
+          <div>
+            <p class="text-xs text-text-muted font-medium uppercase tracking-wide mb-2">Assignment</p>
+            <div class="space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-xs text-text-muted">Department</span>
+                <span class="text-sm font-medium">${dept}</span>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="text-xs text-text-muted">Assigned User</span>
+                <span class="text-sm font-medium">${task.assigned_user_id || '<span class=&quot;text-warning&quot;>Unassigned</span>'}</span>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="text-xs text-text-muted">Assignment Source</span>
+                <span class="text-xs px-2 py-0.5 rounded-full ${task.assignment_source === 'auto' ? 'bg-blue-500/10 text-blue-400' : task.assignment_source === 'manual' ? 'bg-primary/10 text-primary' : 'bg-surface-elevated text-text-muted'}">${task.assignment_source === 'auto' ? 'Automatically Assigned' : task.assignment_source === 'manual' ? 'Manual Assignment' : 'Not Assigned'}</span>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="text-xs text-text-muted">Assignment Status</span>
+                <span class="text-xs px-2 py-0.5 rounded-full ${task.assignment_status === 'assigned' ? 'bg-success/10 text-success' : task.assignment_status === 'reassigned' ? 'bg-warning/10 text-warning' : 'bg-danger/10 text-danger'}">${(task.assignment_status || 'unassigned').replace(/_/g, ' ').replace(/\\b\\w/g, c => c.toUpperCase())}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Dependencies -->
+          ${predecessors.length > 0 || successors.length > 0 ? `
+          <div>
+            <p class="text-xs text-text-muted font-medium uppercase tracking-wide mb-2">Dependencies</p>
+            ${predecessors.length > 0 ? `
+              <p class="text-xs text-text-muted mb-1">Predecessors (${predecessors.length})</p>
+              <div class="space-y-1 mb-3">
+                ${predecessors.map(p => `
+                  <div class="flex items-center gap-2 text-xs p-1.5 rounded bg-surface-elevated/50">
+                    <span class="font-mono text-text-muted">${p.task_code}</span>
+                    <span class="truncate text-text">${p.task_name}</span>
+                    <span class="ml-auto text-text-muted">${p.dependency_type}${p.lag_days ? '+' + p.lag_days + 'd' : ''}</span>
+                    <span class="${p.status === 'completed' ? 'text-success' : 'text-text-muted'}">${p.status === 'completed' ? '✓' : '○'}</span>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
+            ${successors.length > 0 ? `
+              <p class="text-xs text-text-muted mb-1">Successors (${successors.length})</p>
+              <div class="space-y-1">
+                ${successors.map(s => `
+                  <div class="flex items-center gap-2 text-xs p-1.5 rounded bg-surface-elevated/50">
+                    <span class="font-mono text-text-muted">${s.task_code}</span>
+                    <span class="truncate text-text">${s.task_name}</span>
+                    <span class="ml-auto text-text-muted">${s.dependency_type}${s.lag_days ? '+' + s.lag_days + 'd' : ''}</span>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
+            ${!can_start && blocking_predecessors.length > 0 ? `
+              <div class="mt-2 p-2 rounded bg-warning/5 border border-warning/20">
+                <p class="text-xs text-warning font-medium">⚠ Blocked by: ${blocking_predecessors.join(', ')}</p>
+              </div>
+            ` : ''}
+          </div>
+          ` : ''}
+
+          <!-- Project Context -->
+          <div>
+            <p class="text-xs text-text-muted font-medium uppercase tracking-wide mb-2">Project</p>
+            <div class="space-y-1.5 text-xs">
+              <div class="flex items-center justify-between">
+                <span class="text-text-muted">Project</span>
+                <span class="font-medium">${project_name}</span>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="text-text-muted">Project Number</span>
+                <span class="font-mono">${project_number}</span>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="text-text-muted">Task Code</span>
+                <span class="font-mono">${task.task_code}</span>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="text-text-muted">Sequence</span>
+                <span class="font-medium">#${task.sequence_no}</span>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="text-text-muted">Category</span>
+                <span class="font-medium">${task.category || '—'}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Notes -->
+          ${task.notes ? `
+          <div>
+            <p class="text-xs text-text-muted font-medium uppercase tracking-wide mb-1">Notes</p>
+            <p class="text-sm text-text bg-surface-elevated/50 p-2.5 rounded-lg">${task.notes}</p>
+          </div>
+          ` : ''}
+
+          <!-- Metadata -->
+          <div class="pt-3 border-t border-border/50">
+            <div class="flex items-center justify-between text-xs text-text-muted">
+              <span>Created: ${fmtDate(task.created_at)}</span>
+              <span>Updated: ${fmtDate(task.updated_at)}</span>
+            </div>
+          </div>
+
+          <!-- Documents & Comments (Phase 7.3) -->
+          <div class="pt-3 border-t border-border/50 space-y-2">
+            <button class="text-xs text-primary hover:underline activity-drawer-docs-btn" data-task-id="${task.id}" data-task-name="${task.task_name}">📎 View Activity Documents</button>
+            <p class="text-xs text-text-muted italic">📅 Timeline — Coming in Phase 7.4</p>
+          </div>
+        </div>
+      `;
+      drawerBody.innerHTML = html;
+    }
+
+    function statusColorClass(status) {
+      switch(status) {
+        case 'completed': return 'bg-success/10 text-success';
+        case 'in_progress': return 'bg-blue-500/10 text-blue-400';
+        case 'not_started': return 'bg-surface-elevated text-text-muted';
+        case 'blocked': return 'bg-danger/10 text-danger';
+        case 'skipped': return 'bg-surface-elevated text-text-muted';
+        default: return 'bg-surface-elevated text-text-muted';
+      }
+    }
+
+    function priorityColorClass(priority) {
+      switch(priority) {
+        case 'critical': return 'bg-danger/10 text-danger';
+        case 'high': return 'bg-warning/10 text-warning';
+        case 'medium': return 'bg-surface-elevated text-text-muted';
+        case 'low': return 'bg-surface-elevated text-text-muted';
+        default: return 'bg-surface-elevated text-text-muted';
+      }
+    }
+
+    // ─── REUSABLE DOCUMENT DRAWER (Phase 7.3) ─────────────────────────────
+    const docDrawer = document.getElementById('document-drawer');
+    const docBackdrop = document.getElementById('doc-drawer-backdrop');
+    const docDrawerBody = document.getElementById('doc-drawer-body');
+    const docDrawerTitle = document.getElementById('doc-drawer-title');
+    const docDrawerSubtitle = document.getElementById('doc-drawer-subtitle');
+    const docUploadBtn = document.getElementById('doc-upload-btn');
+    const docUploadForm = document.getElementById('doc-upload-form');
+    const docCloseBtn = document.getElementById('doc-drawer-close-btn');
+    const docSearchInput = document.getElementById('doc-search-input');
+    const docCategoryFilter = document.getElementById('doc-category-filter');
+    const docFileInput = document.getElementById('doc-file-input');
+    const docUploadFormElement = document.getElementById('doc-upload-form-element');
+
+    let docDrawerState = { entityType: '', entityId: '', entityName: '' };
+
+    function openDocDrawer(entityType, entityId, entityName) {
+      docDrawerState = { entityType, entityId, entityName };
+      if (docDrawerTitle) docDrawerTitle.textContent = entityType === 'project' ? 'Project Documents' : 'Activity Documents';
+      if (docDrawerSubtitle) docDrawerSubtitle.textContent = entityName || '';
+      if (docUploadBtn && canEdit) docUploadBtn.classList.remove('hidden');
+      if (docDrawer) { docDrawer.classList.remove('translate-x-full'); docDrawer.setAttribute('aria-hidden', 'false'); }
+      if (docBackdrop) docBackdrop.classList.remove('hidden');
+      if (docUploadForm) docUploadForm.classList.add('hidden');
+      loadDocuments();
+    }
+
+    function closeDocDrawer() {
+      if (docDrawer) { docDrawer.classList.add('translate-x-full'); docDrawer.setAttribute('aria-hidden', 'true'); }
+      if (docBackdrop) docBackdrop.classList.add('hidden');
+    }
+
+    docCloseBtn?.addEventListener('click', closeDocDrawer);
+    docBackdrop?.addEventListener('click', closeDocDrawer);
+
+    // Toggle upload form
+    docUploadBtn?.addEventListener('click', () => {
+      if (docUploadForm) docUploadForm.classList.toggle('hidden');
+    });
+
+    // Search and filter
+    let docSearchTimeout;
+    docSearchInput?.addEventListener('input', () => { clearTimeout(docSearchTimeout); docSearchTimeout = setTimeout(loadDocuments, 300); });
+    docCategoryFilter?.addEventListener('change', loadDocuments);
+
+    function loadDocuments() {
+      const search = docSearchInput?.value || '';
+      const category = docCategoryFilter?.value || '';
+      let url = `/workspace/api/project-documents?project_id=${projectId}`;
+      if (docDrawerState.entityType === 'activity') url += `&activity_id=${docDrawerState.entityId}`;
+      if (search) url += `&search=${encodeURIComponent(search)}`;
+      if (category) url += `&category=${encodeURIComponent(category)}`;
+
+      if (docDrawerBody) docDrawerBody.innerHTML = '<div class="text-center py-8 text-text-muted text-sm">Loading...</div>';
+
+      fetch(url)
+        .then(r => r.json())
+        .then(res => {
+          if (!res.success) { docDrawerBody.innerHTML = `<p class="text-danger text-sm">${res.error || 'Failed to load'}</p>`; return; }
+          renderDocumentList(res.data);
+        })
+        .catch(() => { if (docDrawerBody) docDrawerBody.innerHTML = '<p class="text-danger text-sm">Network error</p>'; });
+    }
+
+    function renderDocumentList(data) {
+      const docs = data.documents || [];
+      if (docs.length === 0) {
+        docDrawerBody.innerHTML = '<div class="text-center py-8"><p class="text-text-muted text-sm">No documents yet.</p><p class="text-xs text-text-muted mt-1">Upload a document to get started.</p></div>';
+        return;
+      }
+
+      const fmtDate = d => d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+      const fmtSize = bytes => {
+        if (bytes < 1024) return bytes + ' B';
+        if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
+        return (bytes / 1048576).toFixed(1) + ' MB';
+      };
+
+      let html = `<div class="space-y-2">`;
+      for (const doc of docs) {
+        const ext = doc.file_extension || '';
+        const icon = ext === 'pdf' ? '📄' : ['png','jpg','jpeg'].includes(ext) ? '🖼' : ['stp','step','iges'].includes(ext) ? '📐' : '📁';
+        html += `
+          <div class="p-3 rounded-lg border border-border/50 hover:bg-surface-elevated/30 transition-colors">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-2">
+                  <span>${icon}</span>
+                  <span class="text-sm font-medium truncate">${doc.original_name}</span>
+                  <span class="text-xs px-1.5 py-0.5 rounded bg-surface-elevated text-text-muted">v${doc.current_version}</span>
+                </div>
+                <div class="flex items-center gap-3 mt-1 text-xs text-text-muted">
+                  <span>${doc.category?.replace(/_/g, ' ')}</span>
+                  <span>${fmtSize(doc.file_size)}</span>
+                  <span>${fmtDate(doc.created_at)}</span>
+                  ${doc.uploader_name ? `<span>by ${doc.uploader_name}</span>` : ''}
+                </div>
+              </div>
+              <div class="flex items-center gap-1 flex-shrink-0">
+                <button class="doc-action-btn text-xs px-2 py-1 rounded hover:bg-surface-elevated text-text-muted hover:text-text" data-action="versions" data-doc-id="${doc.id}" title="Version History">📋</button>
+                <button class="doc-action-btn text-xs px-2 py-1 rounded hover:bg-surface-elevated text-text-muted hover:text-text" data-action="preview" data-doc-id="${doc.id}" title="Preview">👁</button>
+                <button class="doc-action-btn text-xs px-2 py-1 rounded hover:bg-surface-elevated text-text-muted hover:text-text" data-action="download" data-doc-id="${doc.id}" title="Download">⬇</button>
+                ${canDelete ? `<button class="doc-action-btn text-xs px-2 py-1 rounded hover:bg-danger/10 text-text-muted hover:text-danger" data-action="delete" data-doc-id="${doc.id}" data-doc-name="${doc.original_name}" title="Delete">🗑</button>` : ''}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+      html += `</div>`;
+      if (data.total > docs.length) {
+        html += `<p class="text-xs text-text-muted text-center mt-3">Showing ${docs.length} of ${data.total}</p>`;
+      }
+      docDrawerBody.innerHTML = html;
+
+      // Attach action handlers
+      docDrawerBody.querySelectorAll('.doc-action-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          handleDocAction(btn.dataset.action, btn.dataset.docId, btn.dataset.docName);
+        });
+      });
+    }
+
+    function handleDocAction(action, docId, docName) {
+      if (action === 'versions') {
+        fetch(`/workspace/api/project-documents?document_id=${docId}&versions=true`)
+          .then(r => r.json())
+          .then(res => {
+            if (res.success && res.data) {
+              const fmtDate = d => d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—';
+              let vhtml = '<div class="p-3"><h4 class="text-sm font-semibold mb-3">Version History</h4><div class="space-y-2">';
+              for (const v of res.data) {
+                vhtml += `<div class="flex items-center justify-between text-xs p-2 rounded bg-surface-elevated/50"><span class="font-medium">v${v.version_number}</span><span class="text-text-muted">${fmtDate(v.created_at)}</span><span class="text-text-muted">${v.upload_reason || '—'}</span></div>`;
+              }
+              vhtml += '</div><button class="mt-3 text-xs text-primary hover:underline" onclick="loadDocuments()">← Back</button></div>';
+              docDrawerBody.innerHTML = vhtml;
+            }
+          });
+      } else if (action === 'preview') {
+        fetch('/workspace/api/project-documents', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'preview', document_id: docId }) });
+      } else if (action === 'download') {
+        // Redirect to download endpoint
+        window.open(`/workspace/api/documents?action=download&id=${docId}`, '_blank');
+      } else if (action === 'delete') {
+        if (!confirm(`Delete "${docName}"? This cannot be undone.`)) return;
+        fetch('/workspace/api/project-documents', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'delete', document_id: docId }) })
+          .then(r => r.json())
+          .then(res => { if (res.success) loadDocuments(); else alert(res.error || 'Delete failed'); });
+      }
+    }
+
+    // Upload handler
+    docUploadFormElement?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const file = docFileInput?.files?.[0];
+      if (!file) { alert('Select a file'); return; }
+
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('project_id', projectId);
+      if (docDrawerState.entityType === 'activity') formData.append('activity_id', docDrawerState.entityId);
+      formData.append('category', document.getElementById('doc-upload-category')?.value || 'other');
+      const reason = document.getElementById('doc-upload-reason')?.value;
+      if (reason) formData.append('reason', reason);
+
+      const res = await fetch('/workspace/api/project-documents', { method: 'POST', body: formData });
+      const data = await res.json();
+      if (data.success) {
+        docFileInput.value = '';
+        if (document.getElementById('doc-upload-reason')) document.getElementById('doc-upload-reason').value = '';
+        docUploadForm.classList.add('hidden');
+        loadDocuments();
+      } else {
+        alert(data.error || 'Upload failed');
+      }
+    });
+
+    // Open Document Drawer from project buttons
+    document.getElementById('view-project-docs-btn')?.addEventListener('click', () => {
+      openDocDrawer('project', projectId, '');
+    });
+    document.getElementById('upload-project-doc-btn')?.addEventListener('click', () => {
+      openDocDrawer('project', projectId, '');
+      setTimeout(() => { if (docUploadForm) docUploadForm.classList.remove('hidden'); }, 100);
+    });
+
+    // Open Document Drawer from activity rows (📎 count)
+    document.querySelectorAll('.activity-docs-btn').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openDocDrawer('activity', btn.dataset.taskId, btn.dataset.taskName || '');
+      });
+    });
+
+    // ─── COMMENTS (Phase 7.3) ─────────────────────────────────────────────
+    const commentsList = document.getElementById('comments-list');
+    const commentInput = document.getElementById('comment-input');
+    const addCommentBtn = document.getElementById('add-comment-btn');
+
+    function loadComments() {
+      fetch(`/workspace/api/project-documents?project_id=${projectId}&comments=true&include_replies=true`)
+        .then(r => r.json())
+        .then(res => {
+          if (!res.success) return;
+          renderComments(res.data.comments || []);
+        })
+        .catch(() => { if (commentsList) commentsList.innerHTML = '<p class="text-xs text-text-muted">Failed to load comments.</p>'; });
+    }
+
+    function renderComments(comments) {
+      if (!commentsList) return;
+      if (comments.length === 0) {
+        commentsList.innerHTML = '<p class="text-xs text-text-muted text-center py-2">No comments yet. Be the first to add one.</p>';
+        return;
+      }
+
+      const fmtTime = d => {
+        if (!d) return '';
+        const date = new Date(d);
+        const now = new Date();
+        const diff = Math.floor((now - date) / 60000);
+        if (diff < 1) return 'just now';
+        if (diff < 60) return diff + 'm ago';
+        if (diff < 1440) return Math.floor(diff/60) + 'h ago';
+        return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+      };
+
+      let html = '';
+      for (const c of comments) {
+        html += `
+          <div class="p-2.5 rounded-lg bg-surface-elevated/30 border border-border/30">
+            <div class="flex items-center justify-between mb-1">
+              <span class="text-xs font-medium text-text">${c.author_name || 'User'}</span>
+              <span class="text-xs text-text-muted">${fmtTime(c.created_at)}${c.is_edited ? ' (edited)' : ''}</span>
+            </div>
+            <p class="text-sm text-text">${c.content}</p>
+            ${c.replies && c.replies.length > 0 ? `
+              <div class="mt-2 pl-3 border-l-2 border-border/50 space-y-2">
+                ${c.replies.map(r => `
+                  <div class="text-xs">
+                    <span class="font-medium">${r.author_name || 'User'}</span>
+                    <span class="text-text-muted ml-1">${fmtTime(r.created_at)}</span>
+                    <p class="text-text mt-0.5">${r.content}</p>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }
+      commentsList.innerHTML = html;
+    }
+
+    // Add comment
+    addCommentBtn?.addEventListener('click', async () => {
+      const content = commentInput?.value?.trim();
+      if (!content) return;
+
+      const res = await fetch('/workspace/api/project-documents', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'add_comment', project_id: projectId, content }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        commentInput.value = '';
+        loadComments();
+      }
+    });
+
+    // Enter key to post comment
+    commentInput?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); addCommentBtn?.click(); }
+    });
+
+    // Load comments on page load
+    loadComments();
+
+    // Handle document button clicks inside activity drawer (delegated)
+    drawerBody?.addEventListener('click', (e) => {
+      const btn = e.target.closest('.activity-drawer-docs-btn');
+      if (btn) {
+        closeDrawer();
+        setTimeout(() => openDocDrawer('activity', btn.dataset.taskId, btn.dataset.taskName || ''), 200);
+      }
+    });
+
+    // ─── GANTT CHART (Phase 7.4) ──────────────────────────────────────────
+    (function initGanttChart() {
+      const ganttRows = document.querySelectorAll('.gantt-row');
+      const timescale = document.getElementById('gantt-timescale');
+      const todayMarker = document.getElementById('gantt-today-marker');
+      const container = document.getElementById('gantt-bars-container');
+      const scrollPane = document.getElementById('gantt-timeline-scroll');
+
+      if (!ganttRows.length || !timescale || !container) return;
+
+      // Gather date range from all scheduled activities
+      let minDate = null, maxDate = null;
+      ganttRows.forEach(row => {
+        const start = row.dataset.start;
+        const finish = row.dataset.finish;
+        if (start && (!minDate || start < minDate)) minDate = start;
+        if (finish && (!maxDate || finish > maxDate)) maxDate = finish;
+      });
+
+      if (!minDate || !maxDate) return;
+
+      // Add padding to date range (1 week each side)
+      const msStart = new Date(minDate).getTime() - 7 * 86400000;
+      const msEnd = new Date(maxDate).getTime() + 7 * 86400000;
+      const totalMs = msEnd - msStart;
+
+      // Zoom levels
+      const zoomLevels = ['Day', 'Week', 'Month'];
+      let zoomIndex = 1; // Default: Week
+      const dayWidths = [32, 12, 4]; // pixels per day at each zoom level
+
+      function render() {
+        const dayWidth = dayWidths[zoomIndex];
+        const totalDays = Math.ceil(totalMs / 86400000);
+        const totalWidth = totalDays * dayWidth;
+
+        // Render timescale header
+        let tsHtml = '';
+        const startD = new Date(msStart);
+        if (zoomIndex === 0) {
+          // Day view: show each day
+          for (let i = 0; i < totalDays && i < 365; i++) {
+            const d = new Date(msStart + i * 86400000);
+            const isWeekend = d.getDay() === 0 || d.getDay() === 6;
+            const label = d.getDate() === 1 || i === 0 ? d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : d.getDate();
+            tsHtml += `<div class="inline-flex items-center justify-center text-[9px] ${isWeekend ? 'text-text-muted/50 bg-surface-elevated/30' : 'text-text-muted'} border-r border-border/20" style="width:${dayWidth}px;height:32px;">${label}</div>`;
+          }
+        } else if (zoomIndex === 1) {
+          // Week view: show week start dates
+          for (let i = 0; i < totalDays; i += 7) {
+            const d = new Date(msStart + i * 86400000);
+            const w = Math.min(7, totalDays - i) * dayWidth;
+            const label = d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+            tsHtml += `<div class="inline-flex items-center justify-center text-[9px] text-text-muted border-r border-border/30" style="width:${w}px;height:32px;">${label}</div>`;
+          }
+        } else {
+          // Month view: show months
+          let curMonth = new Date(msStart);
+          curMonth.setDate(1);
+          while (curMonth.getTime() < msEnd) {
+            const nextMonth = new Date(curMonth.getFullYear(), curMonth.getMonth() + 1, 1);
+            const daysInView = Math.min(Math.ceil((nextMonth.getTime() - Math.max(msStart, curMonth.getTime())) / 86400000), totalDays);
+            const w = daysInView * dayWidth;
+            const label = curMonth.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' });
+            tsHtml += `<div class="inline-flex items-center justify-center text-[9px] text-text-muted border-r border-border/30" style="width:${w}px;height:32px;">${label}</div>`;
+            curMonth = nextMonth;
+          }
+        }
+        timescale.innerHTML = `<div class="flex whitespace-nowrap" style="width:${totalWidth}px;">${tsHtml}</div>`;
+
+        // Render activity bars
+        ganttRows.forEach(row => {
+          const start = new Date(row.dataset.start).getTime();
+          const finish = new Date(row.dataset.finish).getTime();
+          const isCrit = row.dataset.critical === '1';
+          const isMilestone = row.dataset.milestone === '1';
+          const status = row.dataset.status;
+          const progress = parseInt(row.dataset.progress || '0', 10);
+          const float = parseInt(row.dataset.float || '0', 10);
+
+          const leftPx = Math.round(((start - msStart) / 86400000) * dayWidth);
+          const widthPx = Math.max(isMilestone ? 8 : 6, Math.round(((finish - start) / 86400000) * dayWidth));
+
+          let barColor = 'bg-primary/70';
+          if (status === 'completed') barColor = 'bg-success/70';
+          else if (isCrit) barColor = 'bg-danger/70';
+          else if (status === 'blocked') barColor = 'bg-text-muted/50';
+
+          if (isMilestone) {
+            row.innerHTML = `<div class="absolute top-1/2 -translate-y-1/2" style="left:${leftPx}px;"><span class="text-xs ${isCrit ? 'text-danger' : 'text-primary'}">◆</span></div>`;
+          } else {
+            const progressWidth = Math.round(widthPx * progress / 100);
+            row.innerHTML = `
+              <div class="absolute top-1/2 -translate-y-1/2 h-4 rounded-sm ${barColor} opacity-90 gantt-bar" style="left:${leftPx}px;width:${widthPx}px;" title="${row.dataset.start} → ${row.dataset.finish} | Float: ${float}d">
+                ${progress > 0 ? `<div class="absolute left-0 top-0 bottom-0 bg-white/20 rounded-l-sm" style="width:${progressWidth}px;"></div>` : ''}
+              </div>
+            `;
+          }
+        });
+
+        // Position today marker
+        const today = new Date().getTime();
+        if (today >= msStart && today <= msEnd) {
+          const todayLeft = Math.round(((today - msStart) / 86400000) * dayWidth);
+          todayMarker.style.left = `${todayLeft}px`;
+          todayMarker.classList.remove('hidden');
+          container.style.width = `${totalWidth}px`;
+        } else {
+          todayMarker.classList.add('hidden');
+        }
+
+        container.style.width = `${totalWidth}px`;
+
+        // Update zoom label
+        const zoomLabel = document.getElementById('gantt-zoom-label');
+        if (zoomLabel) zoomLabel.textContent = zoomLevels[zoomIndex];
+      }
+
+      render();
+
+      // Zoom controls
+      document.getElementById('gantt-zoom-in')?.addEventListener('click', () => {
+        if (zoomIndex > 0) { zoomIndex--; render(); }
+      });
+      document.getElementById('gantt-zoom-out')?.addEventListener('click', () => {
+        if (zoomIndex < zoomLevels.length - 1) { zoomIndex++; render(); }
+      });
+
+      // Today button
+      document.getElementById('gantt-goto-today')?.addEventListener('click', () => {
+        const today = new Date().getTime();
+        const dayWidth = dayWidths[zoomIndex];
+        const todayLeft = Math.round(((today - msStart) / 86400000) * dayWidth);
+        if (scrollPane) scrollPane.scrollLeft = Math.max(0, todayLeft - 200);
+      });
+
+      // Critical path toggle
+      let criticalHighlight = false;
+      document.getElementById('gantt-toggle-critical')?.addEventListener('click', () => {
+        criticalHighlight = !criticalHighlight;
+        ganttRows.forEach(row => {
+          if (criticalHighlight && row.dataset.critical !== '1') {
+            row.classList.add('opacity-30');
+          } else {
+            row.classList.remove('opacity-30');
+          }
+        });
+      });
+
+      // Recalculate button
+      document.getElementById('gantt-recalculate')?.addEventListener('click', async () => {
+        const btn = document.getElementById('gantt-recalculate');
+        if (btn) { btn.disabled = true; btn.textContent = 'Recalculating...'; }
+        try {
+          const res = await fetch('/workspace/api/project-scheduling', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'recalculate', project_id: projectId }),
+          });
+          const data = await res.json();
+          if (data.success) {
+            window.location.reload();
+          } else {
+            alert(data.error || 'Recalculation failed');
+          }
+        } catch (e) {
+          alert('Request failed');
+        } finally {
+          if (btn) { btn.disabled = false; btn.innerHTML = '<svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg> Recalculate'; }
+        }
+      });
+    })();
+
+    // ─── TIMELINE EVENTS (Phase 7.4) ──────────────────────────────────────
+    (function initTimelineEvents() {
+      const eventsList = document.getElementById('timeline-events-list');
+      const paginationDiv = document.getElementById('timeline-events-pagination');
+      const prevBtn = document.getElementById('timeline-prev-btn');
+      const nextBtn = document.getElementById('timeline-next-btn');
+      const infoSpan = document.getElementById('timeline-events-info');
+      const filterSelect = document.getElementById('timeline-event-filter');
+
+      let currentPage = 1;
+      const perPage = 15;
+
+      function loadEvents() {
+        let url = `/workspace/api/project-scheduling?project_id=${projectId}&timeline_events=true&page=${currentPage}&per_page=${perPage}`;
+        const filterVal = filterSelect?.value;
+        if (filterVal) url += `&event_type=${filterVal}`;
+
+        fetch(url)
+          .then(r => r.json())
+          .then(res => {
+            if (!res.success || !res.data) {
+              if (eventsList) eventsList.innerHTML = '<div class="px-5 py-6 text-center text-sm text-text-muted">No events recorded yet.</div>';
+              return;
+            }
+
+            const { items, total, page, total_pages } = res.data;
+            if (!items || items.length === 0) {
+              eventsList.innerHTML = '<div class="px-5 py-6 text-center text-sm text-text-muted">No events match the current filter.</div>';
+              if (paginationDiv) paginationDiv.classList.add('hidden');
+              return;
+            }
+
+            const fmtTime = d => {
+              if (!d) return '';
+              const date = new Date(d);
+              const now = new Date();
+              const diff = Math.floor((now - date) / 60000);
+              if (diff < 1) return 'just now';
+              if (diff < 60) return diff + 'm ago';
+              if (diff < 1440) return Math.floor(diff / 60) + 'h ago';
+              if (diff < 10080) return Math.floor(diff / 1440) + 'd ago';
+              return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+            };
+
+            const typeIcon = t => {
+              if (t.startsWith('task_completed') || t === 'milestone_reached') return '✓';
+              if (t.startsWith('task_started') || t === 'project_started') return '▶';
+              if (t.includes('dependency')) return '🔗';
+              if (t.includes('schedule')) return '📅';
+              if (t.includes('milestone')) return '◆';
+              if (t.includes('assign')) return '👤';
+              if (t.includes('document')) return '📎';
+              if (t.includes('comment')) return '💬';
+              if (t.includes('blocked')) return '🚫';
+              return '○';
+            };
+
+            const typeColor = t => {
+              if (t.includes('completed') || t === 'milestone_reached') return 'text-success';
+              if (t.includes('started')) return 'text-blue-400';
+              if (t === 'milestone_missed' || t.includes('blocked')) return 'text-danger';
+              if (t.includes('schedule')) return 'text-primary';
+              return 'text-text-muted';
+            };
+
+            let html = '';
+            for (const ev of items) {
+              html += `
+                <div class="px-5 py-3 flex items-start gap-3">
+                  <span class="mt-0.5 flex-shrink-0 ${typeColor(ev.event_type)}">${typeIcon(ev.event_type)}</span>
+                  <div class="flex-1 min-w-0">
+                    <p class="text-sm text-text">${ev.event_title}</p>
+                    ${ev.event_description ? `<p class="text-xs text-text-muted mt-0.5">${ev.event_description}</p>` : ''}
+                  </div>
+                  <div class="flex-shrink-0 text-right">
+                    <span class="text-xs text-text-muted">${fmtTime(ev.performed_at)}</span>
+                    ${ev.performed_by_name ? `<p class="text-[10px] text-text-muted/70">${ev.performed_by_name}</p>` : ''}
+                  </div>
+                </div>
+              `;
+            }
+            eventsList.innerHTML = html;
+
+            // Pagination
+            if (total_pages > 1) {
+              paginationDiv?.classList.remove('hidden');
+              if (infoSpan) infoSpan.textContent = `${(page - 1) * perPage + 1}–${Math.min(page * perPage, total)} of ${total}`;
+              if (prevBtn) { prevBtn.disabled = page <= 1; }
+              if (nextBtn) { nextBtn.disabled = page >= total_pages; }
+            } else {
+              paginationDiv?.classList.add('hidden');
+            }
+          })
+          .catch(() => {
+            if (eventsList) eventsList.innerHTML = '<div class="px-5 py-6 text-center text-sm text-text-muted">Failed to load timeline events.</div>';
+          });
+      }
+
+      prevBtn?.addEventListener('click', () => { if (currentPage > 1) { currentPage--; loadEvents(); } });
+      nextBtn?.addEventListener('click', () => { currentPage++; loadEvents(); });
+      filterSelect?.addEventListener('change', () => { currentPage = 1; loadEvents(); });
+
+      // Load on page init
+      loadEvents();
+    })();
+  </script>
 </WorkspaceLayout>
-
-
-<style>
-  .kpi-card {
-    display: block;
-    cursor: pointer;
-    transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
-    text-decoration: none;
-  }
-  .kpi-card:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(0,0,0,0.1);
-    border-color: var(--color-primary, #6366f1);
-  }
-</style>

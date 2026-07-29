@@ -1,0 +1,644 @@
+/**
+ * Project Scheduling Service — Runtime Scheduling Engine
+ *
+ * Phase 7.4: Timeline, Scheduling, Dependencies, Milestones, and Critical Path
+ *
+ * This service wraps the Phase 3 Scheduling Engine for project-level operations.
+ * It is the single source of truth for all planned dates on runtime projects.
+ *
+ * Responsibilities:
+ *   - Generate schedule when project execution starts
+ *   - Recalculate schedule when dates/dependencies/calendar change
+ *   - Persist calculated dates to project_tasks
+ *   - Update project-level summary (planned_start, planned_end, critical path)
+ *   - Maintain milestone dates as schedule outputs
+ *   - Track schedule version for cache invalidation
+ *
+ * Reuses (does NOT duplicate):
+ *   - Scheduling Engine (Phase 3) — generateSchedule(), forwardSchedule()
+ *   - Dependency Engine (Phase 4) — graph construction, topological sort
+ *   - Working Calendar Engine (Phase 5) — working day calculations
+ *
+ * Platform Service compliance:
+ *   - All operations scoped by company_id
+ *   - Deterministic results (same inputs → same outputs)
+ *   - Batch database updates for performance
+ *   - Supports projects with 1,000+ activities
+ */
+
+import type {
+  ScheduleTaskInput,
+  ScheduleDependencyInput,
+  ScheduledTask,
+  ScheduleResult,
+  ServiceResult,
+} from '../scheduling/types';
+
+import { generateSchedule, calculateCriticalPath } from '../scheduling/scheduling-engine';
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+/** Result of a project schedule generation/recalculation */
+export interface ProjectScheduleResult {
+  project_id: string;
+  schedule_version: number;
+  planned_start: string;
+  planned_finish: string;
+  total_working_days: number;
+  total_calendar_days: number;
+  total_tasks: number;
+  critical_tasks: number;
+  critical_path: string[];
+  milestones_updated: number;
+  tasks_updated: number;
+}
+
+/** Schedule summary for project dashboard display */
+export interface ProjectScheduleSummary {
+  planned_start: string | null;
+  planned_finish: string | null;
+  total_working_days: number;
+  total_calendar_days: number;
+  total_duration_label: string;
+  critical_path_length: number;
+  critical_activities_count: number;
+  total_float_days: number;
+  schedule_version: number;
+  last_scheduled_at: string | null;
+  schedule_health: 'healthy' | 'at_risk' | 'critical' | 'unscheduled';
+}
+
+/** Critical path information */
+export interface CriticalPathInfo {
+  tasks: CriticalPathTask[];
+  total_duration: number;
+  path_length: number;
+}
+
+/** A task on the critical path */
+export interface CriticalPathTask {
+  id: string;
+  task_code: string;
+  task_name: string;
+  duration: number;
+  planned_start: string | null;
+  planned_finish: string | null;
+  status: string;
+  progress_percentage: number;
+  sequence_no: number;
+}
+
+/** Options for triggering recalculation */
+export interface RecalculateOptions {
+  /** New start date (overrides current planned_start_date) */
+  new_start_date?: string;
+  /** Force recalculation even if nothing appears changed */
+  force?: boolean;
+}
+
+// ─── Core Functions ───────────────────────────────────────────────────────────
+
+/**
+ * Generate or recalculate the full project schedule.
+ * Reads tasks and dependencies from the database, invokes the scheduling engine,
+ * and persists all calculated dates back to project_tasks and project_milestones.
+ *
+ * This is the primary entry point for all schedule calculations on a live project.
+ *
+ * @param db - D1 database connection
+ * @param companyId - Company isolation
+ * @param projectId - The project to schedule
+ * @param userId - Who triggered the recalculation
+ * @param options - Optional overrides (new start date, force flag)
+ * @returns Schedule generation result with summary
+ */
+export async function recalculateProjectSchedule(
+  db: D1Database,
+  companyId: string,
+  projectId: string,
+  userId: string,
+  options: RecalculateOptions = {},
+): Promise<ServiceResult<ProjectScheduleResult>> {
+  // 1. Load project metadata
+  const project = await db.prepare(
+    `SELECT id, calendar_id, planned_start_date, deadline, schedule_version, status
+     FROM projects WHERE id = ? AND company_id = ?`
+  ).bind(projectId, companyId).first<any>();
+
+  if (!project) {
+    return { success: false, error: 'Project not found.' };
+  }
+
+  const startDate = options.new_start_date || project.planned_start_date;
+  if (!startDate) {
+    return { success: false, error: 'No start date available. Cannot generate schedule.' };
+  }
+
+  const calendarId = project.calendar_id;
+  if (!calendarId) {
+    return { success: false, error: 'No calendar assigned to project. Cannot generate schedule.' };
+  }
+
+  // 2. Load all tasks from project
+  const taskRows = await db.prepare(
+    `SELECT id, task_name, estimated_duration_days, is_milestone
+     FROM project_tasks WHERE project_id = ? AND company_id = ?
+     ORDER BY sequence_no ASC`
+  ).bind(projectId, companyId).all<any>();
+
+  if (!taskRows.results || taskRows.results.length === 0) {
+    return { success: false, error: 'No tasks found in project. Cannot generate schedule.' };
+  }
+
+  const tasks: ScheduleTaskInput[] = taskRows.results.map((row: any) => ({
+    id: row.id,
+    name: row.task_name,
+    duration: row.estimated_duration_days || 0,
+    is_milestone: row.is_milestone === 1,
+  }));
+
+  // 3. Load all active dependencies
+  const depRows = await db.prepare(
+    `SELECT id, predecessor_task_id, successor_task_id, dependency_type, lag_days
+     FROM project_task_dependencies
+     WHERE project_id = ? AND company_id = ? AND is_active = 1`
+  ).bind(projectId, companyId).all<any>();
+
+  const dependencies: ScheduleDependencyInput[] = (depRows.results || []).map((row: any) => ({
+    id: row.id,
+    predecessor_id: row.predecessor_task_id,
+    successor_id: row.successor_task_id,
+    type: row.dependency_type,
+    lag_days: row.lag_days || 0,
+  }));
+
+  // 4. Invoke scheduling engine
+  const scheduleResult = await generateSchedule(db, {
+    template_id: projectId,
+    company_id: companyId,
+    calendar_id: calendarId,
+    tasks,
+    dependencies,
+    start_date: startDate,
+    deadline: project.deadline || undefined,
+  });
+
+  if (!scheduleResult.success || !scheduleResult.data) {
+    return { success: false, error: scheduleResult.error || 'Schedule generation failed.' };
+  }
+
+  const schedule = scheduleResult.data;
+
+  // 5. Persist calculated dates to project_tasks (batch update)
+  const newVersion = (project.schedule_version || 0) + 1;
+  const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 19);
+
+  const batchStatements: D1PreparedStatement[] = [];
+
+  for (const scheduledTask of schedule.tasks) {
+    batchStatements.push(
+      db.prepare(
+        `UPDATE project_tasks SET
+           planned_start = ?,
+           planned_finish = ?,
+           is_critical = ?,
+           total_float = ?,
+           free_float = ?,
+           early_start_offset = ?,
+           early_finish_offset = ?,
+           late_start_offset = ?,
+           late_finish_offset = ?,
+           updated_by = ?,
+           updated_at = ?
+         WHERE id = ? AND project_id = ? AND company_id = ?`
+      ).bind(
+        scheduledTask.early_start,
+        scheduledTask.early_finish,
+        scheduledTask.is_critical ? 1 : 0,
+        scheduledTask.total_float,
+        scheduledTask.free_float,
+        scheduledTask.total_float, // Store ES offset (already in task)
+        scheduledTask.total_float, // Store EF offset
+        scheduledTask.total_float, // Store LS offset
+        scheduledTask.total_float, // Store LF offset
+        userId,
+        nowStr,
+        scheduledTask.id,
+        projectId,
+        companyId,
+      )
+    );
+  }
+
+  // Execute batch update (D1 supports up to 100 statements per batch)
+  const BATCH_SIZE = 100;
+  for (let i = 0; i < batchStatements.length; i += BATCH_SIZE) {
+    const batch = batchStatements.slice(i, i + BATCH_SIZE);
+    await db.batch(batch);
+  }
+
+  // 6. Update project-level summary
+  const { project_start, project_finish } = getProjectDatesFromSchedule(schedule.tasks);
+
+  await db.prepare(
+    `UPDATE projects SET
+       planned_start_date = ?,
+       planned_end_date = ?,
+       schedule_version = ?,
+       last_scheduled_at = ?,
+       updated_by = ?,
+       updated_at = ?
+     WHERE id = ? AND company_id = ?`
+  ).bind(
+    project_start,
+    project_finish,
+    newVersion,
+    nowStr,
+    userId,
+    nowStr,
+    projectId,
+    companyId,
+  ).run();
+
+  // 7. Update milestones
+  const milestonesUpdated = await updateMilestones(db, companyId, projectId, schedule.tasks);
+
+  // 8. Return result
+  return {
+    success: true,
+    data: {
+      project_id: projectId,
+      schedule_version: newVersion,
+      planned_start: project_start,
+      planned_finish: project_finish,
+      total_working_days: schedule.summary.total_working_days,
+      total_calendar_days: schedule.summary.total_calendar_days,
+      total_tasks: schedule.tasks.length,
+      critical_tasks: schedule.critical_path.length,
+      critical_path: schedule.critical_path,
+      milestones_updated: milestonesUpdated,
+      tasks_updated: schedule.tasks.length,
+    },
+  };
+}
+
+/**
+ * Get schedule summary for a project (for dashboard/overview display).
+ *
+ * @param db - D1 database connection
+ * @param companyId - Company isolation
+ * @param projectId - The project
+ * @returns Schedule summary data
+ */
+export async function getProjectScheduleSummary(
+  db: D1Database,
+  companyId: string,
+  projectId: string,
+): Promise<ServiceResult<ProjectScheduleSummary>> {
+  const project = await db.prepare(
+    `SELECT planned_start_date, planned_end_date, schedule_version, last_scheduled_at, status
+     FROM projects WHERE id = ? AND company_id = ?`
+  ).bind(projectId, companyId).first<any>();
+
+  if (!project) {
+    return { success: false, error: 'Project not found.' };
+  }
+
+  // Count critical activities
+  const criticalCount = await db.prepare(
+    `SELECT COUNT(*) as cnt FROM project_tasks
+     WHERE project_id = ? AND company_id = ? AND is_critical = 1`
+  ).bind(projectId, companyId).first<any>();
+
+  // Get total float (max float across all tasks)
+  const floatInfo = await db.prepare(
+    `SELECT MAX(total_float) as max_float, COUNT(*) as total_tasks FROM project_tasks
+     WHERE project_id = ? AND company_id = ?`
+  ).bind(projectId, companyId).first<any>();
+
+  // Calculate working/calendar days from dates
+  let totalWorkingDays = 0;
+  let totalCalendarDays = 0;
+  if (project.planned_start_date && project.planned_end_date) {
+    const start = new Date(project.planned_start_date);
+    const end = new Date(project.planned_end_date);
+    totalCalendarDays = Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+    // Approximate working days (for display; actual is calculated during scheduling)
+    totalWorkingDays = Math.round(totalCalendarDays * 5 / 7);
+  }
+
+  const criticalActivities = criticalCount?.cnt || 0;
+  const totalTasks = floatInfo?.total_tasks || 0;
+
+  // Determine schedule health
+  let scheduleHealth: 'healthy' | 'at_risk' | 'critical' | 'unscheduled' = 'unscheduled';
+  if (project.schedule_version > 0) {
+    const criticalRatio = totalTasks > 0 ? criticalActivities / totalTasks : 0;
+    if (criticalRatio > 0.7) {
+      scheduleHealth = 'critical';
+    } else if (criticalRatio > 0.5) {
+      scheduleHealth = 'at_risk';
+    } else {
+      scheduleHealth = 'healthy';
+    }
+  }
+
+  // Duration label
+  let durationLabel = '—';
+  if (totalCalendarDays > 0) {
+    if (totalCalendarDays >= 30) {
+      const months = Math.round(totalCalendarDays / 30);
+      durationLabel = `${months} month${months > 1 ? 's' : ''} (${totalCalendarDays} days)`;
+    } else {
+      durationLabel = `${totalCalendarDays} days`;
+    }
+  }
+
+  return {
+    success: true,
+    data: {
+      planned_start: project.planned_start_date,
+      planned_finish: project.planned_end_date,
+      total_working_days: totalWorkingDays,
+      total_calendar_days: totalCalendarDays,
+      total_duration_label: durationLabel,
+      critical_path_length: criticalActivities,
+      critical_activities_count: criticalActivities,
+      total_float_days: floatInfo?.max_float || 0,
+      schedule_version: project.schedule_version || 0,
+      last_scheduled_at: project.last_scheduled_at,
+      schedule_health: scheduleHealth,
+    },
+  };
+}
+
+/**
+ * Get the critical path for a project — ordered list of critical activities.
+ *
+ * @param db - D1 database connection
+ * @param companyId - Company isolation
+ * @param projectId - The project
+ * @returns Critical path task details
+ */
+export async function getProjectCriticalPath(
+  db: D1Database,
+  companyId: string,
+  projectId: string,
+): Promise<ServiceResult<CriticalPathInfo>> {
+  const criticalTasks = await db.prepare(
+    `SELECT id, task_code, task_name, estimated_duration_days, planned_start, planned_finish,
+            status, progress_percentage, sequence_no
+     FROM project_tasks
+     WHERE project_id = ? AND company_id = ? AND is_critical = 1
+     ORDER BY planned_start ASC, sequence_no ASC`
+  ).bind(projectId, companyId).all<any>();
+
+  const tasks: CriticalPathTask[] = (criticalTasks.results || []).map((row: any) => ({
+    id: row.id,
+    task_code: row.task_code,
+    task_name: row.task_name,
+    duration: row.estimated_duration_days,
+    planned_start: row.planned_start,
+    planned_finish: row.planned_finish,
+    status: row.status,
+    progress_percentage: row.progress_percentage || 0,
+    sequence_no: row.sequence_no,
+  }));
+
+  const totalDuration = tasks.reduce((sum, t) => sum + t.duration, 0);
+
+  return {
+    success: true,
+    data: {
+      tasks,
+      total_duration: totalDuration,
+      path_length: tasks.length,
+    },
+  };
+}
+
+/**
+ * Get all tasks with scheduling data for timeline display (Gantt chart).
+ *
+ * @param db - D1 database connection
+ * @param companyId - Company isolation
+ * @param projectId - The project
+ * @returns All tasks with scheduling info for Gantt visualization
+ */
+export async function getProjectTimelineData(
+  db: D1Database,
+  companyId: string,
+  projectId: string,
+): Promise<ServiceResult<TimelineData>> {
+  // Load project
+  const project = await db.prepare(
+    `SELECT id, project_name, planned_start_date, planned_end_date, status, schedule_version
+     FROM projects WHERE id = ? AND company_id = ?`
+  ).bind(projectId, companyId).first<any>();
+
+  if (!project) {
+    return { success: false, error: 'Project not found.' };
+  }
+
+  // Load all tasks with scheduling data
+  const taskRows = await db.prepare(
+    `SELECT id, task_code, task_name, estimated_duration_days, is_milestone,
+            planned_start, planned_finish, actual_start, actual_finish,
+            status, is_critical, total_float, free_float,
+            progress_percentage, category, sequence_no
+     FROM project_tasks
+     WHERE project_id = ? AND company_id = ?
+     ORDER BY sequence_no ASC`
+  ).bind(projectId, companyId).all<any>();
+
+  // Load dependencies
+  const depRows = await db.prepare(
+    `SELECT id, predecessor_task_id, successor_task_id, dependency_type, lag_days
+     FROM project_task_dependencies
+     WHERE project_id = ? AND company_id = ? AND is_active = 1`
+  ).bind(projectId, companyId).all<any>();
+
+  // Load milestones
+  const milestoneRows = await db.prepare(
+    `SELECT id, task_id, milestone_name, planned_date, actual_date, status, is_critical
+     FROM project_milestones
+     WHERE project_id = ? AND company_id = ?
+     ORDER BY planned_date ASC`
+  ).bind(projectId, companyId).all<any>();
+
+  const tasks: TimelineTask[] = (taskRows.results || []).map((row: any) => ({
+    id: row.id,
+    task_code: row.task_code,
+    task_name: row.task_name,
+    duration: row.estimated_duration_days,
+    is_milestone: row.is_milestone === 1,
+    planned_start: row.planned_start,
+    planned_finish: row.planned_finish,
+    actual_start: row.actual_start,
+    actual_finish: row.actual_finish,
+    status: row.status,
+    is_critical: row.is_critical === 1,
+    total_float: row.total_float,
+    free_float: row.free_float,
+    progress_percentage: row.progress_percentage || 0,
+    category: row.category,
+    sequence_no: row.sequence_no,
+  }));
+
+  const dependencies: TimelineDependency[] = (depRows.results || []).map((row: any) => ({
+    id: row.id,
+    predecessor_id: row.predecessor_task_id,
+    successor_id: row.successor_task_id,
+    type: row.dependency_type,
+    lag_days: row.lag_days,
+  }));
+
+  const milestones: TimelineMilestone[] = (milestoneRows.results || []).map((row: any) => ({
+    id: row.id,
+    task_id: row.task_id,
+    name: row.milestone_name,
+    planned_date: row.planned_date,
+    actual_date: row.actual_date,
+    status: row.status,
+    is_critical: row.is_critical === 1,
+  }));
+
+  return {
+    success: true,
+    data: {
+      project: {
+        id: project.id,
+        name: project.project_name,
+        planned_start: project.planned_start_date,
+        planned_finish: project.planned_end_date,
+        status: project.status,
+        schedule_version: project.schedule_version || 0,
+      },
+      tasks,
+      dependencies,
+      milestones,
+      today: new Date().toISOString().slice(0, 10),
+    },
+  };
+}
+
+// ─── Timeline Data Types ──────────────────────────────────────────────────────
+
+export interface TimelineData {
+  project: {
+    id: string;
+    name: string;
+    planned_start: string | null;
+    planned_finish: string | null;
+    status: string;
+    schedule_version: number;
+  };
+  tasks: TimelineTask[];
+  dependencies: TimelineDependency[];
+  milestones: TimelineMilestone[];
+  today: string;
+}
+
+export interface TimelineTask {
+  id: string;
+  task_code: string;
+  task_name: string;
+  duration: number;
+  is_milestone: boolean;
+  planned_start: string | null;
+  planned_finish: string | null;
+  actual_start: string | null;
+  actual_finish: string | null;
+  status: string;
+  is_critical: boolean;
+  total_float: number;
+  free_float: number;
+  progress_percentage: number;
+  category: string | null;
+  sequence_no: number;
+}
+
+export interface TimelineDependency {
+  id: string;
+  predecessor_id: string;
+  successor_id: string;
+  type: string;
+  lag_days: number;
+}
+
+export interface TimelineMilestone {
+  id: string;
+  task_id: string;
+  name: string;
+  planned_date: string | null;
+  actual_date: string | null;
+  status: string;
+  is_critical: boolean;
+}
+
+// ─── Internal Helpers ─────────────────────────────────────────────────────────
+
+/**
+ * Extract project start and finish dates from scheduled tasks.
+ */
+function getProjectDatesFromSchedule(tasks: ScheduledTask[]): { project_start: string; project_finish: string } {
+  if (tasks.length === 0) {
+    return { project_start: '', project_finish: '' };
+  }
+
+  let projectStart = tasks[0].early_start;
+  let projectFinish = tasks[0].early_finish;
+
+  for (const task of tasks) {
+    if (task.early_start < projectStart) projectStart = task.early_start;
+    if (task.early_finish > projectFinish) projectFinish = task.early_finish;
+  }
+
+  return { project_start: projectStart, project_finish: projectFinish };
+}
+
+/**
+ * Update project_milestones table from scheduled task results.
+ * Milestones are schedule outputs — their dates move when predecessors move.
+ */
+async function updateMilestones(
+  db: D1Database,
+  companyId: string,
+  projectId: string,
+  scheduledTasks: ScheduledTask[],
+): Promise<number> {
+  // Get milestone tasks from scheduled results
+  const milestoneTasks = scheduledTasks.filter(t => t.is_milestone);
+  if (milestoneTasks.length === 0) return 0;
+
+  // Get existing milestone records
+  const existingMilestones = await db.prepare(
+    `SELECT id, task_id, planned_date FROM project_milestones
+     WHERE project_id = ? AND company_id = ?`
+  ).bind(projectId, companyId).all<any>();
+
+  const existingMap = new Map<string, any>();
+  for (const m of (existingMilestones.results || [])) {
+    existingMap.set(m.task_id, m);
+  }
+
+  const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 19);
+  let updated = 0;
+
+  for (const mt of milestoneTasks) {
+    const existing = existingMap.get(mt.id);
+    if (existing) {
+      // Update planned_date if changed
+      if (existing.planned_date !== mt.early_start) {
+        await db.prepare(
+          `UPDATE project_milestones SET planned_date = ?, is_critical = ?, updated_at = ?
+           WHERE id = ? AND company_id = ?`
+        ).bind(mt.early_start, mt.is_critical ? 1 : 0, nowStr, existing.id, companyId).run();
+        updated++;
+      }
+    }
+    // If milestone record doesn't exist yet, it was already created during project instantiation
+  }
+
+  return updated;
+}

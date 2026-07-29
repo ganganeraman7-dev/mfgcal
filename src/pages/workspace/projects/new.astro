@@ -13,7 +13,39 @@ let error = '';
 
 if (!db) { error = 'Database connection unavailable'; }
 
-const customers = db ? await db.prepare("SELECT id, company_name FROM customers WHERE company_id = ? ORDER BY company_name").bind(user.company_id).all<any>() : { results: [] };
+// Load calendars (required for project creation)
+let calendars: any[] = [];
+try {
+  const calRes = await db.prepare(
+    "SELECT id, calendar_code, calendar_name, is_default FROM calendar_master WHERE company_id = ? AND is_active = 1 ORDER BY is_default DESC, calendar_name"
+  ).bind(user.company_id).all<any>();
+  calendars = calRes.results || [];
+} catch {}
+
+// Load customers (required for project creation — Project-First architecture)
+let customers: any[] = [];
+try {
+  const custRes = await db.prepare(
+    "SELECT id, company_name FROM customers WHERE company_id = ? AND health_status = 'active' ORDER BY company_name"
+  ).bind(user.company_id).all<any>();
+  customers = custRes.results || [];
+} catch {
+  try {
+    const custRes = await db.prepare(
+      "SELECT id, company_name FROM customers WHERE company_id = ? ORDER BY company_name"
+    ).bind(user.company_id).all<any>();
+    customers = custRes.results || [];
+  } catch {}
+}
+
+// Load project templates (optional - for template-based creation)
+let templates: any[] = [];
+try {
+  const tplRes = await db.prepare(
+    "SELECT id, template_name, description FROM project_templates WHERE company_id = ? AND is_active = 1 ORDER BY template_name"
+  ).bind(user.company_id).all<any>();
+  templates = tplRes.results || [];
+} catch {}
 
 // Load departments and users for Step 2 (Team Configuration)
 let departments: any[] = [];
@@ -35,13 +67,8 @@ try {
 
 /**
  * Dynamically resolve department → access_type.
- * Uses the canonical mapping from template-service to handle both legacy
- * departments (BD→business_development) and dynamic ones (MOLD_ENGINEER→mold_engineer).
  */
 function deptToAccessType(dept: any): string {
-  // Derive access_type from department_name (same logic as template-service)
-  const derived = toAccessType(dept.department_name);
-  // Apply canonical mapping (e.g., 'costing' → 'customer_pricing')
   return resolveCanonicalAccessType(dept.department_name);
 }
 
@@ -50,10 +77,7 @@ function usersForDepartment(dept: any): any[] {
   const accessType = deptToAccessType(dept);
   if (!accessType) return [];
   const filtered = users.filter((u: any) => {
-    // Primary: match by access_type (the single source of truth after refactor)
     if (u.access_type === accessType) return true;
-    // Secondary: also match the raw derived code (handles edge cases where
-    // canonical mapping doesn't apply, e.g. 'mold_engineer' stays 'mold_engineer')
     const rawDerived = toAccessType(dept.department_name);
     if (rawDerived !== accessType && u.access_type === rawDerived) return true;
     return false;
@@ -61,41 +85,93 @@ function usersForDepartment(dept: any): any[] {
   return filtered;
 }
 
-if (Astro.request.method === 'POST') {
-  const form = await Astro.request.formData();
-  const name = form.get('name')?.toString().trim() || '';
-  const description = form.get('description')?.toString().trim() || '';
-  const customer_id = form.get('customer_id')?.toString() || null;
-  const status = form.get('status')?.toString() || 'active';
+/** Generate next project number */
+async function getNextProjectNumber(): Promise<string> {
+  const year = new Date().getFullYear();
+  try {
+    const existing = await db.prepare(
+      "SELECT id, last_number FROM project_number_sequences WHERE company_id = ? AND year = ?"
+    ).bind(user.company_id, year).first<any>();
 
-  if (!name) {
-    error = 'Project name is required.';
-  } else {
-    const id = crypto.randomUUID();
-    await db.prepare("INSERT INTO projects (id, user_id, company_id, customer_id, name, description, status) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .bind(id, user.id, user.company_id, customer_id, name, description || null, status).run();
-    await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'created', 'project', ?, ?)")
-      .bind(crypto.randomUUID(), user.id, id, `Created project "${name}"`).run();
-
-    // Save team mappings if provided
-    let teamSaved = false;
-    for (const dept of departments) {
-      const primaryId = form.get(`primary_${dept.id}`)?.toString();
-      const backupId = form.get(`backup_${dept.id}`)?.toString() || null;
-      if (primaryId) {
-        await db.prepare("INSERT INTO project_team_mappings (id, company_id, project_id, department_id, primary_owner_id, backup_owner_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, datetime('now'))")
-          .bind(crypto.randomUUID(), user.company_id, id, dept.id, primaryId, backupId || null).run();
-        teamSaved = true;
-      }
+    let nextNumber: number;
+    if (existing) {
+      nextNumber = existing.last_number + 1;
+      await db.prepare(
+        "UPDATE project_number_sequences SET last_number = ?, updated_at = datetime('now') WHERE id = ?"
+      ).bind(nextNumber, existing.id).run();
+    } else {
+      nextNumber = 1;
+      await db.prepare(
+        "INSERT INTO project_number_sequences (id, company_id, year, last_number, updated_at) VALUES (?, ?, ?, ?, datetime('now'))"
+      ).bind(crypto.randomUUID(), user.company_id, year, nextNumber).run();
     }
-    if (teamSaved) {
-      await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'team_updated', 'project', ?, ?)")
-        .bind(crypto.randomUUID(), user.id, id, `Configured team for "${name}"`).run();
-    }
-
-    return Astro.redirect(`/workspace/projects/${id}`);
+    return `PRJ-${year}-${String(nextNumber).padStart(5, '0')}`;
+  } catch {
+    // Fallback: timestamp-based
+    return `PRJ-${year}-${String(Date.now()).slice(-5)}`;
   }
 }
+
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const project_name = form.get('project_name')?.toString().trim() || '';
+  const description = form.get('description')?.toString().trim() || '';
+  const customer_id = form.get('customer_id')?.toString() || '';
+  const calendar_id = form.get('calendar_id')?.toString() || '';
+  const status = form.get('status')?.toString() || 'planning';
+  const source_template_id = form.get('source_template_id')?.toString() || null;
+
+
+  if (!project_name) {
+    error = 'Project name is required.';
+  } else if (!customer_id) {
+    error = 'Customer is required. Every project must be associated with a customer.';
+  } else if (!calendar_id) {
+    error = 'A working calendar must be selected.';
+  } else {
+    const id = crypto.randomUUID();
+    const project_number = await getNextProjectNumber();
+
+    try {
+      await db.prepare(
+        `INSERT INTO projects (id, company_id, project_number, project_name, description, customer_id, source_template_id, calendar_id, status, created_by, updated_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        id, user.company_id, project_number, project_name,
+        description || null, customer_id, source_template_id, calendar_id,
+        status, user.id, user.id
+      ).run();
+
+      await db.prepare(
+        "INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'created', 'project', ?, ?)"
+      ).bind(crypto.randomUUID(), user.id, id, `Created project "${project_name}" (${project_number})`).run();
+
+      // Save team mappings if provided
+      let teamSaved = false;
+      for (const dept of departments) {
+        const primaryId = form.get(`primary_${dept.id}`)?.toString();
+        const backupId = form.get(`backup_${dept.id}`)?.toString() || null;
+        if (primaryId) {
+          await db.prepare(
+            "INSERT INTO project_team_mappings (id, company_id, project_id, department_id, primary_owner_id, backup_owner_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, datetime('now'))"
+          ).bind(crypto.randomUUID(), user.company_id, id, dept.id, primaryId, backupId || null).run();
+          teamSaved = true;
+        }
+      }
+      if (teamSaved) {
+        await db.prepare(
+          "INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'team_updated', 'project', ?, ?)"
+        ).bind(crypto.randomUUID(), user.id, id, `Configured team for "${project_name}"`).run();
+      }
+
+      return Astro.redirect(`/workspace/projects/${id}`);
+    } catch (e: any) {
+      error = `Failed to create project: ${e.message || 'Unknown error'}`;
+    }
+  }
+}
+
+const defaultCalendar = calendars.find((c: any) => c.is_default);
 ---
 
 <WorkspaceLayout title="New Project" user={user}>
@@ -107,6 +183,13 @@ if (Astro.request.method === 'POST') {
     </div>
 
     {error && <div class="mb-4 p-3 bg-danger/10 border border-danger/30 rounded-lg text-sm text-danger">{error}</div>}
+
+    {calendars.length === 0 && (
+      <div class="mb-4 p-4 bg-warning/10 border border-warning/30 rounded-lg">
+        <p class="text-sm text-warning font-medium">No calendars configured</p>
+        <p class="text-xs text-text-muted mt-1">A working calendar is required to create projects. Please configure one in <a href="/workspace/settings/" class="text-primary hover:underline">Settings</a> first.</p>
+      </div>
+    )}
 
     <form method="POST" class="space-y-6">
       {/* Step Indicators */}
@@ -125,29 +208,75 @@ if (Astro.request.method === 'POST') {
       {/* Step 1: Project Information */}
       <div id="step-1" class="bg-surface-card border border-border rounded-xl p-6 space-y-4">
         <h2 class="text-sm font-semibold mb-2">Step 1: Project Information</h2>
+
         <div>
-          <label for="name" class="block text-sm font-medium mb-1.5">Project Name *</label>
-          <input type="text" id="name" name="name" required class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" placeholder="e.g., Brake Housing Assembly" />
-        </div>
-        <div>
-          <label for="customer_id" class="block text-sm font-medium mb-1.5">Customer</label>
-          <select id="customer_id" name="customer_id" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors">
-            <option value="">No customer</option>
-            {customers.results.map((c: any) => <option value={c.id}>{c.company_name}</option>)}
+          <label for="customer_id" class="block text-sm font-medium mb-1.5">Customer *</label>
+          <select id="customer_id" name="customer_id" required class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors">
+            {customers.length === 0 ? (
+              <option value="">No customers available</option>
+            ) : (
+              <>
+                <option value="">Select customer</option>
+                {customers.map((c: any) => (
+                  <option value={c.id}>{c.company_name}</option>
+                ))}
+              </>
+            )}
           </select>
+          <p class="text-xs text-text-muted mt-1">Every project must be associated with a customer. <a href="/workspace/customers/" class="text-primary hover:underline">Manage Customers</a></p>
         </div>
+
+        <div>
+          <label for="project_name" class="block text-sm font-medium mb-1.5">Project Name *</label>
+          <input type="text" id="project_name" name="project_name" required class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" placeholder="e.g., Brake Housing Assembly" />
+        </div>
+
+        <div>
+          <label for="calendar_id" class="block text-sm font-medium mb-1.5">Working Calendar *</label>
+          <select id="calendar_id" name="calendar_id" required class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors">
+            {calendars.length === 0 ? (
+              <option value="">No calendars available</option>
+            ) : (
+              <>
+                <option value="">Select calendar</option>
+                {calendars.map((c: any) => (
+                  <option value={c.id} selected={c.is_default === 1}>{c.calendar_name}{c.is_default ? ' (Default)' : ''}</option>
+                ))}
+              </>
+            )}
+          </select>
+          <p class="text-xs text-text-muted mt-1">Determines working days for scheduling tasks.</p>
+        </div>
+
+        {templates.length > 0 && (
+          <div>
+            <label for="source_template_id" class="block text-sm font-medium mb-1.5">Project Template</label>
+            <select id="source_template_id" name="source_template_id" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors">
+              <option value="">No template (blank project)</option>
+              {templates.map((t: any) => (
+                <option value={t.id}>{t.template_name}</option>
+              ))}
+            </select>
+            <p class="text-xs text-text-muted mt-1">Optional. Pre-fills tasks and milestones from the template.</p>
+          </div>
+        )}
+
+
+
         <div>
           <label for="description" class="block text-sm font-medium mb-1.5">Description</label>
           <textarea id="description" name="description" rows="3" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none" placeholder="Project details..."></textarea>
         </div>
+
         <div>
           <label for="status" class="block text-sm font-medium mb-1.5">Status</label>
-          <select id="status" name="status" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors">
-            <option value="active">Active</option>
-            <option value="on_hold">On Hold</option>
-            <option value="completed">Completed</option>
+          <select id="status" name="status" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" disabled>
+            <option value="planning" selected>Planning</option>
           </select>
+          <input type="hidden" name="status" value="planning" />
+          <p class="text-xs text-text-muted mt-1">New projects start in Planning. Execution begins after an RFQ is Won.</p>
         </div>
+
         <div class="flex gap-3 pt-2">
           <button type="button" id="next-step-btn" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">
             Next: Configure Team →
@@ -227,24 +356,31 @@ if (Astro.request.method === 'POST') {
   const step2 = document.getElementById('step-2')!;
   const nextBtn = document.getElementById('next-step-btn')!;
   const prevBtn = document.getElementById('prev-step-btn')!;
-  const indicator1 = document.getElementById('step-indicator-1')!;
-  const indicator2 = document.getElementById('step-indicator-2')!;
   const step2Badge = document.getElementById('step-2-badge')!;
   const step2Label = document.getElementById('step-2-label')!;
-  const nameInput = document.getElementById('name') as HTMLInputElement;
+  const customerInput = document.getElementById('customer_id') as HTMLSelectElement;
+  const nameInput = document.getElementById('project_name') as HTMLInputElement;
+  const calendarInput = document.getElementById('calendar_id') as HTMLSelectElement;
   const teamValidationMsg = document.getElementById('team-validation-msg')!;
 
   nextBtn.addEventListener('click', () => {
-    // Validate Step 1
+    if (!customerInput.value) {
+      customerInput.focus();
+      customerInput.reportValidity();
+      return;
+    }
     if (!nameInput.value.trim()) {
       nameInput.focus();
       nameInput.reportValidity();
       return;
     }
-    // Move to Step 2
+    if (!calendarInput.value) {
+      calendarInput.focus();
+      calendarInput.reportValidity();
+      return;
+    }
     step1.classList.add('hidden');
     step2.classList.remove('hidden');
-    // Update indicators
     step2Badge.classList.remove('bg-surface-elevated', 'border-border', 'text-text-muted');
     step2Badge.classList.add('bg-primary', 'text-white');
     step2Label.classList.remove('text-text-muted');
@@ -254,14 +390,12 @@ if (Astro.request.method === 'POST') {
   prevBtn.addEventListener('click', () => {
     step2.classList.add('hidden');
     step1.classList.remove('hidden');
-    // Reset indicators
     step2Badge.classList.add('bg-surface-elevated', 'border-border', 'text-text-muted');
     step2Badge.classList.remove('bg-primary', 'text-white');
     step2Label.classList.add('text-text-muted');
     step2Label.classList.remove('text-text');
   });
 
-  // Team validation: show/hide warning based on whether all departments have primary owners
   const primarySelects = document.querySelectorAll('.team-primary') as NodeListOf<HTMLSelectElement>;
   function checkTeamCompleteness() {
     const total = primarySelects.length;

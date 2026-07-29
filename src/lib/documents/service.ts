@@ -27,6 +27,8 @@ export interface UploadInput {
   rfq_id?: string;
   revision_id?: string;
   department_id?: string;
+  project_id?: string;
+  activity_id?: string;
   category: FileCategory;
   upload_reason?: string;
   linked_rfq_revision_id?: string;
@@ -35,6 +37,8 @@ export interface UploadInput {
 export interface DocumentRecord {
   id: string;
   rfq_id: string | null;
+  project_id: string | null;
+  activity_id: string | null;
   category: FileCategory;
   file_name: string;
   original_name: string;
@@ -62,6 +66,8 @@ export interface SearchFilters {
   company_id: string;
   search?: string;
   rfq_id?: string;
+  project_id?: string;
+  activity_id?: string;
   customer_id?: string;
   category?: string;
   department_id?: string;
@@ -101,23 +107,39 @@ export async function uploadDocument(
   const ext = file.name.split('.').pop()?.toLowerCase() || '';
   const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
 
+  // Determine storage scope: rfq, project, activity, or general
+  const scope = input.activity_id ? `activity/${input.activity_id}` :
+                input.project_id ? `project/${input.project_id}` :
+                input.rfq_id ? input.rfq_id : '_general';
+
   // Generate unique storage path (never overwrite)
-  const storagePath = `docs/${companyId}/${input.rfq_id || '_general'}/${docId}_v1.${ext}`;
+  const storagePath = `docs/${companyId}/${scope}/${docId}_v1.${ext}`;
 
   // Compute checksum
   const arrayBuf = await file.arrayBuffer();
   const hashBuf = await crypto.subtle.digest('SHA-256', arrayBuf);
   const checksum = Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
 
-  // Check if this is a new version of existing file (same name + rfq)
-  const existing = input.rfq_id ? await db.prepare(
-    `SELECT id, current_version FROM documents WHERE company_id = ? AND rfq_id = ? AND original_name = ? AND is_locked = 0`
-  ).bind(companyId, input.rfq_id, file.name).first<{ id: string; current_version: number }>() : null;
+  // Check if this is a new version of existing file (same name + same scope)
+  let existing: { id: string; current_version: number } | null = null;
+  if (input.rfq_id) {
+    existing = await db.prepare(
+      `SELECT id, current_version FROM documents WHERE company_id = ? AND rfq_id = ? AND original_name = ? AND is_locked = 0`
+    ).bind(companyId, input.rfq_id, file.name).first<{ id: string; current_version: number }>();
+  } else if (input.activity_id) {
+    existing = await db.prepare(
+      `SELECT id, current_version FROM documents WHERE company_id = ? AND activity_id = ? AND original_name = ? AND is_locked = 0`
+    ).bind(companyId, input.activity_id, file.name).first<{ id: string; current_version: number }>();
+  } else if (input.project_id) {
+    existing = await db.prepare(
+      `SELECT id, current_version FROM documents WHERE company_id = ? AND project_id = ? AND activity_id IS NULL AND original_name = ? AND is_locked = 0`
+    ).bind(companyId, input.project_id, file.name).first<{ id: string; current_version: number }>();
+  }
 
   if (existing) {
     // New version of existing document
     const nextVersion = existing.current_version + 1;
-    const versionPath = `docs/${companyId}/${input.rfq_id}/${existing.id}_v${nextVersion}.${ext}`;
+    const versionPath = `docs/${companyId}/${scope}/${existing.id}_v${nextVersion}.${ext}`;
 
     await storage.put(versionPath, arrayBuf, { httpMetadata: { contentType: file.type } });
 
@@ -137,12 +159,12 @@ export async function uploadDocument(
   await storage.put(storagePath, arrayBuf, { httpMetadata: { contentType: file.type } });
 
   await db.batch([
-    db.prepare(`INSERT INTO documents (id, company_id, rfq_id, revision_id, department_id, category, file_name, original_name, file_extension, mime_type, file_size, checksum, storage_path, current_version, uploaded_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`)
-      .bind(docId, companyId, input.rfq_id || null, input.revision_id || null, input.department_id || null, input.category, `${file.name}`, file.name, ext, file.type, file.size, checksum, storagePath, userId, ts, ts),
+    db.prepare(`INSERT INTO documents (id, company_id, rfq_id, revision_id, department_id, project_id, activity_id, category, file_name, original_name, file_extension, mime_type, file_size, checksum, storage_path, current_version, uploaded_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`)
+      .bind(docId, companyId, input.rfq_id || null, input.revision_id || null, input.department_id || null, input.project_id || null, input.activity_id || null, input.category, `${file.name}`, file.name, ext, file.type, file.size, checksum, storagePath, userId, ts, ts),
     db.prepare(`INSERT INTO document_versions (id, document_id, company_id, version_number, file_size, checksum, storage_path, uploaded_by, upload_reason, linked_rfq_revision_id, created_at) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(versionId, docId, companyId, file.size, checksum, storagePath, userId, input.upload_reason || null, input.linked_rfq_revision_id || null, ts),
     db.prepare(`INSERT INTO document_activity_logs (id, company_id, document_id, action, details, performed_by, ip_address, performed_at) VALUES (?, ?, ?, 'uploaded', ?, ?, ?, ?)`)
-      .bind(crypto.randomUUID(), companyId, docId, JSON.stringify({ category: input.category, size: file.size }), userId, ip, ts),
+      .bind(crypto.randomUUID(), companyId, docId, JSON.stringify({ category: input.category, size: file.size, project_id: input.project_id || null, activity_id: input.activity_id || null }), userId, ip, ts),
   ]);
 
   return { document_id: docId, version: 1, storage_path: storagePath };
@@ -189,6 +211,8 @@ export async function searchDocuments(db: D1Database, filters: SearchFilters): P
   const params: any[] = [filters.company_id];
 
   if (filters.rfq_id) { where += ' AND d.rfq_id = ?'; params.push(filters.rfq_id); }
+  if (filters.project_id) { where += ' AND d.project_id = ?'; params.push(filters.project_id); }
+  if (filters.activity_id) { where += ' AND d.activity_id = ?'; params.push(filters.activity_id); }
   if (filters.category) { where += ' AND d.category = ?'; params.push(filters.category); }
   if (filters.department_id) { where += ' AND d.department_id = ?'; params.push(filters.department_id); }
   if (filters.revision_id) { where += ' AND d.revision_id = ?'; params.push(filters.revision_id); }
@@ -268,4 +292,116 @@ function formatBytes(bytes: number): string {
   if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
   if (bytes < 1073741824) return `${(bytes / 1048576).toFixed(1)} MB`;
   return `${(bytes / 1073741824).toFixed(2)} GB`;
+}
+
+// ============================================================
+// DELETE (with audit + permission check)
+// ============================================================
+
+/**
+ * Delete a document and all its versions from storage and database.
+ * Only admin/management can delete. Logs the action in document_activity_logs.
+ */
+export async function deleteDocument(
+  db: D1Database, storage: R2Bucket,
+  documentId: string, userId: string, userRole: string, companyId: string, ip: string
+): Promise<{ success: boolean; error?: string }> {
+  // Permission check: only admin and management can delete
+  if (!['admin', 'management'].includes(userRole)) {
+    return { success: false, error: 'Delete restricted to Admin and Management only.' };
+  }
+
+  const doc = await db.prepare(`SELECT * FROM documents WHERE id = ? AND company_id = ?`).bind(documentId, companyId).first<any>();
+  if (!doc) return { success: false, error: 'Document not found.' };
+
+  // Get all versions for storage cleanup
+  const { results: versions } = await db.prepare(
+    `SELECT storage_path FROM document_versions WHERE document_id = ? AND company_id = ?`
+  ).bind(documentId, companyId).all<{ storage_path: string }>();
+
+  // Delete from R2 storage (all versions)
+  const deletePaths = (versions || []).map(v => v.storage_path).filter(Boolean);
+  if (doc.storage_path && !deletePaths.includes(doc.storage_path)) {
+    deletePaths.push(doc.storage_path);
+  }
+  for (const path of deletePaths) {
+    try { await storage.delete(path); } catch { /* best effort */ }
+  }
+
+  const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
+
+  // Log deletion before removing the record
+  await db.prepare(
+    `INSERT INTO document_activity_logs (id, company_id, document_id, action, details, performed_by, ip_address, performed_at) VALUES (?, ?, ?, 'deleted', ?, ?, ?, ?)`
+  ).bind(crypto.randomUUID(), companyId, documentId, JSON.stringify({ file_name: doc.original_name, category: doc.category, versions: doc.current_version }), userId, ip, ts).run();
+
+  // Delete database records (cascading: versions, downloads, approvals, tags via FK)
+  await db.batch([
+    db.prepare(`DELETE FROM document_tags WHERE document_id = ? AND company_id = ?`).bind(documentId, companyId),
+    db.prepare(`DELETE FROM document_approvals WHERE document_id = ? AND company_id = ?`).bind(documentId, companyId),
+    db.prepare(`DELETE FROM document_downloads WHERE document_id = ? AND company_id = ?`).bind(documentId, companyId),
+    db.prepare(`DELETE FROM document_versions WHERE document_id = ? AND company_id = ?`).bind(documentId, companyId),
+    db.prepare(`DELETE FROM documents WHERE id = ? AND company_id = ?`).bind(documentId, companyId),
+  ]);
+
+  return { success: true };
+}
+
+// ============================================================
+// DOCUMENT COUNTS (for project/activity display)
+// ============================================================
+
+/**
+ * Get document count for a specific project (project-level only, excludes activity documents).
+ */
+export async function getProjectDocumentCount(db: D1Database, companyId: string, projectId: string): Promise<number> {
+  const result = await db.prepare(
+    `SELECT COUNT(*) as cnt FROM documents WHERE company_id = ? AND project_id = ? AND activity_id IS NULL`
+  ).bind(companyId, projectId).first<{ cnt: number }>();
+  return result?.cnt || 0;
+}
+
+/**
+ * Get document counts for multiple activities in a single query (batch).
+ * Returns a map of activity_id → document count.
+ */
+export async function getActivityDocumentCounts(
+  db: D1Database, companyId: string, activityIds: string[]
+): Promise<Record<string, number>> {
+  if (activityIds.length === 0) return {};
+
+  const placeholders = activityIds.map(() => '?').join(',');
+  const { results } = await db.prepare(
+    `SELECT activity_id, COUNT(*) as cnt FROM documents WHERE company_id = ? AND activity_id IN (${placeholders}) GROUP BY activity_id`
+  ).bind(companyId, ...activityIds).all<{ activity_id: string; cnt: number }>();
+
+  const counts: Record<string, number> = {};
+  for (const id of activityIds) counts[id] = 0;
+  for (const row of results || []) {
+    counts[row.activity_id] = row.cnt;
+  }
+  return counts;
+}
+
+/**
+ * Get a single document's metadata for preview purposes.
+ */
+export async function getDocumentDetail(
+  db: D1Database, documentId: string, companyId: string
+): Promise<DocumentRecord | null> {
+  return await db.prepare(
+    `SELECT * FROM documents WHERE id = ? AND company_id = ?`
+  ).bind(documentId, companyId).first<DocumentRecord>();
+}
+
+/**
+ * Record a preview action in the audit log.
+ */
+export async function logPreview(
+  db: D1Database, documentId: string, userId: string, companyId: string, ip: string
+): Promise<void> {
+  const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
+  await db.prepare(
+    `INSERT INTO document_activity_logs (id, company_id, document_id, action, details, performed_by, ip_address, performed_at) VALUES (?, ?, ?, 'previewed', ?, ?, ?, ?)`
+  ).bind(crypto.randomUUID(), companyId, documentId, JSON.stringify({ user_id: userId }), userId, ip, ts).run();
 }

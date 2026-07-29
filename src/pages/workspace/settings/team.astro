@@ -6,6 +6,7 @@ import { canManageTeam, resolveAccessType, type AccessType } from '../../../lib/
 import { logAudit, getClientIp } from '../../../lib/audit';
 import { invalidateAllSessions } from '../../../lib/auth';
 import { getTeamAssignableRoles, validateTeamAccessType, getAccessTypeLabelsMap } from '../../../lib/team-departments';
+import { CANONICAL_ACCESS_TYPE_MAP } from '../../../lib/workflow/template-service';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
@@ -35,40 +36,67 @@ if (Astro.request.method === 'POST') {
 
         // Sync department_id: find the matching department row for this access_type.
         // The department_code (uppercase) corresponds to access_type (lowercase).
-        // Use resolveCanonicalAccessType to handle canonical mappings (e.g., customer_pricing → PRICING).
+        // Handle canonical mappings dynamically: e.g., access_type 'customer_pricing' may map to
+        // departments named 'Commercial', 'Costing', 'Pricing', etc.
+        //
+        // Build reverse map from CANONICAL_ACCESS_TYPE_MAP: access_type → all dept names that resolve to it.
+        const reverseCanonical: Record<string, string[]> = {};
+        for (const [name, canonical] of Object.entries(CANONICAL_ACCESS_TYPE_MAP)) {
+          if (!reverseCanonical[canonical]) reverseCanonical[canonical] = [];
+          reverseCanonical[canonical].push(name);
+        }
+        const candidateNames = reverseCanonical[newAccessType] || [newAccessType];
+
         let matchingDeptId: string | null = null;
+        let matchedDeptName: string | null = null;
         try {
-          // First try: match by department_code (case-insensitive compare to access_type)
-          const deptRow = await db.prepare(
-            `SELECT id, department_name FROM departments WHERE company_id = ? AND is_active = 1 AND LOWER(department_code) = ?`
-          ).bind(user.company_id, newAccessType).first<{ id: string; department_name: string }>();
-          if (deptRow) {
-            matchingDeptId = deptRow.id;
-          } else {
-            // Fallback: match by department_name derived access_type
-            const allDepts = await db.prepare(
-              `SELECT id, department_name, department_code FROM departments WHERE company_id = ? AND is_active = 1`
-            ).bind(user.company_id).all<{ id: string; department_name: string; department_code: string }>();
-            for (const d of allDepts.results || []) {
-              const deptAccessType = d.department_name.toLowerCase().replace(/\s+/g, '_');
-              if (deptAccessType === newAccessType || d.department_code.toLowerCase() === newAccessType) {
-                matchingDeptId = d.id;
-                break;
-              }
+          const allDepts = await db.prepare(
+            `SELECT id, department_name, department_code FROM departments WHERE company_id = ? AND is_active = 1`
+          ).bind(user.company_id).all<{ id: string; department_name: string; department_code: string }>();
+
+          for (const d of allDepts.results || []) {
+            const deptCode = d.department_code.toLowerCase();
+            const deptNameNorm = d.department_name.toLowerCase().replace(/\s+/g, '_');
+
+            // Direct match: department_code or department_name matches the access_type
+            if (deptCode === newAccessType || deptNameNorm === newAccessType) {
+              matchingDeptId = d.id;
+              matchedDeptName = d.department_name;
+              break;
+            }
+            // Canonical match: department name resolves to this access_type
+            if (candidateNames.includes(deptNameNorm) || candidateNames.includes(deptCode)) {
+              matchingDeptId = d.id;
+              matchedDeptName = d.department_name;
+              break;
             }
           }
         } catch {}
 
-        // Update user: access_type + role + department_id (keeps all in sync)
+        // Fallback display name: derive from the access_type label if no department matched
+        if (!matchedDeptName) {
+          const roleEntry = assignableRoles.find(r => r.code === newAccessType);
+          matchedDeptName = roleEntry?.label || newAccessType.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+        }
+
+        // Update user: access_type + role + department_id + department text (keeps all in sync)
         if (matchingDeptId) {
           try {
-            await db.prepare("UPDATE users SET access_type = ?, role = ?, department_id = ?, updated_at = datetime('now') WHERE id = ?").bind(newAccessType, roleFromAccess, matchingDeptId, targetId).run();
+            await db.prepare("UPDATE users SET access_type = ?, role = ?, department_id = ?, department = ?, updated_at = datetime('now') WHERE id = ?").bind(newAccessType, roleFromAccess, matchingDeptId, matchedDeptName, targetId).run();
           } catch {
             // department_id column may not exist yet (pre-migration 073) — update without it
-            await db.prepare("UPDATE users SET access_type = ?, role = ?, updated_at = datetime('now') WHERE id = ?").bind(newAccessType, roleFromAccess, targetId).run();
+            try {
+              await db.prepare("UPDATE users SET access_type = ?, role = ?, department = ?, updated_at = datetime('now') WHERE id = ?").bind(newAccessType, roleFromAccess, matchedDeptName, targetId).run();
+            } catch {
+              await db.prepare("UPDATE users SET access_type = ?, role = ?, updated_at = datetime('now') WHERE id = ?").bind(newAccessType, roleFromAccess, targetId).run();
+            }
           }
         } else {
-          await db.prepare("UPDATE users SET access_type = ?, role = ?, updated_at = datetime('now') WHERE id = ?").bind(newAccessType, roleFromAccess, targetId).run();
+          try {
+            await db.prepare("UPDATE users SET access_type = ?, role = ?, department = ?, updated_at = datetime('now') WHERE id = ?").bind(newAccessType, roleFromAccess, matchedDeptName, targetId).run();
+          } catch {
+            await db.prepare("UPDATE users SET access_type = ?, role = ?, updated_at = datetime('now') WHERE id = ?").bind(newAccessType, roleFromAccess, targetId).run();
+          }
         }
 
         await logAudit(db, { userId: user.id, userEmail: user.email, action: 'rfq.updated', entityType: 'user', entityId: targetId, oldValue: { access_type: target.access_type }, newValue: { access_type: newAccessType }, ipAddress: getClientIp(Astro.request) });

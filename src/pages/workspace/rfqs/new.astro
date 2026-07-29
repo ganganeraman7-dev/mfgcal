@@ -17,6 +17,8 @@ let errors: Record<string, string> = {};
 let defaultCurrency = 'INR';
 const currencySymbols: Record<string, string> = {INR:'₹',USD:'$',EUR:'€',GBP:'£',AED:'د.إ',SAR:'﷼',AUD:'A$',CAD:'C$',JPY:'¥'};
 let currencySymbol = '₹';
+// Declared outside try block to prevent bundler tree-shaking (used in template)
+const urlProjectId = new URL(Astro.request.url).searchParams.get('project_id') || '';
 
 try {
   user = Astro.locals.user || {};
@@ -30,7 +32,7 @@ try {
   if (!db) { error = 'Database connection unavailable'; }
 
   try { if (db) customers = await db.prepare("SELECT id, company_name FROM customers WHERE company_id = ? AND health_status = 'active' ORDER BY company_name").bind(user.company_id).all<any>(); } catch { try { if (db) customers = await db.prepare("SELECT id, company_name FROM customers WHERE user_id = ? ORDER BY company_name").bind(user.id).all<any>(); } catch {} }
-  try { if (db) projects = await db.prepare("SELECT id, name, customer_id FROM projects WHERE company_id = ? ORDER BY name").bind(user.company_id).all<any>(); } catch { try { if (db) projects = await db.prepare("SELECT id, name, customer_id FROM projects WHERE user_id = ? ORDER BY name").bind(user.id).all<any>(); } catch {} }
+  try { if (db) projects = await db.prepare("SELECT id, project_name, customer_id, company_id FROM projects WHERE company_id = ? AND status NOT IN ('archived','cancelled') ORDER BY project_name").bind(user.company_id).all<any>(); } catch { try { if (db) projects = await db.prepare("SELECT id, project_name, customer_id, company_id FROM projects WHERE company_id = ? ORDER BY project_name").bind(user.company_id).all<any>(); } catch {} }
   try { if (db) { const res = await db.prepare("SELECT id, department_name, default_sla_days FROM departments WHERE company_id = ? AND is_active = 1 ORDER BY sort_order, department_name").bind(user.company_id).all<any>(); departments = res.results || []; } } catch {}
   try { if (db) { const res = await db.prepare("SELECT id, name, manufacturing_process FROM workflow_templates WHERE company_id = ? AND is_active = 1 ORDER BY is_default DESC, name").bind(user.company_id).all<any>(); workflowTemplates = res.results || []; } } catch {}
   try { if (db) { const settings = await db.prepare("SELECT default_currency FROM user_settings WHERE user_id = ?").bind(user.id).first<any>(); defaultCurrency = settings?.default_currency || 'INR'; } } catch {}
@@ -75,6 +77,7 @@ if (Astro.request.method === 'POST') {
 
   // Validation
   if (!isDraft) {
+    if (!project_id) errors.project_id = 'Project is required. Every RFQ must belong to a Project.';
     if (!customer_id) errors.customer_id = 'Customer is required';
   }
 
@@ -219,6 +222,21 @@ if (Astro.request.method === 'POST') {
     // a random PD user. Sends immediate email + in-app notification.
     if (autoAssignedToPd) {
       const handoffTs = new Date().toISOString().replace('T', ' ').slice(0, 19);
+      // Initialize workflow_instances at step 1 (BD) and immediately advance to step 2 (PD).
+      // This ensures workflow_instances.current_step_id is set correctly from the start,
+      // preventing the fallback path in getVisibleActionsDynamic from showing incorrect buttons.
+      try {
+        const { initializeWorkflow, advanceWorkflowStep } = await import('../../../lib/workflow/engine');
+        const wfInstance = await initializeWorkflow(db, id, user.company_id);
+        // Advance from BD (step 1) to PD (step 2)
+        await advanceWorkflowStep(db, id, user.company_id, user.id);
+        // Update rfq.status to 'reviewing' (advanceWorkflowStep sets it to the step UUID;
+        // we need the legacy status code for display consumers)
+        await db.prepare("UPDATE rfqs SET status = 'reviewing' WHERE id = ? AND company_id = ?")
+          .bind(id, user.company_id).run();
+      } catch (wfErr: any) {
+        console.error('[RFQ Create] Workflow initialization failed:', wfErr?.message, { rfqId: id });
+      }
       try { await db.prepare("INSERT INTO rfq_status_history (id, company_id, rfq_id, old_status, new_status, changed_by, change_reason, changed_at) VALUES (?, ?, ?, 'new', 'reviewing', ?, ?, ?)")
         .bind(crypto.randomUUID(), user.company_id, id, user.id, 'RFQ created and assigned to Product Development', handoffTs).run(); } catch {}
       try { await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description, metadata) VALUES (?, ?, 'status_changed', 'rfq', ?, ?, ?)")
@@ -454,11 +472,12 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
               </select>
             </div>
             <div>
-              <label for="project_id" class={labelClass}>Link to Project</label>
-              <select id="project_id" name="project_id" class={inputClass}>
-                <option value="">No project</option>
-                {projects.results.map((p: any) => <option value={p.id} data-customer-id={p.customer_id || ''}>{p.name}</option>)}
+              <label for="project_id" class={labelClass}>Project *</label>
+              <select id="project_id" name="project_id" required class={inputClass}>
+                <option value="">Select project</option>
+                {projects.results.map((p: any) => <option value={p.id} selected={p.id === urlProjectId} data-customer-id={p.customer_id || ''}>{p.project_name}</option>)}
               </select>
+              <p class="text-xs text-text-muted mt-1">Every RFQ must belong to a Project. <a href="/workspace/projects/new/" class="text-primary hover:underline">Create a Project</a></p>
             </div>
           </div>
         </div>
@@ -1506,6 +1525,11 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
     // Also listen to input event for browsers that don't fire change on manual date entry
     tlSubmission.addEventListener('input', () => { if (projectSelectTl?.value && tlSubmission.value) generateTimeline(); });
   }
+  // Re-validate timeline when RFQ received date changes
+  const rfqReceivedInput = document.getElementById('rfq_received_date') as HTMLInputElement;
+  if (rfqReceivedInput) {
+    rfqReceivedInput.addEventListener('change', () => { if (projectSelectTl?.value && tlSubmission?.value) generateTimeline(); });
+  }
 
   // Auto-generate timeline on page load if both project and date are already set
   // (handles page re-render after failed validation)
@@ -1527,12 +1551,21 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
       return;
     }
     tlNoTemplate.classList.add('hidden');
+    tlWarning.classList.add('hidden');
     timelineLoading = true;
     try {
-      // Use the first available template for date calculation (or pass without template for project-based load)
-      const res = await fetch('/workspace/api/timeline', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'calculate_from_project', project_id: projectId, submission_date: submissionDate }) });
+      const rfqReceivedDate = (document.getElementById('rfq_received_date') as HTMLInputElement)?.value || '';
+      const res = await fetch('/workspace/api/timeline', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'calculate_from_project', project_id: projectId, submission_date: submissionDate, rfq_received_date: rfqReceivedDate || undefined }) });
       const data = await res.json();
-      if (data.timeline) { currentTimeline = data.timeline; renderTimeline(); }
+      if (data.timeline) {
+        currentTimeline = data.timeline;
+        renderTimeline();
+        // Show validation warning if dates are before RFQ received date
+        if (data.valid === false && data.error) {
+          tlWarning.textContent = data.error;
+          tlWarning.classList.remove('hidden');
+        }
+      }
       else if (data.error) { tlNoTemplate.textContent = data.error; tlNoTemplate.classList.remove('hidden'); }
     } catch {}
     timelineLoading = false;
@@ -1545,11 +1578,15 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
       const ownerDisplay = step.owner_name
         ? `<span class="font-medium text-text-primary">${step.owner_name}</span>`
         : `<span class="text-text-muted italic">Unassigned</span>`;
+      const activityDisplay = step.activity
+        ? `<span class="text-[11px] text-text-muted block mt-0.5">${step.activity}</span>`
+        : '';
       return `
       <tr class="border-b border-border/50">
         <td class="py-2.5 pr-3">
           <span class="font-medium">${step.department_name}</span>
           ${step.is_parallel ? '<span class="ml-1 text-[10px] px-1.5 py-0.5 bg-blue-500/10 text-blue-400 rounded">parallel</span>' : ''}
+          ${activityDisplay}
           <input type="hidden" name="timeline_dept_id[]" value="${step.department_id}" />
           <input type="hidden" name="timeline_dept_name[]" value="${step.department_name}" />
           <input type="hidden" name="timeline_sequence[]" value="${step.sequence}" />
@@ -1569,7 +1606,7 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
         <td></td>
       </tr>`;
     }).join('');
-    tlTbody.innerHTML += `<tr class="bg-primary/5"><td class="py-2.5 pr-3 font-semibold" colspan="2">Quote Submission</td><td class="py-2.5 font-semibold text-primary" colspan="2">${submissionDate}</td></tr>`;
+    tlTbody.innerHTML += `<tr class="bg-primary/5"><td class="py-2.5 pr-3 font-semibold text-xs text-text-muted" colspan="4">Steps after Quote Submission are post-delivery (customer follow-up, negotiation, final outcome).</td></tr>`;
     bindTimelineEvents();
   }
 
@@ -1675,26 +1712,45 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
   const allProjectOpts = Array.from(projectSelect.options).map(o => ({ value: o.value, text: o.text, customerId: o.dataset.customerId || '' }));
   const allCustomerOpts = Array.from(custSelect.options).map(o => ({ value: o.value, text: o.text }));
 
-  // CASE 1 & 2: Project changed → auto-select or filter customer
-  projectSelect.addEventListener('change', () => {
-    autoMsg.classList.add('hidden');
-    mismatchMsg.classList.add('hidden');
+  // Project-First: When project is selected, auto-set and lock customer
+  function syncCustomerFromProject() {
+    if (autoMsg) autoMsg.classList.add('hidden');
+    if (mismatchMsg) mismatchMsg.classList.add('hidden');
     const opt = projectSelect.selectedOptions[0];
     const projCustomerId = opt?.dataset?.customerId || '';
 
-    // Restore all customer options
-    custSelect.innerHTML = '';
-    allCustomerOpts.forEach(o => { const el = document.createElement('option'); el.value = o.value; el.textContent = o.text; custSelect.appendChild(el); });
+    // Remove any previous hidden customer input
+    const existingHidden = document.getElementById('customer_id_hidden') as HTMLInputElement;
+    if (existingHidden) existingHidden.remove();
 
     if (projCustomerId) {
-      // Project has a linked customer — auto-select it
+      // Auto-select and lock customer inherited from project
       custSelect.value = projCustomerId;
-      autoMsg.classList.remove('hidden');
+      custSelect.disabled = true;
+      // Add hidden input to submit value since disabled selects don't submit
+      const hidden = document.createElement('input');
+      hidden.type = 'hidden';
+      hidden.name = 'customer_id';
+      hidden.id = 'customer_id_hidden';
+      hidden.value = projCustomerId;
+      custSelect.parentElement!.appendChild(hidden);
+      if (autoMsg) {
+        autoMsg.textContent = 'Customer inherited from the selected Project.';
+        autoMsg.classList.remove('hidden');
+      }
     } else {
+      // Project has no customer — allow manual selection
+      custSelect.disabled = false;
       custSelect.value = '';
     }
-    custSelect.dispatchEvent(new Event('change'));
-  });
+  }
+
+  projectSelect.addEventListener('change', syncCustomerFromProject);
+
+  // On page load, if project is pre-selected (via URL param), sync customer
+  if (projectSelect.value) {
+    syncCustomerFromProject();
+  }
 
   // CASE 3: Customer changed → filter projects to that customer (+ unlinked projects)
   custSelect.addEventListener('change', () => {
