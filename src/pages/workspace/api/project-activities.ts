@@ -182,7 +182,13 @@ export const POST: APIRoute = async ({ locals, request }) => {
         new_status: body.new_status,
         notes: body.notes,
       });
-      if (!result.success) return json({ success: false, error: result.error }, 400);
+      if (!result.success) {
+        // Check if it's a dependency-blocked error (structured)
+        if ('code' in result && result.code === 'DEPENDENCY_BLOCKED') {
+          return json(result, 409); // 409 Conflict — dependency constraint violation
+        }
+        return json({ success: false, error: result.error }, 400);
+      }
       return json({ success: true, data: result.data });
     }
 
@@ -195,7 +201,12 @@ export const POST: APIRoute = async ({ locals, request }) => {
         task_id: body.task_id,
         progress_percentage: body.progress_percentage,
       });
-      if (!result.success) return json({ success: false, error: result.error }, 400);
+      if (!result.success) {
+        if ('code' in result && result.code === 'DEPENDENCY_BLOCKED') {
+          return json(result, 409);
+        }
+        return json({ success: false, error: result.error }, 400);
+      }
       return json({ success: true, data: result.data });
     }
 

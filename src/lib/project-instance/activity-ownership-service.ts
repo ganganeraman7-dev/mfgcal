@@ -112,6 +112,368 @@ interface CurrentAssignment {
   assignment_status: string | null;
 }
 
+// ─── Pre-Execution Ownership Validation ───────────────────────────────────────
+
+/**
+ * Validation issue for a single milestone/activity that would become unassigned.
+ */
+export interface OwnershipValidationIssue {
+  milestone_id: string;
+  milestone_name: string;
+  responsible_department_id: string | null;
+  responsible_department_name: string | null;
+  team_mapping_found: boolean;
+  primary_owner_found: boolean;
+  issue: 'missing_department' | 'missing_team_mapping' | 'missing_primary_owner';
+}
+
+/**
+ * Result of pre-execution ownership validation.
+ */
+export interface OwnershipValidationResult {
+  valid: boolean;
+  total_milestones: number;
+  milestones_with_department: number;
+  milestones_with_mapping: number;
+  milestones_with_owner: number;
+  issues: OwnershipValidationIssue[];
+}
+
+/**
+ * Validate ownership configuration before starting execution.
+ *
+ * Checks:
+ * A. Every milestone requiring ownership has responsible_department_id
+ * B. Every responsible department has a Project Team Mapping
+ * C. Every required Project Team Mapping has a Primary Owner
+ *
+ * Returns issues list with exact problems so the UI can display them.
+ * Only milestones with auto_assign enabled (or null = default on) are checked.
+ */
+export async function validatePreExecutionOwnership(
+  db: D1Database,
+  companyId: string,
+  projectId: string,
+  templateId: string
+): Promise<OwnershipValidationResult> {
+  // Get all template milestones for this template that have auto_assign enabled
+  const milestonesResult = await db.prepare(`
+    SELECT
+      ptm.id,
+      ptm.milestone_name,
+      ptm.responsible_department_id,
+      d.department_name
+    FROM project_template_milestones ptm
+    LEFT JOIN departments d ON ptm.responsible_department_id = d.id
+    WHERE ptm.template_id = ?
+      AND (ptm.auto_assign IS NULL OR ptm.auto_assign = 1)
+    ORDER BY ptm.sort_order ASC
+  `).bind(templateId).all<{
+    id: string;
+    milestone_name: string;
+    responsible_department_id: string | null;
+    department_name: string | null;
+  }>();
+
+  const milestones = milestonesResult.results ?? [];
+  const totalMilestones = milestones.length;
+
+  if (totalMilestones === 0) {
+    return {
+      valid: true,
+      total_milestones: 0,
+      milestones_with_department: 0,
+      milestones_with_mapping: 0,
+      milestones_with_owner: 0,
+      issues: [],
+    };
+  }
+
+  // Get all team mappings for this project
+  const mappingsResult = await db.prepare(`
+    SELECT department_id, primary_owner_id
+    FROM project_team_mappings
+    WHERE company_id = ? AND project_id = ?
+  `).bind(companyId, projectId).all<{ department_id: string; primary_owner_id: string | null }>();
+
+  const teamMappings = new Map<string, string | null>();
+  for (const mapping of mappingsResult.results ?? []) {
+    teamMappings.set(mapping.department_id, mapping.primary_owner_id);
+  }
+
+  const issues: OwnershipValidationIssue[] = [];
+  let milestonesWithDepartment = 0;
+  let milestonesWithMapping = 0;
+  let milestonesWithOwner = 0;
+
+  for (const milestone of milestones) {
+    // Check A: has responsible department
+    if (!milestone.responsible_department_id) {
+      issues.push({
+        milestone_id: milestone.id,
+        milestone_name: milestone.milestone_name,
+        responsible_department_id: null,
+        responsible_department_name: null,
+        team_mapping_found: false,
+        primary_owner_found: false,
+        issue: 'missing_department',
+      });
+      continue;
+    }
+
+    milestonesWithDepartment++;
+
+    // Check B: has team mapping for this department
+    const hasMappingEntry = teamMappings.has(milestone.responsible_department_id);
+    if (!hasMappingEntry) {
+      issues.push({
+        milestone_id: milestone.id,
+        milestone_name: milestone.milestone_name,
+        responsible_department_id: milestone.responsible_department_id,
+        responsible_department_name: milestone.department_name,
+        team_mapping_found: false,
+        primary_owner_found: false,
+        issue: 'missing_team_mapping',
+      });
+      continue;
+    }
+
+    milestonesWithMapping++;
+
+    // Check C: team mapping has primary owner
+    const primaryOwnerId = teamMappings.get(milestone.responsible_department_id);
+    if (!primaryOwnerId) {
+      issues.push({
+        milestone_id: milestone.id,
+        milestone_name: milestone.milestone_name,
+        responsible_department_id: milestone.responsible_department_id,
+        responsible_department_name: milestone.department_name,
+        team_mapping_found: true,
+        primary_owner_found: false,
+        issue: 'missing_primary_owner',
+      });
+      continue;
+    }
+
+    milestonesWithOwner++;
+  }
+
+  return {
+    valid: issues.length === 0,
+    total_milestones: totalMilestones,
+    milestones_with_department: milestonesWithDepartment,
+    milestones_with_mapping: milestonesWithMapping,
+    milestones_with_owner: milestonesWithOwner,
+    issues,
+  };
+}
+
+// ─── Repair Existing Active Projects ──────────────────────────────────────────
+
+/**
+ * Safely repair unassigned activities in existing active projects.
+ *
+ * For each unassigned activity:
+ * 1. Look up source_milestone_id → template milestone → responsible_department_id
+ * 2. Find matching project_team_mapping for that department
+ * 3. Assign primary_owner_id if mapping exists
+ * 4. NEVER overwrite manually reassigned activities (assignment_source = 'manual')
+ *
+ * Idempotent: Can be run multiple times safely.
+ *
+ * @returns Summary with counts of repaired, already_assigned, and still_unassigned tasks
+ */
+export async function repairProjectOwnership(
+  db: D1Database,
+  companyId: string,
+  projectId: string,
+  performedBy: string
+): Promise<ServiceResult<{
+  repaired: number;
+  already_assigned: number;
+  still_unassigned: number;
+  skipped_manual: number;
+  details: AutoAssignDetail[];
+}>> {
+  try {
+    // Fetch all tasks that are unassigned or null (never overwrite manual)
+    const tasksResult = await db.prepare(`
+      SELECT
+        pt.id,
+        pt.task_name,
+        pt.task_code,
+        pt.source_milestone_id,
+        pt.assigned_user_id,
+        pt.assignment_source,
+        pt.assignment_status,
+        ptm.responsible_department_id,
+        ptm.auto_assign,
+        d.department_name
+      FROM project_tasks pt
+      LEFT JOIN project_template_milestones ptm ON pt.source_milestone_id = ptm.id
+      LEFT JOIN departments d ON ptm.responsible_department_id = d.id
+      WHERE pt.company_id = ? AND pt.project_id = ?
+      ORDER BY pt.sort_order ASC
+    `).bind(companyId, projectId).all<{
+      id: string;
+      task_name: string;
+      task_code: string;
+      source_milestone_id: string | null;
+      assigned_user_id: string | null;
+      assignment_source: string | null;
+      assignment_status: string | null;
+      responsible_department_id: string | null;
+      auto_assign: number | null;
+      department_name: string | null;
+    }>();
+
+    const tasks = tasksResult.results ?? [];
+
+    // Fetch team mappings for this project
+    const mappingsResult = await db.prepare(`
+      SELECT department_id, primary_owner_id, backup_owner_id
+      FROM project_team_mappings
+      WHERE company_id = ? AND project_id = ?
+    `).bind(companyId, projectId).all<TeamMapping>();
+
+    const teamMappings = new Map<string, TeamMapping>();
+    for (const mapping of mappingsResult.results ?? []) {
+      teamMappings.set(mapping.department_id, mapping);
+    }
+
+    let repaired = 0;
+    let alreadyAssigned = 0;
+    let stillUnassigned = 0;
+    let skippedManual = 0;
+    const details: AutoAssignDetail[] = [];
+    const now = new Date().toISOString();
+    const updateStatements: D1PreparedStatement[] = [];
+    const historyStatements: D1PreparedStatement[] = [];
+
+    for (const task of tasks) {
+      // Skip manually reassigned activities — NEVER overwrite
+      if (task.assignment_source === 'manual') {
+        skippedManual++;
+        details.push({
+          task_id: task.id,
+          task_name: task.task_name,
+          department_name: task.department_name,
+          assigned_user_id: task.assigned_user_id,
+          status: 'skipped',
+          reason: 'Manually reassigned — not overwritten',
+        });
+        continue;
+      }
+
+      // Skip already-assigned activities (assigned_user_id is set and status is assigned/reassigned)
+      if (task.assigned_user_id && (task.assignment_status === 'assigned' || task.assignment_status === 'reassigned')) {
+        alreadyAssigned++;
+        details.push({
+          task_id: task.id,
+          task_name: task.task_name,
+          department_name: task.department_name,
+          assigned_user_id: task.assigned_user_id,
+          status: 'assigned',
+          reason: 'Already assigned',
+        });
+        continue;
+      }
+
+      // No source milestone → can't repair
+      if (!task.source_milestone_id || !task.responsible_department_id) {
+        stillUnassigned++;
+        details.push({
+          task_id: task.id,
+          task_name: task.task_name,
+          department_name: task.department_name,
+          assigned_user_id: null,
+          status: 'unassigned',
+          reason: 'No linked template milestone or responsible department',
+        });
+        continue;
+      }
+
+      // Find team mapping
+      const mapping = teamMappings.get(task.responsible_department_id);
+      const assignedUserId = mapping?.primary_owner_id ?? null;
+
+      if (mapping && assignedUserId) {
+        repaired++;
+
+        updateStatements.push(
+          db.prepare(`
+            UPDATE project_tasks
+            SET assigned_department_id = ?,
+                assigned_department = ?,
+                assigned_user_id = ?,
+                assignment_source = 'auto',
+                assignment_status = 'assigned',
+                updated_at = ?
+            WHERE id = ? AND company_id = ?
+          `).bind(
+            task.responsible_department_id,
+            task.department_name,
+            assignedUserId,
+            now,
+            task.id,
+            companyId
+          )
+        );
+
+        historyStatements.push(
+          db.prepare(`
+            INSERT INTO activity_assignment_history
+              (id, company_id, project_id, task_id, action, to_department_id, to_department_name, to_user_id, reason, performed_by, performed_at)
+            VALUES (?, ?, ?, ?, 'auto_assigned', ?, ?, ?, 'Ownership repair — auto-assigned from team mapping', ?, ?)
+          `).bind(
+            crypto.randomUUID(),
+            companyId,
+            projectId,
+            task.id,
+            task.responsible_department_id,
+            task.department_name,
+            assignedUserId,
+            performedBy,
+            now
+          )
+        );
+
+        details.push({
+          task_id: task.id,
+          task_name: task.task_name,
+          department_name: task.department_name,
+          assigned_user_id: assignedUserId,
+          status: 'assigned',
+          reason: 'Repaired from team mapping',
+        });
+      } else {
+        stillUnassigned++;
+        details.push({
+          task_id: task.id,
+          task_name: task.task_name,
+          department_name: task.department_name,
+          assigned_user_id: null,
+          status: 'unassigned',
+          reason: mapping ? 'No primary owner in team mapping' : 'No team mapping for department',
+        });
+      }
+    }
+
+    // Execute all in a batch
+    if (updateStatements.length > 0 || historyStatements.length > 0) {
+      await db.batch([...updateStatements, ...historyStatements]);
+    }
+
+    return {
+      success: true,
+      data: { repaired, already_assigned: alreadyAssigned, still_unassigned: stillUnassigned, skipped_manual: skippedManual, details },
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unknown error during repair';
+    return { success: false, error: message };
+  }
+}
+
 // ─── Auto-Assignment ──────────────────────────────────────────────────────────
 
 /**

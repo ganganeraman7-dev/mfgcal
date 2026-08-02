@@ -292,7 +292,7 @@ export async function listComments(
   const [countResult, dataResult] = await Promise.all([
     db.prepare(`SELECT COUNT(*) as total FROM project_comments c ${where}`).bind(...params).first<{ total: number }>(),
     db.prepare(
-      `SELECT c.*, u.first_name || ' ' || u.last_name as author_name FROM project_comments c JOIN users u ON c.author_id = u.id ${where} ORDER BY c.created_at DESC LIMIT ? OFFSET ?`
+      `SELECT c.*, u.name as author_name FROM project_comments c JOIN users u ON c.author_id = u.id ${where} ORDER BY c.created_at DESC LIMIT ? OFFSET ?`
     ).bind(...params, limit, offset).all<Comment>(),
   ]);
 
@@ -320,7 +320,7 @@ export async function listComments(
     // Load replies if requested
     if (options.include_replies) {
       const { results: replies } = await db.prepare(
-        `SELECT c.*, u.first_name || ' ' || u.last_name as author_name FROM project_comments c JOIN users u ON c.author_id = u.id WHERE c.parent_comment_id IN (${placeholders}) AND c.company_id = ? AND c.is_deleted = 0 ORDER BY c.created_at ASC`
+        `SELECT c.*, u.name as author_name FROM project_comments c JOIN users u ON c.author_id = u.id WHERE c.parent_comment_id IN (${placeholders}) AND c.company_id = ? AND c.is_deleted = 0 ORDER BY c.created_at ASC`
       ).bind(...commentIds, companyId).all<Comment>();
 
       const replyMap: Record<string, Comment[]> = {};

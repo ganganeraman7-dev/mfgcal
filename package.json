@@ -4,10 +4,12 @@
   "version": "1.0.0",
   "scripts": {
     "dev": "astro dev",
-    "build": "astro build",
+    "build": "astro build && npm run postbuild",
+    "postbuild": "node scripts/copy-css-to-client.mjs",
     "preview": "astro preview",
     "test": "vitest run",
-    "deploy": "astro build && wrangler deploy"
+    "deploy": "npm run postbuild && npm run predeploy && wrangler deploy",
+    "predeploy": "node -e \"const fs=require('fs'),p='dist/client/_astro';if(!fs.existsSync(p)||!fs.readdirSync(p).some(f=>f.endsWith('.css'))){console.error('\\n❌ DEPLOY BLOCKED: No CSS in dist/client/_astro/ — run postbuild first.\\n');process.exit(1)}console.log('✓ CSS verified in dist/client/_astro/')\""
   },
   "dependencies": {
     "@astrojs/cloudflare": "^14.1.4",

@@ -60,7 +60,7 @@ try {
   users = userRes.results || [];
 } catch {
   try {
-    const userRes = await db.prepare("SELECT u.id, u.first_name || ' ' || u.last_name as name, u.email, d.department_name as department, u.access_type FROM users u LEFT JOIN departments d ON u.department_id = d.id WHERE u.company_id = ? AND u.is_active = 1 ORDER BY u.first_name").bind(user.company_id).all<any>();
+    const userRes = await db.prepare("SELECT u.id, u.name, u.email, d.department_name as department, u.access_type FROM users u LEFT JOIN departments d ON u.department_id = d.id WHERE u.company_id = ? AND u.is_active = 1 ORDER BY u.name").bind(user.company_id).all<any>();
     users = userRes.results || [];
   } catch {}
 }

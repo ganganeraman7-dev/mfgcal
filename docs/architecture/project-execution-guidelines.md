@@ -603,3 +603,110 @@ These guidelines are binding rules, not suggestions. Following them ensures:
 5. **Team continuity** — Any developer or AI agent can pick up exactly where another left off.
 
 The architecture documents are living documents. They evolve with every phase. But they always lead implementation — never the other way around.
+
+---
+
+## Project Workspace — Tab Navigation
+
+The Project Detail page (`src/pages/workspace/projects/[id]/index.astro`) is organized as a tabbed workspace. This is the central place where users manage every aspect of a project.
+
+### Tab Structure
+
+| # | Tab | Purpose | Status |
+|---|-----|---------|--------|
+| 1 | **Overview** | High-level project summary: KPI cards, Planned vs Actual, Progress Summary, Milestones, Project Info | Default tab |
+| 2 | **RFQs** | Linked RFQs table with status, values, links to RFQ detail | Active |
+| 3 | **Activities** | Full Activities Grid with filtering, search, status updates, detail drawer | Execution only |
+| 4 | **Timeline** | Gantt chart, zoom controls, critical path toggle, today marker, timeline events | Execution only |
+| 5 | **Documents** | Project documents management (upload/preview/download/delete), Comments section | Execution only |
+| 6 | **Team** | Project team management via project_team_mappings (add/remove/edit members) | Active |
+| 7 | **Dashboard** | Placeholder — "Coming in Phase 7.5" | Placeholder |
+
+### Tab Navigation Requirements
+
+- Sticky tab bar directly below the Project Header
+- Only one tab panel visible at a time (CSS display toggling)
+- URL hash routing: `#overview`, `#rfqs`, `#activities`, `#timeline`, `#documents`, `#team`, `#dashboard`
+- Browser Back/Forward preserves tab state (via `pushState` + `popstate`)
+- Page refresh preserves active tab (reads hash on load)
+- Keyboard accessible: arrow keys navigate tabs, Enter/Space activates
+- Responsive: horizontal scroll on mobile (overflow-x-auto)
+- No page reload on tab switch
+- No additional API calls on tab switch (all data pre-loaded, except Team which lazy-loads)
+
+### Planning vs Execution Tabs
+
+When `project.status === 'planning'`:
+- **Overview** and **RFQs** show full content
+- **Team** shows full content (team can be configured during planning)
+- **Activities**, **Timeline**, **Documents**, **Dashboard** show placeholder message: "Start project execution to access this section."
+
+This prevents users from interacting with execution-only features before the project is activated.
+
+### Performance Rules
+
+- All data is fetched once during SSR page load
+- Tab switching only toggles `display: none/block` on panels
+- No DOM destruction/recreation on tab switch
+- Gantt chart, activities grid, comments, timeline events all retain their state across tab switches
+- Team tab uses lazy loading: data fetched only on first activation
+
+### Fixed Overlays
+
+The Activity Detail Drawer and Document Drawer are `position: fixed` overlays placed OUTSIDE all tab panels. They work regardless of which tab is active.
+
+### Files
+
+| File | Purpose |
+|------|---------|
+| `src/pages/workspace/projects/[id]/index.astro` | Full tabbed workspace UI (single file, ~2360 lines) |
+| `src/pages/workspace/api/project-team.ts` | Team management REST API (GET list/available, POST add/remove/update) |
+
+---
+
+## Project Team Management
+
+The Team tab provides a management interface for the existing `project_team_mappings` table.
+
+### Data Model (Existing — No Changes)
+
+```sql
+CREATE TABLE project_team_mappings (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  department_id TEXT NOT NULL REFERENCES departments(id) ON DELETE CASCADE,
+  primary_owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  backup_owner_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(project_id, department_id)
+);
+```
+
+### API Endpoint
+
+`/workspace/api/project-team`
+
+**GET:**
+- `?project_id=<id>` — List team members (JOIN users + departments for display names, emails, phone, role, status)
+- `?project_id=<id>&available=true` — Get available users and departments for form selects
+
+**POST:**
+- `{ action: "add_member", project_id, department_id, primary_owner_id, backup_owner_id? }` — Add mapping (validates no duplicate department)
+- `{ action: "remove_member", id }` — Remove mapping by ID
+- `{ action: "update_member", id, primary_owner_id?, backup_owner_id?, department_id? }` — Update mapping
+
+### UI Features
+
+- Table display: Department, Primary Owner, Backup Owner, Email, Phone, Role, Status, Actions
+- Add Team Member: inline form with department/user selects, loaded lazily
+- Edit Member: reuses same form with pre-populated values
+- Remove Member: confirmation dialog before deletion
+- Empty state when no members configured
+- Loading state during API calls
+- Permission-gated: edit/remove buttons only shown if user has `projects.edit` permission
+
+### Integration with Activity Ownership
+
+When a team member is added or changed, the Activity Ownership Service (`activity-ownership-service.ts`) uses these mappings during project execution start to auto-assign activities to users based on department. The Team tab allows managing these assignments BEFORE execution begins.

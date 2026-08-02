@@ -27,6 +27,9 @@
  */
 
 import type { ProjectTask, TaskStatus, ServiceResult, PaginatedResult } from './types';
+import { recordTaskStatusEvent, recordTimelineEvent } from './project-timeline-service';
+import type { TimelineEventType } from './project-timeline-service';
+import { recalculateProjectSchedule } from './project-scheduling-service';
 
 // ─── Type Definitions ─────────────────────────────────────────────────────────
 
@@ -96,7 +99,10 @@ export interface ActivityDetail {
   delay_days: number | null;
   schedule_variance_days: number | null;
   can_start: boolean;
+  can_complete: boolean;
   blocking_predecessors: string[];
+  blocking_for_completion: string[];
+  allowed_transitions: TaskStatus[];
 }
 
 /** Dependency information for display */
@@ -159,11 +165,168 @@ const DEFAULT_PAGE = 1;
 const DEFAULT_PER_PAGE = 25;
 const MAX_PER_PAGE = 100;
 
+// ─── Dependency Enforcement Types ─────────────────────────────────────────────
+
+/** Structured error for dependency-blocked execution */
+export interface DependencyBlockedError {
+  success: false;
+  code: 'DEPENDENCY_BLOCKED';
+  error: string;
+  blocking_predecessors: BlockingPredecessorInfo[];
+}
+
+export interface BlockingPredecessorInfo {
+  task_id: string;
+  task_name: string;
+  task_code: string;
+  status: TaskStatus;
+  dependency_type: string;
+  lag_days: number;
+  reason: string;
+}
+
 // ─── Helper: Generate ID ──────────────────────────────────────────────────────
 
 function generateId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(21));
   return Array.from(bytes).map(b => b.toString(36)).join('').slice(0, 21);
+}
+
+// ─── Dependency Enforcement ───────────────────────────────────────────────────
+
+/**
+ * Enforce dependency constraints before allowing a status transition.
+ * Consumes the existing dependency architecture — does NOT duplicate calculations.
+ *
+ * Rules by dependency type:
+ *   FS (Finish-to-Start): Predecessor must be completed/skipped before successor starts
+ *   SS (Start-to-Start): Predecessor must be started (in_progress/completed/skipped) before successor starts
+ *   FF (Finish-to-Finish): Predecessor must be completed/skipped before successor completes
+ *   SF (Start-to-Finish): Predecessor must be started before successor finishes
+ *
+ * @returns null if no blocking dependencies, or a structured DependencyBlockedError
+ */
+async function enforceDependencyConstraints(
+  db: D1Database,
+  companyId: string,
+  taskId: string,
+  newStatus: TaskStatus,
+): Promise<DependencyBlockedError | null> {
+  // Only enforce for start (in_progress) and complete (completed) transitions
+  if (newStatus !== 'in_progress' && newStatus !== 'completed') {
+    return null;
+  }
+
+  // Load predecessors with their current status
+  const predsResult = await db.prepare(
+    `SELECT ptd.dependency_type, ptd.lag_days,
+            pt.id as task_id, pt.task_name, pt.task_code, pt.status
+     FROM project_task_dependencies ptd
+     JOIN project_tasks pt ON pt.id = ptd.predecessor_task_id
+     WHERE ptd.successor_task_id = ? AND ptd.company_id = ? AND ptd.is_active = 1`
+  ).bind(taskId, companyId).all<any>();
+
+  const predecessors = predsResult.results || [];
+  if (predecessors.length === 0) return null;
+
+  const blockingPreds: BlockingPredecessorInfo[] = [];
+
+  for (const pred of predecessors) {
+    const depType = pred.dependency_type as string;
+    const predStatus = pred.status as TaskStatus;
+    const isFinished = predStatus === 'completed' || predStatus === 'skipped';
+    const isStarted = predStatus === 'in_progress' || isFinished;
+
+    let blocked = false;
+    let reason = '';
+
+    if (newStatus === 'in_progress') {
+      // Starting the successor — check start constraints
+      switch (depType) {
+        case 'FS':
+          // Finish-to-Start: predecessor must be finished before successor starts
+          if (!isFinished) {
+            blocked = true;
+            reason = `Predecessor must be completed before this activity can start (FS dependency)`;
+          }
+          break;
+        case 'SS':
+          // Start-to-Start: predecessor must be started before successor starts
+          if (!isStarted) {
+            blocked = true;
+            reason = `Predecessor must be started before this activity can start (SS dependency)`;
+          }
+          break;
+        // SF and FF do not constrain starting the successor
+      }
+    } else if (newStatus === 'completed') {
+      // Completing the successor — check finish constraints
+      switch (depType) {
+        case 'FF':
+          // Finish-to-Finish: predecessor must be finished before successor finishes
+          if (!isFinished) {
+            blocked = true;
+            reason = `Predecessor must be completed before this activity can complete (FF dependency)`;
+          }
+          break;
+        case 'SF':
+          // Start-to-Finish: predecessor must be started before successor finishes
+          if (!isStarted) {
+            blocked = true;
+            reason = `Predecessor must be started before this activity can complete (SF dependency)`;
+          }
+          break;
+        // FS: already checked at start time, not re-checked at completion
+        // However, if activity was never properly started, FS predecessor still blocks
+        case 'FS':
+          if (!isFinished) {
+            blocked = true;
+            reason = `Predecessor must be completed (FS dependency)`;
+          }
+          break;
+      }
+    }
+
+    if (blocked) {
+      blockingPreds.push({
+        task_id: pred.task_id,
+        task_name: pred.task_name,
+        task_code: pred.task_code,
+        status: predStatus,
+        dependency_type: depType,
+        lag_days: pred.lag_days || 0,
+        reason,
+      });
+    }
+  }
+
+  if (blockingPreds.length === 0) return null;
+
+  const names = blockingPreds.map(p => p.task_name).join(', ');
+  const actionWord = newStatus === 'in_progress' ? 'start' : 'complete';
+
+  return {
+    success: false,
+    code: 'DEPENDENCY_BLOCKED',
+    error: `Cannot ${actionWord} activity. Blocking predecessor${blockingPreds.length > 1 ? 's' : ''}: ${names}`,
+    blocking_predecessors: blockingPreds,
+  };
+}
+
+/**
+ * Check dynamic successor eligibility (can_start) for dependency display.
+ * This is the existing logic from getActivityDetail, now also usable standalone.
+ */
+export async function checkActivityEligibility(
+  db: D1Database,
+  companyId: string,
+  taskId: string,
+): Promise<{ can_start: boolean; blocking_predecessors: BlockingPredecessorInfo[] }> {
+  const result = await enforceDependencyConstraints(db, companyId, taskId, 'in_progress');
+  if (result === null) {
+    return { can_start: true, blocking_predecessors: [] };
+  }
+  return { can_start: false, blocking_predecessors: result.blocking_predecessors };
 }
 
 // ─── Status Transition Validation ─────────────────────────────────────────────
@@ -386,15 +549,15 @@ export async function getActivityDetail(
     scheduleVarianceDays = Math.round((actual.getTime() - planned.getTime()) / 86400000);
   }
 
-  // Can start: check if all FS predecessors are completed
-  const blockingPredecessors: string[] = [];
-  let canStart = true;
-  for (const pred of predecessors) {
-    if (pred.dependency_type === 'FS' && pred.status !== 'completed' && pred.status !== 'skipped') {
-      canStart = false;
-      blockingPredecessors.push(pred.task_name);
-    }
-  }
+  // Can start: use the full dependency enforcement engine
+  const eligibility = await checkActivityEligibility(db, companyId, taskId);
+  const canStart = eligibility.can_start;
+  const blockingPredecessors = eligibility.blocking_predecessors.map(bp => bp.task_name);
+
+  // Also check if can_complete (for FF/SF constraints)
+  const completeEligibility = await enforceDependencyConstraints(db, companyId, taskId, 'completed');
+  const canComplete = completeEligibility === null;
+  const blockingForCompletion = completeEligibility?.blocking_predecessors || [];
 
   return {
     success: true,
@@ -409,7 +572,10 @@ export async function getActivityDetail(
       delay_days: delayDays,
       schedule_variance_days: scheduleVarianceDays,
       can_start: canStart,
+      can_complete: canComplete,
       blocking_predecessors: blockingPredecessors,
+      blocking_for_completion: blockingForCompletion.map(bp => bp.task_name),
+      allowed_transitions: getAllowedTransitions(task.status),
     },
   };
 }
@@ -420,15 +586,32 @@ export async function getActivityDetail(
 
 /**
  * Update an activity's status with full validation.
- * Validates transition rules, records actual dates automatically,
- * and recalculates project progress.
+ * Enforces dependency constraints, validates transition rules, records actual dates,
+ * records timeline events, recalculates project progress, and triggers schedule
+ * recalculation when actual dates affect forecast.
+ *
+ * Dependency Enforcement Decision:
+ *   - Starting (→ in_progress): FS predecessors must be complete, SS predecessors must be started
+ *   - Completing (→ completed): FF predecessors must be complete, SF predecessors must be started, FS predecessors must be complete
+ *   - Blocking/Skipping/Reopening: No dependency check (manual override by user)
+ *
+ * Actual Date Decision:
+ *   - Start → sets actual_start if not already populated (never overwrites planned_start)
+ *   - Complete → sets actual_finish if not already populated (never overwrites planned_finish)
+ *   - Reopen (completed → in_progress) → clears actual_finish, keeps actual_start intact
+ *   - Reset (→ not_started) → clears actual_start and actual_finish
+ *
+ * Schedule Recalculation Triggers:
+ *   - Activity completed (affects successor forecasts via actual_finish)
+ *   - Activity started (affects SS/SF successor forecasts via actual_start)
+ *   - Activity reopened (previously complete, now reverts successor forecasts)
  */
 export async function updateActivityStatus(
   db: D1Database,
   companyId: string,
   userId: string,
   input: UpdateStatusInput
-): Promise<ServiceResult<ActivityTask>> {
+): Promise<ServiceResult<ActivityTask> | DependencyBlockedError> {
   // Get current task
   const task = await db.prepare(
     `SELECT * FROM project_tasks WHERE id = ? AND company_id = ?`
@@ -444,40 +627,51 @@ export async function updateActivityStatus(
     return { success: false, error: transition.error };
   }
 
+  // ── DEPENDENCY ENFORCEMENT ──────────────────────────────────────────────────
+  const depBlock = await enforceDependencyConstraints(db, companyId, input.task_id, input.new_status);
+  if (depBlock !== null) {
+    return depBlock;
+  }
+
   const now = new Date().toISOString();
   const today = now.slice(0, 10);
 
-  // Auto-record actual dates based on transition
+  // ── ACTUAL DATE LOGIC ───────────────────────────────────────────────────────
+  // Planned dates are NEVER modified by execution actions.
   let actualStart = task.actual_start;
   let actualFinish = task.actual_finish;
   let progressPercentage = task.progress_percentage;
 
   if (input.new_status === 'in_progress' && !task.actual_start) {
+    // Starting activity: set actual_start if not already populated
     actualStart = today;
   }
 
   if (input.new_status === 'completed') {
+    // Completing activity: set actual_finish, ensure progress=100
     actualFinish = today;
     progressPercentage = 100;
     if (!actualStart) {
-      actualStart = today; // Set start if it wasn't set
+      actualStart = today; // Set start if it wasn't set (edge case: direct not_started→completed is not allowed by transitions, but blocked→completed could skip)
     }
   }
 
-  // If reopening from completed, clear actual_finish and reset progress
   if (task.status === 'completed' && input.new_status === 'in_progress') {
+    // REOPEN: Clear actual_finish, keep actual_start intact.
+    // Rationale: The activity DID start on that date. Only the finish is reverted.
     actualFinish = null;
+    // Reduce progress from 100% to 90% to indicate reopened state
     progressPercentage = task.progress_percentage < 100 ? task.progress_percentage : 90;
   }
 
-  // If moving back to not_started, reset both dates
   if (input.new_status === 'not_started') {
+    // Full reset (from blocked→not_started or in_progress→not_started)
     actualStart = null;
     actualFinish = null;
     progressPercentage = 0;
   }
 
-  // Update the task
+  // ── DATABASE UPDATE ─────────────────────────────────────────────────────────
   await db.prepare(
     `UPDATE project_tasks
      SET status = ?, actual_start = ?, actual_finish = ?, progress_percentage = ?,
@@ -489,8 +683,60 @@ export async function updateActivityStatus(
     input.task_id, companyId
   ).run();
 
-  // Recalculate project progress
+  // ── TIMELINE EVENT ──────────────────────────────────────────────────────────
+  // Resolve user display name for timeline
+  const userRow = await db.prepare(
+    `SELECT full_name FROM team_members WHERE id = ? AND company_id = ?`
+  ).bind(userId, companyId).first<{ full_name: string }>();
+  const userName = userRow?.full_name || userId;
+
+  await recordTaskStatusEvent(db, companyId, task.project_id, input.task_id, userId, userName, {
+    task_name: task.task_name,
+    from_status: task.status,
+    to_status: input.new_status,
+  });
+
+  // Record actual date timeline events where relevant
+  if (input.new_status === 'in_progress' && !task.actual_start && actualStart) {
+    await recordTimelineEvent(db, companyId, {
+      project_id: task.project_id,
+      task_id: input.task_id,
+      event_type: 'task_dates_recorded',
+      event_title: `${task.task_name}: Actual Start recorded`,
+      event_description: `Actual Start: ${actualStart}`,
+      event_data: { actual_start: actualStart, task_name: task.task_name },
+      performed_by: userId,
+      performed_by_name: userName,
+    });
+  }
+
+  if (input.new_status === 'completed' && actualFinish) {
+    await recordTimelineEvent(db, companyId, {
+      project_id: task.project_id,
+      task_id: input.task_id,
+      event_type: 'task_dates_recorded',
+      event_title: `${task.task_name}: Actual Finish recorded`,
+      event_description: `Actual Finish: ${actualFinish}`,
+      event_data: { actual_finish: actualFinish, task_name: task.task_name },
+      performed_by: userId,
+      performed_by_name: userName,
+    });
+  }
+
+  // ── PROJECT PROGRESS RECALCULATION ──────────────────────────────────────────
   await recalculateProjectProgress(db, companyId, task.project_id);
+
+  // ── SCHEDULE RECALCULATION (conditional) ────────────────────────────────────
+  // Recalculate schedule only when execution changes affect forecast dates:
+  //   - Activity completed: successor FS/FF dates may need to shift to actuals
+  //   - Activity reopened: previously forecasted successors revert to planned
+  //   - NOT on simple start/block/skip — those don't change successor forecasts
+  const scheduleRecalcTriggers: TaskStatus[] = ['completed'];
+  const wasCompleted = task.status === 'completed' && input.new_status !== 'completed';
+
+  if (scheduleRecalcTriggers.includes(input.new_status) || wasCompleted) {
+    await recalculateProjectSchedule(db, companyId, task.project_id, userId);
+  }
 
   // Return updated task
   const updated = await db.prepare(
@@ -504,14 +750,22 @@ export async function updateActivityStatus(
 
 /**
  * Update activity progress percentage.
- * Validates range (0-100) and auto-adjusts status if needed.
+ * Validates range (0-100), enforces dependency constraints, records timeline events.
+ *
+ * Progress Rules:
+ *   - 0–100 integer validation
+ *   - Progress > 0 on a not_started activity auto-starts it (with dependency check)
+ *   - Progress = 100 does NOT auto-complete the activity (prefer explicit completion)
+ *   - Progress < 100 on a completed activity reverts to in_progress
+ *   - Cannot update progress on skipped/blocked tasks
+ *   - Starting via progress sets Actual Start if not already populated
  */
 export async function updateActivityProgress(
   db: D1Database,
   companyId: string,
   userId: string,
   input: UpdateProgressInput
-): Promise<ServiceResult<ActivityTask>> {
+): Promise<ServiceResult<ActivityTask> | DependencyBlockedError> {
   // Validate range
   if (input.progress_percentage < 0 || input.progress_percentage > 100) {
     return { success: false, error: 'Progress must be between 0 and 100' };
@@ -543,17 +797,21 @@ export async function updateActivityProgress(
   let actualStart = task.actual_start;
   let actualFinish = task.actual_finish;
 
+  // Progress > 0 on not_started → auto-start (with dependency enforcement)
   if (input.progress_percentage > 0 && task.status === 'not_started') {
+    // Enforce dependency constraints before implicit start
+    const depBlock = await enforceDependencyConstraints(db, companyId, input.task_id, 'in_progress');
+    if (depBlock !== null) {
+      return depBlock;
+    }
     newStatus = 'in_progress';
-    actualStart = today;
-  }
-
-  if (input.progress_percentage === 100 && task.status !== 'completed') {
-    newStatus = 'completed';
-    actualFinish = today;
     if (!actualStart) actualStart = today;
   }
 
+  // Progress = 100 does NOT auto-complete (prefer explicit completion action)
+  // The activity stays in_progress at 100% until user explicitly marks Complete
+
+  // Progress < 100 on completed → revert to in_progress
   if (input.progress_percentage < 100 && task.status === 'completed') {
     newStatus = 'in_progress';
     actualFinish = null;
@@ -570,6 +828,36 @@ export async function updateActivityProgress(
     userId, now,
     input.task_id, companyId
   ).run();
+
+  // ── TIMELINE EVENT ──────────────────────────────────────────────────────────
+  const userRow = await db.prepare(
+    `SELECT full_name FROM team_members WHERE id = ? AND company_id = ?`
+  ).bind(userId, companyId).first<{ full_name: string }>();
+  const userName = userRow?.full_name || userId;
+
+  await recordTimelineEvent(db, companyId, {
+    project_id: task.project_id,
+    task_id: input.task_id,
+    event_type: 'task_progress_updated',
+    event_title: `${task.task_name}: Progress updated to ${input.progress_percentage}%`,
+    event_description: `Progress: ${task.progress_percentage}% → ${input.progress_percentage}%`,
+    event_data: {
+      task_name: task.task_name,
+      from_progress: task.progress_percentage,
+      to_progress: input.progress_percentage,
+    },
+    performed_by: userId,
+    performed_by_name: userName,
+  });
+
+  // If status changed (implicit start or revert from completed), record that too
+  if (newStatus !== task.status) {
+    await recordTaskStatusEvent(db, companyId, task.project_id, input.task_id, userId, userName, {
+      task_name: task.task_name,
+      from_status: task.status,
+      to_status: newStatus,
+    });
+  }
 
   // Recalculate project progress
   await recalculateProjectProgress(db, companyId, task.project_id);

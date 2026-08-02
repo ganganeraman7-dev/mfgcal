@@ -24,7 +24,7 @@ import {
   getProject,
   listProjects,
 } from '../../../lib/project-instance/project-instance-service';
-import { autoAssignActivities } from '../../../lib/project-instance/activity-ownership-service';
+import { autoAssignActivities, validatePreExecutionOwnership, repairProjectOwnership } from '../../../lib/project-instance/activity-ownership-service';
 import type { ListProjectsOptions, ProjectSortField } from '../../../lib/project-instance/types';
 
 const json = (data: any, status = 200) =>
@@ -212,6 +212,58 @@ export const POST: APIRoute = async ({ locals, url, request }) => {
     return json({ success: true, data: result.data });
   }
 
+  // ─── Validate Ownership (Pre-Execution Check) ──────────────────────────
+  // Returns detailed validation of ownership configuration before execution starts.
+  if (action === 'validate_ownership') {
+    const { project_id } = body;
+
+    if (!project_id) {
+      return json({ success: false, error: 'Missing required field: project_id' }, 400);
+    }
+
+    const project = await db.prepare(
+      `SELECT id, status, source_template_id FROM projects WHERE id = ? AND company_id = ?`
+    ).bind(project_id, companyId).first<any>();
+
+    if (!project) {
+      return json({ success: false, error: 'Project not found' }, 404);
+    }
+    if (!project.source_template_id) {
+      return json({ success: false, error: 'Project must have a template assigned' }, 422);
+    }
+
+    const validation = await validatePreExecutionOwnership(db, companyId, project_id, project.source_template_id);
+    return json({ success: true, data: validation });
+  }
+
+  // ─── Repair Ownership (Existing Active Projects) ───────────────────────
+  // Safely repair unassigned activities in existing active projects.
+  // Never overwrites manually reassigned activities.
+  if (action === 'repair_ownership') {
+    const { project_id } = body;
+
+    if (!project_id) {
+      return json({ success: false, error: 'Missing required field: project_id' }, 400);
+    }
+
+    const project = await db.prepare(
+      `SELECT id, status FROM projects WHERE id = ? AND company_id = ?`
+    ).bind(project_id, companyId).first<any>();
+
+    if (!project) {
+      return json({ success: false, error: 'Project not found' }, 404);
+    }
+    if (project.status !== 'active') {
+      return json({ success: false, error: 'Ownership repair is only available for active projects.' }, 422);
+    }
+
+    const repairResult = await repairProjectOwnership(db, companyId, project_id, userId);
+    if (!repairResult.success) {
+      return json({ success: false, error: repairResult.error }, 500);
+    }
+    return json({ success: true, data: repairResult.data });
+  }
+
   // ─── Start Project Execution ────────────────────────────────────────────
   // Project-First Architecture: When user confirms, instantiate template,
   // generate activities with auto-assignment, calculate schedule, transition to active.
@@ -248,6 +300,19 @@ export const POST: APIRoute = async ({ locals, url, request }) => {
 
     if (!wonRfq) {
       return json({ success: false, error: 'No Won RFQ found. A linked RFQ must reach Won status before execution can begin.' }, 422);
+    }
+
+    // ─── Pre-Execution Ownership Validation ─────────────────────────────────
+    // Validate all milestones have responsible departments, team mappings, and primary owners.
+    // Block execution if configuration is incomplete (prevents silently creating unassigned activities).
+    const ownershipValidation = await validatePreExecutionOwnership(db, companyId, project_id, project.source_template_id);
+
+    if (!ownershipValidation.valid) {
+      return json({
+        success: false,
+        error: 'Ownership configuration incomplete. All milestones must have a responsible department with a configured team member before execution can start.',
+        validation: ownershipValidation,
+      }, 422);
     }
 
     // Use the start_date and deadline provided by the client (from the Start Execution dialog)

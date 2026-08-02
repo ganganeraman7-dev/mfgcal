@@ -137,8 +137,11 @@ export async function uploadDocument(
   }
 
   if (existing) {
-    // New version of existing document
-    const nextVersion = existing.current_version + 1;
+    // New version of existing document — get actual max version from versions table to avoid UNIQUE constraint issues
+    const maxVer = await db.prepare(
+      `SELECT COALESCE(MAX(version_number), 0) as max_ver FROM document_versions WHERE document_id = ? AND company_id = ?`
+    ).bind(existing.id, companyId).first<{ max_ver: number }>();
+    const nextVersion = Math.max(existing.current_version, maxVer?.max_ver || 0) + 1;
     const versionPath = `docs/${companyId}/${scope}/${existing.id}_v${nextVersion}.${ext}`;
 
     await storage.put(versionPath, arrayBuf, { httpMetadata: { contentType: file.type } });
@@ -232,7 +235,7 @@ export async function searchDocuments(db: D1Database, filters: SearchFilters): P
 
   const [countResult, dataResult] = await Promise.all([
     db.prepare(`SELECT COUNT(*) as total FROM documents d ${where}`).bind(...params).first<{ total: number }>(),
-    db.prepare(`SELECT d.*, u.first_name || ' ' || u.last_name as uploader_name FROM documents d JOIN users u ON d.uploaded_by = u.id ${where} ORDER BY d.created_at DESC LIMIT ? OFFSET ?`).bind(...params, limit, offset).all<any>(),
+    db.prepare(`SELECT d.*, u.name as uploader_name FROM documents d JOIN users u ON d.uploaded_by = u.id ${where} ORDER BY d.created_at DESC LIMIT ? OFFSET ?`).bind(...params, limit, offset).all<any>(),
   ]);
 
   return { documents: dataResult.results || [], total: countResult?.total || 0 };
@@ -244,7 +247,7 @@ export async function searchDocuments(db: D1Database, filters: SearchFilters): P
 
 export async function getVersionHistory(db: D1Database, documentId: string, companyId: string): Promise<DocumentVersion[]> {
   const { results } = await db.prepare(
-    `SELECT dv.*, u.first_name || ' ' || u.last_name as uploader_name FROM document_versions dv JOIN users u ON dv.uploaded_by = u.id WHERE dv.document_id = ? AND dv.company_id = ? ORDER BY dv.version_number DESC`
+    `SELECT dv.*, u.name as uploader_name FROM document_versions dv JOIN users u ON dv.uploaded_by = u.id WHERE dv.document_id = ? AND dv.company_id = ? ORDER BY dv.version_number DESC`
   ).bind(documentId, companyId).all<any>();
   return results || [];
 }
@@ -274,7 +277,7 @@ export async function getDocumentMetrics(db: D1Database, companyId: string) {
   const [total, storage, recent, byCategory] = await Promise.all([
     db.prepare(`SELECT COUNT(*) as cnt FROM documents WHERE company_id = ?`).bind(companyId).first<{cnt:number}>(),
     db.prepare(`SELECT COALESCE(SUM(file_size),0) as bytes FROM documents WHERE company_id = ?`).bind(companyId).first<{bytes:number}>(),
-    db.prepare(`SELECT d.id, d.original_name, d.category, d.current_version, d.created_at, u.first_name || ' ' || u.last_name as uploader FROM documents d JOIN users u ON d.uploaded_by = u.id WHERE d.company_id = ? ORDER BY d.created_at DESC LIMIT 10`).bind(companyId).all<any>(),
+    db.prepare(`SELECT d.id, d.original_name, d.category, d.current_version, d.created_at, u.name as uploader FROM documents d JOIN users u ON d.uploaded_by = u.id WHERE d.company_id = ? ORDER BY d.created_at DESC LIMIT 10`).bind(companyId).all<any>(),
     db.prepare(`SELECT category, COUNT(*) as cnt FROM documents WHERE company_id = ? GROUP BY category ORDER BY cnt DESC`).bind(companyId).all<any>(),
   ]);
 
