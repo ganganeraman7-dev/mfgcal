@@ -137,8 +137,8 @@ function statusLabel(s: string): string {
 ---
 
 
-<WorkspaceLayout title={project.project_name} user={user}>
-  <div class="space-y-6 max-w-7xl mx-auto">
+<WorkspaceLayout title={project.project_name} user={user} fullWidth>
+  <div class="space-y-6">
 
     <!-- ─── Navigation & Breadcrumbs ─────────────────────────────────────── -->
     <nav class="flex items-center gap-2 text-sm text-text-muted">
@@ -712,6 +712,12 @@ function statusLabel(s: string): string {
             )}
           </div>
           <div class="flex items-center gap-2">
+            {canEdit && !isPlanning && (
+              <button id="add-activity-btn" class="px-3 py-1.5 text-xs font-medium bg-primary text-white rounded-lg hover:bg-primary/90 transition-colors inline-flex items-center gap-1">
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 4v16m8-8H4"/></svg>
+                Add Activity
+              </button>
+            )}
             <input
               type="text"
               id="activity-search"
@@ -739,30 +745,26 @@ function statusLabel(s: string): string {
         {activities.length === 0 ? (
           <p class="text-sm text-text-muted text-center py-8">No activities in this project.</p>
         ) : (
-          <div class="overflow-x-auto -mx-5">
-            <table class="w-full text-sm min-w-[1000px]">
+          <div class="activities-table-wrapper">
+            <table class="w-full text-sm activities-table">
               <thead>
                 <tr class="border-b border-border text-left text-xs text-text-muted uppercase tracking-wide">
-                  <th class="px-5 py-3 font-medium w-10">#</th>
-                  <th class="px-3 py-3 font-medium">Activity</th>
-                  <th class="px-3 py-3 font-medium w-24">Status</th>
-                  <th class="px-3 py-3 font-medium w-16 text-center">Progress</th>
-                  <th class="px-3 py-3 font-medium w-20">Priority</th>
-                  <th class="px-3 py-3 font-medium w-28">Department</th>
-                  <th class="px-3 py-3 font-medium w-28">Assigned To</th>
-                  <th class="px-3 py-3 font-medium w-16 text-center">Docs</th>
-                  <th class="px-3 py-3 font-medium w-24">Planned Start</th>
-                  <th class="px-3 py-3 font-medium w-24">Planned End</th>
-                  <th class="px-3 py-3 font-medium w-20 text-center">Duration</th>
-                  <th class="px-3 py-3 font-medium w-16 text-center">Deps</th>
-                  <th class="px-3 py-3 font-medium w-20 text-center">Indicators</th>
-                  <th class="px-5 py-3 font-medium w-16 text-center">Actions</th>
+                  <th class="px-2 py-3 font-medium w-8">☰</th>
+                  <th class="px-3 py-3 font-medium" style="min-width:180px">Activity</th>
+                  <th class="px-3 py-3 font-medium w-[90px]">Status</th>
+                  <th class="px-2 py-3 font-medium w-[72px] text-center">Progress</th>
+                  <th class="px-3 py-3 font-medium w-[150px] col-department">Department</th>
+                  <th class="px-3 py-3 font-medium w-[130px] col-assigned">Assigned To</th>
+                  <th class="px-3 py-3 font-medium w-[90px] col-date">Start</th>
+                  <th class="px-3 py-3 font-medium w-[90px] col-date">Finish</th>
+                  <th class="px-2 py-3 font-medium w-[50px] text-center">Indicators</th>
                 </tr>
               </thead>
               <tbody id="activities-tbody">
                 {activities.map((activity: ActivityTask) => {
                   const isOverdue = !!(activity.planned_finish && activity.planned_finish < todayStr && activity.status !== 'completed' && activity.status !== 'skipped');
                   const isCritical = activity.is_critical === 1;
+                  const indentLevel = (activity as any).parent_task_id ? 1 : 0;
                   return (
                     <tr
                       class:list={[
@@ -773,16 +775,26 @@ function statusLabel(s: string): string {
                       data-status={activity.status}
                       data-priority={activity.priority}
                       data-department={activity.assigned_department || ''}
+                      data-parent-id={(activity as any).parent_task_id || ''}
+                      data-sort-order={activity.sort_order}
                     >
-                      <td class="px-5 py-3 text-text-muted font-mono text-xs">{activity.sequence_no}</td>
-                      <td class="px-3 py-3">
-                        <div class="flex items-center gap-2 min-w-0">
-                          <span class="truncate font-medium text-text">{activity.task_name}</span>
-                          {activity.is_milestone === 1 && <span class="text-xs text-primary" title="Milestone">◆</span>}
+                      <td class="px-2 py-2.5 text-text-muted font-mono text-xs cursor-grab active:cursor-grabbing drag-handle" draggable="true" data-sort-order={activity.sort_order}>☰</td>
+                      <td class="px-3 py-2.5">
+                        <div class="flex items-center gap-2 min-w-0" style={indentLevel > 0 ? `padding-left: ${indentLevel * 1.25}rem` : ''}>
+                          <span class="truncate font-medium text-text activity-name">{activity.task_name}</span>
+                          {activity.is_milestone === 1 && <span class="text-xs text-primary flex-shrink-0" title="Milestone">◆</span>}
+                          {activityDocCounts[activity.id] > 0 && (
+                            <button
+                              class="text-xs text-text-muted hover:text-primary transition-colors activity-docs-btn flex-shrink-0"
+                              data-task-id={activity.id}
+                              data-task-name={activity.task_name}
+                              title="View activity documents"
+                            >📎{activityDocCounts[activity.id]}</button>
+                          )}
                         </div>
-                        <span class="text-xs text-text-muted font-mono">{activity.task_code}</span>
+                        <span class="text-[11px] text-text-muted font-mono" style={indentLevel > 0 ? `padding-left: ${indentLevel * 1.25}rem` : ''}>{activity.task_code}</span>
                       </td>
-                      <td class="px-3 py-3">
+                      <td class="px-3 py-2.5">
                         <span class:list={[
                           "text-xs px-2 py-0.5 rounded-full font-medium whitespace-nowrap",
                           activity.status === 'completed' && 'bg-success/10 text-success',
@@ -791,68 +803,40 @@ function statusLabel(s: string): string {
                           activity.status === 'blocked' && 'bg-danger/10 text-danger',
                           activity.status === 'skipped' && 'bg-surface-elevated text-text-muted',
                         ]}>
-                          {activity.status.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase())}
+                          {activity.status === 'not_started' ? 'Not Started' : activity.status === 'in_progress' ? 'In Progress' : activity.status.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase())}
                         </span>
                       </td>
-                      <td class="px-3 py-3 text-center">
-                        <div class="flex items-center gap-1.5">
+                      <td class="px-3 py-2.5 text-center">
+                        <div class="flex items-center gap-1">
                           <div class="flex-1 h-1.5 bg-surface-elevated rounded-full overflow-hidden">
                             <div class="h-full bg-primary rounded-full" style={`width: ${activity.progress_percentage}%`}></div>
                           </div>
-                          <span class="text-xs text-text-muted w-8 text-right">{activity.progress_percentage}%</span>
+                          <span class="text-[11px] text-text-muted w-7 text-right">{activity.progress_percentage}%</span>
                         </div>
                       </td>
-                      <td class="px-3 py-3">
-                        <span class:list={[
-                          "text-xs px-1.5 py-0.5 rounded font-medium",
-                          activity.priority === 'critical' && 'bg-danger/10 text-danger',
-                          activity.priority === 'high' && 'bg-warning/10 text-warning',
-                          activity.priority === 'medium' && 'bg-surface-elevated text-text-muted',
-                          activity.priority === 'low' && 'bg-surface-elevated text-text-muted',
-                        ]}>
-                          {activity.priority.charAt(0).toUpperCase() + activity.priority.slice(1)}
+                      <td class="px-3 py-2.5 text-xs text-text-muted col-department">
+                        <span class="truncate block" title={activity.assigned_department ? activity.assigned_department.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase()) : ''}>
+                          {activity.assigned_department ? activity.assigned_department.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase()) : '—'}
                         </span>
                       </td>
-                      <td class="px-3 py-3 text-xs text-text-muted truncate max-w-[120px]">
-                        <div class="flex items-center gap-1">
-                          {activity.assigned_department ? activity.assigned_department.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase()) : '—'}
-                          {(activity as any).assignment_status === 'unassigned' && <span class="text-warning" title="Needs Assignment">⚠</span>}
-                        </div>
+                      <td class="px-3 py-2.5 text-xs text-text-muted col-assigned">
+                        <span class="truncate block max-w-[120px]" title={(activity as any).assigned_user_name || ''}>
+                          {activity.assigned_user_id
+                            ? <span class="flex items-center gap-1">
+                                <span class="w-1.5 h-1.5 rounded-full bg-success inline-block flex-shrink-0"></span>
+                                <span class="truncate">{(activity as any).assigned_user_name || 'Assigned'}</span>
+                              </span>
+                            : <span class="text-warning/70">Unassigned</span>}
+                        </span>
                       </td>
-                      <td class="px-3 py-3 text-xs text-text-muted truncate max-w-[120px]">
-                        {activity.assigned_user_id
-                          ? <span class="flex items-center gap-1">
-                              <span class="w-1.5 h-1.5 rounded-full bg-success inline-block"></span>
-                              <span>{(activity as any).assignment_source === 'auto' ? 'Auto' : 'Manual'}</span>
-                            </span>
-                          : <span class="text-warning/70">Unassigned</span>}
-                      </td>
-                      <td class="px-3 py-3 text-center">
-                        <button
-                          class="text-xs text-text-muted hover:text-primary transition-colors activity-docs-btn"
-                          data-task-id={activity.id}
-                          data-task-name={activity.task_name}
-                          title="View activity documents"
-                        >📎 {activityDocCounts[activity.id] || 0}</button>
-                      </td>
-                      <td class="px-3 py-3 text-xs text-text-muted whitespace-nowrap">{formatDate(activity.planned_start)}</td>
-                      <td class="px-3 py-3 text-xs text-text-muted whitespace-nowrap">{formatDate(activity.planned_finish)}</td>
-                      <td class="px-3 py-3 text-xs text-text-muted text-center">{activity.estimated_duration_days}d</td>
-                      <td class="px-3 py-3 text-center">
-                        <span class="text-xs text-text-muted">—</span>
-                      </td>
-                      <td class="px-3 py-3 text-center">
+                      <td class="px-3 py-2.5 text-xs text-text-muted whitespace-nowrap col-date">{formatDate(activity.planned_start)}</td>
+                      <td class="px-3 py-2.5 text-xs text-text-muted whitespace-nowrap col-date">{formatDate(activity.planned_finish)}</td>
+                      <td class="px-3 py-2.5 text-center">
                         <div class="flex items-center justify-center gap-1">
                           {isOverdue && <span class="text-danger text-xs" title="Overdue">⚠</span>}
                           {isCritical && <span class="text-warning text-xs" title="Critical Path">★</span>}
+                          {!isOverdue && !isCritical && <span class="text-text-muted text-xs">—</span>}
                         </div>
-                      </td>
-                      <td class="px-5 py-3 text-center">
-                        <button
-                          class="text-xs text-primary hover:text-primary/80 font-medium activity-detail-btn"
-                          data-task-id={activity.id}
-                          title="View Details"
-                        >View</button>
                       </td>
                     </tr>
                   );
@@ -1187,17 +1171,116 @@ function statusLabel(s: string): string {
 
 
     <!-- ═══════════════════════════════════════════════════════════════════════ -->
-    <!-- TAB PANEL: Dashboard                                                    -->
+    <!-- TAB PANEL: Dashboard (Phase 7.5)                                        -->
     <!-- ═══════════════════════════════════════════════════════════════════════ -->
     <div id="tab-panel-dashboard" role="tabpanel" aria-labelledby="tab-dashboard" data-tab-panel="dashboard" class="hidden">
-      <div class="bg-surface-card border border-border rounded-xl p-8 text-center">
-        <div class="flex flex-col items-center gap-3">
-          <svg class="w-12 h-12 text-text-muted/30" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path d="M4 5a1 1 0 011-1h14a1 1 0 011 1v2a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM4 13a1 1 0 011-1h6a1 1 0 011 1v6a1 1 0 01-1 1H5a1 1 0 01-1-1v-6zM16 13a1 1 0 011-1h2a1 1 0 011 1v6a1 1 0 01-1 1h-2a1 1 0 01-1-1v-6z"/></svg>
-          <h3 class="text-sm font-semibold text-text">Project Dashboard</h3>
-          <p class="text-sm text-text-muted">Coming in Phase 7.5</p>
-          <p class="text-xs text-text-muted max-w-md">Advanced analytics, burn-down charts, resource utilization, and customizable project dashboards will be available here.</p>
+      {!isPlanning ? (
+      <div class="space-y-6" id="dashboard-content">
+        <!-- Loading State -->
+        <div id="dashboard-loading" class="bg-surface-card border border-border rounded-xl p-8 text-center">
+          <div class="flex flex-col items-center gap-3">
+            <svg class="w-8 h-8 text-primary animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
+            <p class="text-sm text-text-muted">Loading dashboard...</p>
+          </div>
+        </div>
+
+        <!-- Error State (hidden by default) -->
+        <div id="dashboard-error" class="hidden bg-danger/5 border border-danger/20 rounded-xl p-6 text-center">
+          <p class="text-sm text-danger" id="dashboard-error-text">Failed to load dashboard data.</p>
+          <button id="dashboard-retry-btn" class="mt-3 text-xs px-3 py-1.5 bg-danger/10 text-danger rounded-lg hover:bg-danger/20 transition-colors">Retry</button>
+        </div>
+
+        <!-- Dashboard Widgets (hidden until loaded) -->
+        <div id="dashboard-widgets" class="hidden space-y-6">
+
+          <!-- ─── ROW 1: Project Health KPIs ─────────────────────────────────── -->
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3" id="kpi-grid">
+            <!-- KPI cards injected by JS -->
+          </div>
+
+          <!-- ─── ROW 2: Progress Analytics + Schedule Variance ──────────────── -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <!-- Progress Trend Chart -->
+            <div class="bg-surface-card border border-border rounded-xl p-5">
+              <div class="flex items-center justify-between mb-4">
+                <h4 class="text-sm font-semibold text-text">Progress Trend</h4>
+                <div class="flex items-center gap-2 text-xs text-text-muted" id="velocity-badge">
+                  <!-- Velocity badge injected by JS -->
+                </div>
+              </div>
+              <div class="relative h-48" id="progress-chart-container">
+                <canvas id="progress-chart" class="w-full h-full"></canvas>
+              </div>
+              <div class="mt-3 flex items-center gap-4 text-xs text-text-muted" id="progress-legend">
+                <span class="flex items-center gap-1"><span class="w-3 h-0.5 bg-primary inline-block rounded"></span> Completed</span>
+                <span class="flex items-center gap-1"><span class="w-3 h-0.5 bg-text-muted/30 inline-block rounded"></span> Total</span>
+              </div>
+            </div>
+
+            <!-- Schedule Variance Chart -->
+            <div class="bg-surface-card border border-border rounded-xl p-5">
+              <div class="flex items-center justify-between mb-4">
+                <h4 class="text-sm font-semibold text-text">Schedule Variance</h4>
+                <span class="text-xs px-2 py-0.5 rounded-full" id="variance-badge">—</span>
+              </div>
+              <div class="relative h-48" id="variance-chart-container">
+                <canvas id="variance-chart" class="w-full h-full"></canvas>
+              </div>
+              <div class="mt-3 grid grid-cols-3 gap-2 text-center text-xs" id="variance-stats">
+                <!-- Variance stats injected by JS -->
+              </div>
+            </div>
+          </div>
+
+          <!-- ─── ROW 3: Activity Status + Department Performance ────────────── -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <!-- Activity Status Distribution -->
+            <div class="bg-surface-card border border-border rounded-xl p-5">
+              <h4 class="text-sm font-semibold text-text mb-4">Activity Status</h4>
+              <div id="status-chart-container" class="space-y-3">
+                <!-- Status bars injected by JS -->
+              </div>
+            </div>
+
+            <!-- Department Performance -->
+            <div class="bg-surface-card border border-border rounded-xl p-5">
+              <h4 class="text-sm font-semibold text-text mb-4">Department Performance</h4>
+              <div id="department-metrics-container" class="space-y-3 max-h-64 overflow-y-auto">
+                <!-- Department rows injected by JS -->
+              </div>
+            </div>
+          </div>
+
+          <!-- ─── ROW 4: Attention Required ──────────────────────────────────── -->
+          <div class="bg-surface-card border border-border rounded-xl p-5" id="attention-section">
+            <div class="flex items-center justify-between mb-4">
+              <h4 class="text-sm font-semibold text-text flex items-center gap-2">
+                <svg class="w-4 h-4 text-warning" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+                Attention Required
+              </h4>
+              <span class="text-xs px-2 py-0.5 rounded-full bg-warning/10 text-warning" id="attention-count">0</span>
+            </div>
+            <div id="attention-items-container">
+              <!-- Attention items injected by JS -->
+              <p class="text-sm text-text-muted text-center py-4" id="attention-empty">No items require attention.</p>
+            </div>
+          </div>
+
+          <!-- ─── Refresh indicator ──────────────────────────────────────────── -->
+          <div class="flex items-center justify-between text-xs text-text-muted px-1">
+            <span id="dashboard-last-refresh">Last refreshed: just now</span>
+            <button id="dashboard-refresh-btn" class="flex items-center gap-1 px-2 py-1 rounded hover:bg-surface-elevated transition-colors" title="Refresh dashboard data">
+              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+              Refresh
+            </button>
+          </div>
         </div>
       </div>
+      ) : (
+        <div class="bg-surface-card border border-border rounded-xl p-8 text-center">
+          <p class="text-sm text-text-muted">Start project execution to access this section.</p>
+        </div>
+      )}
     </div>
 
   </div>
@@ -1207,7 +1290,7 @@ function statusLabel(s: string): string {
   <!-- ═══════════════════════════════════════════════════════════════════════════ -->
 
   <!-- ─── Activity Detail Drawer ─────────────────────────────────────────── -->
-  <div id="activity-drawer" class="fixed inset-y-0 right-0 w-full sm:w-[480px] bg-surface-card border-l border-border shadow-2xl transform translate-x-full transition-transform duration-300 ease-in-out z-50 overflow-hidden" aria-hidden="true">
+  <div id="activity-drawer" class="fixed inset-y-0 right-0 w-full sm:w-[600px] bg-surface-card border-l border-border shadow-2xl transform translate-x-full transition-transform duration-300 ease-in-out z-50 overflow-hidden" aria-hidden="true">
     <div class="h-full flex flex-col">
       <div class="flex items-center justify-between px-5 py-4 border-b border-border flex-shrink-0">
         <h3 class="text-sm font-semibold text-text" id="drawer-title">Activity Details</h3>
@@ -1280,9 +1363,183 @@ function statusLabel(s: string): string {
   </div>
   <div id="doc-drawer-backdrop" class="fixed inset-0 bg-black/40 z-40 hidden" aria-hidden="true"></div>
 
+  <!-- ─── Add Activity Modal (Pre-Phase 7.6) ──────────────────────────── -->
+  {canEdit && !isPlanning && (
+  <div id="add-activity-modal" class="fixed inset-0 z-50 hidden" aria-hidden="true">
+    <div class="fixed inset-0 bg-black/50" id="add-activity-modal-backdrop"></div>
+    <div class="fixed inset-0 flex items-center justify-center p-4">
+      <div class="bg-surface-card rounded-xl shadow-2xl border border-border w-full max-w-lg max-h-[90vh] overflow-y-auto">
+        <div class="flex items-center justify-between px-5 py-4 border-b border-border">
+          <h3 class="text-sm font-semibold text-text" id="add-activity-modal-title">Add Activity</h3>
+          <button id="add-activity-modal-close" class="text-text-muted hover:text-text p-1 rounded-lg hover:bg-surface-elevated transition-colors">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
+          </button>
+        </div>
+        <form id="add-activity-form" class="px-5 py-4 space-y-4">
+          <input type="hidden" id="add-activity-parent-id" value="" />
+          <div>
+            <label class="block text-xs font-medium text-text-muted mb-1">Activity Name <span class="text-danger">*</span></label>
+            <input type="text" id="add-activity-name" required placeholder="e.g., Material Preparation" class="w-full px-3 py-2 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary" />
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-medium text-text-muted mb-1">Activity Code</label>
+              <input type="text" id="add-activity-code" placeholder="Auto-generated if empty" class="w-full px-3 py-2 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-text-muted mb-1">Priority</label>
+              <select id="add-activity-priority" class="w-full px-3 py-2 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary">
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
+                <option value="high">High</option>
+                <option value="critical">Critical</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-text-muted mb-1">Description</label>
+            <textarea id="add-activity-description" rows="2" placeholder="Optional description" class="w-full px-3 py-2 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary resize-none"></textarea>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-medium text-text-muted mb-1">Responsible Department</label>
+              <select id="add-activity-dept" class="w-full px-3 py-2 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary">
+                <option value="">None</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-text-muted mb-1">Assigned User</label>
+              <select id="add-activity-user" class="w-full px-3 py-2 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary">
+                <option value="">Auto-assign</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid grid-cols-3 gap-3">
+            <div>
+              <label class="block text-xs font-medium text-text-muted mb-1">Planned Start</label>
+              <input type="date" id="add-activity-start" class="w-full px-3 py-2 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-text-muted mb-1">Planned Finish</label>
+              <input type="date" id="add-activity-finish" class="w-full px-3 py-2 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-text-muted mb-1">Duration (days)</label>
+              <input type="number" id="add-activity-duration" min="0" placeholder="Working days" class="w-full px-3 py-2 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary" />
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-medium text-text-muted mb-1">Parent Activity</label>
+              <select id="add-activity-parent-select" class="w-full px-3 py-2 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary">
+                <option value="">Root (no parent)</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-text-muted mb-1">Predecessor (FS dependency)</label>
+              <select id="add-activity-predecessor" class="w-full px-3 py-2 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary">
+                <option value="">None</option>
+              </select>
+            </div>
+          </div>
+          <div class="flex items-center gap-3">
+            <label class="flex items-center gap-2 text-xs text-text-muted cursor-pointer">
+              <input type="checkbox" id="add-activity-required" checked class="rounded border-border text-primary focus:ring-primary" />
+              Required
+            </label>
+            <label class="flex items-center gap-2 text-xs text-text-muted cursor-pointer">
+              <input type="checkbox" id="add-activity-milestone" class="rounded border-border text-primary focus:ring-primary" />
+              Milestone
+            </label>
+          </div>
+          <div id="add-activity-error" class="hidden text-xs text-danger p-2 rounded-lg bg-danger/5 border border-danger/20"></div>
+          <div class="flex items-center justify-end gap-3 pt-2 border-t border-border/50">
+            <button type="button" id="add-activity-cancel-btn" class="px-4 py-2 text-sm font-medium border border-border rounded-lg hover:bg-surface-elevated transition-colors">Cancel</button>
+            <button type="submit" id="add-activity-submit-btn" class="px-4 py-2 text-sm font-medium bg-primary text-white rounded-lg hover:bg-primary/90 transition-colors">Create Activity</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+  )}
+
 
   <!-- ─── Client-side JavaScript ───────────────────────────────────────────── -->
   <script define:vars={{ projectId, canEdit, canDelete, isPlanning }}>
+    // ─── Inject drag-and-drop styles ─────────────────────────────────────────
+    (function injectDragStyles() {
+      const style = document.createElement('style');
+      style.textContent = `
+        .drop-invalid { opacity: 0.3; cursor: not-allowed !important; }
+        .drag-subtree-indicator { background: rgba(99, 102, 241, 0.05) !important; }
+
+        /* Activities table responsive layout */
+        .activities-table-wrapper {
+          overflow-x: visible;
+        }
+        .activities-table {
+          table-layout: auto;
+          width: 100%;
+        }
+        .activities-table .activity-name {
+          max-width: 100%;
+        }
+
+        /* Tablet: hide Department and Assigned columns */
+        @media (max-width: 1100px) {
+          .activities-table .col-department,
+          .activities-table .col-assigned {
+            display: none;
+          }
+        }
+
+        /* Small tablet / large phone: also hide date columns */
+        @media (max-width: 900px) {
+          .activities-table .col-date {
+            display: none;
+          }
+        }
+
+        /* Mobile: switch to card-like compact rows */
+        @media (max-width: 640px) {
+          .activities-table-wrapper {
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+          }
+          .activities-table {
+            table-layout: auto;
+            min-width: 480px;
+          }
+        }
+      `;
+      document.head.appendChild(style);
+    })();
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // UTILITY: Date normalization
+    // ═══════════════════════════════════════════════════════════════════════════
+    function normalizeDate(val) {
+      if (!val) return null;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(val)) return val;
+      // DD-MM-YYYY or DD/MM/YYYY → YYYY-MM-DD
+      const parts = val.match(/^(\d{2})[-\/](\d{2})[-\/](\d{4})$/);
+      if (parts) return `${parts[3]}-${parts[2]}-${parts[1]}`;
+      // Try Date parse as last resort
+      const d = new Date(val);
+      if (!isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+      return val;
+    }
+
+    function getDateFromInput(input) {
+      if (!input) return null;
+      if (input.valueAsDate) {
+        const d = input.valueAsDate;
+        return d.toISOString().slice(0, 10);
+      }
+      if (input.value) return normalizeDate(input.value);
+      return null;
+    }
+
     // ═══════════════════════════════════════════════════════════════════════════
     // TAB NAVIGATION
     // ═══════════════════════════════════════════════════════════════════════════
@@ -1291,6 +1548,7 @@ function statusLabel(s: string): string {
       const panels = document.querySelectorAll('[data-tab-panel]');
       const validTabs = ['overview', 'rfqs', 'activities', 'timeline', 'documents', 'team', 'dashboard'];
       let teamLoaded = false;
+      let dashboardLoaded = false;
 
       function activateTab(tabName, pushHistory = true) {
         if (!validTabs.includes(tabName)) tabName = 'overview';
@@ -1326,6 +1584,12 @@ function statusLabel(s: string): string {
         if (tabName === 'team' && !teamLoaded) {
           teamLoaded = true;
           loadTeamMembers();
+        }
+
+        // Lazy load dashboard data
+        if (tabName === 'dashboard' && !dashboardLoaded && !isPlanning) {
+          dashboardLoaded = true;
+          loadDashboard();
         }
       }
 
@@ -1586,6 +1850,37 @@ function statusLabel(s: string): string {
               ${delay_days !== null ? `<span class="${delay_days > 0 ? 'text-danger' : 'text-success'}">Delay: ${delay_days > 0 ? '+' : ''}${delay_days}d</span>` : ''}
               ${schedule_variance_days !== null ? `<span class="${schedule_variance_days > 0 ? 'text-danger' : 'text-success'}">Start variance: ${schedule_variance_days > 0 ? '+' : ''}${schedule_variance_days}d</span>` : ''}
             </div>
+            ${canEdit && task.status !== 'completed' && task.status !== 'skipped' ? `
+            <div class="mt-3">
+              <button id="drawer-edit-schedule-toggle" class="text-xs px-3 py-1.5 border border-border rounded-lg hover:bg-surface-elevated transition-colors inline-flex items-center gap-1.5">
+                <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+                Edit Schedule
+              </button>
+              <div id="drawer-edit-schedule-form" class="hidden mt-3 p-3 rounded-lg border border-border bg-surface-elevated/30 space-y-3">
+                <p class="text-xs text-text-muted">Change planned dates/duration. Working calendar is applied automatically.</p>
+                <div class="grid grid-cols-2 gap-3">
+                  <div>
+                    <label class="block text-xs font-medium text-text-muted mb-1">Planned Start</label>
+                    <input type="date" id="drawer-sched-start" value="${task.planned_start || ''}" class="w-full px-2.5 py-1.5 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-medium text-text-muted mb-1">Planned Finish</label>
+                    <input type="date" id="drawer-sched-finish" value="${task.planned_finish || ''}" class="w-full px-2.5 py-1.5 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary" />
+                  </div>
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">Duration (Working Days)</label>
+                  <input type="number" id="drawer-sched-duration" min="0" value="${task.estimated_duration_days}" class="w-full px-2.5 py-1.5 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary" />
+                </div>
+                <p class="text-xs text-text-muted">Provide Start+Duration, Start+Finish, Duration only, or Finish only.</p>
+                <div id="drawer-sched-error" class="hidden text-xs text-danger"></div>
+                <div id="drawer-sched-success" class="hidden text-xs text-success"></div>
+                <div class="flex items-center gap-2">
+                  <button id="drawer-sched-save" class="px-3 py-1.5 text-xs font-medium bg-primary text-white rounded-lg hover:bg-primary/90 transition-colors">Save Schedule</button>
+                  <button id="drawer-sched-cancel" class="px-3 py-1.5 text-xs font-medium border border-border rounded-lg hover:bg-surface-elevated transition-colors">Cancel</button>
+                </div>
+              </div>
+            </div>` : ''}
           </div>
 
 
@@ -1631,6 +1926,8 @@ function statusLabel(s: string): string {
             </div>` : ''}
           </div>
 
+          ${renderCommunicationSection(task, canEdit)}
+
           ${predecessors.length > 0 || successors.length > 0 ? `
           <div>
             <p class="text-xs text-text-muted font-medium uppercase tracking-wide mb-2">Dependencies</p>
@@ -1666,6 +1963,52 @@ function statusLabel(s: string): string {
 
           <div class="pt-3 border-t border-border/50 space-y-2">
             <button class="text-xs text-primary hover:underline activity-drawer-docs-btn" data-task-id="${task.id}" data-task-name="${task.task_name}">📎 View Activity Documents</button>
+            ${canEdit ? `<button class="text-xs text-primary hover:underline" onclick="window.__openAddActivityModal && window.__openAddActivityModal('${task.id}', '${task.task_name.replace(/'/g, "\\'")}')">+ Add Subactivity</button>` : ''}
+            ${canEdit ? `
+            <div class="pt-2">
+              <p class="text-xs text-text-muted font-medium uppercase tracking-wide mb-2">Hierarchy</p>
+              <div class="flex items-center gap-2 text-xs text-text-muted mb-1">
+                <span>Parent:</span><span class="font-medium text-text">${task.parent_task_id ? task.parent_task_id.slice(0,8) + '...' : 'Root'}</span>
+              </div>
+              <button class="text-xs px-3 py-1.5 border border-border rounded-lg hover:bg-surface-elevated transition-colors" id="drawer-change-parent-btn">Change Parent / Move</button>
+              <div id="drawer-change-parent-form" class="hidden mt-2 p-3 rounded-lg border border-border bg-surface-elevated/30 space-y-2">
+                <select id="drawer-new-parent-select" class="w-full px-2.5 py-1.5 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary">
+                  <option value="">Root (no parent)</option>
+                </select>
+                <div id="drawer-parent-error" class="hidden text-xs text-danger"></div>
+                <div class="flex items-center gap-2">
+                  <button id="drawer-parent-save" class="px-3 py-1.5 text-xs font-medium bg-primary text-white rounded-lg hover:bg-primary/90">Save</button>
+                  <button id="drawer-parent-cancel" class="px-3 py-1.5 text-xs font-medium border border-border rounded-lg hover:bg-surface-elevated">Cancel</button>
+                </div>
+              </div>
+            </div>
+            <div class="pt-2">
+              <p class="text-xs text-text-muted font-medium uppercase tracking-wide mb-2">Manage Dependencies</p>
+              <button class="text-xs px-3 py-1.5 border border-border rounded-lg hover:bg-surface-elevated transition-colors" id="drawer-add-dep-btn">+ Add Dependency</button>
+              <div id="drawer-add-dep-form" class="hidden mt-2 p-3 rounded-lg border border-border bg-surface-elevated/30 space-y-2">
+                <div>
+                  <label class="block text-xs text-text-muted mb-1">Predecessor Activity</label>
+                  <select id="drawer-dep-predecessor" class="w-full px-2.5 py-1.5 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary">
+                    <option value="">Select...</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs text-text-muted mb-1">Type</label>
+                  <select id="drawer-dep-type" class="w-full px-2.5 py-1.5 text-sm bg-surface-elevated border border-border rounded-lg">
+                    <option value="FS">FS (Finish-to-Start)</option>
+                    <option value="SS">SS (Start-to-Start)</option>
+                    <option value="FF">FF (Finish-to-Finish)</option>
+                    <option value="SF">SF (Start-to-Finish)</option>
+                  </select>
+                </div>
+                <div id="drawer-dep-error" class="hidden text-xs text-danger"></div>
+                <div class="flex items-center gap-2">
+                  <button id="drawer-dep-save" class="px-3 py-1.5 text-xs font-medium bg-primary text-white rounded-lg hover:bg-primary/90">Add</button>
+                  <button id="drawer-dep-cancel" class="px-3 py-1.5 text-xs font-medium border border-border rounded-lg hover:bg-surface-elevated">Cancel</button>
+                </div>
+              </div>
+              ${predecessors.length > 0 ? `<div class="mt-2 space-y-1">${predecessors.map(p => `<div class="flex items-center gap-2 text-xs p-1.5 rounded bg-surface-elevated/50"><span class="truncate flex-1">${p.task_name}</span><span class="text-text-muted">${p.dependency_type}</span><button class="text-danger hover:text-danger/80 remove-dep-btn" data-dep-predecessor="${p.task_id}" data-dep-successor="${task.id}" title="Remove">✕</button></div>`).join('')}</div>` : ''}
+            </div>` : ''}
           </div>
         </div>
       `;
@@ -1704,6 +2047,39 @@ function statusLabel(s: string): string {
       if (!btns) return '';
       return `<div><p class="text-xs text-text-muted font-medium uppercase tracking-wide mb-2">Execution</p><div class="flex flex-wrap items-center gap-2">${btns}</div></div>`;
     }
+
+    // ─── Communication Section Renderer (Phase 8.6) ────────────────────────
+    function renderCommunicationSection(task, canEditProject) {
+      const isTerminal = task.status === 'completed' || task.status === 'skipped';
+
+      let html = `<div>
+        <p class="text-xs text-text-muted font-medium uppercase tracking-wide mb-2">Communication</p>`;
+
+      if (!isTerminal && canEditProject) {
+        html += `<div class="flex items-center gap-2 mb-3">
+          <button id="drawer-send-reminder-btn" class="px-3 py-1.5 text-xs font-medium bg-primary/10 text-primary rounded-lg hover:bg-primary/20 transition-colors inline-flex items-center gap-1.5">
+            <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
+            Send Reminder
+          </button>
+          <button id="drawer-escalate-btn" class="px-3 py-1.5 text-xs font-medium bg-danger/10 text-danger rounded-lg hover:bg-danger/20 transition-colors inline-flex items-center gap-1.5">
+            <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z"/></svg>
+            Escalate
+          </button>
+        </div>`;
+      } else if (isTerminal) {
+        html += `<p class="text-xs text-text-muted mb-3">Communication actions disabled for ${task.status} activities.</p>`;
+      }
+
+      // Communication history placeholder
+      html += `<div id="drawer-comm-history" class="space-y-2">
+        <div class="text-center py-3 text-text-muted text-xs">Loading history...</div>
+      </div>
+      <button id="drawer-comm-load-more" class="hidden w-full mt-2 px-3 py-1.5 text-xs text-text-muted border border-border rounded-lg hover:bg-surface-elevated transition-colors">Load More</button>
+      </div>`;
+
+      return html;
+    }
+
 
     // ─── Bind Drawer Execution Event Handlers ───────────────────────────────
     function bindDrawerExecutionEvents(task) {
@@ -1795,7 +2171,700 @@ function statusLabel(s: string): string {
           }
         });
       }
+
+      // ─── Edit Schedule Form Logic ──────────────────────────────────────
+      const schedToggle = document.getElementById('drawer-edit-schedule-toggle');
+      const schedForm = document.getElementById('drawer-edit-schedule-form');
+      const schedCancel = document.getElementById('drawer-sched-cancel');
+      const schedSave = document.getElementById('drawer-sched-save');
+      const schedStart = document.getElementById('drawer-sched-start');
+      const schedFinish = document.getElementById('drawer-sched-finish');
+      const schedDuration = document.getElementById('drawer-sched-duration');
+      const schedError = document.getElementById('drawer-sched-error');
+      const schedSuccess = document.getElementById('drawer-sched-success');
+
+      if (schedToggle && schedForm) {
+        schedToggle.addEventListener('click', () => schedForm.classList.toggle('hidden'));
+        schedCancel?.addEventListener('click', () => schedForm.classList.add('hidden'));
+
+        schedSave?.addEventListener('click', async () => {
+          if (schedError) schedError.classList.add('hidden');
+          if (schedSuccess) schedSuccess.classList.add('hidden');
+
+          const startVal = getDateFromInput(schedStart) || null;
+          const finishVal = getDateFromInput(schedFinish) || null;
+          const durationVal = schedDuration?.value ? parseInt(schedDuration.value) : null;
+
+          // Determine what changed vs original (fix: compare null===null correctly)
+          const startChanged = startVal !== (task.planned_start || null);
+          const finishChanged = finishVal !== (task.planned_finish || null);
+          const durationChanged = durationVal !== task.estimated_duration_days;
+
+          if (!startChanged && !finishChanged && !durationChanged) {
+            if (schedError) { schedError.textContent = 'No changes detected.'; schedError.classList.remove('hidden'); }
+            return;
+          }
+
+          schedSave.disabled = true;
+          schedSave.textContent = 'Saving...';
+
+          try {
+            // Build payload with valid backend combinations:
+            //   CASE A: Start + Duration (no Finish) → backend calculates Finish
+            //   CASE B: Start + Finish (no Duration) → backend calculates Duration
+            //   CASE C: Duration only → backend keeps Start, calculates Finish
+            //   CASE D: Finish only → backend keeps Start, calculates Duration
+            //   CASE E: Finish + Duration (no Start) → backend keeps Start, uses new Finish+Duration
+            const payload = {
+              action: 'edit_schedule',
+              project_id: projectId,
+              task_id: task.id,
+            };
+
+            if (startChanged && finishChanged) {
+              // Both start and finish changed → CASE B: send Start + Finish, backend calcs Duration
+              payload.planned_start = startVal;
+              payload.planned_finish = finishVal;
+            } else if (startChanged && durationChanged) {
+              // Start and duration changed → CASE A: send Start + Duration, backend calcs Finish
+              payload.planned_start = startVal;
+              payload.estimated_duration_days = durationVal;
+            } else if (startChanged) {
+              // Only start changed → send Start + current Duration → CASE A
+              payload.planned_start = startVal;
+              payload.estimated_duration_days = durationVal;
+            } else if (finishChanged && durationChanged) {
+              // Finish and duration both changed → CASE E: send Finish + Duration
+              payload.planned_finish = finishVal;
+              payload.estimated_duration_days = durationVal;
+            } else if (finishChanged) {
+              // Only finish changed → CASE D
+              payload.planned_finish = finishVal;
+            } else if (durationChanged) {
+              // Only duration changed → CASE C
+              payload.estimated_duration_days = durationVal;
+            }
+
+            const res = await fetch('/workspace/api/activity-planning/', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+            });
+            const data = await res.json();
+            if (data.success) {
+              if (schedSuccess) {
+                schedSuccess.textContent = 'Schedule updated. ' + (data.data.propagation_triggered ? data.data.tasks_affected + ' tasks recalculated.' : '');
+                schedSuccess.classList.remove('hidden');
+              }
+              // Refresh drawer after short delay
+              setTimeout(() => { openDrawer(task.id); dispatchActivityMutated(); }, 800);
+            } else {
+              if (schedError) { schedError.textContent = data.error || 'Save failed.'; schedError.classList.remove('hidden'); }
+            }
+          } catch {
+            if (schedError) { schedError.textContent = 'Network error.'; schedError.classList.remove('hidden'); }
+          } finally {
+            schedSave.disabled = false;
+            schedSave.textContent = 'Save Schedule';
+          }
+        });
+      }
+
+      // ─── Communication Section Bindings (Phase 8.6) ────────────────────
+      const sendReminderBtn = document.getElementById('drawer-send-reminder-btn');
+      const escalateBtn = document.getElementById('drawer-escalate-btn');
+
+      if (sendReminderBtn) {
+        sendReminderBtn.addEventListener('click', () => openCommComposer(task, 'reminder'));
+      }
+      if (escalateBtn) {
+        escalateBtn.addEventListener('click', () => openCommComposer(task, 'escalation'));
+      }
+
+      // Load communication history
+      commHistoryOffset = 0;
+      loadCommHistory(task.id);
+
+      // Delegated click for expand message buttons in history
+      const commHistoryEl = document.getElementById('drawer-comm-history');
+      if (commHistoryEl) {
+        commHistoryEl.addEventListener('click', (e) => {
+          const expandBtn = e.target.closest('.comm-expand-msg');
+          if (expandBtn) {
+            const fullMsg = expandBtn.dataset.fullMsg;
+            const preview = expandBtn.previousElementSibling;
+            if (preview && fullMsg) {
+              preview.textContent = fullMsg;
+              preview.classList.remove('line-clamp-2');
+              expandBtn.remove();
+            }
+          }
+        });
+      }
+
+      // ─── Change Parent Form Logic ──────────────────────────────────────
+      const parentBtn = document.getElementById('drawer-change-parent-btn');
+      const parentForm = document.getElementById('drawer-change-parent-form');
+      const parentCancel = document.getElementById('drawer-parent-cancel');
+      const parentSave = document.getElementById('drawer-parent-save');
+      const parentSelect = document.getElementById('drawer-new-parent-select');
+      const parentError = document.getElementById('drawer-parent-error');
+
+      if (parentBtn && parentForm) {
+        parentBtn.addEventListener('click', () => {
+          parentForm.classList.toggle('hidden');
+          if (!parentForm.classList.contains('hidden')) {
+            // Populate parent select with all activities except self
+            const actRows = document.querySelectorAll('#activities-tbody tr[data-task-id]');
+            const opts = Array.from(actRows)
+              .filter(r => r.dataset.taskId !== task.id)
+              .map(r => `<option value="${r.dataset.taskId}" ${r.dataset.taskId === task.parent_task_id ? 'selected' : ''}>${r.querySelector('td:nth-child(2) .truncate')?.textContent || r.dataset.taskId}</option>`).join('');
+            if (parentSelect) parentSelect.innerHTML = '<option value="">Root (no parent)</option>' + opts;
+          }
+        });
+        parentCancel?.addEventListener('click', () => parentForm.classList.add('hidden'));
+        parentSave?.addEventListener('click', async () => {
+          if (parentError) parentError.classList.add('hidden');
+          const newParentId = parentSelect?.value || null;
+          try {
+            const res = await fetch('/workspace/api/activity-planning/', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'reorder',
+                project_id: projectId,
+                task_id: task.id,
+                new_sort_order: task.sort_order || 10,
+                new_parent_task_id: newParentId,
+              }),
+            });
+            const data = await res.json();
+            if (data.success) {
+              openDrawer(task.id);
+              dispatchActivityMutated();
+              setTimeout(() => window.location.reload(), 500);
+            } else {
+              if (parentError) { parentError.textContent = data.error || 'Failed.'; parentError.classList.remove('hidden'); }
+            }
+          } catch {
+            if (parentError) { parentError.textContent = 'Network error.'; parentError.classList.remove('hidden'); }
+          }
+        });
+      }
+
+      // ─── Add Dependency Form Logic ─────────────────────────────────────
+      const depBtn = document.getElementById('drawer-add-dep-btn');
+      const depForm = document.getElementById('drawer-add-dep-form');
+      const depCancel = document.getElementById('drawer-dep-cancel');
+      const depSave = document.getElementById('drawer-dep-save');
+      const depPredecessor = document.getElementById('drawer-dep-predecessor');
+      const depType = document.getElementById('drawer-dep-type');
+      const depError = document.getElementById('drawer-dep-error');
+
+      if (depBtn && depForm) {
+        depBtn.addEventListener('click', () => {
+          depForm.classList.toggle('hidden');
+          if (!depForm.classList.contains('hidden')) {
+            const actRows = document.querySelectorAll('#activities-tbody tr[data-task-id]');
+            const opts = Array.from(actRows)
+              .filter(r => r.dataset.taskId !== task.id)
+              .map(r => `<option value="${r.dataset.taskId}">${r.querySelector('td:nth-child(2) .truncate')?.textContent || r.dataset.taskId}</option>`).join('');
+            if (depPredecessor) depPredecessor.innerHTML = '<option value="">Select...</option>' + opts;
+          }
+        });
+        depCancel?.addEventListener('click', () => depForm.classList.add('hidden'));
+        depSave?.addEventListener('click', async () => {
+          if (depError) depError.classList.add('hidden');
+          const predId = depPredecessor?.value;
+          if (!predId) {
+            if (depError) { depError.textContent = 'Select a predecessor.'; depError.classList.remove('hidden'); }
+            return;
+          }
+          try {
+            const res = await fetch('/workspace/api/project-scheduling', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'add_dependency',
+                project_id: projectId,
+                predecessor_task_id: predId,
+                successor_task_id: task.id,
+                dependency_type: depType?.value || 'FS',
+              }),
+            });
+            const data = await res.json();
+            if (data.success) {
+              openDrawer(task.id);
+              dispatchActivityMutated();
+            } else {
+              if (depError) { depError.textContent = data.error || 'Failed.'; depError.classList.remove('hidden'); }
+            }
+          } catch {
+            if (depError) { depError.textContent = 'Network error.'; depError.classList.remove('hidden'); }
+          }
+        });
+      }
+
+      // ─── Remove Dependency Buttons ─────────────────────────────────────
+      drawerBody.querySelectorAll('.remove-dep-btn').forEach(btn => {
+        btn.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          const predId = btn.dataset.depPredecessor;
+          const succId = btn.dataset.depSuccessor;
+          if (!confirm('Remove this dependency?')) return;
+          try {
+            const res = await fetch('/workspace/api/project-scheduling', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'remove_dependency',
+                project_id: projectId,
+                predecessor_task_id: predId,
+                successor_task_id: succId,
+              }),
+            });
+            const data = await res.json();
+            if (data.success) {
+              openDrawer(task.id);
+              dispatchActivityMutated();
+            }
+          } catch {}
+        });
+      });
     }
+
+    // ─── Communication Functions (Phase 8.6) ──────────────────────────────
+
+    let commComposerOpen = false;
+    let commHistoryOffset = 0;
+    let commHistoryTotal = 0;
+
+    async function loadCommHistory(taskId) {
+      const container = document.getElementById('drawer-comm-history');
+      const loadMoreBtn = document.getElementById('drawer-comm-load-more');
+      if (!container) return;
+
+      try {
+        const res = await fetch(`/workspace/api/activity-communications?task_id=${taskId}&project_id=${projectId}&limit=5&offset=${commHistoryOffset}`);
+        const data = await res.json();
+        if (!data.success) { container.innerHTML = `<p class="text-xs text-danger">${data.error}</p>`; return; }
+
+        commHistoryTotal = data.data.total;
+        const items = data.data.items;
+
+        if (items.length === 0 && commHistoryOffset === 0) {
+          container.innerHTML = '<p class="text-xs text-text-muted text-center py-2">No communications yet.</p>';
+          return;
+        }
+
+        if (commHistoryOffset === 0) container.innerHTML = '';
+
+        for (const item of items) {
+          container.insertAdjacentHTML('beforeend', renderCommHistoryCard(item));
+        }
+
+        commHistoryOffset += items.length;
+        if (loadMoreBtn) {
+          loadMoreBtn.classList.toggle('hidden', commHistoryOffset >= commHistoryTotal);
+          loadMoreBtn.onclick = () => loadCommHistory(taskId);
+        }
+      } catch {
+        container.innerHTML = '<p class="text-xs text-danger">Failed to load history.</p>';
+      }
+    }
+
+    function renderCommHistoryCard(item) {
+      const typeColors = {
+        reminder: 'text-primary', escalation: 'text-danger',
+        assignment: 'text-success', reassignment: 'text-warning',
+        unassignment: 'text-text-muted', update: 'text-blue-400',
+      };
+      const statusColors = {
+        pending: 'bg-warning/10 text-warning', sent: 'bg-success/10 text-success',
+        partial: 'bg-warning/10 text-warning', failed: 'bg-danger/10 text-danger',
+      };
+      const typeColor = typeColors[item.communication_type] || 'text-text';
+      const statusColor = statusColors[item.delivery_status] || 'bg-surface-elevated text-text-muted';
+      const typeLabel = item.communication_type.charAt(0).toUpperCase() + item.communication_type.slice(1);
+      const sourceLabel = item.communication_source === 'automatic' ? 'AUTO' : 'MANUAL';
+      const senderDisplay = item.communication_source === 'automatic' ? 'System' : (item.sent_by_name || 'User');
+      const dateDisplay = formatCommDate(item.created_at);
+      const msgPreview = item.message.length > 100 ? item.message.slice(0, 100) + '...' : item.message;
+
+      // Recipient summary
+      const toRecipients = item.recipients.filter(r => r.recipient_type === 'to').map(r => r.user_name || 'Unknown');
+      const ccRecipients = item.recipients.filter(r => r.recipient_type === 'cc').map(r => r.user_name || 'Unknown');
+      let recipientHtml = '';
+      if (toRecipients.length) recipientHtml += `<span class="text-text-muted">TO:</span> ${escDrawerHtml(toRecipients.join(', '))}`;
+      if (ccRecipients.length) recipientHtml += `${toRecipients.length ? ' · ' : ''}<span class="text-text-muted">CC:</span> ${escDrawerHtml(ccRecipients.join(', '))}`;
+
+      return `<div class="p-3 rounded-lg border border-border/50 bg-surface-elevated/30 comm-history-card" data-comm-id="${item.id}">
+        <div class="flex items-center justify-between mb-1">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-medium ${typeColor}">${typeLabel}</span>
+            <span class="text-[10px] px-1.5 py-0.5 rounded font-medium bg-surface-elevated text-text-muted">${sourceLabel}</span>
+          </div>
+          <span class="text-[10px] px-1.5 py-0.5 rounded font-medium ${statusColor}">${item.delivery_status.charAt(0).toUpperCase() + item.delivery_status.slice(1)}</span>
+        </div>
+        <p class="text-xs text-text-muted">Sent by ${escDrawerHtml(senderDisplay)} · ${dateDisplay}</p>
+        ${recipientHtml ? `<p class="text-xs mt-1">${recipientHtml}</p>` : ''}
+        <p class="text-xs text-text-muted mt-1.5 line-clamp-2 comm-msg-preview">${escDrawerHtml(msgPreview)}</p>
+        ${item.message.length > 100 ? `<button class="text-[10px] text-primary hover:underline mt-1 comm-expand-msg" data-full-msg="${escAttr(item.message)}">View full message</button>` : ''}
+      </div>`;
+    }
+
+    function formatCommDate(isoStr) {
+      try {
+        const d = new Date(isoStr.replace(' ', 'T') + 'Z');
+        return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) +
+          ' · ' + d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+      } catch { return isoStr; }
+    }
+
+    function escDrawerHtml(str) {
+      return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    function escAttr(str) {
+      return String(str).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    }
+
+    // ─── Communication Composer (Phase 8.6) ─────────────────────────────────
+
+    async function openCommComposer(task, commType) {
+      if (commComposerOpen) return;
+      commComposerOpen = true;
+
+      // Fetch defaults and recipients in parallel
+      let defaultsRes, recipientsRes;
+      try {
+        [defaultsRes, recipientsRes] = await Promise.all([
+          fetch(`/workspace/api/activity-communications?task_id=${task.id}&project_id=${projectId}&defaults=${commType}`).then(r => r.json()),
+          fetch(`/workspace/api/activity-communications?task_id=${task.id}&project_id=${projectId}&recipients=true`).then(r => r.json()),
+        ]);
+      } catch (fetchErr) {
+        commComposerOpen = false;
+        showDrawerToast('Network error loading composer.', 'error');
+        console.error('[CommComposer] Fetch error:', fetchErr);
+        return;
+      }
+
+      if (!defaultsRes.success || !recipientsRes.success) {
+        commComposerOpen = false;
+        const errMsg = defaultsRes.error || recipientsRes.error || 'Unknown error';
+        showDrawerToast(`Failed: ${errMsg}`, 'error');
+        console.error('[CommComposer] API error:', { defaults: defaultsRes, recipients: recipientsRes });
+        return;
+      }
+
+      const defaults = defaultsRes.data;
+      const availableRecipients = recipientsRes.data;
+
+      // Check permission
+      if (!defaults.can_send) {
+        commComposerOpen = false;
+        showDrawerToast(`Insufficient permissions to send ${commType}.`, 'error');
+        return;
+      }
+
+      renderComposerModal(task, commType, defaults, availableRecipients);
+    }
+
+    function renderComposerModal(task, commType, defaults, availableRecipients) {
+      const isEscalation = commType === 'escalation';
+      const titleText = isEscalation ? 'Escalate Activity' : 'Send Reminder';
+      const btnText = isEscalation ? 'Send Escalation' : 'Send Reminder';
+      const btnColor = isEscalation ? 'bg-danger hover:bg-danger/90' : 'bg-primary hover:bg-primary-hover';
+
+      // Resolve default recipient names
+      const getRecipientName = (userId) => {
+        const r = availableRecipients.find(a => a.user_id === userId);
+        return r ? r.name : userId.slice(0, 8);
+      };
+
+      const toChips = defaults.default_to.map(id => ({ id, name: getRecipientName(id) }));
+      const ccChips = defaults.default_cc.map(id => ({ id, name: getRecipientName(id) }));
+
+      const modal = document.createElement('div');
+      modal.id = 'comm-composer-modal';
+      modal.className = 'fixed inset-0 z-[60] flex items-center justify-center p-4';
+      modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-modal', 'true');
+      modal.setAttribute('aria-label', titleText);
+
+      modal.innerHTML = `
+        <div class="fixed inset-0 bg-black/60 backdrop-blur-sm" id="comm-composer-backdrop"></div>
+        <div class="relative bg-surface-card border border-border rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
+          <div class="px-5 py-4 border-b border-border flex items-center justify-between">
+            <h3 class="text-sm font-semibold">${titleText}</h3>
+            <button id="comm-composer-close" class="text-text-muted hover:text-text p-1 rounded-lg hover:bg-surface-elevated transition-colors" aria-label="Close">
+              <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+          </div>
+          <div class="px-5 py-4 space-y-4">
+            <div>
+              <label class="block text-xs font-medium text-text-muted mb-1.5">TO <span class="text-danger">*</span></label>
+              <div id="comm-to-chips" class="flex flex-wrap gap-1.5 p-2 min-h-[36px] border border-border rounded-lg bg-surface-elevated/50">
+                ${toChips.map(c => chipHtml(c.id, c.name, 'to')).join('')}
+              </div>
+              <button id="comm-to-add" class="text-xs text-primary hover:underline mt-1.5 inline-flex items-center gap-1">+ Add More</button>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-text-muted mb-1.5">CC</label>
+              <div id="comm-cc-chips" class="flex flex-wrap gap-1.5 p-2 min-h-[36px] border border-border rounded-lg bg-surface-elevated/50">
+                ${ccChips.map(c => chipHtml(c.id, c.name, 'cc')).join('')}
+              </div>
+              <button id="comm-cc-add" class="text-xs text-primary hover:underline mt-1.5 inline-flex items-center gap-1">+ Add More</button>
+            </div>
+            <div>
+              <label for="comm-subject" class="block text-xs font-medium text-text-muted mb-1.5">Subject <span class="text-danger">*</span></label>
+              <input type="text" id="comm-subject" value="${escAttr(defaults.subject)}" maxlength="200" class="w-full px-3 py-2 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary" />
+            </div>
+            <div>
+              <label for="comm-message" class="block text-xs font-medium text-text-muted mb-1.5">Message <span class="text-danger">*</span></label>
+              <textarea id="comm-message" rows="6" maxlength="5000" class="w-full px-3 py-2 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary resize-none">${escDrawerHtml(defaults.message)}</textarea>
+              <p class="text-xs text-text-muted mt-1"><span id="comm-msg-count">0</span>/5000</p>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-text-muted mb-1.5">Send via</label>
+              <div class="flex items-center gap-4">
+                <label class="flex items-center gap-2 text-xs cursor-pointer">
+                  <input type="checkbox" id="comm-ch-inapp" checked class="rounded border-border text-primary focus:ring-primary" />
+                  In-App
+                </label>
+                <label class="flex items-center gap-2 text-xs cursor-pointer">
+                  <input type="checkbox" id="comm-ch-email" checked class="rounded border-border text-primary focus:ring-primary" />
+                  Email
+                </label>
+              </div>
+            </div>
+            <div id="comm-error" class="hidden text-xs text-danger p-2 rounded-lg bg-danger/5 border border-danger/20"></div>
+          </div>
+          <div class="px-5 py-4 border-t border-border flex items-center justify-end gap-3">
+            <button id="comm-composer-cancel" class="px-4 py-2 text-sm font-medium border border-border rounded-lg hover:bg-surface-elevated transition-colors">Cancel</button>
+            <button id="comm-composer-send" class="px-4 py-2 text-sm font-medium text-white rounded-lg transition-colors ${btnColor}">${btnText}</button>
+          </div>
+        </div>`;
+
+      document.body.appendChild(modal);
+
+      // Store state
+      const state = {
+        taskId: task.id,
+        commType,
+        toRecipients: new Set(defaults.default_to),
+        ccRecipients: new Set(defaults.default_cc.filter(id => !defaults.default_to.includes(id))),
+        availableRecipients,
+        sending: false,
+      };
+
+      // Bind events
+      bindComposerEvents(modal, state);
+    }
+
+    function chipHtml(userId, name, type) {
+      return `<span class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium ${type === 'to' ? 'bg-primary/10 text-primary' : 'bg-surface-elevated text-text'} comm-chip" data-user-id="${userId}" data-chip-type="${type}">
+        ${escDrawerHtml(name)}
+        <button class="ml-0.5 text-current opacity-60 hover:opacity-100 comm-chip-remove" aria-label="Remove ${escAttr(name)}">&times;</button>
+      </span>`;
+    }
+
+    function bindComposerEvents(modal, state) {
+      const closeBtn = modal.querySelector('#comm-composer-close');
+      const cancelBtn = modal.querySelector('#comm-composer-cancel');
+      const backdrop = modal.querySelector('#comm-composer-backdrop');
+      const sendBtn = modal.querySelector('#comm-composer-send');
+      const msgField = modal.querySelector('#comm-message');
+      const msgCount = modal.querySelector('#comm-msg-count');
+
+      const closeComposer = () => { modal.remove(); commComposerOpen = false; };
+
+      closeBtn?.addEventListener('click', closeComposer);
+      cancelBtn?.addEventListener('click', closeComposer);
+      backdrop?.addEventListener('click', closeComposer);
+      document.addEventListener('keydown', function escHandler(e) {
+        if (e.key === 'Escape' && commComposerOpen) { closeComposer(); document.removeEventListener('keydown', escHandler); }
+      });
+
+      // Message char count
+      if (msgField && msgCount) {
+        msgCount.textContent = msgField.value.length;
+        msgField.addEventListener('input', () => { msgCount.textContent = msgField.value.length; });
+      }
+
+      // Chip removal
+      modal.addEventListener('click', (e) => {
+        const removeBtn = e.target.closest('.comm-chip-remove');
+        if (!removeBtn) return;
+        const chip = removeBtn.closest('.comm-chip');
+        if (!chip) return;
+        const userId = chip.dataset.userId;
+        const chipType = chip.dataset.chipType;
+        if (chipType === 'to') state.toRecipients.delete(userId);
+        else state.ccRecipients.delete(userId);
+        chip.remove();
+      });
+
+      // Add More buttons
+      modal.querySelector('#comm-to-add')?.addEventListener('click', () => showRecipientPicker(modal, state, 'to'));
+      modal.querySelector('#comm-cc-add')?.addEventListener('click', () => showRecipientPicker(modal, state, 'cc'));
+
+      // Send button
+      sendBtn?.addEventListener('click', () => handleComposerSend(modal, state));
+    }
+
+    function showRecipientPicker(modal, state, targetType) {
+      // Remove existing picker if open
+      modal.querySelector('#comm-recipient-picker')?.remove();
+
+      const usedIds = new Set([...state.toRecipients, ...state.ccRecipients]);
+      const available = state.availableRecipients.filter(r => !usedIds.has(r.user_id));
+
+      if (available.length === 0) {
+        showDrawerToast('No more recipients available.', 'info');
+        return;
+      }
+
+      const picker = document.createElement('div');
+      picker.id = 'comm-recipient-picker';
+      picker.className = 'absolute inset-x-5 bg-surface-card border border-border rounded-lg shadow-xl z-10 max-h-48 overflow-y-auto p-2';
+
+      picker.innerHTML = `
+        <input type="text" placeholder="Search..." class="w-full px-2.5 py-1.5 text-xs bg-surface-elevated border border-border rounded-lg mb-2 focus:outline-none focus:ring-1 focus:ring-primary" id="comm-picker-search" />
+        <div id="comm-picker-list">
+          ${available.map(r => `
+            <button class="w-full text-left px-3 py-2 text-xs rounded-lg hover:bg-surface-elevated transition-colors comm-picker-item flex items-center justify-between" data-user-id="${r.user_id}">
+              <div>
+                <p class="font-medium text-text">${escDrawerHtml(r.name)}</p>
+                <p class="text-text-muted">${escDrawerHtml(r.role || '')}${r.email ? ' · ' + escDrawerHtml(r.email) : ''}${!r.has_valid_email ? ' <span class="text-warning">(No email)</span>' : ''}</p>
+              </div>
+            </button>
+          `).join('')}
+        </div>`;
+
+      // Insert relative to the target field
+      const targetContainer = modal.querySelector(targetType === 'to' ? '#comm-to-chips' : '#comm-cc-chips');
+      targetContainer?.parentNode?.style && (targetContainer.parentNode.style.position = 'relative');
+      targetContainer?.parentNode?.appendChild(picker);
+
+      // Search filter
+      const searchInput = picker.querySelector('#comm-picker-search');
+      searchInput?.focus();
+      searchInput?.addEventListener('input', () => {
+        const q = searchInput.value.toLowerCase();
+        picker.querySelectorAll('.comm-picker-item').forEach(item => {
+          const text = item.textContent.toLowerCase();
+          item.style.display = text.includes(q) ? '' : 'none';
+        });
+      });
+
+      // Item click
+      picker.querySelectorAll('.comm-picker-item').forEach(item => {
+        item.addEventListener('click', () => {
+          const userId = item.dataset.userId;
+          const recipient = state.availableRecipients.find(r => r.user_id === userId);
+          if (!recipient) return;
+
+          // Add to state
+          if (targetType === 'to') state.toRecipients.add(userId);
+          else state.ccRecipients.add(userId);
+
+          // Add chip
+          const chipsContainer = modal.querySelector(targetType === 'to' ? '#comm-to-chips' : '#comm-cc-chips');
+          chipsContainer?.insertAdjacentHTML('beforeend', chipHtml(userId, recipient.name, targetType));
+
+          picker.remove();
+        });
+      });
+
+      // Close picker on outside click
+      setTimeout(() => {
+        document.addEventListener('click', function pickerClose(e) {
+          if (!picker.contains(e.target) && e.target !== modal.querySelector(targetType === 'to' ? '#comm-to-add' : '#comm-cc-add')) {
+            picker.remove();
+            document.removeEventListener('click', pickerClose);
+          }
+        });
+      }, 100);
+    }
+
+    async function handleComposerSend(modal, state) {
+      if (state.sending) return;
+      const errorDiv = modal.querySelector('#comm-error');
+      const sendBtn = modal.querySelector('#comm-composer-send');
+
+      // Validate
+      if (state.toRecipients.size === 0) {
+        errorDiv.textContent = 'At least one TO recipient is required.';
+        errorDiv.classList.remove('hidden');
+        return;
+      }
+
+      const subject = modal.querySelector('#comm-subject')?.value?.trim();
+      const message = modal.querySelector('#comm-message')?.value?.trim();
+      const sendInApp = modal.querySelector('#comm-ch-inapp')?.checked;
+      const sendEmail = modal.querySelector('#comm-ch-email')?.checked;
+
+      if (!subject) { errorDiv.textContent = 'Subject is required.'; errorDiv.classList.remove('hidden'); return; }
+      if (!message) { errorDiv.textContent = 'Message is required.'; errorDiv.classList.remove('hidden'); return; }
+      if (!sendInApp && !sendEmail) { errorDiv.textContent = 'At least one delivery channel must be selected.'; errorDiv.classList.remove('hidden'); return; }
+
+      errorDiv?.classList.add('hidden');
+      state.sending = true;
+      sendBtn.disabled = true;
+      sendBtn.textContent = 'Sending...';
+
+      try {
+        const res = await fetch('/workspace/api/activity-communications', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'send_communication',
+            project_id: projectId,
+            task_id: state.taskId,
+            communication_type: state.commType,
+            to_recipients: [...state.toRecipients],
+            cc_recipients: [...state.ccRecipients],
+            subject,
+            message,
+            send_in_app: sendInApp,
+            send_email: sendEmail,
+            request_id: crypto.randomUUID(),
+          }),
+        });
+
+        const data = await res.json();
+        if (data.success) {
+          modal.remove();
+          commComposerOpen = false;
+          showDrawerToast(`${state.commType === 'escalation' ? 'Escalation' : 'Reminder'} sent successfully.`, 'success');
+          // Refresh communication history
+          commHistoryOffset = 0;
+          loadCommHistory(state.taskId);
+        } else {
+          errorDiv.textContent = data.error || 'Failed to send.';
+          errorDiv.classList.remove('hidden');
+        }
+      } catch {
+        errorDiv.textContent = 'Network error. Your message has been preserved.';
+        errorDiv.classList.remove('hidden');
+      } finally {
+        state.sending = false;
+        sendBtn.disabled = false;
+        sendBtn.textContent = state.commType === 'escalation' ? 'Send Escalation' : 'Send Reminder';
+      }
+    }
+
+    function showDrawerToast(message, type) {
+      const toast = document.createElement('div');
+      toast.className = `fixed bottom-4 right-4 z-[70] px-4 py-3 rounded-lg shadow-lg text-sm font-medium transition-all ${type === 'success' ? 'bg-success text-white' : type === 'error' ? 'bg-danger text-white' : 'bg-surface-card border border-border text-text'}`;
+      toast.textContent = message;
+      document.body.appendChild(toast);
+      setTimeout(() => { toast.style.opacity = '0'; setTimeout(() => toast.remove(), 300); }, 3000);
+    }
+
+    // ─── Expose openActivityDrawer for external use ─────────────────────────
+    window.openActivityDrawer = openDrawer;
 
     // ─── Execution Action Handler with Confirmations ────────────────────────
     async function handleExecutionAction(task, action) {
@@ -2694,5 +3763,888 @@ function statusLabel(s: string): string {
         btn.innerHTML = '<svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg> Repair Ownership';
       }
     });
+    // ═══════════════════════════════════════════════════════════════════════════
+    // DASHBOARD — Phase 7.5
+    // ═══════════════════════════════════════════════════════════════════════════
+    let dashboardData = null;
+    let dashboardDirty = false; // set true when activity mutations occur
+
+    async function loadDashboard() {
+      const loading = document.getElementById('dashboard-loading');
+      const errorDiv = document.getElementById('dashboard-error');
+      const widgets = document.getElementById('dashboard-widgets');
+
+      if (loading) loading.classList.remove('hidden');
+      if (errorDiv) errorDiv.classList.add('hidden');
+      if (widgets) widgets.classList.add('hidden');
+
+      try {
+        const res = await fetch(`/workspace/api/project-dashboard?id=${projectId}`);
+        const json = await res.json();
+
+        if (loading) loading.classList.add('hidden');
+
+        if (!json.success) {
+          showDashboardError(json.error || 'Failed to load dashboard.');
+          return;
+        }
+
+        dashboardData = json.data;
+        dashboardDirty = false;
+        renderDashboard(dashboardData);
+        if (widgets) widgets.classList.remove('hidden');
+        updateLastRefresh();
+      } catch (err) {
+        if (loading) loading.classList.add('hidden');
+        showDashboardError('Network error loading dashboard.');
+      }
+    }
+
+    function showDashboardError(msg) {
+      const errorDiv = document.getElementById('dashboard-error');
+      const errorText = document.getElementById('dashboard-error-text');
+      if (errorDiv) errorDiv.classList.remove('hidden');
+      if (errorText) errorText.textContent = msg;
+    }
+
+    function updateLastRefresh() {
+      const el = document.getElementById('dashboard-last-refresh');
+      if (el) el.textContent = `Last refreshed: ${new Date().toLocaleTimeString()}`;
+    }
+
+    // ─── Main Render Function ─────────────────────────────────────────────────
+    function renderDashboard(data) {
+      renderKpiWidgets(data.kpi, data.velocity);
+      renderProgressChart(data.progress_trend, data.kpi.total_tasks);
+      renderVarianceChart(data.schedule_variance);
+      renderStatusBars(data.activity_summary);
+      renderDepartmentMetrics(data.department_metrics);
+      renderAttentionItems(data.attention_items);
+      renderVelocityBadge(data.velocity);
+    }
+
+    // ─── KPI Widgets (P7-05-02) ───────────────────────────────────────────────
+    function renderKpiWidgets(kpi, velocity) {
+      const grid = document.getElementById('kpi-grid');
+      if (!grid) return;
+
+      const healthColors = { on_track: 'text-success bg-success/10', at_risk: 'text-warning bg-warning/10', delayed: 'text-danger bg-danger/10', completed: 'text-primary bg-primary/10', on_hold: 'text-text-muted bg-text-muted/10' };
+      const healthLabels = { on_track: 'On Track', at_risk: 'At Risk', delayed: 'Delayed', completed: 'Completed', on_hold: 'On Hold' };
+      const healthIcons = { on_track: '✓', at_risk: '⚠', delayed: '✕', completed: '★', on_hold: '⏸' };
+
+      const widgets = [
+        { label: 'Overall Progress', value: `${kpi.progress_percentage}%`, sub: `${kpi.completed_tasks}/${kpi.total_tasks} activities`, color: 'text-primary' },
+        { label: 'Project Health', value: healthLabels[kpi.health] || kpi.health, sub: `${healthIcons[kpi.health] || ''} ${kpi.health}`, color: healthColors[kpi.health] || 'text-text', isHealth: true },
+        { label: 'On-Time', value: `${kpi.on_time_percentage}%`, sub: `${kpi.overdue_tasks} overdue`, color: kpi.on_time_percentage >= 80 ? 'text-success' : kpi.on_time_percentage >= 60 ? 'text-warning' : 'text-danger' },
+        { label: 'Overdue', value: kpi.overdue_tasks.toString(), sub: 'activities past due', color: kpi.overdue_tasks > 0 ? 'text-danger' : 'text-success' },
+        { label: 'Critical Path', value: kpi.critical_path_tasks.toString(), sub: 'activities', color: 'text-primary' },
+        { label: 'Schedule', value: kpi.days_to_deadline !== null ? (kpi.days_to_deadline >= 0 ? `${kpi.days_to_deadline}d left` : `${Math.abs(kpi.days_to_deadline)}d over`) : 'No deadline', sub: velocity.estimated_weeks_remaining !== null ? `~${velocity.estimated_weeks_remaining}w to complete` : 'velocity N/A', color: kpi.days_to_deadline !== null ? (kpi.days_to_deadline >= 0 ? 'text-success' : 'text-danger') : 'text-text-muted' },
+      ];
+
+      grid.innerHTML = widgets.map(w => `
+        <div class="bg-surface-card border border-border rounded-xl p-4 flex flex-col gap-1">
+          <span class="text-xs text-text-muted font-medium">${w.label}</span>
+          <span class="text-lg font-bold ${w.color} ${w.isHealth ? 'text-sm px-2 py-0.5 rounded-full w-fit ' + (healthColors[dashboardData.kpi.health] || '') : ''}">${w.value}</span>
+          <span class="text-xs text-text-muted">${w.sub}</span>
+        </div>
+      `).join('');
+    }
+
+    // ─── Progress Trend Chart (P7-05-03 + P7-05-06) ──────────────────────────
+    function renderProgressChart(trend, totalTasks) {
+      const canvas = document.getElementById('progress-chart');
+      if (!canvas || !canvas.getContext) return;
+
+      const ctx = canvas.getContext('2d');
+      const rect = canvas.parentElement.getBoundingClientRect();
+      canvas.width = rect.width * (window.devicePixelRatio || 1);
+      canvas.height = rect.height * (window.devicePixelRatio || 1);
+      canvas.style.width = rect.width + 'px';
+      canvas.style.height = rect.height + 'px';
+      ctx.scale(window.devicePixelRatio || 1, window.devicePixelRatio || 1);
+
+      const w = rect.width;
+      const h = rect.height;
+      const pad = { top: 10, right: 10, bottom: 25, left: 35 };
+      const chartW = w - pad.left - pad.right;
+      const chartH = h - pad.top - pad.bottom;
+
+      ctx.clearRect(0, 0, w, h);
+
+      if (!trend || trend.length === 0) {
+        ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--text-muted') || '#888';
+        ctx.font = '12px system-ui';
+        ctx.textAlign = 'center';
+        ctx.fillText('No completion data yet', w / 2, h / 2);
+        return;
+      }
+
+      const maxY = Math.max(totalTasks, Math.max(...trend.map(p => p.completed_count)));
+      const textMuted = getComputedStyle(document.body).getPropertyValue('--text-muted') || '#888';
+      const primaryColor = getComputedStyle(document.body).getPropertyValue('--primary') || '#3b82f6';
+
+      // Y-axis labels
+      ctx.fillStyle = textMuted;
+      ctx.font = '10px system-ui';
+      ctx.textAlign = 'right';
+      for (let i = 0; i <= 4; i++) {
+        const y = pad.top + chartH - (i / 4) * chartH;
+        const val = Math.round((i / 4) * maxY);
+        ctx.fillText(val.toString(), pad.left - 5, y + 3);
+        // Grid line
+        ctx.strokeStyle = textMuted + '20';
+        ctx.lineWidth = 0.5;
+        ctx.beginPath();
+        ctx.moveTo(pad.left, y);
+        ctx.lineTo(pad.left + chartW, y);
+        ctx.stroke();
+      }
+
+      // Total tasks line (dashed)
+      const totalY = pad.top + chartH - (totalTasks / maxY) * chartH;
+      ctx.strokeStyle = textMuted + '40';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(pad.left, totalY);
+      ctx.lineTo(pad.left + chartW, totalY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Progress line
+      ctx.strokeStyle = primaryColor;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      trend.forEach((point, i) => {
+        const x = pad.left + (i / Math.max(trend.length - 1, 1)) * chartW;
+        const y = pad.top + chartH - (point.completed_count / maxY) * chartH;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+
+      // Fill area under line
+      ctx.globalAlpha = 0.1;
+      ctx.fillStyle = primaryColor;
+      ctx.lineTo(pad.left + chartW, pad.top + chartH);
+      ctx.lineTo(pad.left, pad.top + chartH);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      // X-axis labels (first, middle, last)
+      ctx.fillStyle = textMuted;
+      ctx.font = '9px system-ui';
+      ctx.textAlign = 'center';
+      if (trend.length > 0) {
+        ctx.fillText(trend[0].date.slice(5), pad.left, h - 5);
+        if (trend.length > 2) {
+          const mid = Math.floor(trend.length / 2);
+          ctx.fillText(trend[mid].date.slice(5), pad.left + chartW / 2, h - 5);
+        }
+        ctx.fillText(trend[trend.length - 1].date.slice(5), pad.left + chartW, h - 5);
+      }
+    }
+
+    // ─── Schedule Variance Chart (P7-05-04 + P7-05-06) ───────────────────────
+    function renderVarianceChart(variance) {
+      const canvas = document.getElementById('variance-chart');
+      if (!canvas || !canvas.getContext) return;
+
+      const ctx = canvas.getContext('2d');
+      const rect = canvas.parentElement.getBoundingClientRect();
+      canvas.width = rect.width * (window.devicePixelRatio || 1);
+      canvas.height = rect.height * (window.devicePixelRatio || 1);
+      canvas.style.width = rect.width + 'px';
+      canvas.style.height = rect.height + 'px';
+      ctx.scale(window.devicePixelRatio || 1, window.devicePixelRatio || 1);
+
+      const w = rect.width;
+      const h = rect.height;
+      const pad = { top: 20, right: 20, bottom: 30, left: 20 };
+      const chartW = w - pad.left - pad.right;
+      const chartH = h - pad.top - pad.bottom;
+
+      ctx.clearRect(0, 0, w, h);
+
+      const { tasks_early, tasks_on_time, tasks_late } = variance;
+      const total = tasks_early + tasks_on_time + tasks_late;
+
+      if (total === 0) {
+        ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--text-muted') || '#888';
+        ctx.font = '12px system-ui';
+        ctx.textAlign = 'center';
+        ctx.fillText('No completed tasks with schedule data', w / 2, h / 2);
+        return;
+      }
+
+      // Horizontal stacked bar chart
+      const barH = 40;
+      const barY = pad.top + (chartH - barH) / 2;
+      const segments = [
+        { value: tasks_early, color: '#22c55e', label: `Early (${tasks_early})` },
+        { value: tasks_on_time, color: '#3b82f6', label: `On Time (${tasks_on_time})` },
+        { value: tasks_late, color: '#ef4444', label: `Late (${tasks_late})` },
+      ];
+
+      let x = pad.left;
+      segments.forEach(seg => {
+        const segW = (seg.value / total) * chartW;
+        if (segW > 0) {
+          ctx.fillStyle = seg.color;
+          ctx.beginPath();
+          ctx.roundRect(x, barY, Math.max(segW - 1, 2), barH, 4);
+          ctx.fill();
+
+          // Label inside bar if wide enough
+          if (segW > 50) {
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 11px system-ui';
+            ctx.textAlign = 'center';
+            ctx.fillText(seg.value.toString(), x + segW / 2, barY + barH / 2 + 4);
+          }
+          x += segW;
+        }
+      });
+
+      // Legend below
+      ctx.font = '10px system-ui';
+      ctx.textAlign = 'center';
+      const legendY = barY + barH + 20;
+      const legendSpacing = chartW / 3;
+      segments.forEach((seg, i) => {
+        const lx = pad.left + legendSpacing * i + legendSpacing / 2;
+        ctx.fillStyle = seg.color;
+        ctx.fillRect(lx - 30, legendY - 4, 8, 8);
+        ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--text-muted') || '#888';
+        ctx.textAlign = 'left';
+        ctx.fillText(seg.label, lx - 18, legendY + 3);
+      });
+
+      // Update variance badge
+      const badge = document.getElementById('variance-badge');
+      if (badge) {
+        const avgDelay = variance.average_task_delay_days;
+        if (avgDelay > 0) {
+          badge.textContent = `Avg ${avgDelay}d late`;
+          badge.className = 'text-xs px-2 py-0.5 rounded-full bg-danger/10 text-danger';
+        } else if (avgDelay < 0) {
+          badge.textContent = `Avg ${Math.abs(avgDelay)}d early`;
+          badge.className = 'text-xs px-2 py-0.5 rounded-full bg-success/10 text-success';
+        } else {
+          badge.textContent = 'On Time';
+          badge.className = 'text-xs px-2 py-0.5 rounded-full bg-success/10 text-success';
+        }
+      }
+
+      // Variance stats
+      const stats = document.getElementById('variance-stats');
+      if (stats) {
+        stats.innerHTML = `
+          <div><span class="block text-lg font-bold text-success">${tasks_early}</span><span class="text-text-muted">Early</span></div>
+          <div><span class="block text-lg font-bold text-primary">${tasks_on_time}</span><span class="text-text-muted">On Time</span></div>
+          <div><span class="block text-lg font-bold text-danger">${tasks_late}</span><span class="text-text-muted">Late</span></div>
+        `;
+      }
+    }
+
+    // ─── Activity Status Bars (P7-05-05) ─────────────────────────────────────
+    function renderStatusBars(summary) {
+      const container = document.getElementById('status-chart-container');
+      if (!container) return;
+
+      const statuses = [
+        { key: 'completed', label: 'Completed', color: 'bg-success', textColor: 'text-success' },
+        { key: 'in_progress', label: 'In Progress', color: 'bg-primary', textColor: 'text-primary' },
+        { key: 'not_started', label: 'Not Started', color: 'bg-text-muted/40', textColor: 'text-text-muted' },
+        { key: 'blocked', label: 'Blocked', color: 'bg-danger', textColor: 'text-danger' },
+        { key: 'skipped', label: 'Skipped', color: 'bg-text-muted/20', textColor: 'text-text-muted' },
+      ];
+
+      const total = summary.total || 1;
+
+      container.innerHTML = statuses.map(s => {
+        const count = summary.by_status[s.key] || 0;
+        const pct = Math.round((count / total) * 100);
+        return `
+          <div class="flex items-center gap-3">
+            <span class="text-xs w-20 text-text-muted shrink-0">${s.label}</span>
+            <div class="flex-1 h-5 bg-surface-elevated rounded-full overflow-hidden relative">
+              <div class="${s.color} h-full rounded-full transition-all duration-500" style="width: ${pct}%"></div>
+            </div>
+            <span class="text-xs font-medium ${s.textColor} w-14 text-right">${count} (${pct}%)</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // ─── Department Performance (P7-05-05) ───────────────────────────────────
+    function renderDepartmentMetrics(metrics) {
+      const container = document.getElementById('department-metrics-container');
+      if (!container) return;
+
+      if (!metrics || metrics.length === 0) {
+        container.innerHTML = '<p class="text-sm text-text-muted text-center py-4">No department assignments found.</p>';
+        return;
+      }
+
+      container.innerHTML = metrics.map(dept => {
+        const pct = dept.completion_percentage;
+        const barColor = dept.overdue > 0 ? 'bg-danger' : pct === 100 ? 'bg-success' : 'bg-primary';
+        return `
+          <div class="flex items-center gap-3 py-1">
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center justify-between mb-1">
+                <span class="text-xs font-medium text-text truncate">${dept.department_name}</span>
+                <span class="text-xs text-text-muted shrink-0 ml-2">${dept.completed}/${dept.total_activities}</span>
+              </div>
+              <div class="h-2 bg-surface-elevated rounded-full overflow-hidden">
+                <div class="${barColor} h-full rounded-full transition-all duration-500" style="width: ${pct}%"></div>
+              </div>
+              <div class="flex gap-2 mt-1 text-[10px] text-text-muted">
+                ${dept.in_progress > 0 ? `<span>${dept.in_progress} active</span>` : ''}
+                ${dept.blocked > 0 ? `<span class="text-danger">${dept.blocked} blocked</span>` : ''}
+                ${dept.overdue > 0 ? `<span class="text-danger">${dept.overdue} overdue</span>` : ''}
+              </div>
+            </div>
+            <span class="text-sm font-bold ${pct === 100 ? 'text-success' : dept.overdue > 0 ? 'text-danger' : 'text-text'} w-10 text-right">${pct}%</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // ─── Attention Required (P7-05-01) ───────────────────────────────────────
+    function renderAttentionItems(items) {
+      const container = document.getElementById('attention-items-container');
+      const countBadge = document.getElementById('attention-count');
+      const emptyMsg = document.getElementById('attention-empty');
+
+      if (countBadge) countBadge.textContent = items.length.toString();
+
+      if (!items || items.length === 0) {
+        if (emptyMsg) emptyMsg.classList.remove('hidden');
+        if (container) container.querySelectorAll('.attention-item').forEach(el => el.remove());
+        return;
+      }
+
+      if (emptyMsg) emptyMsg.classList.add('hidden');
+
+      const typeIcons = {
+        overdue: '<svg class="w-4 h-4 text-danger shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>',
+        blocked: '<svg class="w-4 h-4 text-danger shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/></svg>',
+        unassigned: '<svg class="w-4 h-4 text-warning shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>',
+        critical_at_risk: '<svg class="w-4 h-4 text-danger shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>',
+      };
+
+      const severityColors = { high: 'border-l-danger', medium: 'border-l-warning', low: 'border-l-text-muted' };
+
+      // Remove old items
+      container.querySelectorAll('.attention-item').forEach(el => el.remove());
+
+      const html = items.map(item => `
+        <div class="attention-item flex items-start gap-3 p-3 border-l-2 ${severityColors[item.severity] || ''} bg-surface-elevated/30 rounded-r-lg mb-2 cursor-pointer hover:bg-surface-elevated/60 transition-colors" data-task-id="${item.task_id}">
+          ${typeIcons[item.attention_type] || ''}
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-mono text-text-muted">${item.task_code}</span>
+              <span class="text-sm font-medium text-text truncate">${item.task_name}</span>
+            </div>
+            <p class="text-xs text-text-muted mt-0.5">${item.description}${item.days_overdue ? ` (${item.days_overdue} days)` : ''}</p>
+            ${item.assigned_department ? `<span class="text-[10px] text-text-muted mt-1 inline-block">${item.assigned_department}</span>` : ''}
+          </div>
+          <span class="text-[10px] px-1.5 py-0.5 rounded ${item.attention_type === 'overdue' ? 'bg-danger/10 text-danger' : item.attention_type === 'blocked' ? 'bg-danger/10 text-danger' : item.attention_type === 'unassigned' ? 'bg-warning/10 text-warning' : 'bg-danger/10 text-danger'}">${item.attention_type.replace('_', ' ')}</span>
+        </div>
+      `).join('');
+
+      // Insert before the empty message
+      if (emptyMsg) emptyMsg.insertAdjacentHTML('beforebegin', html);
+      else container.innerHTML = html;
+
+      // Click handler: open activity drawer
+      container.querySelectorAll('.attention-item').forEach(el => {
+        el.addEventListener('click', () => {
+          const taskId = el.dataset.taskId;
+          if (taskId && typeof openActivityDrawer === 'function') {
+            openActivityDrawer(taskId);
+          } else if (taskId) {
+            // Fallback: switch to Activities tab and highlight
+            window.location.hash = 'activities';
+          }
+        });
+      });
+    }
+
+    // ─── Velocity Badge (P7-05-03) ───────────────────────────────────────────
+    function renderVelocityBadge(velocity) {
+      const badge = document.getElementById('velocity-badge');
+      if (!badge) return;
+
+      if (velocity.average_per_week > 0) {
+        badge.innerHTML = `
+          <span class="px-2 py-0.5 rounded-full bg-primary/10 text-primary">${velocity.average_per_week}/wk avg</span>
+          <span>${velocity.completed_last_7_days} this week</span>
+        `;
+      } else {
+        badge.innerHTML = '<span>No velocity data yet</span>';
+      }
+    }
+
+    // ─── Live Refresh Mechanism ──────────────────────────────────────────────
+    // Marks dashboard as dirty when activity mutations occur.
+    // On tab re-activation, refreshes dashboard data.
+    function markDashboardDirty() {
+      dashboardDirty = true;
+    }
+
+    // Patch into the existing tab activation — refresh dashboard when returning
+    const origActivateTab = (function() {
+      // Store reference to detect re-activation of dashboard tab
+      let lastActiveTab = window.location.hash.slice(1) || 'overview';
+
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && dashboardDirty && lastActiveTab === 'dashboard') {
+          refreshDashboard();
+        }
+      });
+
+      // Listen for custom event from activity mutations
+      document.addEventListener('activity-mutated', () => {
+        markDashboardDirty();
+        // If dashboard is currently visible, refresh immediately
+        const panel = document.getElementById('tab-panel-dashboard');
+        if (panel && !panel.classList.contains('hidden')) {
+          refreshDashboard();
+        }
+      });
+
+      return lastActiveTab;
+    })();
+
+    async function refreshDashboard() {
+      if (!dashboardData) return; // Never loaded yet
+      try {
+        const res = await fetch(`/workspace/api/project-dashboard?id=${projectId}`);
+        const json = await res.json();
+        if (json.success) {
+          dashboardData = json.data;
+          dashboardDirty = false;
+          renderDashboard(dashboardData);
+          updateLastRefresh();
+        }
+      } catch { /* silently fail on refresh */ }
+    }
+
+    // Manual refresh button
+    document.getElementById('dashboard-refresh-btn')?.addEventListener('click', () => {
+      refreshDashboard();
+    });
+
+    // Retry button
+    document.getElementById('dashboard-retry-btn')?.addEventListener('click', () => {
+      dashboardLoaded = false;
+      loadDashboard();
+    });
+
+    // ─── Dispatch activity-mutated event from existing mutation handlers ──────
+    // Patch the existing activity update flows to emit custom event
+    (function patchActivityMutations() {
+      // Override fetch to detect activity mutations
+      const originalFetch = window.fetch;
+      window.fetch = function(...args) {
+        const result = originalFetch.apply(this, args);
+        result.then(response => {
+          const url = typeof args[0] === 'string' ? args[0] : args[0]?.url || '';
+          if ((url.includes('/workspace/api/project-activities') || url.includes('/workspace/api/activity-planning')) && args[1]?.method === 'POST') {
+            // Activity mutation detected — mark dashboard dirty
+            setTimeout(() => document.dispatchEvent(new CustomEvent('activity-mutated')), 200);
+          }
+        }).catch(() => {});
+        return result;
+      };
+    })();
+
+    // ─── Activity Mutated Event Dispatcher ────────────────────────────────────
+    function dispatchActivityMutated() {
+      document.dispatchEvent(new CustomEvent('activity-mutated'));
+    }
+
+    // ─── Add Activity Modal ──────────────────────────────────────────────────
+    (function initAddActivity() {
+      const addBtn = document.getElementById('add-activity-btn');
+      const modal = document.getElementById('add-activity-modal');
+      const modalBackdrop = document.getElementById('add-activity-modal-backdrop');
+      const modalClose = document.getElementById('add-activity-modal-close');
+      const modalCancel = document.getElementById('add-activity-cancel-btn');
+      const modalForm = document.getElementById('add-activity-form');
+      const modalTitle = document.getElementById('add-activity-modal-title');
+      const parentIdInput = document.getElementById('add-activity-parent-id');
+      const errorDiv = document.getElementById('add-activity-error');
+      if (!addBtn || !modal) return;
+
+      function openAddModal(parentTaskId, parentName) {
+        if (parentIdInput) parentIdInput.value = parentTaskId || '';
+        if (modalTitle) modalTitle.textContent = parentTaskId ? `Add Subactivity under: ${parentName}` : 'Add Activity';
+        if (errorDiv) errorDiv.classList.add('hidden');
+        modal.classList.remove('hidden');
+        modal.setAttribute('aria-hidden', 'false');
+        document.getElementById('add-activity-name')?.focus();
+        // Populate selects
+        loadAvailableData().then(available => {
+          const deptSelect = document.getElementById('add-activity-dept');
+          const userSelect = document.getElementById('add-activity-user');
+          if (deptSelect) {
+            deptSelect.innerHTML = '<option value="">None</option>' +
+              available.departments.map(d => `<option value="${d.id}">${d.department_name}</option>`).join('');
+          }
+          if (userSelect) {
+            userSelect.innerHTML = '<option value="">Auto-assign</option>' +
+              available.users.map(u => `<option value="${u.id}">${u.name} (${u.email})</option>`).join('');
+          }
+        });
+        // Populate parent/predecessor from current activities
+        const actRows = document.querySelectorAll('#activities-tbody tr[data-task-id]');
+        const parentSelect = document.getElementById('add-activity-parent-select');
+        const predSelect = document.getElementById('add-activity-predecessor');
+        const opts = Array.from(actRows).map(r => `<option value="${r.dataset.taskId}">${r.querySelector('td:nth-child(2) .truncate')?.textContent || r.dataset.taskId}</option>`).join('');
+        if (parentSelect) {
+          parentSelect.innerHTML = '<option value="">Root (no parent)</option>' + opts;
+          if (parentTaskId) parentSelect.value = parentTaskId;
+        }
+        if (predSelect) predSelect.innerHTML = '<option value="">None</option>' + opts;
+      }
+
+      function closeAddModal() {
+        modal.classList.add('hidden');
+        modal.setAttribute('aria-hidden', 'true');
+        modalForm?.reset();
+      }
+
+      addBtn.addEventListener('click', () => openAddModal(null, null));
+      modalBackdrop?.addEventListener('click', closeAddModal);
+      modalClose?.addEventListener('click', closeAddModal);
+      modalCancel?.addEventListener('click', closeAddModal);
+
+      // Expose for subactivity creation from drawer
+      window.__openAddActivityModal = openAddModal;
+
+      modalForm?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (errorDiv) errorDiv.classList.add('hidden');
+
+        const nameInput = document.getElementById('add-activity-name');
+        const name = nameInput?.value?.trim();
+        if (!name) {
+          if (errorDiv) { errorDiv.textContent = 'Activity name is required.'; errorDiv.classList.remove('hidden'); }
+          return;
+        }
+
+        const submitBtn = document.getElementById('add-activity-submit-btn');
+        if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Creating...'; }
+
+        const parentId = parentIdInput?.value || document.getElementById('add-activity-parent-select')?.value || null;
+        const payload = {
+          action: parentId ? 'create_subactivity' : 'create_activity',
+          project_id: projectId,
+          task_name: name,
+          task_code: document.getElementById('add-activity-code')?.value || undefined,
+          description: document.getElementById('add-activity-description')?.value || undefined,
+          assigned_department_id: document.getElementById('add-activity-dept')?.value || undefined,
+          assigned_user_id: document.getElementById('add-activity-user')?.value || undefined,
+          priority: document.getElementById('add-activity-priority')?.value || 'medium',
+          planned_start: getDateFromInput(document.getElementById('add-activity-start')) || undefined,
+          planned_finish: getDateFromInput(document.getElementById('add-activity-finish')) || undefined,
+          estimated_duration_days: document.getElementById('add-activity-duration')?.value ? parseInt(document.getElementById('add-activity-duration').value) : undefined,
+          parent_task_id: parentId || undefined,
+          predecessor_task_id: document.getElementById('add-activity-predecessor')?.value || undefined,
+          is_required: document.getElementById('add-activity-required')?.checked !== false,
+          is_milestone: document.getElementById('add-activity-milestone')?.checked === true,
+        };
+
+        try {
+          const res = await fetch('/workspace/api/activity-planning/', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          const data = await res.json();
+          if (data.success) {
+            closeAddModal();
+            window.location.reload();
+          } else {
+            if (errorDiv) { errorDiv.textContent = data.error || 'Failed to create activity.'; errorDiv.classList.remove('hidden'); }
+          }
+        } catch {
+          if (errorDiv) { errorDiv.textContent = 'Network error.'; errorDiv.classList.remove('hidden'); }
+        } finally {
+          if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Create Activity'; }
+        }
+      });
+    })();
+
+    // ─── Hierarchical Display ──────────────────────────────────────────────────
+    (function initHierarchy() {
+      const tbody = document.getElementById('activities-tbody');
+      if (!tbody) return;
+
+      const rows = Array.from(tbody.querySelectorAll('tr[data-task-id]'));
+      if (rows.length === 0) return;
+
+      // Build parent-children map
+      const childMap = new Map(); // parentId -> [rows]
+      const rootRows = [];
+
+      rows.forEach(row => {
+        const parentId = row.dataset.parentId;
+        if (parentId) {
+          if (!childMap.has(parentId)) childMap.set(parentId, []);
+          childMap.get(parentId).push(row);
+        } else {
+          rootRows.push(row);
+        }
+      });
+
+      // Sort roots by sort_order, children by sort_order
+      const sortBySortOrder = (a, b) => (parseInt(a.dataset.sortOrder) || 0) - (parseInt(b.dataset.sortOrder) || 0);
+      rootRows.sort(sortBySortOrder);
+      childMap.forEach(children => children.sort(sortBySortOrder));
+
+      // Rebuild tbody in hierarchy order with indentation
+      tbody.innerHTML = '';
+
+      function renderRow(row, depth) {
+        const taskId = row.dataset.taskId;
+        const hasChildren = childMap.has(taskId);
+        const nameCell = row.querySelector('td:nth-child(2)');
+
+        if (nameCell) {
+          const nameDiv = nameCell.querySelector('.flex.items-center');
+          if (nameDiv && depth > 0) {
+            nameDiv.style.paddingLeft = (depth * 24) + 'px';
+          }
+          // Add expand/collapse toggle for parents
+          if (hasChildren && nameDiv) {
+            const toggle = document.createElement('button');
+            toggle.className = 'hierarchy-toggle text-text-muted hover:text-text mr-1 text-xs';
+            toggle.textContent = '▼';
+            toggle.dataset.taskId = taskId;
+            toggle.addEventListener('click', (e) => {
+              e.stopPropagation();
+              const expanded = toggle.textContent === '▼';
+              toggle.textContent = expanded ? '▶' : '▼';
+              // Toggle visibility of all descendants
+              toggleChildren(taskId, !expanded);
+            });
+            nameDiv.insertBefore(toggle, nameDiv.firstChild);
+          }
+        }
+
+        row.dataset.depth = depth;
+        tbody.appendChild(row);
+
+        // Render children
+        if (hasChildren) {
+          childMap.get(taskId).forEach(child => renderRow(child, depth + 1));
+        }
+      }
+
+      function toggleChildren(parentId, show) {
+        const children = childMap.get(parentId) || [];
+        children.forEach(child => {
+          child.style.display = show ? '' : 'none';
+          // Recursively hide/show grandchildren
+          const childId = child.dataset.taskId;
+          if (childMap.has(childId)) {
+            const childToggle = child.querySelector('.hierarchy-toggle');
+            if (!show) {
+              toggleChildren(childId, false);
+            } else if (childToggle && childToggle.textContent === '▼') {
+              toggleChildren(childId, true);
+            }
+          }
+        });
+      }
+
+      rootRows.forEach(row => renderRow(row, 0));
+    })();
+
+    // ─── Drag & Drop Reorder (Subtree-Aware) ─────────────────────────────────
+    (function initDragReorder() {
+      if (!canEdit) return;
+
+      const tbody = document.getElementById('activities-tbody');
+      if (!tbody) return;
+
+      let draggedRow = null;
+      let draggedSubtreeRows = []; // All rows in the dragged subtree (parent + descendants)
+      let draggedParentId = null; // Parent of the dragged row (for child constraint)
+
+      // ─── Helper: Get all descendant rows for a given task ID ───────────────
+      function getSubtreeRows(taskId) {
+        const descendants = [];
+        const queue = [taskId];
+        while (queue.length > 0) {
+          const current = queue.shift();
+          const childRows = Array.from(tbody.querySelectorAll(`tr[data-parent-id="${current}"]`));
+          for (const child of childRows) {
+            descendants.push(child);
+            queue.push(child.dataset.taskId);
+          }
+        }
+        return descendants;
+      }
+
+      // ─── Helper: Check if a row is a descendant of a given task ───────────
+      function isDescendantRow(row, ancestorTaskId) {
+        let current = row;
+        while (current) {
+          const parentId = current.dataset.parentId;
+          if (!parentId) return false;
+          if (parentId === ancestorTaskId) return true;
+          current = tbody.querySelector(`tr[data-task-id="${parentId}"]`);
+        }
+        return false;
+      }
+
+      tbody.addEventListener('dragstart', (e) => {
+        const handle = e.target.closest('.drag-handle');
+        if (!handle) { e.preventDefault(); return; }
+        draggedRow = handle.closest('tr');
+        if (!draggedRow) { e.preventDefault(); return; }
+
+        const taskId = draggedRow.dataset.taskId;
+        draggedParentId = draggedRow.dataset.parentId || null;
+
+        // Collect the entire subtree (parent + all descendants)
+        draggedSubtreeRows = [draggedRow, ...getSubtreeRows(taskId)];
+
+        // Visual feedback: highlight entire subtree being dragged
+        draggedSubtreeRows.forEach(row => {
+          row.classList.add('opacity-50');
+          row.style.outline = '1px dashed rgba(99, 102, 241, 0.5)';
+        });
+
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', taskId);
+      });
+
+      tbody.addEventListener('dragend', () => {
+        // Remove visual feedback from all subtree rows
+        draggedSubtreeRows.forEach(row => {
+          row.classList.remove('opacity-50');
+          row.style.outline = '';
+        });
+        // Remove any drop-invalid indicators
+        tbody.querySelectorAll('.drop-invalid').forEach(el => el.classList.remove('drop-invalid'));
+        draggedRow = null;
+        draggedSubtreeRows = [];
+        draggedParentId = null;
+      });
+
+      tbody.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        const targetRow = e.target.closest('tr');
+        if (!targetRow || !draggedRow) return;
+
+        const targetTaskId = targetRow.dataset.taskId;
+        const draggedTaskId = draggedRow.dataset.taskId;
+
+        // ─── DROP TARGET VALIDATION ─────────────────────────────────────────
+        // 1. Cannot drop on itself or its own subtree (circular protection)
+        if (targetTaskId === draggedTaskId || isDescendantRow(targetRow, draggedTaskId)) {
+          e.dataTransfer.dropEffect = 'none';
+          targetRow.classList.add('drop-invalid');
+          return;
+        }
+        targetRow.classList.remove('drop-invalid');
+
+        // 2. Child drag constraint: a child can only reorder within its parent
+        if (draggedParentId) {
+          const targetParentId = targetRow.dataset.parentId || null;
+          // Child must stay within same parent group — cannot be dropped among root or other parent's children
+          if (targetParentId !== draggedParentId && targetTaskId !== draggedParentId) {
+            // Allow dropping next to siblings of same parent only
+            e.dataTransfer.dropEffect = 'none';
+            targetRow.classList.add('drop-invalid');
+            return;
+          }
+          targetRow.classList.remove('drop-invalid');
+        }
+
+        e.dataTransfer.dropEffect = 'move';
+
+        // Move the entire block (parent + subtree) in the DOM
+        const rect = targetRow.getBoundingClientRect();
+        const midY = rect.top + rect.height / 2;
+
+        // Don't move if target is part of the dragged subtree
+        if (draggedSubtreeRows.includes(targetRow)) return;
+
+        if (e.clientY < midY) {
+          // Insert entire subtree block before target
+          for (let i = 0; i < draggedSubtreeRows.length; i++) {
+            tbody.insertBefore(draggedSubtreeRows[i], targetRow);
+          }
+        } else {
+          // Insert entire subtree block after target (and its subtree)
+          const targetSubtree = [targetRow, ...getSubtreeRows(targetTaskId)];
+          const insertAfter = targetSubtree[targetSubtree.length - 1];
+          for (let i = draggedSubtreeRows.length - 1; i >= 0; i--) {
+            if (insertAfter.nextSibling) {
+              tbody.insertBefore(draggedSubtreeRows[i], insertAfter.nextSibling);
+            } else {
+              tbody.appendChild(draggedSubtreeRows[i]);
+            }
+          }
+        }
+      });
+
+      tbody.addEventListener('drop', (e) => {
+        e.preventDefault();
+        if (!draggedRow) return;
+
+        const taskId = draggedRow.dataset.taskId;
+
+        // Calculate new sort_order based on position among siblings at same level
+        // For root items: position among other root items
+        // For children: position among siblings of same parent
+        let siblingRows;
+        if (draggedParentId) {
+          // Child: count position among siblings of same parent
+          siblingRows = Array.from(tbody.querySelectorAll(`tr[data-parent-id="${draggedParentId}"]`));
+        } else {
+          // Root: count position among root rows
+          siblingRows = Array.from(tbody.querySelectorAll('tr[data-task-id]')).filter(r => !r.dataset.parentId);
+        }
+        const index = siblingRows.indexOf(draggedRow);
+        const newSortOrder = (index + 1) * 10;
+
+        fetch('/workspace/api/activity-planning/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'reorder',
+            project_id: projectId,
+            task_id: taskId,
+            new_sort_order: newSortOrder,
+          }),
+        })
+        .then(r => r.json())
+        .then(data => {
+          if (!data.success) {
+            console.error('Reorder failed:', data.error);
+            window.location.reload(); // Revert on failure
+          }
+          // Update data-sort-order attributes to reflect new order
+          siblingRows.forEach((row, i) => {
+            row.dataset.sortOrder = String((i + 1) * 10);
+            const handle = row.querySelector('.drag-handle');
+            if (handle) handle.dataset.sortOrder = String((i + 1) * 10);
+          });
+          dispatchActivityMutated();
+        })
+        .catch(() => window.location.reload());
+      });
+    })();
+
   </script>
 </WorkspaceLayout>
