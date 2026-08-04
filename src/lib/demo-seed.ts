@@ -464,6 +464,118 @@ export async function seedDemoData(db: D1Database): Promise<{ success: boolean; 
     await db.batch(statusLogStmts.slice(b * 20, (b + 1) * 20));
   }
 
+  // ─── Workflow Instances & Department Tasks for active RFQs ────────────────
+  // Required for RFQ Communication system (reminders/escalations) to resolve recipients.
+  // Only create for non-terminal RFQs that would have active workflow states.
+
+  // Get the default workflow template for this company
+  const defaultTemplate = await db.prepare(
+    `SELECT id FROM workflow_templates WHERE company_id = ? AND is_default = 1 AND is_active = 1 LIMIT 1`
+  ).bind(companyId).first<{ id: string }>();
+
+  if (defaultTemplate) {
+    // Get template steps ordered by sequence
+    const templateSteps = await db.prepare(
+      `SELECT id, department_id, department_name, sequence, is_parallel, parallel_group
+       FROM workflow_template_steps WHERE template_id = ? ORDER BY sequence ASC`
+    ).bind(defaultTemplate.id).all<{
+      id: string; department_id: string; department_name: string;
+      sequence: number; is_parallel: number; parallel_group: number | null;
+    }>();
+
+    const steps = templateSteps.results || [];
+
+    if (steps.length > 0) {
+      // Map RFQ statuses to approximate step sequences
+      const STATUS_TO_SEQUENCE: Record<string, number> = {
+        'new': 1,
+        'reviewing': 2,
+        'parallel_review': 3, // parallel group
+        'consolidation': 4,
+        'costing': 5,
+        'management_review': 6,
+        'quote_ready': 7,
+        'quote_sent': 8,
+      };
+
+      // Get all department users for task assignment
+      const deptUsers = await db.prepare(
+        `SELECT u.id, u.department_id FROM users u
+         WHERE u.company_id = ? AND u.status = 'active' AND u.department_id IS NOT NULL`
+      ).bind(companyId).all<{ id: string; department_id: string }>();
+      const usersByDept = new Map<string, string[]>();
+      for (const u of deptUsers.results || []) {
+        if (!usersByDept.has(u.department_id)) usersByDept.set(u.department_id, []);
+        usersByDept.get(u.department_id)!.push(u.id);
+      }
+
+      const wiStmts: any[] = [];
+      const taskStmts: any[] = [];
+      let wiCounter = 0;
+      let taskCounter = 0;
+
+      // Only create workflow data for active (non-terminal) RFQs
+      const activeStatuses = ['new', 'reviewing', 'parallel_review', 'consolidation', 'costing', 'management_review', 'quote_ready', 'quote_sent'];
+
+      for (let i = 0; i < rfqs.length; i++) {
+        const r = rfqs[i];
+        if (!activeStatuses.includes(r.status)) continue;
+
+        const targetSeq = STATUS_TO_SEQUENCE[r.status] || 1;
+        // Find the step closest to the target sequence
+        const currentStep = steps.find((s: any) => s.sequence >= targetSeq) || steps[0];
+
+        // Create workflow_instance
+        wiCounter++;
+        const wiId = `wi-demo-${String(wiCounter).padStart(4, '0')}`;
+        wiStmts.push(db.prepare(
+          `INSERT INTO workflow_instances (id, rfq_id, company_id, template_id, current_step_id, current_sequence, status, started_at, completed_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'active', ?, NULL)`
+        ).bind(wiId, rfqIds[i], companyId, defaultTemplate.id, currentStep.id, currentStep.sequence, r.created_at));
+
+        // Create rfq_department_tasks for the current step (and parallel siblings if applicable)
+        const tasksToCreate: typeof steps = [];
+        if (currentStep.is_parallel === 1 && currentStep.parallel_group !== null) {
+          // Add all steps in the same parallel group
+          tasksToCreate.push(...steps.filter((s: any) => s.parallel_group === currentStep.parallel_group));
+        } else {
+          tasksToCreate.push(currentStep);
+        }
+
+        for (const step of tasksToCreate) {
+          taskCounter++;
+          const taskId = `dt-demo-${String(taskCounter).padStart(5, '0')}`;
+          // Assign to a user from this department if available
+          const deptUserList = usersByDept.get(step.department_id) || [];
+          const assignedTo = deptUserList.length > 0
+            ? deptUserList[taskCounter % deptUserList.length]
+            : null;
+
+          const targetDate = r.due_date || r.quote_submission_due_date || null;
+
+          taskStmts.push(db.prepare(
+            `INSERT INTO rfq_department_tasks (id, company_id, rfq_id, department_id, workflow_step_id, assigned_to, assigned_by, assigned_date, target_date, status, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'assigned', ?, ?)`
+          ).bind(
+            taskId, companyId, rfqIds[i], step.department_id, step.id,
+            assignedTo, DEMO_USER.id, r.created_at, targetDate,
+            r.created_at, r.created_at
+          ));
+        }
+      }
+
+      // Batch insert workflow instances (20 per batch)
+      for (let b = 0; b < Math.ceil(wiStmts.length / 20); b++) {
+        await db.batch(wiStmts.slice(b * 20, (b + 1) * 20));
+      }
+
+      // Batch insert department tasks (20 per batch)
+      for (let b = 0; b < Math.ceil(taskStmts.length / 20); b++) {
+        await db.batch(taskStmts.slice(b * 20, (b + 1) * 20));
+      }
+    }
+  }
+
   // ─── Final Report ────────────────────────────────────────────────────────
   const wonCount = rfqs.filter(r => r.status === 'won').length;
   const lostCount = rfqs.filter(r => r.status === 'lost').length;

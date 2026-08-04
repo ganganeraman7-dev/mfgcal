@@ -12,6 +12,11 @@
 
 import { logAudit } from '../audit';
 import type { ServiceResult } from './types';
+import {
+  createBulkAssignmentNotifications,
+  dispatchAssignmentNotification,
+} from './activity-assignment-notification-service';
+import type { BulkAssignmentEntry } from './activity-assignment-notification-service';
 
 // ─── Type Definitions ─────────────────────────────────────────────────────────
 
@@ -464,6 +469,50 @@ export async function repairProjectOwnership(
       await db.batch([...updateStatements, ...historyStatements]);
     }
 
+    // ── Phase 8.5: Dispatch repair assignment notifications (non-blocking) ─
+    try {
+      const notificationEntries: BulkAssignmentEntry[] = [];
+      for (const detail of details) {
+        if (detail.status === 'assigned' && detail.assigned_user_id && detail.reason === 'Repaired from team mapping') {
+          const historyRow = await db.prepare(
+            `SELECT id FROM activity_assignment_history
+             WHERE company_id = ? AND project_id = ? AND task_id = ? AND action = 'auto_assigned'
+             ORDER BY performed_at DESC LIMIT 1`
+          ).bind(companyId, projectId, detail.task_id).first<{ id: string }>();
+
+          if (historyRow) {
+            notificationEntries.push({
+              task_id: detail.task_id,
+              task_name: detail.task_name,
+              assignment_history_id: historyRow.id,
+              assigned_user_id: detail.assigned_user_id,
+              department_name: detail.department_name,
+            });
+          }
+        }
+      }
+
+      if (notificationEntries.length > 0) {
+        const projectRow = await db.prepare(
+          `SELECT project_name, project_number FROM projects WHERE id = ? AND company_id = ?`
+        ).bind(projectId, companyId).first<{ project_name: string; project_number: string }>();
+
+        if (projectRow) {
+          await createBulkAssignmentNotifications(db, {
+            company_id: companyId,
+            project_id: projectId,
+            project_name: projectRow.project_name,
+            project_number: projectRow.project_number,
+            performed_by: performedBy,
+            entries: notificationEntries,
+          });
+        }
+      }
+    } catch (notifErr: any) {
+      // Communication failure NEVER rolls back ownership
+      console.error(`[OwnershipService] Repair notification failed: ${notifErr.message}`);
+    }
+
     return {
       success: true,
       data: { repaired, already_assigned: alreadyAssigned, still_unassigned: stillUnassigned, skipped_manual: skippedManual, details },
@@ -692,6 +741,54 @@ export async function autoAssignActivities(
       newValue: { assigned, unassigned, skipped },
     });
 
+    // ── Phase 8.5: Dispatch assignment notifications (non-blocking) ────────
+    try {
+      // Collect successfully assigned entries for bulk notification
+      const notificationEntries: BulkAssignmentEntry[] = [];
+      for (const detail of details) {
+        if (detail.status === 'assigned' && detail.assigned_user_id) {
+          // Find the corresponding history entry ID
+          // History was just inserted — fetch it by task_id and action
+          const historyRow = await db.prepare(
+            `SELECT id FROM activity_assignment_history
+             WHERE company_id = ? AND project_id = ? AND task_id = ? AND action = 'auto_assigned'
+             ORDER BY performed_at DESC LIMIT 1`
+          ).bind(companyId, projectId, detail.task_id).first<{ id: string }>();
+
+          if (historyRow) {
+            notificationEntries.push({
+              task_id: detail.task_id,
+              task_name: detail.task_name,
+              assignment_history_id: historyRow.id,
+              assigned_user_id: detail.assigned_user_id,
+              department_name: detail.department_name,
+            });
+          }
+        }
+      }
+
+      if (notificationEntries.length > 0) {
+        // Fetch project details for notification content
+        const projectRow = await db.prepare(
+          `SELECT project_name, project_number FROM projects WHERE id = ? AND company_id = ?`
+        ).bind(projectId, companyId).first<{ project_name: string; project_number: string }>();
+
+        if (projectRow) {
+          await createBulkAssignmentNotifications(db, {
+            company_id: companyId,
+            project_id: projectId,
+            project_name: projectRow.project_name,
+            project_number: projectRow.project_number,
+            performed_by: performedBy,
+            entries: notificationEntries,
+          });
+        }
+      }
+    } catch (notifErr: any) {
+      // Communication failure NEVER rolls back ownership
+      console.error(`[OwnershipService] Auto-assign notification failed: ${notifErr.message}`);
+    }
+
     return { success: true, assigned, unassigned, skipped, details };
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown error during auto-assignment';
@@ -755,16 +852,27 @@ export async function reassignActivity(
     const finalDepartmentId = new_department_id !== undefined ? (new_department_id ?? null) : current.assigned_department_id;
     const finalUserId = new_user_id !== undefined ? (new_user_id ?? null) : current.assigned_user_id;
     const finalStatus: 'assigned' | 'unassigned' | 'reassigned' =
-      finalUserId ? 'reassigned' : 'unassigned';
+      finalUserId
+        ? (current.assigned_user_id && current.assigned_user_id !== finalUserId ? 'reassigned' : 'assigned')
+        : 'unassigned';
 
     const now = new Date().toISOString();
 
     // Determine the history action
     let action: string;
-    if (new_department_id !== undefined && new_department_id !== current.assigned_department_id) {
+    const userActuallyChanged = finalUserId !== current.assigned_user_id;
+    const deptActuallyChanged = new_department_id !== undefined && (new_department_id ?? null) !== current.assigned_department_id;
+
+    if (userActuallyChanged) {
+      if (!current.assigned_user_id && finalUserId) {
+        action = 'manual_assigned';
+      } else if (current.assigned_user_id && !finalUserId) {
+        action = 'unassigned';
+      } else {
+        action = 'reassigned';
+      }
+    } else if (deptActuallyChanged) {
       action = 'department_changed';
-    } else if (finalUserId !== current.assigned_user_id) {
-      action = 'reassigned';
     } else {
       action = 'manual_assigned';
     }
@@ -837,6 +945,46 @@ export async function reassignActivity(
         user_id: finalUserId,
       },
     });
+
+    // ── Phase 8.5: Dispatch assignment notification (non-blocking) ─────────
+    try {
+      // Only notify if user actually changed (not department-only change)
+      if (current.assigned_user_id !== finalUserId) {
+        // Fetch the assignment history ID we just created
+        const historyRow = await db.prepare(
+          `SELECT id FROM activity_assignment_history
+           WHERE company_id = ? AND project_id = ? AND task_id = ?
+           ORDER BY performed_at DESC LIMIT 1`
+        ).bind(companyId, projectId, task_id).first<{ id: string }>();
+
+        if (historyRow) {
+          // Fetch project details
+          const projectRow = await db.prepare(
+            `SELECT project_name, project_number FROM projects WHERE id = ? AND company_id = ?`
+          ).bind(projectId, companyId).first<{ project_name: string; project_number: string }>();
+
+          if (projectRow) {
+            await dispatchAssignmentNotification(db, {
+              company_id: companyId,
+              project_id: projectId,
+              task_id,
+              task_name: current.task_name,
+              project_name: projectRow.project_name,
+              project_number: projectRow.project_number,
+              assignment_history_id: historyRow.id,
+              old_user_id: current.assigned_user_id,
+              new_user_id: finalUserId,
+              department_name: newDepartmentName,
+              reason: reason ?? null,
+              performed_by,
+            });
+          }
+        }
+      }
+    } catch (notifErr: any) {
+      // Communication failure NEVER rolls back ownership
+      console.error(`[OwnershipService] Reassign notification failed: ${notifErr.message}`);
+    }
 
     const result: ActivityAssignment = {
       task_id,

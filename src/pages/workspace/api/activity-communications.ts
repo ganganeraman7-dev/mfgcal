@@ -247,7 +247,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
     message: message || '',
     send_in_app: send_in_app !== false,
     send_email: send_email === true,
-    request_id: request_id || crypto.randomUUID(),
+    request_id: request_id || '',
   });
 
   if (!result.success) {

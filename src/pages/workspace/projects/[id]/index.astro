@@ -2814,6 +2814,12 @@ function statusLabel(s: string): string {
       sendBtn.disabled = true;
       sendBtn.textContent = 'Sending...';
 
+      // Generate request_id once per send attempt. Reused on network retry.
+      // After success, discarded (next intentional send gets a new UUID).
+      if (!state.pendingRequestId) {
+        state.pendingRequestId = crypto.randomUUID();
+      }
+
       try {
         const res = await fetch('/workspace/api/activity-communications', {
           method: 'POST',
@@ -2829,12 +2835,13 @@ function statusLabel(s: string): string {
             message,
             send_in_app: sendInApp,
             send_email: sendEmail,
-            request_id: crypto.randomUUID(),
+            request_id: state.pendingRequestId,
           }),
         });
 
         const data = await res.json();
         if (data.success) {
+          state.pendingRequestId = null; // Discard after success
           modal.remove();
           commComposerOpen = false;
           showDrawerToast(`${state.commType === 'escalation' ? 'Escalation' : 'Reminder'} sent successfully.`, 'success');
@@ -2842,6 +2849,7 @@ function statusLabel(s: string): string {
           commHistoryOffset = 0;
           loadCommHistory(state.taskId);
         } else {
+          state.pendingRequestId = null; // Discard on server rejection (validation error)
           errorDiv.textContent = data.error || 'Failed to send.';
           errorDiv.classList.remove('hidden');
         }

@@ -131,16 +131,22 @@ function escHtml(str: string): string {
  *
  * Flow:
  *   1. Validate all inputs (project, task, sender, recipients, permissions)
- *   2. Check request_id for double-submit protection
+ *   2. Check request_id idempotency via UNIQUE(idempotency_key) on activity_communications
  *   3. Persist communication via recordCommunication() (Phase 8.1)
  *   4. Create in-app notifications for each recipient
  *   5. Queue emails for each recipient with valid email
  *   6. Return result with delivery status
  *
+ * Idempotency semantics:
+ *   - One request_id = ONE communication (no duplicates)
+ *   - Idempotency key format: manual:{companyId}:{requestId}
+ *   - Duplicate request_id returns existing communication (idempotent replay)
+ *   - Concurrent same request_id protected by DB UNIQUE constraint
+ *   - Different request_id with same content = new intentional communication (allowed)
+ *
  * Constraints:
  *   - Does NOT modify activity state (status, schedule, ownership)
- *   - Does NOT use automatic idempotency (manual sends always allowed)
- *   - Double-submit protected via request_id within a short window
+ *   - request_id must be valid UUID format
  *   - Communication failure does NOT rollback the record
  */
 export async function sendManualCommunication(
@@ -263,27 +269,33 @@ export async function sendManualCommunication(
     }
   }
 
-  // ─── 9. Double-submit protection via request_id ──────────────────────
-  if (input.request_id) {
-    const existing = await db.prepare(
-      `SELECT id FROM activity_communications
-       WHERE company_id = ? AND task_id = ? AND sent_by = ?
-         AND subject = ? AND created_at > datetime('now', '-30 seconds')`
-    ).bind(companyId, input.task_id, input.sender_user_id, input.subject).first();
+  // ─── 9. Request-ID based idempotency ──────────────────────────────────
+  // The request_id is the authoritative idempotency boundary for manual sends.
+  // One request_id = ONE communication. Retries/double-clicks with the same
+  // request_id return the existing result. Different request_id = new intentional send.
+  const manualIdempotencyKey = `manual:${companyId}:${input.request_id}`;
 
-    if (existing) {
-      // Return the existing communication as success (idempotent response)
-      return {
-        success: true,
-        data: {
-          communication_id: (existing as any).id,
-          recipients_count: allRecipientIds.length,
-          in_app_created: 0,
-          email_queued: 0,
-          delivery_status: 'pending',
-        },
-      };
-    }
+  const existingComm = await db.prepare(
+    `SELECT id, delivery_status FROM activity_communications
+     WHERE idempotency_key = ?`
+  ).bind(manualIdempotencyKey).first<{ id: string; delivery_status: string }>();
+
+  if (existingComm) {
+    // Idempotent replay: return the existing communication result
+    const existingRecipientCount = await db.prepare(
+      `SELECT COUNT(*) as cnt FROM activity_communication_recipients WHERE communication_id = ?`
+    ).bind(existingComm.id).first<{ cnt: number }>();
+
+    return {
+      success: true,
+      data: {
+        communication_id: existingComm.id,
+        recipients_count: existingRecipientCount?.cnt ?? 0,
+        in_app_created: 0,
+        email_queued: 0,
+        delivery_status: existingComm.delivery_status,
+      },
+    };
   }
 
   // ─── 10. Build recipients list for recordCommunication ───────────────
@@ -326,9 +338,34 @@ export async function sendManualCommunication(
     recipients,
     effective_due_date: task.planned_finish || null,
     sent_by: input.sender_user_id,
+    idempotency_key: manualIdempotencyKey,
   });
 
   if (!commResult.success) {
+    // Handle race condition: if the idempotency key conflicted (concurrent request),
+    // load and return the existing communication instead of failing
+    if (commResult.error?.includes('idempotency conflict')) {
+      const raceExisting = await db.prepare(
+        `SELECT id, delivery_status FROM activity_communications WHERE idempotency_key = ?`
+      ).bind(manualIdempotencyKey).first<{ id: string; delivery_status: string }>();
+
+      if (raceExisting) {
+        const raceRecipientCount = await db.prepare(
+          `SELECT COUNT(*) as cnt FROM activity_communication_recipients WHERE communication_id = ?`
+        ).bind(raceExisting.id).first<{ cnt: number }>();
+
+        return {
+          success: true,
+          data: {
+            communication_id: raceExisting.id,
+            recipients_count: raceRecipientCount?.cnt ?? 0,
+            in_app_created: 0,
+            email_queued: 0,
+            delivery_status: raceExisting.delivery_status,
+          },
+        };
+      }
+    }
     return { success: false, error: commResult.error };
   }
 
@@ -524,8 +561,16 @@ function validateManualInput(input: ManualCommunicationInput): { valid: boolean;
     return { valid: false, error: 'At least one delivery channel must be selected.' };
   }
 
-  if (!input.request_id) {
-    return { valid: false, error: 'Request ID is required for double-submit protection.' };
+  if (!input.request_id || !input.request_id.trim()) {
+    return { valid: false, error: 'Request ID is required for idempotency protection.' };
+  }
+  if (input.request_id.length > 64) {
+    return { valid: false, error: 'Request ID exceeds maximum length (64 characters).' };
+  }
+  // Validate UUID format (standard v4 UUID pattern)
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!uuidRegex.test(input.request_id)) {
+    return { valid: false, error: 'Request ID must be a valid UUID format.' };
   }
 
   return { valid: true };
@@ -655,8 +700,8 @@ export async function getAvailableRecipients(
     if (task.assigned_department_id) {
       const mapping = await db.prepare(
         `SELECT primary_owner_id FROM project_team_mappings
-         WHERE project_id = ? AND department_id = ?`
-      ).bind(projectId, task.assigned_department_id).first<{ primary_owner_id: string | null }>();
+         WHERE project_id = ? AND department_id = ? AND company_id = ?`
+      ).bind(projectId, task.assigned_department_id, companyId).first<{ primary_owner_id: string | null }>();
 
       if (mapping?.primary_owner_id) {
         userIds.add(mapping.primary_owner_id);

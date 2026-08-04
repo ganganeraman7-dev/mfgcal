@@ -30,6 +30,7 @@ import type { ProjectTask, TaskStatus, ServiceResult, PaginatedResult } from './
 import { recordTaskStatusEvent, recordTimelineEvent } from './project-timeline-service';
 import type { TimelineEventType } from './project-timeline-service';
 import { recalculateProjectSchedule } from './project-scheduling-service';
+import { reassignActivity } from './activity-ownership-service';
 
 // ─── Type Definitions ─────────────────────────────────────────────────────────
 
@@ -132,6 +133,7 @@ export interface UpdateProgressInput {
 export interface UpdateAssignmentInput {
   task_id: string;
   assigned_department?: string | null;
+  assigned_department_id?: string | null;
   assigned_user_id?: string | null;
 }
 
@@ -449,7 +451,7 @@ export async function listActivities(
   const total = countResult?.total || 0;
 
   // Fetch page
-  const dataSql = `SELECT pt.* FROM project_tasks pt WHERE ${whereClause} ORDER BY ${sortBy} ${sortDir}, pt.sequence_no ASC LIMIT ? OFFSET ?`;
+  const dataSql = `SELECT pt.*, u.name as assigned_user_name FROM project_tasks pt LEFT JOIN users u ON u.id = pt.assigned_user_id WHERE ${whereClause} ORDER BY ${sortBy} ${sortDir}, pt.sequence_no ASC LIMIT ? OFFSET ?`;
   const dataResult = await db.prepare(dataSql).bind(...params, perPage, offset).all<ActivityTask>();
   const items = dataResult.results || [];
 
@@ -873,7 +875,26 @@ export async function updateActivityProgress(
 
 /**
  * Update activity department and/or user assignment.
- * Validates department exists in company's assignable roles.
+ *
+ * Delegates ownership mutation to reassignActivity() from the ownership service
+ * to ensure ALL ownership fields (assigned_user_id, assigned_department_id,
+ * assigned_department, assignment_source, assignment_status) are updated atomically
+ * and consistently.
+ *
+ * reassignActivity() also handles:
+ *   - Assignment history recording
+ *   - Notification dispatch (Phase 8.5)
+ *   - Department name resolution
+ *   - Audit logging
+ *
+ * This function adds:
+ *   - Skipped activity guard
+ *   - User validation (team_members + users table)
+ *   - Same-user no-op detection (skip if no meaningful change)
+ *   - Department-only change passthrough
+ *
+ * INVARIANT: After this function returns successfully, the ownership state in
+ * project_tasks is fully consistent (all five fields agree).
  */
 export async function updateActivityAssignment(
   db: D1Database,
@@ -884,18 +905,22 @@ export async function updateActivityAssignment(
   // Get current task
   const task = await db.prepare(
     `SELECT * FROM project_tasks WHERE id = ? AND company_id = ?`
-  ).bind(input.task_id, companyId).first<ActivityTask>();
+  ).bind(input.task_id, companyId).first<ActivityTask & {
+    assigned_department_id: string | null;
+    assignment_source: string | null;
+    assignment_status: string | null;
+  }>();
 
   if (!task) {
     return { success: false, error: 'Activity not found' };
   }
 
-  // Cannot assign completed/cancelled activities (allow re-assigning in_progress)
+  // Cannot assign completed/cancelled/skipped activities
   if (task.status === 'skipped') {
     return { success: false, error: 'Cannot assign skipped activities' };
   }
 
-  // Validate assigned_user_id exists in company if provided
+  // Validate assigned_user_id exists in company if provided (same as reassignActivity)
   if (input.assigned_user_id !== undefined && input.assigned_user_id !== null) {
     const userExists = await db.prepare(
       `SELECT id FROM team_members WHERE id = ? AND company_id = ?`
@@ -905,28 +930,63 @@ export async function updateActivityAssignment(
     }
   }
 
-  const now = new Date().toISOString();
-
-  // Build dynamic update
-  const updates: string[] = ['updated_by = ?', 'updated_at = ?'];
-  const params: any[] = [userId, now];
-
-  if (input.assigned_department !== undefined) {
-    updates.push('assigned_department = ?');
-    params.push(input.assigned_department);
+  // Resolve the department_id for the delegation:
+  // - If assigned_department_id provided explicitly, use it
+  // - If only assigned_department (text) provided, look up the department_id
+  // - Otherwise, keep current
+  let newDepartmentId: string | null | undefined = undefined;
+  if (input.assigned_department_id !== undefined) {
+    newDepartmentId = input.assigned_department_id;
+  } else if (input.assigned_department !== undefined) {
+    if (input.assigned_department === null || input.assigned_department === '') {
+      newDepartmentId = null;
+    } else {
+      // Resolve department_id from name within this company
+      const dept = await db.prepare(
+        `SELECT id FROM departments WHERE department_name = ? AND company_id = ?`
+      ).bind(input.assigned_department, companyId).first<{ id: string }>();
+      newDepartmentId = dept?.id ?? task.assigned_department_id;
+    }
   }
 
-  if (input.assigned_user_id !== undefined) {
-    updates.push('assigned_user_id = ?');
-    params.push(input.assigned_user_id);
+  // Determine what's actually changing
+  const currentUserId = task.assigned_user_id || null;
+  const newUserId = input.assigned_user_id !== undefined ? (input.assigned_user_id || null) : currentUserId;
+  const currentDeptId = task.assigned_department_id || null;
+  const finalDeptId = newDepartmentId !== undefined ? (newDepartmentId || null) : currentDeptId;
+
+  const userChanged = currentUserId !== newUserId;
+  const deptChanged = currentDeptId !== finalDeptId;
+
+  // No meaningful change → no-op, just return current state
+  if (!userChanged && !deptChanged) {
+    const updated = await db.prepare(
+      `SELECT * FROM project_tasks WHERE id = ? AND company_id = ?`
+    ).bind(input.task_id, companyId).first<ActivityTask>();
+    return { success: true, data: updated! };
   }
 
-  params.push(input.task_id, companyId);
+  // ── DELEGATE to reassignActivity() for the actual ownership mutation ────
+  // This ensures atomic update of all five ownership fields + history + notification.
+  // reassignActivity() handles:
+  //   - assigned_department_id, assigned_department, assigned_user_id
+  //   - assignment_source = 'manual'
+  //   - assignment_status = 'reassigned' | 'unassigned'
+  //   - assignment_history recording
+  //   - notification dispatch (Phase 8.5)
+  const reassignResult = await reassignActivity(db, companyId, {
+    task_id: input.task_id,
+    new_department_id: newDepartmentId !== undefined ? finalDeptId : undefined,
+    new_user_id: input.assigned_user_id !== undefined ? newUserId : undefined,
+    reason: 'Updated via activity execution interface',
+    performed_by: userId,
+  });
 
-  await db.prepare(
-    `UPDATE project_tasks SET ${updates.join(', ')} WHERE id = ? AND company_id = ?`
-  ).bind(...params).run();
+  if (!reassignResult.success) {
+    return { success: false, error: reassignResult.error };
+  }
 
+  // Return updated task state
   const updated = await db.prepare(
     `SELECT * FROM project_tasks WHERE id = ? AND company_id = ?`
   ).bind(input.task_id, companyId).first<ActivityTask>();
@@ -1114,8 +1174,8 @@ export function validateActivityOperation(
       break;
 
     case 'assignment':
-      if (input.assigned_department === undefined && input.assigned_user_id === undefined) {
-        errors.push({ code: 'no_assignment_fields', field: null, message: 'At least one of assigned_department or assigned_user_id is required' });
+      if (input.assigned_department === undefined && input.assigned_user_id === undefined && input.assigned_department_id === undefined) {
+        errors.push({ code: 'no_assignment_fields', field: null, message: 'At least one of assigned_department, assigned_department_id, or assigned_user_id is required' });
       }
       break;
 

@@ -232,13 +232,14 @@ export async function createProjectFromTemplate(
       projectTasks.push(task);
 
       await db.prepare(`
-        INSERT INTO project_tasks (id, company_id, project_id, source_milestone_id, task_code, task_name, description, sequence_no, sort_order, category, is_required, is_milestone, estimated_duration_days, status, is_critical, total_float, free_float, early_start_offset, early_finish_offset, late_start_offset, late_finish_offset, created_by, updated_by, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_started', 0, 0, 0, 0, 0, 0, 0, ?, ?, ?, ?)
+        INSERT INTO project_tasks (id, company_id, project_id, source_milestone_id, task_code, task_name, description, sequence_no, sort_order, category, is_required, is_milestone, estimated_duration_days, status, is_critical, total_float, free_float, early_start_offset, early_finish_offset, late_start_offset, late_finish_offset, notify_assignee, reminder_before_due_days, escalation_after_due_days, created_by, updated_by, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_started', 0, 0, 0, 0, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?)
       `).bind(
         task.id, companyId, projectId, task.source_milestone_id,
         task.task_code, task.task_name, task.description,
         task.sequence_no, task.sort_order, task.category,
         task.is_required, task.is_milestone, task.estimated_duration_days,
+        milestone.notify_assignee, milestone.reminder_before_due_days ?? null, milestone.escalation_after_due_days ?? null,
         userId, userId, now, now
       ).run();
     }

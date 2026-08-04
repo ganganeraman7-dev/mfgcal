@@ -12,7 +12,7 @@
  * - Activity Trail integration
  */
 
-import type { AccessType } from '../rbac';
+import { can, type AccessType } from '../rbac';
 import { getDeptHead } from '../notifications/service';
 import { sendEmail } from '../email';
 
@@ -65,17 +65,15 @@ export interface ReminderStatus {
 }
 
 // ============================================================
-// PERMISSION CHECK
+// PERMISSION CHECK — uses canonical RBAC (permission-based, not access-type-based)
 // ============================================================
 
-const REMINDER_ALLOWED_ROLES: AccessType[] = ['business_development', 'management', 'admin'];
-
-export function canSendReminder(accessType: AccessType): boolean {
-  return REMINDER_ALLOWED_ROLES.includes(accessType);
+export function canSendReminder(accessType: string): boolean {
+  return can(accessType, 'rfqs', 'edit') || can(accessType, 'rfqs', 'approve');
 }
 
-export function canEscalate(accessType: AccessType): boolean {
-  return accessType === 'management' || accessType === 'admin';
+export function canEscalate(accessType: string): boolean {
+  return can(accessType, 'rfqs', 'approve');
 }
 
 // ============================================================

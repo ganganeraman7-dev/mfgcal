@@ -210,23 +210,42 @@ export function resolveAccessType(user: { access_type?: string | null; role?: st
 
 export function can(roleOrAccess: Role | AccessType | undefined | null, resource: Resource, permission: Permission): boolean {
   if (!roleOrAccess) return false;
-  // Resolve to AccessType
-  const at = ACCESS_TYPES.includes(roleOrAccess as AccessType) ? roleOrAccess as AccessType : resolveAccessType({ role: roleOrAccess });
+  // If it's already a known AccessType, use the matrix directly
+  if (ACCESS_TYPES.includes(roleOrAccess as AccessType)) {
+    return MATRIX[resource]?.[roleOrAccess as AccessType]?.includes(permission) ?? false;
+  }
+  // If it's a known legacy Role, resolve through role mapping.
+  // But only use the legacy path if the resolved value is a DIFFERENT known AccessType.
+  // This prevents dynamic departments that happen to share a name with a legacy role
+  // (e.g., 'quality') from being incorrectly mapped to 'read_only'.
+  if (ALL_ROLES.includes(roleOrAccess as Role)) {
+    const at = resolveAccessType({ role: roleOrAccess });
+    // If legacy resolution produces a meaningful mapping (not just the default fallthrough),
+    // use it. Otherwise fall through to dynamic department handling.
+    if (at !== 'read_only' || roleOrAccess === 'viewer') {
+      return MATRIX[resource]?.[at as AccessType]?.includes(permission) ?? false;
+    }
+  }
   // Dynamic department fallback: departments from workflow templates that aren't in
   // the legacy ACCESS_TYPES list get baseline permissions equivalent to a department reviewer.
-  if (!ACCESS_TYPES.includes(at as AccessType)) {
-    return DYNAMIC_DEPT_PERMISSIONS[resource]?.includes(permission) ?? false;
-  }
-  return MATRIX[resource]?.[at as AccessType]?.includes(permission) ?? false;
+  // This handles dynamic access_type strings (e.g., 'quality', 'compound_development')
+  // that come from template-driven department assignments.
+  return DYNAMIC_DEPT_PERMISSIONS[resource]?.includes(permission) ?? false;
 }
 
 export function permissions(roleOrAccess: Role | AccessType | undefined | null, resource: Resource): Permission[] {
   if (!roleOrAccess) return [];
-  const at = ACCESS_TYPES.includes(roleOrAccess as AccessType) ? roleOrAccess as AccessType : resolveAccessType({ role: roleOrAccess });
-  if (!ACCESS_TYPES.includes(at as AccessType)) {
-    return DYNAMIC_DEPT_PERMISSIONS[resource] ?? [];
+  if (ACCESS_TYPES.includes(roleOrAccess as AccessType)) {
+    return MATRIX[resource]?.[roleOrAccess as AccessType] ?? [];
   }
-  return MATRIX[resource]?.[at as AccessType] ?? [];
+  if (ALL_ROLES.includes(roleOrAccess as Role)) {
+    const at = resolveAccessType({ role: roleOrAccess });
+    if (at !== 'read_only' || roleOrAccess === 'viewer') {
+      return MATRIX[resource]?.[at as AccessType] ?? [];
+    }
+  }
+  // Dynamic department fallback
+  return DYNAMIC_DEPT_PERMISSIONS[resource] ?? [];
 }
 
 export function requirePermission(roleOrAccess: Role | AccessType | undefined | null, resource: Resource, permission: Permission): Response | null {

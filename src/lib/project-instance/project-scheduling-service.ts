@@ -94,6 +94,8 @@ export interface RecalculateOptions {
   new_start_date?: string;
   /** Force recalculation even if nothing appears changed */
   force?: boolean;
+  /** Task IDs to exclude from the batch date update (e.g., just manually edited) */
+  exclude_task_ids?: string[];
 }
 
 // ─── Core Functions ───────────────────────────────────────────────────────────
@@ -194,8 +196,11 @@ export async function recalculateProjectSchedule(
   const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 19);
 
   const batchStatements: D1PreparedStatement[] = [];
+  const excludeSet = new Set(options.exclude_task_ids || []);
 
   for (const scheduledTask of schedule.tasks) {
+    // Skip tasks that were just manually edited — preserve user's dates
+    if (excludeSet.has(scheduledTask.id)) continue;
     batchStatements.push(
       db.prepare(
         `UPDATE project_tasks SET

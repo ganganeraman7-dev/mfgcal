@@ -710,3 +710,153 @@ CREATE TABLE project_team_mappings (
 ### Integration with Activity Ownership
 
 When a team member is added or changed, the Activity Ownership Service (`activity-ownership-service.ts`) uses these mappings during project execution start to auto-assign activities to users based on department. The Team tab allows managing these assignments BEFORE execution begins.
+
+
+---
+
+## Project Dashboard (Phase 7.5)
+
+The Project Dashboard provides an executive summary view for a single project. It is the seventh tab in the Project Detail Workspace.
+
+### Architecture
+
+```
+Project Dashboard UI (tab-panel-dashboard)
+        ↓ (lazy-load on tab activation)
+Dashboard API (project-dashboard.ts)
+        ↓
+Project Dashboard Service (project-dashboard-service.ts)
+        ↓ (aggregation — calls in parallel)
+┌─────────────────────────────────────────────────┐
+│ calculateProjectKpis()       (Phase 7.1)        │
+│ calculateScheduleVariance()  (Phase 7.1)        │
+│ calculateProgressSummary()   (Phase 7.1)        │
+│ getMilestoneOverview()       (Phase 7.1)        │
+│ getActivitiesSummary()       (Phase 7.2)        │
+│ getDepartmentMetrics()       (NEW - aggregate)  │
+│ getAttentionItems()          (NEW - UNION ALL)  │
+│ getProgressTrend()           (NEW - timeline)   │
+│ getVelocityMetrics()         (NEW - timeline)   │
+└─────────────────────────────────────────────────┘
+```
+
+### Data Sources
+
+| Data | Source Table | Notes |
+|------|-------------|-------|
+| KPIs, Status, Progress | `project_tasks` | Existing service functions |
+| Milestones | `project_milestones` | Existing service function |
+| Department Metrics | `project_tasks` (GROUP BY assigned_department_id) | Single aggregate query |
+| Attention Items | `project_tasks` | UNION ALL: overdue + blocked + unassigned + critical_at_risk |
+| Progress Trend | `project_timeline_events` (event_type = 'task_completed') | Cumulative by date |
+| Velocity | `project_timeline_events` | 7/14/30 day windows + weekly average |
+
+### Charts
+
+All charts use native HTML5 Canvas API. No external chart library is introduced.
+
+| Chart | Type | Answers |
+|-------|------|--------|
+| Progress Trend | Line chart with area fill | How fast is the project completing? |
+| Schedule Variance | Horizontal stacked bar | Are tasks finishing early, on time, or late? |
+| Activity Status | Horizontal percentage bars | What is the distribution of task states? |
+| Department Performance | Progress bars per department | Which departments are on track? |
+
+### Live Refresh
+
+Dashboard data becomes stale after activity execution mutations. The refresh mechanism:
+
+1. `dashboardDirty` flag set when activity mutations are detected
+2. Activity mutations detected via fetch interception (POST to project-activities API)
+3. Custom `activity-mutated` event dispatched on mutation detection
+4. Dashboard re-fetches when:
+   - Dashboard tab becomes visible while dirty
+   - `visibilitychange` event fires (user returns to browser tab)
+   - User clicks manual Refresh button
+5. No polling — event-driven only
+
+### Attention Required
+
+Operational section showing items needing immediate action:
+
+| Type | Condition | Severity |
+|------|-----------|----------|
+| Overdue | planned_finish < today AND status ∉ (completed, skipped) | High |
+| Blocked | status = 'blocked' | High |
+| Unassigned | no department AND no user AND status ∉ (completed, skipped) | Medium |
+| Critical At Risk | is_critical = 1 AND due within 3 days AND not completed | High |
+
+Each item links to the Activity Drawer for immediate action.
+
+### Planning Projects
+
+When `project.status === 'planning'`, the Dashboard tab shows: "Start project execution to access this section." No fake execution KPIs are displayed.
+
+### Files
+
+| File | Purpose |
+|------|--------|
+| `src/lib/project-instance/project-dashboard-service.ts` | Aggregation service (5 exported functions) |
+| `src/pages/workspace/api/project-dashboard.ts` | REST API endpoint (GET + section routing) |
+| `src/pages/workspace/projects/[id]/index.astro` | Dashboard tab UI (KPIs, charts, attention, refresh) |
+| `tests/project-dashboard.test.ts` | 102 tests (architecture, compliance, UI structure) |
+
+---
+
+## Activity Planning & Schedule Management (Pre-Phase 7.6 Enhancement)
+
+Provides live schedule editing, manual activity creation, subactivities, drag reorder, and schedule propagation for project activities.
+
+### Architecture Principle
+
+```
+Project Template (Default Duration)
+        ↓ snapshot at execution start
+Project Activity (Independent Live Schedule)
+        ↓
+Runtime Source of Truth
+```
+
+- **Template Duration** = Default/Baseline. Used only during generation.
+- **Project Activity Duration** = Runtime project value. Editable independently.
+- Editing a project activity NEVER modifies the template.
+- Manual activities NEVER modify the template.
+- Actual dates are NEVER overwritten by replanning.
+
+### Schedule Editing Rules (Deterministic)
+
+| Case | User Provides | System Calculates |
+|------|---------------|-------------------|
+| A | Start + Duration | Finish (via working calendar) |
+| B | Start + Finish | Duration (working days between) |
+| C | Duration only | Finish (keep Start, recalculate) |
+| D | Finish only | Duration (keep Start, recalculate) |
+
+All three cannot be specified simultaneously. Server-side validation is mandatory.
+
+### Parent Rollup Rule
+
+```
+Parent Progress = Σ(child_progress × child_duration) / Σ(child_duration)
+```
+
+If all children have 0 duration, uses simple average. This is documented, deterministic behavior.
+
+### Files
+
+| File | Purpose |
+|------|---------|
+| `migrations/094_activity_planning.sql` | Schema: parent_task_id + activity_source (nullable, additive) |
+| `src/lib/project-instance/activity-planning-service.ts` | Engine: schedule editing, manual creation, hierarchy, reorder, rollup, archive |
+| `src/pages/workspace/api/activity-planning.ts` | API: GET hierarchy/rollup, POST edit_schedule/create_*/reorder/archive/rollup |
+| `src/pages/workspace/projects/[id]/index.astro` | UI: Edit Schedule drawer, + Add Activity, ☰ drag reorder |
+| `tests/activity-planning.test.ts` | 117 comprehensive tests |
+
+### Key Constraints
+
+- Drag/reorder changes ONLY sort_order — NEVER creates/removes dependencies
+- Schedule propagation uses existing `recalculateProjectSchedule()` (CPM)
+- Subactivities use `parent_task_id` FK on same `project_tasks` table — no separate table
+- Manual activities set `activity_source = 'manual'`, `source_milestone_id = NULL`
+- Archiving uses `status = 'skipped'` (soft-delete) — no hard DELETE
+- Existing projects unaffected: NULL parent_task_id = root, NULL activity_source = inferrable

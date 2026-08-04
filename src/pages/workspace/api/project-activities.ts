@@ -215,9 +215,17 @@ export const POST: APIRoute = async ({ locals, request }) => {
       if (errors.length > 0) {
         return json({ success: false, errors }, 400);
       }
+      // Permission parity: user assignment changes require isOwnerOrAdmin
+      // (same authorization level as reassign_activity)
+      if (body.assigned_user_id !== undefined) {
+        if (!isOwnerOrAdmin(user.access_type || user.role)) {
+          return json({ success: false, error: 'Only Project Managers and Administrators may change activity assignments.' }, 403);
+        }
+      }
       const result = await updateActivityAssignment(db, companyId, userId, {
         task_id: body.task_id,
         assigned_department: body.assigned_department,
+        assigned_department_id: body.assigned_department_id,
         assigned_user_id: body.assigned_user_id,
       });
       if (!result.success) return json({ success: false, error: result.error }, 400);

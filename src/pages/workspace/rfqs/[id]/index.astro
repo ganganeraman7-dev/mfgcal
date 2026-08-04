@@ -11,6 +11,7 @@ import { getVisibleActionsDynamic, canPerformActionDynamic } from '../../../../l
 import { getStageLabel } from '../../../../lib/rfq-pipeline';
 import { resolveAccessType, canEditRfqHeader } from '../../../../lib/rbac';
 import { calculateReminderStatus, canSendReminder, canEscalate, getReminderHistory, type ReminderStatus, type ReminderHistoryEntry } from '../../../../lib/reminders/service';
+import { canSendReminderV2, canEscalateToManager, canEscalateToManagement } from '../../../../lib/reminders/communication-service';
 import { getDepartmentLabelsMap, getParallelDepartments, buildOwnerMapFromTemplate, toDepartmentSlug, toDepartmentDomId, buildDeptCodeMapFromTemplate, getTemplateSteps, toAccessType, resolveCanonicalAccessType, resolveEffectiveStatus, resolveEffectiveAccessType, SCREEN_KEY_TO_LEGACY_STATUS } from '../../../../lib/workflow/template-service';
 import { getWorkflowState } from '../../../../lib/workflow/engine';
 import { validateCommercialDates, formatValidationErrors } from '../../../../lib/validation/commercial-dates';
@@ -1549,6 +1550,8 @@ if (rfq.quote_submission_due_date) {
 let reminderStatus: ReminderStatus = { type: 'normal' };
 let userCanRemind = false;
 let userCanEscalate2 = false;
+let userCanEscalateManager = false;
+let userCanEscalateMgmt = false;
 let showReminderActions = false;
 let currentStageOwnerName = '';
 let currentStageOwnerEmail = '';
@@ -1560,7 +1563,9 @@ try {
   reminderStatus = calculateReminderStatus(rfq.quote_submission_due_date, rfq.status);
   userCanRemind = canSendReminder(userAccessType);
   userCanEscalate2 = canEscalate(userAccessType);
-  showReminderActions = userCanRemind && !['won','lost','cancelled'].includes(rfq.status);
+  userCanEscalateManager = canEscalateToManager(userAccessType);
+  userCanEscalateMgmt = canEscalateToManagement(userAccessType);
+  showReminderActions = userCanRemind && !['won','lost','cancelled','archived'].includes(rfq.status);
 
   if (showReminderActions) {
     const DEPT_CODE_MAP: Record<string, string> = {
@@ -3826,7 +3831,40 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
             })()}
           </div>
         </div>
-        {/* Reminder History — visible to BD/Mgmt/Admin only */}
+        {/* ═══════════════════════════════════════════════════════════════
+            COMMUNICATION — Manual Actions + History
+            Visible to BD/Mgmt/Admin for actionable (non-terminal) RFQs
+            ═══════════════════════════════════════════════════════════════ */}
+        {showReminderActions && (
+          <div class="bg-surface-card border border-border rounded-xl p-4 mb-4">
+            <h2 class="text-xs font-semibold uppercase text-text-muted mb-3">Communication</h2>
+            <div class="flex flex-wrap gap-2 mb-3">
+              <button type="button" id="btn-send-reminder" class="px-3 py-1.5 text-xs font-medium bg-primary/10 text-primary border border-primary/20 rounded-lg hover:bg-primary/20 transition-colors inline-flex items-center gap-1.5">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
+                Send Reminder
+              </button>
+              {userCanEscalateManager && (
+                <button type="button" id="btn-escalate-manager" class="px-3 py-1.5 text-xs font-medium bg-warning/10 text-warning border border-warning/20 rounded-lg hover:bg-warning/20 transition-colors inline-flex items-center gap-1.5">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"/></svg>
+                  Escalate to Manager
+                </button>
+              )}
+              {userCanEscalateMgmt && (
+                <button type="button" id="btn-escalate-management" class="px-3 py-1.5 text-xs font-medium bg-danger/10 text-danger border border-danger/20 rounded-lg hover:bg-danger/20 transition-colors inline-flex items-center gap-1.5">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z"/></svg>
+                  Escalate to Management
+                </button>
+              )}
+            </div>
+            {/* Communication History (loaded dynamically) */}
+            <div id="communication-history" class="hidden">
+              <h3 class="text-[11px] font-semibold uppercase text-text-muted mb-2 mt-1">Recent History</h3>
+              <div id="comm-history-list" class="space-y-2 max-h-[200px] overflow-y-auto text-[11px]"></div>
+            </div>
+          </div>
+        )}
+
+        {/* Legacy Reminder History (from old rfq_reminders table) */}
         {showReminderActions && reminderHistory.length > 0 && (
           <div class="bg-surface-card border border-border rounded-xl p-3 mb-4">
             <h2 class="text-xs font-semibold uppercase text-text-muted mb-2">Reminder History</h2>
@@ -4565,104 +4603,127 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
     </div>
   </div>
 
-  {/* Smart Reminder Modal */}
+  {/* ═══════════════════════════════════════════════════════════════
+      COMPOSER MODAL — Unified for Reminder / Manager Escalation / Management Escalation
+      Features: Multiple TO/CC, manual email entry, editable subject/message, idempotency
+      ═══════════════════════════════════════════════════════════════ */}
   {showReminderActions && (
-    <div id="reminder-modal" class="hidden fixed inset-0 z-[100] flex items-center justify-center p-4">
-      <div class="absolute inset-0 bg-black/60 backdrop-blur-sm" id="reminder-modal-backdrop"></div>
-      <div class="relative bg-surface-card border border-border rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
-        <div class="flex items-center justify-between p-4 border-b border-border">
-          <h2 class="text-sm font-semibold">Send Reminder</h2>
-          <button type="button" id="btn-close-reminder" class="p-1.5 hover:bg-surface-elevated rounded-lg transition-colors text-text-muted hover:text-text">
+    <div id="composer-modal" class="hidden fixed inset-0 z-[100] flex items-center justify-center p-4" data-rfq-id={rfq.id}>
+      <div class="absolute inset-0 bg-black/60 backdrop-blur-sm" id="composer-modal-backdrop"></div>
+      <div class="relative bg-surface-card border border-border rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl max-h-[90vh] flex flex-col">
+        <div class="flex items-center justify-between p-4 border-b border-border shrink-0">
+          <h2 id="composer-title" class="text-sm font-semibold">Send Reminder</h2>
+          <button type="button" id="btn-composer-close" class="p-1.5 hover:bg-surface-elevated rounded-lg transition-colors text-text-muted hover:text-text">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
           </button>
         </div>
-        <div class="p-4 space-y-3">
-          <div class="grid grid-cols-2 gap-3 text-xs">
-            <div><span class="text-text-muted block">RFQ</span><span class="font-medium">{rfq.rfq_number}</span></div>
-            <div><span class="text-text-muted block">Current Department</span><span class="font-medium">{currentOwner}</span></div>
-            <div><span class="text-text-muted block">Assigned Owner</span><span class="font-medium" id="reminder-owner-name">{currentStageOwnerName || '—'}</span></div>
-          </div>
+        <div class="p-4 space-y-3 overflow-y-auto flex-1">
+          {/* Configuration Warning */}
+          <div id="composer-warning" class="hidden text-xs text-warning bg-warning/10 border border-warning/30 rounded-lg p-2"></div>
+
+          {/* TO Recipients — Chips/Tokens UX */}
           <div>
-            <label class="text-xs text-text-muted block mb-1">Recipient Email</label>
-            <input type="email" id="reminder-email-input" value={currentStageOwnerEmail || ''} placeholder="Enter recipient email" class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+            <label class="text-xs text-text-muted block mb-1.5">TO</label>
+            <div id="composer-to-chips" class="flex flex-wrap gap-1.5 min-h-[32px] p-1.5 bg-surface-elevated border border-border rounded-lg"></div>
+            <button type="button" id="btn-add-to" class="mt-1.5 text-[11px] text-primary hover:text-primary-hover font-medium inline-flex items-center gap-1">
+              <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+              Add Recipient
+            </button>
           </div>
+
+          {/* CC Recipients — Chips/Tokens UX */}
+          <div>
+            <label class="text-xs text-text-muted block mb-1.5">CC</label>
+            <div id="composer-cc-chips" class="flex flex-wrap gap-1.5 min-h-[32px] p-1.5 bg-surface-elevated border border-border rounded-lg"></div>
+            <button type="button" id="btn-add-cc" class="mt-1.5 text-[11px] text-primary hover:text-primary-hover font-medium inline-flex items-center gap-1">
+              <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+              Add Recipient
+            </button>
+          </div>
+
+          {/* Subject */}
           <div>
             <label class="text-xs text-text-muted block mb-1">Subject</label>
-            <input type="text" id="reminder-subject" value="RFQ Reminder" class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+            <input type="text" id="composer-subject" class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
           </div>
+
+          {/* Message */}
           <div>
             <label class="text-xs text-text-muted block mb-1">Message</label>
-            <textarea id="reminder-message" rows="4" class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none">This RFQ is currently pending in your queue.
-
-Please complete your review before the target date.
-
-Regards,
-MfgCal RFQ Tracker</textarea>
+            <textarea id="composer-message" rows="6" class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none"></textarea>
           </div>
-          <div id="reminder-error" class="hidden text-xs text-danger bg-danger/10 border border-danger/30 rounded-lg p-2"></div>
-          <div id="reminder-success" class="hidden text-xs text-success bg-success/10 border border-success/30 rounded-lg p-2">✓ Reminder sent successfully.</div>
-          <div class="flex justify-end gap-2 pt-2">
-            <button type="button" id="btn-reminder-cancel" class="px-4 py-2 border border-border text-text-muted rounded-lg text-xs font-medium hover:bg-surface-elevated transition-colors">Cancel</button>
-            <button type="button" id="btn-reminder-send" class="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-medium transition-colors">Send</button>
-          </div>
+
+          {/* Status Messages */}
+          <div id="composer-error" class="hidden text-xs text-danger bg-danger/10 border border-danger/30 rounded-lg p-2"></div>
+          <div id="composer-success" class="hidden text-xs text-success bg-success/10 border border-success/30 rounded-lg p-2">✓ Sent successfully.</div>
+        </div>
+
+        {/* Footer */}
+        <div class="flex justify-end gap-2 p-4 border-t border-border shrink-0">
+          <button type="button" id="btn-composer-cancel" class="px-4 py-2 border border-border text-text-muted rounded-lg text-xs font-medium hover:bg-surface-elevated transition-colors">Cancel</button>
+          <button type="button" id="btn-composer-send" class="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-medium transition-colors">Send</button>
         </div>
       </div>
     </div>
   )}
 
-  {/* Escalation Modal */}
-  {showReminderActions && userCanEscalate && (
-    <div id="escalation-modal" class="hidden fixed inset-0 z-[100] flex items-center justify-center p-4">
-      <div class="absolute inset-0 bg-black/60 backdrop-blur-sm" id="escalation-modal-backdrop"></div>
-      <div class="relative bg-surface-card border border-border rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
-        <div class="flex items-center justify-between p-4 border-b border-border">
-          <h2 class="text-sm font-semibold text-danger">Escalate RFQ</h2>
-          <button type="button" id="btn-close-escalation" class="p-1.5 hover:bg-surface-elevated rounded-lg transition-colors text-text-muted hover:text-text">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+  {/* ═══════════════════════════════════════════════════════════════
+      RECIPIENT PICKER MODAL — Shared by TO and CC
+      Three sources: Workflow Participants, Other Company Users, Manual Email
+      ═══════════════════════════════════════════════════════════════ */}
+  {showReminderActions && (
+    <div id="recipient-picker-modal" class="hidden fixed inset-0 z-[110] flex items-center justify-center p-4">
+      <div class="absolute inset-0 bg-black/40" id="recipient-picker-backdrop"></div>
+      <div class="relative bg-surface-card border border-border rounded-2xl w-full max-w-md overflow-hidden shadow-2xl max-h-[80vh] flex flex-col">
+        <div class="flex items-center justify-between p-3 border-b border-border shrink-0">
+          <h3 id="recipient-picker-title" class="text-xs font-semibold">Add Recipient</h3>
+          <button type="button" id="btn-picker-close" class="p-1 hover:bg-surface-elevated rounded-lg transition-colors text-text-muted hover:text-text">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
           </button>
         </div>
-        <div class="p-4 space-y-3">
-          <div class="grid grid-cols-2 gap-3 text-xs">
-            <div><span class="text-text-muted block">Current Department</span><span class="font-medium">{currentOwner}</span></div>
-            <div><span class="text-text-muted block">Current Owner</span><span class="font-medium">{currentStageOwnerName || '—'}</span></div>
-          </div>
-          <div>
-            <label class="text-xs text-text-muted block mb-1.5">Escalate To</label>
-            <div class="space-y-2.5">
-              <div class="flex items-center gap-2">
-                <input type="checkbox" id="esc-backup" value="backup_user" class="esc-target rounded border-border text-primary focus:ring-primary shrink-0" checked />
-                <span class="text-xs whitespace-nowrap w-28">Backup User</span>
-                <input type="email" id="esc-email-backup" placeholder="Loading..." class="flex-1 px-2 py-1.5 bg-surface-elevated border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors read-only:opacity-60 read-only:cursor-not-allowed" readonly />
-              </div>
-              <div class="flex items-center gap-2">
-                <input type="checkbox" id="esc-dept-mgr" value="department_manager" class="esc-target rounded border-border text-primary focus:ring-primary shrink-0" checked />
-                <span class="text-xs whitespace-nowrap w-28">Dept Manager</span>
-                <input type="email" id="esc-email-dept-mgr" placeholder="Loading..." class="flex-1 px-2 py-1.5 bg-surface-elevated border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors read-only:opacity-60 read-only:cursor-not-allowed" readonly />
-              </div>
-              <div class="flex items-center gap-2">
-                <input type="checkbox" id="esc-program-mgr" value="program_manager" class="esc-target rounded border-border text-primary focus:ring-primary shrink-0" />
-                <span class="text-xs whitespace-nowrap w-28">Program Mgr</span>
-                <input type="email" id="esc-email-program-mgr" placeholder="Loading..." class="flex-1 px-2 py-1.5 bg-surface-elevated border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors read-only:opacity-60 read-only:cursor-not-allowed" readonly />
-              </div>
+        <div class="overflow-y-auto flex-1 p-3 space-y-3">
+          {/* Section A: RFQ / Workflow Participants */}
+          <div id="picker-participants-section">
+            <h4 class="text-[11px] font-semibold uppercase text-text-muted mb-2">RFQ / Workflow Participants</h4>
+            <div id="picker-participants-list" class="space-y-1">
+              <p class="text-[11px] text-text-muted italic">Loading...</p>
             </div>
-            <p class="text-[10px] text-text-muted mt-1.5">✓ checked = auto from DB (read-only) · unchecked = enter email manually</p>
           </div>
-          <div>
-            <label class="text-xs text-text-muted block mb-1">Reason (optional)</label>
-            <textarea id="escalation-reason" rows="2" placeholder="Reason for escalation..." class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none"></textarea>
+
+          <div class="border-t border-border"></div>
+
+          {/* Section B: Other Company Users */}
+          <div id="picker-company-section">
+            <h4 class="text-[11px] font-semibold uppercase text-text-muted mb-2">Other Company Users</h4>
+            <input type="text" id="picker-company-search" placeholder="Search name, department or email..." class="w-full px-2.5 py-1.5 bg-surface-elevated border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors mb-2" />
+            <div id="picker-company-results" class="space-y-1 max-h-[150px] overflow-y-auto"></div>
           </div>
-          <div id="escalation-error" class="hidden text-xs text-danger bg-danger/10 border border-danger/30 rounded-lg p-2"></div>
-          <div id="escalation-success" class="hidden text-xs text-success bg-success/10 border border-success/30 rounded-lg p-2">✓ Escalation sent successfully.</div>
-          <div class="flex justify-end gap-2 pt-2">
-            <button type="button" id="btn-escalation-cancel" class="px-4 py-2 border border-border text-text-muted rounded-lg text-xs font-medium hover:bg-surface-elevated transition-colors">Cancel</button>
-            <button type="button" id="btn-escalation-send" class="px-4 py-2 bg-danger hover:bg-danger/80 text-white rounded-lg text-xs font-medium transition-colors">Send Escalation</button>
+
+          <div class="border-t border-border"></div>
+
+          {/* Section C: External / Manual Email */}
+          <div id="picker-manual-section">
+            <h4 class="text-[11px] font-semibold uppercase text-text-muted mb-2">External / Manual</h4>
+            <div class="flex gap-2">
+              <input type="email" id="picker-manual-email" placeholder="Enter email address" class="flex-1 px-2.5 py-1.5 bg-surface-elevated border border-border rounded-lg text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+              <button type="button" id="btn-picker-add-manual" class="px-3 py-1.5 bg-primary/10 text-primary border border-primary/20 rounded-lg text-xs font-medium hover:bg-primary/20 transition-colors whitespace-nowrap">+ Add</button>
+            </div>
           </div>
         </div>
       </div>
     </div>
   )}
 
-  <script define:vars={{ isWonLost, isQuoteSent, rfqReceivedDate, costingBlocked, rfqId: rfq.id, showReminderActions, currentStageOwnerEmail, currentStageOwnerId, currentStageDeptCode, rfqNumber: rfq.rfq_number, userCanEscalate }}>
+  {showReminderActions && (
+    <script is:inline define:vars={{ rfqId: rfq.id }}>
+      window.__rfqCommData = { rfqId: rfqId };
+    </script>
+  )}
+  {showReminderActions && (
+    <script is:inline src="/js/rfq-communication-composer.js" defer></script>
+  )}
+
+  <script define:vars={{ isWonLost, isQuoteSent, rfqReceivedDate, costingBlocked, rfqId: rfq.id, showReminderActions, currentStageOwnerEmail, currentStageOwnerId, currentStageDeptCode, rfqNumber: rfq.rfq_number, userCanEscalate, userCanEscalateManager, userCanEscalateMgmt }}>
     // Auto-scroll to costing dashboard when redirected from list
     if (costingBlocked) {
       setTimeout(() => {
@@ -4934,244 +4995,8 @@ MfgCal RFQ Tracker</textarea>
     });
 
     // ============================================================
-    // SMART REMINDER & ESCALATION SYSTEM
+    // COMMUNICATION COMPOSER — Data initialization done via inline script above
     // ============================================================
-    if (showReminderActions) {
-      const reminderModal = document.getElementById('reminder-modal');
-      const escalationModal = document.getElementById('escalation-modal');
-
-      // Open Reminder Modal
-      function openReminderModal() {
-        if (!reminderModal) return;
-        document.getElementById('reminder-error')?.classList.add('hidden');
-        document.getElementById('reminder-success')?.classList.add('hidden');
-        document.getElementById('btn-reminder-send')?.removeAttribute('disabled');
-        reminderModal.classList.remove('hidden');
-        document.body.style.overflow = 'hidden';
-      }
-      function closeReminderModal() {
-        reminderModal?.classList.add('hidden');
-        document.body.style.overflow = '';
-      }
-
-      // Open Escalation Modal
-      function openEscalationModal() {
-        if (!escalationModal) return;
-        document.getElementById('escalation-error')?.classList.add('hidden');
-        document.getElementById('escalation-success')?.classList.add('hidden');
-        document.getElementById('btn-escalation-send')?.removeAttribute('disabled');
-        document.getElementById('btn-escalation-send').textContent = 'Send Escalation';
-        escalationModal.classList.remove('hidden');
-        document.body.style.overflow = 'hidden';
-        // Fetch resolved emails
-        fetchEscalationEmails();
-      }
-
-      var resolvedEmails = { backup_user: null, department_manager: null, program_manager: null };
-
-      async function fetchEscalationEmails() {
-        var fields = { backup_user: 'esc-email-backup', department_manager: 'esc-email-dept-mgr', program_manager: 'esc-email-program-mgr' };
-        // Set loading state
-        Object.values(fields).forEach(function(fid) {
-          var el = document.getElementById(fid);
-          if (el) { el.value = ''; el.placeholder = 'Loading...'; el.readOnly = true; }
-        });
-        try {
-          var res = await fetch('/workspace/api/reminders', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'resolve_escalation_emails', rfq_id: rfqId, department_code: currentStageDeptCode }),
-          });
-          var data = await res.json();
-          if (data.emails) resolvedEmails = data.emails;
-        } catch (_) {}
-        // Populate fields based on checkbox state
-        Object.keys(fields).forEach(function(target) {
-          var cb = document.querySelector('.esc-target[value="' + target + '"]');
-          var el = document.getElementById(fields[target]);
-          if (!el) return;
-          if (cb && cb.checked) {
-            el.value = resolvedEmails[target] || '';
-            el.placeholder = resolvedEmails[target] ? '' : 'Not configured in DB';
-            el.readOnly = true;
-          } else {
-            el.value = '';
-            el.placeholder = 'Enter email manually';
-            el.readOnly = false;
-          }
-        });
-      }
-
-      // Toggle: checkbox change → switch between auto (readonly) and manual (editable)
-      var escFieldMap = { backup_user: 'esc-email-backup', department_manager: 'esc-email-dept-mgr', program_manager: 'esc-email-program-mgr' };
-      document.querySelectorAll('.esc-target').forEach(function(cb) {
-        cb.addEventListener('change', function() {
-          var emailEl = document.getElementById(escFieldMap[cb.value]);
-          if (!emailEl) return;
-          if (cb.checked) {
-            // Restore auto-resolved email (read-only)
-            emailEl.value = resolvedEmails[cb.value] || '';
-            emailEl.placeholder = resolvedEmails[cb.value] ? '' : 'Not configured in DB';
-            emailEl.readOnly = true;
-          } else {
-            // Allow manual entry
-            emailEl.value = '';
-            emailEl.placeholder = 'Enter email manually';
-            emailEl.readOnly = false;
-          }
-        });
-      });
-      function closeEscalationModal() {
-        escalationModal?.classList.add('hidden');
-        document.body.style.overflow = '';
-      }
-
-      // Bind reminder buttons (could be on any current stage)
-      document.getElementById('btn-send-reminder')?.addEventListener('click', openReminderModal);
-      document.getElementById('btn-send-reminder-parallel')?.addEventListener('click', openReminderModal);
-      document.querySelectorAll('.btn-send-reminder-trigger').forEach(btn => btn.addEventListener('click', openReminderModal));
-
-      // Bind escalation buttons
-      document.getElementById('btn-escalate')?.addEventListener('click', openEscalationModal);
-      document.getElementById('btn-escalate-parallel')?.addEventListener('click', openEscalationModal);
-      document.querySelectorAll('.btn-escalate-trigger').forEach(btn => btn.addEventListener('click', openEscalationModal));
-
-      // Close buttons
-      document.getElementById('btn-close-reminder')?.addEventListener('click', closeReminderModal);
-      document.getElementById('btn-reminder-cancel')?.addEventListener('click', closeReminderModal);
-      document.getElementById('reminder-modal-backdrop')?.addEventListener('click', closeReminderModal);
-
-      document.getElementById('btn-close-escalation')?.addEventListener('click', closeEscalationModal);
-      document.getElementById('btn-escalation-cancel')?.addEventListener('click', closeEscalationModal);
-      document.getElementById('escalation-modal-backdrop')?.addEventListener('click', closeEscalationModal);
-
-      // Close on Escape
-      document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') {
-          if (!reminderModal?.classList.contains('hidden')) closeReminderModal();
-          if (!escalationModal?.classList.contains('hidden')) closeEscalationModal();
-        }
-      });
-
-      // Send Reminder
-      document.getElementById('btn-reminder-send')?.addEventListener('click', async () => {
-        var btn = document.getElementById('btn-reminder-send');
-        var errEl = document.getElementById('reminder-error');
-        var successEl = document.getElementById('reminder-success');
-        var subjectEl = document.getElementById('reminder-subject');
-        var messageEl = document.getElementById('reminder-message');
-        var emailEl = document.getElementById('reminder-email-input');
-        var subjectVal = subjectEl ? subjectEl.value : 'RFQ Reminder';
-        var msgContent = messageEl ? messageEl.value : '';
-        var recipientEmail = emailEl ? emailEl.value : '';
-        recipientEmail = recipientEmail ? recipientEmail.replace(/^\s+|\s+$/g, '') : '';
-
-        if (!msgContent || !msgContent.replace(/^\s+|\s+$/g, '')) {
-          if (errEl) { errEl.textContent = 'Please enter a message.'; errEl.classList.remove('hidden'); }
-          return;
-        }
-        if (!recipientEmail) {
-          if (errEl) { errEl.textContent = 'Please enter a recipient email address.'; errEl.classList.remove('hidden'); }
-          return;
-        }
-
-        if (btn) { btn.textContent = 'Sending...'; btn.setAttribute('disabled', 'true'); }
-        if (errEl) errEl.classList.add('hidden');
-        if (successEl) successEl.classList.add('hidden');
-
-        try {
-          const res = await fetch('/workspace/api/reminders', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              action: 'send_reminder',
-              rfq_id: rfqId,
-              recipient_email: recipientEmail,
-              recipient_user_id: currentStageOwnerId,
-              subject: subjectVal,
-              message: msgContent,
-            }),
-          });
-          const data = await res.json();
-          if (data.success) {
-            if (successEl) successEl.classList.remove('hidden');
-            if (btn) btn.textContent = 'Sent ✓';
-            setTimeout(function() { closeReminderModal(); location.reload(); }, 1500);
-          } else {
-            if (errEl) { errEl.textContent = data.error || 'Failed to send reminder.'; errEl.classList.remove('hidden'); }
-            if (btn) { btn.textContent = 'Send'; btn.removeAttribute('disabled'); }
-          }
-        } catch (err) {
-          if (errEl) { errEl.textContent = 'Network error. Please try again.'; errEl.classList.remove('hidden'); }
-          if (btn) { btn.textContent = 'Send'; btn.removeAttribute('disabled'); }
-        }
-      });
-
-      // Send Escalation
-      if (userCanEscalate) {
-        document.getElementById('btn-escalation-send')?.addEventListener('click', async () => {
-          var btn = document.getElementById('btn-escalation-send');
-          var errEl = document.getElementById('escalation-error');
-          var successEl = document.getElementById('escalation-success');
-          var reasonEl = document.getElementById('escalation-reason');
-          var reason = reasonEl ? reasonEl.value : '';
-
-          // Collect targets and their emails from inline fields
-          var targets = [];
-          var manualEmails = [];
-          var fieldMap = { backup_user: 'esc-email-backup', department_manager: 'esc-email-dept-mgr', program_manager: 'esc-email-program-mgr' };
-
-          document.querySelectorAll('.esc-target').forEach(function(cb) {
-            var emailEl = document.getElementById(fieldMap[cb.value]);
-            var emailVal = emailEl ? emailEl.value.replace(/^\s+|\s+$/g, '') : '';
-            if (cb.checked && emailVal) {
-              // Auto-resolved target
-              targets.push(cb.value);
-            } else if (!cb.checked && emailVal) {
-              // Manual entry (unchecked but has email)
-              manualEmails.push(emailVal);
-            }
-          });
-
-          if (targets.length === 0 && manualEmails.length === 0) {
-            if (errEl) { errEl.textContent = 'Please select at least one target with a valid email, or enter an email manually.'; errEl.classList.remove('hidden'); }
-            return;
-          }
-
-          if (btn) { btn.textContent = 'Sending...'; btn.setAttribute('disabled', 'true'); }
-          if (errEl) errEl.classList.add('hidden');
-          if (successEl) successEl.classList.add('hidden');
-
-          try {
-            var res = await fetch('/workspace/api/reminders', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                action: 'send_escalation',
-                rfq_id: rfqId,
-                targets: targets,
-                reason: reason,
-                department_code: currentStageDeptCode,
-                rfq_number: rfqNumber,
-                manual_email: manualEmails.length > 0 ? manualEmails.join(',') : undefined,
-              }),
-            });
-            var data = await res.json();
-            if (data.success) {
-              if (successEl) successEl.classList.remove('hidden');
-              if (btn) btn.textContent = 'Sent ✓';
-              setTimeout(function() { closeEscalationModal(); location.reload(); }, 1500);
-            } else {
-              if (errEl) { errEl.textContent = data.error || 'Failed to send escalation.'; errEl.classList.remove('hidden'); }
-              if (btn) { btn.textContent = 'Send Escalation'; btn.removeAttribute('disabled'); }
-            }
-          } catch (err) {
-            if (errEl) { errEl.textContent = 'Network error. Please try again.'; errEl.classList.remove('hidden'); }
-            if (btn) { btn.textContent = 'Send Escalation'; btn.removeAttribute('disabled'); }
-          }
-        });
-      }
-    }
   </script>
 
   <script>

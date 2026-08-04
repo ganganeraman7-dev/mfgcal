@@ -332,15 +332,27 @@ class D1Mock {
   public projects: any[] = [];
   public dependencies: any[] = [];
   public teamMembers: any[] = [];
+  public assignmentHistory: any[] = [];
 
   seed(data: { tasks?: any[]; projects?: any[]; dependencies?: any[]; teamMembers?: any[] }) {
     if (data.tasks) this.tasks = [...data.tasks];
     if (data.projects) this.projects = [...data.projects];
     if (data.dependencies) this.dependencies = [...data.dependencies];
     if (data.teamMembers) this.teamMembers = [...data.teamMembers];
+    this.assignmentHistory = [];
   }
 
   prepare(sql: string) { return new Stmt(this, sql); }
+
+  async batch(stmts: any[]) {
+    // Execute each statement in sequence
+    for (const stmt of stmts) {
+      if (stmt && typeof stmt.run === 'function') {
+        await stmt.run();
+      }
+    }
+    return stmts.map(() => ({ success: true }));
+  }
 
   _query(sql: string, params: any[], mode: string): any {
     const s = sql.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -456,6 +468,37 @@ class D1Mock {
       return this.teamMembers.find(m => m.id === userId && m.company_id === companyId) || null;
     }
 
+    // ── SELECT from departments (for reassignActivity department resolution)
+    if (s.includes('from departments') && mode === 'first') {
+      // Return null — department not found (tests don't use department_id-based assignment)
+      return null;
+    }
+
+    // ── SELECT from activity_assignment_history
+    if (s.includes('from activity_assignment_history') && mode === 'first') {
+      if (this.assignmentHistory.length > 0) {
+        return this.assignmentHistory[this.assignmentHistory.length - 1];
+      }
+      return { id: 'hist-mock-1' };
+    }
+
+    // ── SELECT from users (for notification service)
+    if (s.includes('from users') && mode === 'first') {
+      return null;
+    }
+
+    // ── INSERT INTO activity_assignment_history
+    if (s.includes('insert into activity_assignment_history')) {
+      const histId = params[0];
+      this.assignmentHistory.push({ id: histId });
+      return null;
+    }
+
+    // ── INSERT INTO audit_log or similar audit tables
+    if (s.includes('insert into') && (s.includes('audit') || s.includes('notification') || s.includes('activity_communication'))) {
+      return null;
+    }
+
     // ── SELECT from project_templates
     if (s.includes('from project_templates') && mode === 'first') {
       return { template_name: 'Test Template' };
@@ -493,6 +536,34 @@ class D1Mock {
         }
         if (s.includes('actual_start =')) task.actual_start = params[2] || null;
         if (s.includes('actual_finish =')) task.actual_finish = params[3] || null;
+        // Handle ownership fields from reassignActivity batch update
+        if (s.includes('assigned_department_id =') && s.includes('assigned_department =') && s.includes('assigned_user_id =') && s.includes('assignment_source =') && s.includes('assignment_status =')) {
+          task.assigned_department_id = params[0];
+          task.assigned_department = params[1];
+          task.assigned_user_id = params[2];
+          task.assignment_status = params[3];
+        } else {
+          // Legacy partial assignment update (shouldn't happen after fix, but for safety)
+          if (s.includes('assigned_user_id =') && !s.includes('assignment_source =')) {
+            // Find assigned_user_id param position
+            const parts = s.split('?');
+            for (let i = 0; i < parts.length; i++) {
+              if (parts[i].includes('assigned_user_id =')) {
+                task.assigned_user_id = params[i];
+                break;
+              }
+            }
+          }
+          if (s.includes('assigned_department =') && !s.includes('assignment_source =')) {
+            const parts = s.split('?');
+            for (let i = 0; i < parts.length; i++) {
+              if (parts[i].includes('assigned_department =') && !parts[i].includes('assigned_department_id')) {
+                task.assigned_department = params[i];
+                break;
+              }
+            }
+          }
+        }
         task.updated_at = new Date().toISOString();
       }
       return null;
