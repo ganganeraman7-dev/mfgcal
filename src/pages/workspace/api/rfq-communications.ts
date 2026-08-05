@@ -25,6 +25,7 @@ import {
   searchCompanyUsers,
   type ActionableTask,
 } from '../../../lib/reminders/recipient-resolution';
+import { sendEmail } from '../../../lib/email';
 
 const json = (d: any, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json' } });
 
@@ -101,6 +102,36 @@ export const POST: APIRoute = async ({ locals, request }) => {
       };
 
       const result = await sendManualCommunication(db, req);
+
+      // Immediately send queued emails (don't wait for cron)
+      if (result.success && result.communication_id) {
+        try {
+          const pendingEmails = await db.prepare(
+            `SELECT id, recipient_email, subject, body_html FROM email_queue WHERE rfq_id = ? AND status = 'pending' AND created_at >= datetime('now', '-30 seconds') ORDER BY created_at DESC LIMIT 20`
+          ).bind(body.rfq_id).all<{ id: string; recipient_email: string; subject: string; body_html: string }>();
+
+          for (const email of pendingEmails.results || []) {
+            try {
+              const emailResult = await sendEmail(env.BREVO_API_KEY, {
+                to: email.recipient_email,
+                subject: email.subject,
+                html: email.body_html,
+              });
+              if (emailResult.success) {
+                await db.prepare(`UPDATE email_queue SET status = 'sent', sent_at = datetime('now') WHERE id = ?`).bind(email.id).run();
+              } else {
+                await db.prepare(`UPDATE email_queue SET status = 'retrying', retry_count = 1, email_error = ? WHERE id = ?`).bind(emailResult.error || 'Send failed', email.id).run();
+              }
+            } catch (emailErr: any) {
+              console.error('[RFQ Communications] Email send error:', emailErr?.message);
+            }
+          }
+        } catch (queueErr: any) {
+          // Non-fatal: emails will be picked up by cron later
+          console.error('[RFQ Communications] Immediate email delivery failed:', queueErr?.message);
+        }
+      }
+
       return json(result, result.success ? 200 : 400);
     }
 
