@@ -88,7 +88,7 @@ export async function sendManualCommunication(
     if (isInternal && r.user_id) {
       const notifType = req.communication_type === 'reminder' ? 'overdue_warning' : 'escalation_notice';
       await db.prepare(`
-        INSERT INTO notifications (id, company_id, user_id, rfq_id, notification_type, title, message, is_read, created_at)
+        INSERT INTO notifications (id, company_id, user_id, rfq_id, type, title, message, is_read, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
       `).bind(uuid(), req.company_id, r.user_id, req.rfq_id, notifType, req.subject, req.message.slice(0, 200), ts).run();
     }
@@ -176,7 +176,7 @@ export async function sendAutomaticCommunication(
     if (isInternal && r.user_id) {
       const notifType = req.communication_type === 'reminder' ? 'overdue_warning' : 'escalation_notice';
       await db.prepare(`
-        INSERT INTO notifications (id, company_id, user_id, rfq_id, notification_type, title, message, is_read, created_at)
+        INSERT INTO notifications (id, company_id, user_id, rfq_id, type, title, message, is_read, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
       `).bind(uuid(), req.company_id, r.user_id, req.rfq_id, notifType, req.subject, req.message.slice(0, 200), ts).run();
     }

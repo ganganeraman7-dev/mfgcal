@@ -35,7 +35,12 @@ export const POST: APIRoute = async ({ locals, request }) => {
 
   const accessType = resolveAccessType(user);
   const db = env.DB;
-  const body = await request.json() as any;
+  let body: any;
+  try {
+    body = await request.json();
+  } catch (parseErr: any) {
+    return json({ error: 'Invalid JSON body' }, 400);
+  }
   const { action } = body;
 
   try {
@@ -110,8 +115,8 @@ export const POST: APIRoute = async ({ locals, request }) => {
 
       // Get RFQ context
       const rfq = await db.prepare(`
-        SELECT r.id, r.internal_rfq_number, r.status, r.assigned_to, r.rfq_owner_id,
-               c.customer_name
+        SELECT r.id, r.rfq_number, r.status, r.assigned_to, r.user_id,
+               c.company_name as customer_name
         FROM rfqs r
         LEFT JOIN customers c ON r.customer_id = c.id
         WHERE r.id = ? AND r.company_id = ?
@@ -120,7 +125,77 @@ export const POST: APIRoute = async ({ locals, request }) => {
       if (!rfq) return json({ error: 'RFQ not found' }, 404);
 
       // ── Use canonical resolver: supports parallel + sequential ──
-      const actionableResult = await resolveCurrentlyActionableRfqTasks(db, user.company_id, rfqId);
+      // Wrapped in try-catch so that resolver failures don't crash the entire handler.
+      // If the resolver throws, fall back to DIRECT rfq_department_tasks query.
+      let actionableResult: { tasks: ActionableTask[]; stage_label: string; is_parallel: boolean; parallel_group: number | null; primary_step_id: string | null };
+      try {
+        actionableResult = await resolveCurrentlyActionableRfqTasks(db, user.company_id, rfqId);
+      } catch (resolverErr: any) {
+        console.error('[RFQ get_defaults] Resolver threw, using direct fallback:', resolverErr?.message || resolverErr);
+        actionableResult = { tasks: [], stage_label: '', is_parallel: false, parallel_group: null, primary_step_id: null };
+      }
+
+      // If resolver returned empty tasks (either from failure or from resolution chain issues),
+      // try the DIRECT approach: query rfq_department_tasks without workflow engine indirection.
+      // This mirrors Project Tracking's approach (query task table directly).
+      if (actionableResult.tasks.length === 0 || actionableResult.tasks.every(t => t.owner_missing && t.task_id === '')) {
+        try {
+          const directResult = await db.prepare(`
+            SELECT dt.id as task_id, dt.department_id, dt.assigned_to, dt.target_date, dt.status,
+                   dt.workflow_step_id,
+                   u.id as user_id, u.name as user_name, u.email as user_email,
+                   u.status as user_status,
+                   d.department_name
+            FROM rfq_department_tasks dt
+            LEFT JOIN users u ON dt.assigned_to = u.id AND u.company_id = ?
+            LEFT JOIN departments d ON dt.department_id = d.id
+            WHERE dt.rfq_id = ? AND dt.company_id = ?
+              AND dt.status NOT IN ('completed', 'rejected')
+            ORDER BY d.sort_order, d.department_name, dt.created_at DESC
+          `).bind(user.company_id, rfqId, user.company_id).all<{
+            task_id: string; department_id: string; assigned_to: string | null;
+            target_date: string | null; status: string; workflow_step_id: string | null;
+            user_id: string | null; user_name: string | null; user_email: string | null;
+            user_status: string | null; department_name: string | null;
+          }>();
+
+          const rows = directResult.results || [];
+          if (rows.length > 0) {
+            const seenDepts = new Set<string>();
+            const directTasks: ActionableTask[] = [];
+            for (const row of rows) {
+              if (seenDepts.has(row.department_id)) continue;
+              seenDepts.add(row.department_id);
+              const isActive = !row.user_status || row.user_status === 'active';
+              directTasks.push({
+                task_id: row.task_id,
+                workflow_step_id: row.workflow_step_id || '',
+                department_id: row.department_id,
+                department_name: row.department_name || '',
+                assigned_user_id: row.user_id || null,
+                assigned_user_name: row.user_name || null,
+                assigned_user_email: row.user_email || null,
+                assigned_user_active: isActive,
+                status: row.status || 'assigned',
+                target_date: row.target_date || null,
+                owner_missing: !row.user_id,
+                email_missing: !!row.user_id && !row.user_email,
+                owner_inactive: !!row.user_id && !isActive,
+              });
+            }
+            actionableResult = {
+              tasks: directTasks,
+              stage_label: directTasks.length > 1 ? 'Department Review' : (directTasks[0]?.department_name || ''),
+              is_parallel: directTasks.length > 1,
+              parallel_group: null,
+              primary_step_id: actionableResult.primary_step_id,
+            };
+          }
+        } catch (directErr: any) {
+          console.error('[RFQ get_defaults] Direct fallback also failed:', directErr?.message || directErr);
+        }
+      }
+
       const { tasks, stage_label, is_parallel, primary_step_id } = actionableResult;
 
       // Build context for subject/message generation
@@ -153,7 +228,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
       }
 
       const ctx = {
-        rfq_number: rfq.internal_rfq_number || rfq.id,
+        rfq_number: rfq.rfq_number || rfq.id,
         customer_name: rfq.customer_name || undefined,
         department_name: effectiveStageLabel || undefined,
         step_name: effectiveStageLabel || undefined,

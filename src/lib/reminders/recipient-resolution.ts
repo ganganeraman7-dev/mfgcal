@@ -395,6 +395,89 @@ export async function resolveCurrentlyActionableRfqTasks(
     }
   }
 
+  // ──────────────────────────────────────────────────────────────────────────
+  // CRITICAL FALLBACK: If workflow-based resolution produced ONLY owner_missing
+  // tasks (every task_id is empty), the workflow_step_id / department_id matching
+  // chain failed entirely. This happens in production when:
+  //   - rfq_department_tasks.workflow_step_id is NULL (never set by rfq-pipeline.ts)
+  //   - workflow_template_steps.department_id is a random UUID (not real dept ID)
+  //   - department_name text matching fails (typos, trailing spaces, etc.)
+  //
+  // Fall back to the DIRECT resolution approach — the same approach that works
+  // when no workflow_instance exists, and the same approach Project Tracking uses
+  // (query task table directly by rfq_id + status, no workflow engine indirection).
+  // ──────────────────────────────────────────────────────────────────────────
+  const allOwnerMissing = tasks.length > 0 && tasks.every(t => t.owner_missing && t.task_id === '');
+
+  if (allOwnerMissing) {
+    const directTasks = await db.prepare(`
+      SELECT dt.id as task_id, dt.department_id, dt.assigned_to, dt.target_date, dt.status,
+             dt.workflow_step_id,
+             u.id as user_id, u.name as user_name, u.email as user_email,
+             CASE WHEN u.status = 'active' THEN 1 ELSE 0 END as is_active,
+             d.department_name
+      FROM rfq_department_tasks dt
+      LEFT JOIN users u ON dt.assigned_to = u.id AND u.company_id = ?
+      LEFT JOIN departments d ON dt.department_id = d.id
+      WHERE dt.rfq_id = ? AND dt.company_id = ?
+        AND dt.status NOT IN ('completed', 'rejected')
+      ORDER BY d.sort_order, d.department_name, dt.created_at DESC
+    `).bind(companyId, rfqId, companyId).all<{
+      task_id: string;
+      department_id: string;
+      assigned_to: string | null;
+      target_date: string | null;
+      status: string;
+      workflow_step_id: string | null;
+      user_id: string | null;
+      user_name: string | null;
+      user_email: string | null;
+      is_active: number;
+      department_name: string | null;
+    }>();
+
+    const directResults = directTasks.results || [];
+    if (directResults.length > 0) {
+      // Deduplicate by department_id (keep first = most recent for each dept)
+      const seenDepts = new Set<string>();
+      const resolvedTasks: ActionableTask[] = [];
+
+      for (const row of directResults) {
+        if (seenDepts.has(row.department_id)) continue;
+        seenDepts.add(row.department_id);
+
+        const ownerMissing = !row.user_id;
+        const emailMissing = !!row.user_id && !row.user_email;
+        const ownerInactive = !!row.user_id && row.is_active === 0;
+
+        resolvedTasks.push({
+          task_id: row.task_id,
+          workflow_step_id: row.workflow_step_id || '',
+          department_id: row.department_id,
+          department_name: row.department_name || '',
+          assigned_user_id: row.user_id || null,
+          assigned_user_name: row.user_name || null,
+          assigned_user_email: row.user_email || null,
+          assigned_user_active: row.is_active === 1,
+          status: row.status || 'assigned',
+          target_date: row.target_date || null,
+          owner_missing: ownerMissing,
+          email_missing: emailMissing,
+          owner_inactive: ownerInactive,
+        });
+      }
+
+      // Use resolved tasks instead of the failed workflow tasks
+      return {
+        tasks: resolvedTasks,
+        stage_label: resolvedTasks.length > 1 ? 'Department Review' : (resolvedTasks[0]?.department_name || stageLabel),
+        is_parallel: resolvedTasks.length > 1 || isParallel,
+        parallel_group: parallelGroup,
+        primary_step_id: wi.current_step_id,
+      };
+    }
+  }
+
   return {
     tasks,
     stage_label: stageLabel,
@@ -519,7 +602,7 @@ export async function resolveCurrentStepOwner(
   }
 
   // 5. No owner found — DO NOT GUESS.
-  // SAFETY: rfq.assigned_to / rfq_owner_id is the RFQ creator (typically BD/Sales).
+  // SAFETY: rfq.assigned_to / rfq.user_id is the RFQ creator (typically BD/Sales).
   // They are NOT the owner of the current workflow step.
   return { recipient: null, stepName: step.department_name, departmentName: step.department_name, workflowStepId: wi.current_step_id };
 }
@@ -532,7 +615,7 @@ export async function resolveCurrentStepOwner(
  * Get all participants in this RFQ's workflow.
  * Sources:
  *   - rfq_department_tasks.assigned_to (each dept task assignee)
- *   - rfq.assigned_to / rfq.rfq_owner_id (BD owner)
+ *   - rfq.assigned_to / rfq.user_id (BD owner)
  *   - workflow_step_completions.completed_by (anyone who has completed a step)
  *
  * FIX: Uses LEFT JOIN on departments and verifies user exists via company_id in JOIN.
@@ -570,10 +653,10 @@ export async function getWorkflowParticipants(
 
   // 2. RFQ owner / assigned_to
   const rfq = await db.prepare(
-    `SELECT assigned_to, rfq_owner_id FROM rfqs WHERE id = ? AND company_id = ?`
-  ).bind(rfqId, companyId).first<{ assigned_to: string | null; rfq_owner_id: string | null }>();
+    `SELECT assigned_to, user_id FROM rfqs WHERE id = ? AND company_id = ?`
+  ).bind(rfqId, companyId).first<{ assigned_to: string | null; user_id: string | null }>();
 
-  const ownerIds = [rfq?.assigned_to, rfq?.rfq_owner_id].filter(Boolean) as string[];
+  const ownerIds = [rfq?.assigned_to, rfq?.user_id].filter(Boolean) as string[];
   for (const oid of ownerIds) {
     if (!participants.has(oid)) {
       const u = await db.prepare(
