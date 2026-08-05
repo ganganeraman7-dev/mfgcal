@@ -671,11 +671,12 @@ describe('Architecture Compliance', () => {
     expect(content).toContain('recordTimelineEvent');
   });
 
-  it('project_team_mappings remains ownership source — no parallel ownership table', async () => {
+  it('departments.manager_id used as escalation source — no parallel ownership table', async () => {
     const fs = await import('fs');
     const content = fs.readFileSync('src/lib/project-instance/activity-communication-service.ts', 'utf-8');
-    // Escalation resolution uses project_team_mappings for department owner
-    expect(content).toContain('project_team_mappings');
+    // Escalation resolution uses departments.manager_id for department manager
+    expect(content).toContain('departments');
+    expect(content).toContain('manager_id');
     // Does NOT create or reference a separate ownership/assignment table
     expect(content).not.toContain('CREATE TABLE');
     expect(content).not.toContain('activity_owners');

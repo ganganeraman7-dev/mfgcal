@@ -186,26 +186,26 @@ describe('Phase 8.3 — Recipient Resolution', () => {
     expect(content).toContain('freshState.assigned_user_id');
   });
 
-  it('resolves department primary owner via project_team_mappings', async () => {
+  it('resolves department manager via departments.manager_id', async () => {
     const fs = await import('fs');
     const content = fs.readFileSync('src/lib/project-instance/activity-escalation-processor.ts', 'utf-8');
-    expect(content).toContain('project_team_mappings');
-    expect(content).toContain('primary_owner_id');
+    expect(content).toContain('departments');
+    expect(content).toContain('manager_id');
     expect(content).toContain("role: 'department_owner'");
   });
 
-  it('deduplicates when assignee and primary owner are same user', async () => {
+  it('deduplicates when assignee and department manager are same user', async () => {
     const fs = await import('fs');
     const content = fs.readFileSync('src/lib/project-instance/activity-escalation-processor.ts', 'utf-8');
     expect(content).toContain('seenUserIds');
-    expect(content).toContain('seenUserIds.has(mapping.primary_owner_id)');
+    expect(content).toContain('seenUserIds.has(deptMgr.manager_id)');
   });
 
-  it('sends to assignee only when primary owner is missing', async () => {
+  it('sends to assignee only when department manager is missing', async () => {
     const fs = await import('fs');
     const content = fs.readFileSync('src/lib/project-instance/activity-escalation-processor.ts', 'utf-8');
-    // missing_team_mapping and missing_primary_owner are tracked but do not abort
-    expect(content).toContain('result.missing_team_mapping++');
+    // missing_department and missing_primary_owner are tracked but do not abort
+    expect(content).toContain('result.missing_department++');
     expect(content).toContain('result.missing_primary_owner++');
     // Recipients can be partial — assignee alone is valid
   });
@@ -213,11 +213,11 @@ describe('Phase 8.3 — Recipient Resolution', () => {
   it('sends to primary owner only when assignee is missing', async () => {
     const fs = await import('fs');
     const content = fs.readFileSync('src/lib/project-instance/activity-escalation-processor.ts', 'utf-8');
-    // missing_assignee is tracked but does not prevent department owner resolution
+    // missing_assignee is tracked but does not prevent department manager resolution
     expect(content).toContain('result.missing_assignee++');
-    // The function continues to resolve department owner even if assignee is missing
+    // The function continues to resolve department manager even if assignee is missing
     const resolveSection = content.slice(content.indexOf('resolveEscalationRecipients'));
-    expect(resolveSection).toContain('// Resolve department primary owner');
+    expect(resolveSection).toContain('// Resolve department manager from departments.manager_id');
   });
 
   it('both missing → no_valid_recipients incremented, event NOT consumed', async () => {
@@ -228,11 +228,11 @@ describe('Phase 8.3 — Recipient Resolution', () => {
     // continue means the event is not consumed (no communication created)
   });
 
-  it('validates team mapping belongs to correct project AND company', async () => {
+  it('validates department manager query scoped by department_id AND company_id', async () => {
     const fs = await import('fs');
     const content = fs.readFileSync('src/lib/project-instance/activity-escalation-processor.ts', 'utf-8');
-    // project_team_mappings query scopes by project_id, department_id, AND company_id
-    expect(content).toContain('WHERE project_id = ? AND department_id = ? AND company_id = ?');
+    // departments query scopes by department_id AND company_id
+    expect(content).toContain('WHERE d.id = ? AND d.company_id = ?');
   });
 
   it('validates user belongs to correct company before adding as recipient', async () => {
@@ -561,7 +561,8 @@ describe('Phase 8.3 — Security / Tenant Isolation', () => {
   it('project_team_mappings query scoped by company_id', async () => {
     const fs = await import('fs');
     const content = fs.readFileSync('src/lib/project-instance/activity-escalation-processor.ts', 'utf-8');
-    expect(content).toContain('WHERE project_id = ? AND department_id = ? AND company_id = ?');
+    // departments query scoped by department_id AND company_id
+    expect(content).toContain('WHERE d.id = ? AND d.company_id = ?');
   });
 
   it('cross-company user blocked from recipient list', async () => {

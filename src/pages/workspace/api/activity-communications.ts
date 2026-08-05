@@ -117,21 +117,32 @@ export const GET: APIRoute = async ({ locals, url }) => {
     }
 
     if (defaultsType === 'escalation') {
-      // Default TO: department primary owner
+      // Default TO: department manager (from departments.manager_id)
       // Default CC: current assignee
       let defaultTo: string[] = [];
       let defaultCc: string[] = [];
+      let managerConfigured = true;
+      let managerWarning = '';
 
-      // Resolve primary owner for the task's department
+      // Resolve department manager for the task's department
       if (task.assigned_department_id) {
-        const mapping = await db.prepare(
-          `SELECT primary_owner_id FROM project_team_mappings
-           WHERE project_id = ? AND department_id = ?`
-        ).bind(projectId, task.assigned_department_id).first<{ primary_owner_id: string | null }>();
+        const deptMgr = await db.prepare(
+          `SELECT d.manager_id, u.id as uid
+           FROM departments d
+           LEFT JOIN users u ON d.manager_id = u.id AND u.company_id = ? AND u.is_active = 1
+           WHERE d.id = ? AND d.company_id = ?`
+        ).bind(companyId, task.assigned_department_id, companyId).first<{ manager_id: string | null; uid: string | null }>();
 
-        if (mapping?.primary_owner_id) {
-          defaultTo = [mapping.primary_owner_id];
+        if (deptMgr?.manager_id && deptMgr.uid) {
+          defaultTo = [deptMgr.uid];
+        } else {
+          managerConfigured = false;
+          const deptName = task.assigned_department || 'Unknown';
+          managerWarning = `Manager not configured for ${deptName}.`;
         }
+      } else {
+        managerConfigured = false;
+        managerWarning = 'No department assigned to this activity.';
       }
 
       // CC: current assignee (if different from TO)
@@ -139,8 +150,8 @@ export const GET: APIRoute = async ({ locals, url }) => {
         if (defaultTo.length > 0 && defaultTo[0] === task.assigned_user_id) {
           // Same person — deduplicate: keep as TO, no CC
         } else if (defaultTo.length === 0) {
-          // No primary owner — fall back to assignee as TO
-          defaultTo = [task.assigned_user_id];
+          // No department manager — DO NOT fall back to assignee as TO.
+          // Show warning, user can manually add a recipient.
         } else {
           defaultCc = [task.assigned_user_id];
         }
@@ -176,6 +187,8 @@ export const GET: APIRoute = async ({ locals, url }) => {
           can_send: canSendCommunication(user.access_type || user.role || 'read_only', 'escalation'),
           is_overdue: overdueDays !== null && overdueDays > 0,
           overdue_days: overdueDays,
+          manager_configured: managerConfigured,
+          warnings: managerWarning ? [managerWarning] : [],
         },
       });
     }

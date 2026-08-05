@@ -595,30 +595,31 @@ async function resolveEscalationRecipients(
     result.missing_assignee++;
   }
 
-  // Resolve department primary owner
+  // Resolve department manager from departments.manager_id
+  // (not project_team_mappings.primary_owner_id)
   if (assignedDepartmentId) {
-    const mapping = await db.prepare(
-      `SELECT primary_owner_id FROM project_team_mappings
-       WHERE project_id = ? AND department_id = ? AND company_id = ?`
-    ).bind(projectId, assignedDepartmentId, companyId).first<{ primary_owner_id: string | null }>();
+    const deptMgr = await db.prepare(
+      `SELECT d.manager_id FROM departments d
+       WHERE d.id = ? AND d.company_id = ?`
+    ).bind(assignedDepartmentId, companyId).first<{ manager_id: string | null }>();
 
-    if (!mapping) {
-      result.missing_team_mapping++;
-    } else if (!mapping.primary_owner_id) {
+    if (!deptMgr) {
+      result.missing_department++;
+    } else if (!deptMgr.manager_id) {
       result.missing_primary_owner++;
     } else {
       // Deduplication: skip if same as assignee
-      if (!seenUserIds.has(mapping.primary_owner_id)) {
-        let ownerUser = userMap.get(mapping.primary_owner_id);
+      if (!seenUserIds.has(deptMgr.manager_id)) {
+        let ownerUser = userMap.get(deptMgr.manager_id);
         if (!ownerUser) {
           const freshOwner = await db.prepare(
             `SELECT id, email, first_name || ' ' || last_name AS name, company_id
              FROM users WHERE id = ? AND is_active = 1`
-          ).bind(mapping.primary_owner_id).first<RecipientUser>();
+          ).bind(deptMgr.manager_id).first<RecipientUser>();
 
           if (freshOwner) {
             ownerUser = freshOwner;
-            userMap.set(mapping.primary_owner_id, ownerUser);
+            userMap.set(deptMgr.manager_id, ownerUser);
           }
         }
 
@@ -629,7 +630,7 @@ async function resolveEscalationRecipients(
           result.missing_primary_owner++;
         }
       }
-      // If seenUserIds already has the primary_owner_id, it's the same as assignee → deduplicated (not an error)
+      // If seenUserIds already has the manager_id, it's the same as assignee → deduplicated (not an error)
     }
   } else {
     result.missing_department++;

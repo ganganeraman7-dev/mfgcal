@@ -476,14 +476,14 @@ export async function resolveReminderRecipients(
 /**
  * Resolve automatic escalation recipients.
  *
- * Escalations are sent TO the assigned user AND CC the project team's
- * primary owner for the responsible department.
+ * Escalations are sent TO the assigned user AND CC the department manager
+ * (from departments.manager_id).
  *
  * @param db - D1 database connection
  * @param companyId - Company isolation scope
  * @param projectId - Project identifier
  * @param taskId - Task identifier
- * @returns List of resolved recipients (assignee as TO + department owner as CC)
+ * @returns List of resolved recipients (assignee as TO + department manager as CC)
  */
 export async function resolveEscalationRecipients(
   db: D1Database,
@@ -511,18 +511,18 @@ export async function resolveEscalationRecipients(
       { user_id: task.assigned_user_id, recipient_type: 'to', role: 'assignee' },
     ];
 
-    // Resolve department primary owner for CC escalation
+    // Resolve department manager from departments.manager_id for CC escalation
     if (task.assigned_department_id) {
-      const mapping = await db.prepare(
-        `SELECT primary_owner_id FROM project_team_mappings
-         WHERE project_id = ? AND department_id = ? AND company_id = ?`
-      ).bind(projectId, task.assigned_department_id, companyId).first<{ primary_owner_id: string | null }>();
+      const deptMgr = await db.prepare(
+        `SELECT d.manager_id FROM departments d
+         WHERE d.id = ? AND d.company_id = ?`
+      ).bind(task.assigned_department_id, companyId).first<{ manager_id: string | null }>();
 
-      if (mapping?.primary_owner_id && mapping.primary_owner_id !== task.assigned_user_id) {
+      if (deptMgr?.manager_id && deptMgr.manager_id !== task.assigned_user_id) {
         recipients.push({
-          user_id: mapping.primary_owner_id,
+          user_id: deptMgr.manager_id,
           recipient_type: 'cc',
-          role: 'department_owner',
+          role: 'department_manager',
         });
       }
     }

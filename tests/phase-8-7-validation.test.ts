@@ -989,17 +989,16 @@ describe('Section 30: Tenant Isolation', () => {
 // SECTION 31: DEFENSE-IN-DEPTH CLEANUP
 // ═══════════════════════════════════════════════════════════════════════════════
 
-describe('Section 31: project_team_mappings Defense-in-Depth', () => {
+describe('Section 31: Department Manager Escalation Defense-in-Depth', () => {
   it('activity-communication-service escalation query includes company_id', () => {
     const src = readSrc(SRC_COMM);
     // Find the resolveEscalationRecipients function body
     const funcStart = src.indexOf('export async function resolveEscalationRecipients');
     const funcEnd = src.indexOf('export', funcStart + 10);
     const funcBody = src.slice(funcStart, funcEnd);
-    // The project_team_mappings query must include company_id
-    const queryStart = funcBody.indexOf('project_team_mappings');
-    const querySection = funcBody.slice(queryStart, queryStart + 200);
-    expect(querySection).toContain('company_id');
+    // The departments query must include company_id for tenant isolation
+    expect(funcBody).toContain('departments');
+    expect(funcBody).toContain('d.company_id');
   });
 
   it('manual-communication-service getAvailableRecipients dept query includes company_id', () => {
