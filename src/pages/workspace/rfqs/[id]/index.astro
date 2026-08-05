@@ -5,7 +5,7 @@ import WorkspaceLayout from '../../../../layouts/WorkspaceLayout.astro';
 import { sendEmail, buildQuoteEmailHtml } from '../../../../lib/email';
 import { isOverdue as checkOverdue, todayIST, addDays, formatRfqValue, isRfqValueVisible } from '../../../../lib/rfq-filters';
 import { formatCurrency } from '../../../../lib/currency';
-import { REVIEW_CATEGORIES, STATUS_LABELS, STATUS_COLORS, computeCompletion, canTransitionToQuoteReady, canTransitionToQuoteSent, isCategoryFullyComplete, getCategoryLabel, type ReviewCategoryRow, type ReviewActivityRow } from '../../../../lib/costing-workflow';
+import { REVIEW_CATEGORIES, STATUS_LABELS, STATUS_COLORS, computeCompletion, canTransitionToQuoteReady, canTransitionToQuoteSent, isCategoryFullyComplete, getCategoryLabel, loadCostingReviewData, type ReviewCategoryRow, type ReviewActivityRow } from '../../../../lib/costing-workflow';
 import { logAudit, getClientIp } from '../../../../lib/audit';
 import { getVisibleActionsDynamic, canPerformActionDynamic } from '../../../../lib/workflow/permissions';
 import { getStageLabel } from '../../../../lib/rfq-pipeline';
@@ -86,22 +86,26 @@ if (deptTargetRows.some(r => r.assigned_to)) {
 // Feature flag + department labels (used by POST handlers and template rendering)
 const isDynamic = true; // Dynamic workflow is always ON (all companies)
 let deptLabelsMap: Record<string, string> = { manufacturing_engineering: 'Manufacturing Engineering', tool_engineering: 'Tool Engineering', material: 'Material', sourcing: 'Sourcing' };
-try {
-  deptLabelsMap = await getDepartmentLabelsMap(db, user.company_id!);
-} catch (e) {
-  // Template tables may not exist yet — fall back to defaults
-}
 
-// Load template steps for dynamic workflow progress rendering
+// P1-01: Load template steps ONCE for all template-dependent operations in this page
 let dynamicWorkflowSteps: { id: string; department_name: string; sequence: number; is_parallel: number; parallel_group: number | null; screen_key: string }[] = [];
-// Load workflow instance state — this is the AUTHORITATIVE source for current step identity
-let workflowCurrentStepId: string | null = null;
-let workflowCurrentSequence: number | null = null;
-let workflowCurrentScreenKey: string | null = null;
 try {
   const steps = await getTemplateSteps(db, user.company_id!);
   dynamicWorkflowSteps = steps;
 } catch {}
+
+// Use pre-fetched steps for label map (saves 2 redundant template queries)
+try {
+  deptLabelsMap = await getDepartmentLabelsMap(db, user.company_id!, dynamicWorkflowSteps);
+} catch (e) {
+  // Template tables may not exist yet — fall back to defaults
+}
+
+// Load workflow instance state — this is the AUTHORITATIVE source for current step identity
+let workflowCurrentStepId: string | null = null;
+let workflowCurrentSequence: number | null = null;
+let workflowCurrentScreenKey: string | null = null;
+let workflowInstanceId: string | null = null;
 // Load workflow_instances.current_step_id — the single source of truth for stage identity.
 // This MUST NOT be derived from rfq.status or department_name matching.
 try {
@@ -110,6 +114,9 @@ try {
     workflowCurrentStepId = wfState.instance.current_step_id;
     workflowCurrentSequence = wfState.instance.current_sequence;
     workflowCurrentScreenKey = wfState.currentStep.screen_key || null;
+    workflowInstanceId = wfState.instance.id;
+  } else if (wfState && wfState.instance) {
+    workflowInstanceId = wfState.instance.id;
   }
 } catch (e) {
   console.error('[RFQ Detail] Failed to load workflow state', JSON.stringify({ rfqId, error: (e as any)?.message }));
@@ -242,14 +249,9 @@ if (Astro.request.method === 'POST') {
 
     // Costing → Quote Ready guard: validate all mandatory reviews completed
     if (rfq.status === 'costing' && fields.status === 'quote_ready') {
-      const catResult = await db.prepare("SELECT * FROM rfq_review_categories WHERE rfq_id = ?").bind(rfqId).all<any>();
-      const actsByCategory: Record<string, any[]> = {};
-      for (const c of catResult.results as any[]) {
-        const acts = await db.prepare("SELECT * FROM rfq_review_activities WHERE review_category_id = ?").bind(c.id).all<any>();
-        actsByCategory[c.id] = acts.results;
-      }
+      const { categories: guardCats, activitiesByCategory: guardActs } = await loadCostingReviewData(db, rfqId);
       const { validateCostingToQuoteReady } = await import('../../../../lib/costing-workflow');
-      const check = validateCostingToQuoteReady(catResult.results as any[], actsByCategory);
+      const check = validateCostingToQuoteReady(guardCats as any[], guardActs);
       if (!check.allowed) {
         return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent(check.message)}`);
       }
@@ -595,10 +597,16 @@ if (Astro.request.method === 'POST') {
       // Verify template belongs to this user
       const tmpl = await db.prepare("SELECT id FROM costing_templates WHERE id = ? AND user_id = ?").bind(templateId, user.id).first<any>();
       if (tmpl) {
-        const tCats = await db.prepare("SELECT * FROM costing_template_categories WHERE template_id = ? ORDER BY sort_order").bind(templateId).all<any>();
+        const tCats = await db.prepare("SELECT id, category_key, is_required, sort_order, responsible_department FROM costing_template_categories WHERE template_id = ? ORDER BY sort_order").bind(templateId).all<any>();
+        // P2-01: Batch load ALL template activities in a single query (eliminates N+1)
+        const allTActs = await db.prepare("SELECT ta.template_category_id, ta.name FROM costing_template_activities ta JOIN costing_template_categories tc ON ta.template_category_id = tc.id WHERE tc.template_id = ? ORDER BY ta.template_category_id, ta.sort_order").bind(templateId).all<any>();
+        const actsByTCat: Record<string, string[]> = {};
+        for (const a of (allTActs.results || [])) {
+          if (!actsByTCat[a.template_category_id]) actsByTCat[a.template_category_id] = [];
+          actsByTCat[a.template_category_id].push(a.name);
+        }
         for (const tc of tCats.results) {
-          const tActs = await db.prepare("SELECT name FROM costing_template_activities WHERE template_category_id = ? ORDER BY sort_order").bind(tc.id).all<any>();
-          categories.push({ key: tc.category_key, isRequired: tc.is_required, sort: tc.sort_order, dept: tc.responsible_department, activities: tActs.results.map((a: any) => a.name) });
+          categories.push({ key: tc.category_key, isRequired: tc.is_required, sort: tc.sort_order, dept: tc.responsible_department, activities: actsByTCat[tc.id] || [] });
         }
       }
     }
@@ -610,18 +618,25 @@ if (Astro.request.method === 'POST') {
       categories = RC.map(c => ({ key: c.key, isRequired: MFQ.includes(c.key) ? 1 : 0, sort: c.sort, dept: null, activities: subActs[c.key] || [] }));
     }
 
-    // Delete existing and re-create
-    await db.prepare("DELETE FROM rfq_review_categories WHERE rfq_id = ?").bind(rfqId).run();
+    // Delete existing and re-create using db.batch() (P2-01: eliminates N sequential inserts)
+    const batchStmts: D1PreparedStatement[] = [
+      db.prepare("DELETE FROM rfq_review_categories WHERE rfq_id = ?").bind(rfqId)
+    ];
 
     for (const cat of categories) {
       const catId = crypto.randomUUID();
-      await db.prepare("INSERT INTO rfq_review_categories (id, rfq_id, category_key, status, is_required, sort_order, assigned_department) VALUES (?, ?, ?, 'not_started', ?, ?, ?)")
-        .bind(catId, rfqId, cat.key, cat.isRequired, cat.sort, cat.dept).run();
+      batchStmts.push(
+        db.prepare("INSERT INTO rfq_review_categories (id, rfq_id, category_key, status, is_required, sort_order, assigned_department) VALUES (?, ?, ?, 'not_started', ?, ?, ?)")
+          .bind(catId, rfqId, cat.key, cat.isRequired, cat.sort, cat.dept)
+      );
       for (let i = 0; i < cat.activities.length; i++) {
-        await db.prepare("INSERT INTO rfq_review_activities (id, review_category_id, name, status, sort_order) VALUES (?, ?, ?, 'not_started', ?)")
-          .bind(crypto.randomUUID(), catId, cat.activities[i], i).run();
+        batchStmts.push(
+          db.prepare("INSERT INTO rfq_review_activities (id, review_category_id, name, status, sort_order) VALUES (?, ?, ?, 'not_started', ?)")
+            .bind(crypto.randomUUID(), catId, cat.activities[i], i)
+        );
       }
     }
+    await db.batch(batchStmts);
     return Astro.redirect(`/workspace/rfqs/${rfqId}?reviews_init=1#costing-dashboard`);
   }
 
@@ -644,14 +659,9 @@ if (Astro.request.method === 'POST') {
 
         // Auto-transition Costing → Quote Ready
         if (rfq.status === 'costing') {
-          const allCats = await db.prepare("SELECT * FROM rfq_review_categories WHERE rfq_id = ?").bind(rfqId).all<any>();
-          const actsByCategory: Record<string, any[]> = {};
-          for (const c of allCats.results as any[]) {
-            const acts = await db.prepare("SELECT * FROM rfq_review_activities WHERE review_category_id = ?").bind(c.id).all<any>();
-            actsByCategory[c.id] = acts.results;
-          }
+          const { categories: allCatsArr, activitiesByCategory: actsByCategory } = await loadCostingReviewData(db, rfqId);
           const { canTransitionToQuoteReady: checkReady } = await import('../../../../lib/costing-workflow');
-          const check = checkReady(allCats.results as any[], actsByCategory);
+          const check = checkReady(allCatsArr as any[], actsByCategory);
           if (check.allowed) {
             await db.prepare("UPDATE rfqs SET status = 'quote_ready', updated_at = datetime('now') WHERE id = ?").bind(rfqId).run();
             await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'status_changed', 'rfq', ?, ?)")
@@ -659,16 +669,13 @@ if (Astro.request.method === 'POST') {
             await db.prepare("INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link) VALUES (?, ?, ?, 'quote_ready', 'RFQ Quote Ready', ?, ?)")
               .bind(crypto.randomUUID(), user.id, rfqId, `${rfq.rfq_number} is now Quote Ready — all mandatory reviews completed.`, `/workspace/rfqs/${rfqId}/`).run();
             // ─── Synchronize workflow_instances (dynamic workflow only) ───
-            if (isDynamic) {
+            if (isDynamic && workflowInstanceId) {
               try {
-                const wfState = await getWorkflowState(db, rfqId, user.company_id!);
-                if (wfState && wfState.instance) {
-                  const templateSteps = await getTemplateSteps(db, user.company_id!);
-                  const quoteStep = templateSteps.find(s => s.screen_key === 'quote_preparation');
-                  if (quoteStep) {
-                    await db.prepare("UPDATE workflow_instances SET current_step_id = ?, current_sequence = ?, updated_at = datetime('now') WHERE id = ?")
-                      .bind(quoteStep.id, quoteStep.sequence, wfState.instance.id).run();
-                  }
+                const templateSteps = dynamicWorkflowSteps;
+                const quoteStep = templateSteps.find(s => s.screen_key === 'quote_preparation');
+                if (quoteStep) {
+                  await db.prepare("UPDATE workflow_instances SET current_step_id = ?, current_sequence = ?, updated_at = datetime('now') WHERE id = ?")
+                    .bind(quoteStep.id, quoteStep.sequence, workflowInstanceId).run();
                 }
               } catch (e: any) {
                 console.error('[update_review_status] workflow_instances sync failed', JSON.stringify({ rfqId, error: e?.message || String(e) }));
@@ -701,14 +708,9 @@ if (Astro.request.method === 'POST') {
 
       // Auto-transition Costing → Quote Ready
       if (rfq.status === 'costing') {
-        const allCats = await db.prepare("SELECT * FROM rfq_review_categories WHERE rfq_id = ?").bind(rfqId).all<any>();
-        const actsByCategory: Record<string, any[]> = {};
-        for (const c of allCats.results as any[]) {
-          const acts = await db.prepare("SELECT * FROM rfq_review_activities WHERE review_category_id = ?").bind(c.id).all<any>();
-          actsByCategory[c.id] = acts.results;
-        }
+        const { categories: allCatsArr, activitiesByCategory: actsByCategory } = await loadCostingReviewData(db, rfqId);
         const { canTransitionToQuoteReady: checkReady } = await import('../../../../lib/costing-workflow');
-        const check = checkReady(allCats.results as any[], actsByCategory);
+        const check = checkReady(allCatsArr as any[], actsByCategory);
         if (check.allowed) {
           await db.prepare("UPDATE rfqs SET status = 'quote_ready', updated_at = datetime('now') WHERE id = ?").bind(rfqId).run();
           await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'status_changed', 'rfq', ?, ?)")
@@ -716,16 +718,13 @@ if (Astro.request.method === 'POST') {
           await db.prepare("INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link) VALUES (?, ?, ?, 'quote_ready', 'RFQ Quote Ready', ?, ?)")
             .bind(crypto.randomUUID(), user.id, rfqId, `${rfq.rfq_number} is now Quote Ready — all mandatory reviews completed.`, `/workspace/rfqs/${rfqId}/`).run();
           // ─── Synchronize workflow_instances (dynamic workflow only) ───
-          if (isDynamic) {
+          if (isDynamic && workflowInstanceId) {
             try {
-              const wfState = await getWorkflowState(db, rfqId, user.company_id!);
-              if (wfState && wfState.instance) {
-                const templateSteps = await getTemplateSteps(db, user.company_id!);
-                const quoteStep = templateSteps.find(s => s.screen_key === 'quote_preparation');
-                if (quoteStep) {
-                  await db.prepare("UPDATE workflow_instances SET current_step_id = ?, current_sequence = ?, updated_at = datetime('now') WHERE id = ?")
-                    .bind(quoteStep.id, quoteStep.sequence, wfState.instance.id).run();
-                }
+              const templateSteps = dynamicWorkflowSteps;
+              const quoteStep = templateSteps.find(s => s.screen_key === 'quote_preparation');
+              if (quoteStep) {
+                await db.prepare("UPDATE workflow_instances SET current_step_id = ?, current_sequence = ?, updated_at = datetime('now') WHERE id = ?")
+                  .bind(quoteStep.id, quoteStep.sequence, workflowInstanceId).run();
               }
             } catch (e: any) {
               console.error('[management_approval] workflow_instances sync failed', JSON.stringify({ rfqId, error: e?.message || String(e) }));
@@ -754,7 +753,7 @@ if (Astro.request.method === 'POST') {
       const act = actOwnership;
       if (act) {
         const { calculateCategoryStatus } = await import('../../../../lib/costing-workflow');
-        const siblings = await db.prepare("SELECT * FROM rfq_review_activities WHERE review_category_id = ?").bind(act.review_category_id).all<any>();
+        const siblings = await db.prepare("SELECT id, status FROM rfq_review_activities WHERE review_category_id = ?").bind(act.review_category_id).all<any>();
         const derivedStatus = calculateCategoryStatus(siblings.results as any[]);
         const catCompleted = derivedStatus === 'completed' ? todayIST() : null;
         await db.prepare("UPDATE rfq_review_categories SET status = ?, completed_date = ?, updated_at = datetime('now') WHERE id = ? AND rfq_id = ?")
@@ -762,14 +761,9 @@ if (Astro.request.method === 'POST') {
 
         // Auto-transition Costing → Quote Ready
         if (rfq.status === 'costing') {
-          const allCats = await db.prepare("SELECT * FROM rfq_review_categories WHERE rfq_id = ?").bind(rfqId).all<any>();
-          const actsByCategory: Record<string, any[]> = {};
-          for (const c of allCats.results as any[]) {
-            const acts = await db.prepare("SELECT * FROM rfq_review_activities WHERE review_category_id = ?").bind(c.id).all<any>();
-            actsByCategory[c.id] = acts.results;
-          }
+          const { categories: allCatsArr, activitiesByCategory: actsByCategory } = await loadCostingReviewData(db, rfqId);
           const { canTransitionToQuoteReady: checkReady } = await import('../../../../lib/costing-workflow');
-          const check = checkReady(allCats.results as any[], actsByCategory);
+          const check = checkReady(allCatsArr as any[], actsByCategory);
           if (check.allowed) {
             await db.prepare("UPDATE rfqs SET status = 'quote_ready', updated_at = datetime('now') WHERE id = ?").bind(rfqId).run();
             await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'status_changed', 'rfq', ?, ?)")
@@ -777,16 +771,13 @@ if (Astro.request.method === 'POST') {
             await db.prepare("INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link) VALUES (?, ?, ?, 'quote_ready', 'RFQ Quote Ready', ?, ?)")
               .bind(crypto.randomUUID(), user.id, rfqId, `${rfq.rfq_number} is now Quote Ready — all mandatory reviews completed.`, `/workspace/rfqs/${rfqId}/`).run();
             // ─── Synchronize workflow_instances (dynamic workflow only) ───
-            if (isDynamic) {
+            if (isDynamic && workflowInstanceId) {
               try {
-                const wfState = await getWorkflowState(db, rfqId, user.company_id!);
-                if (wfState && wfState.instance) {
-                  const templateSteps = await getTemplateSteps(db, user.company_id!);
-                  const quoteStep = templateSteps.find(s => s.screen_key === 'quote_preparation');
-                  if (quoteStep) {
-                    await db.prepare("UPDATE workflow_instances SET current_step_id = ?, current_sequence = ?, updated_at = datetime('now') WHERE id = ?")
-                      .bind(quoteStep.id, quoteStep.sequence, wfState.instance.id).run();
-                  }
+                const templateSteps = dynamicWorkflowSteps;
+                const quoteStep = templateSteps.find(s => s.screen_key === 'quote_preparation');
+                if (quoteStep) {
+                  await db.prepare("UPDATE workflow_instances SET current_step_id = ?, current_sequence = ?, updated_at = datetime('now') WHERE id = ?")
+                    .bind(quoteStep.id, quoteStep.sequence, workflowInstanceId).run();
                 }
               } catch (e: any) {
                 console.error('[update_activity_status] workflow_instances sync failed', JSON.stringify({ rfqId, error: e?.message || String(e) }));
@@ -1009,7 +1000,7 @@ if (Astro.request.method === 'POST') {
         // Dynamic department: source_type = access_type + '_review'
         const isParallel = await (async () => {
           try {
-            const pDepts = await getParallelDepartments(db, user.company_id!);
+            const pDepts = await getParallelDepartments(db, user.company_id!, dynamicWorkflowSteps);
             return pDepts.some(d => toAccessType(d.department_name) === userAt);
           } catch { return false; }
         })();
@@ -1094,11 +1085,9 @@ if (Astro.request.method === 'POST') {
 // Fetch related data (wrapped in try/catch — a single missing table must not crash the page)
 let customers: { results: any[] } = { results: [] };
 let rfqNotes: { results: any[] } = { results: [] };
-let rfqActivity: { results: any[] } = { results: [] };
 let attachments: { results: any[] } = { results: [] };
 try { customers = await db.prepare("SELECT id, company_name FROM customers WHERE company_id = ? ORDER BY company_name").bind(user.company_id).all<any>(); } catch (_) {}
 try { rfqNotes = await db.prepare("SELECT * FROM notes WHERE rfq_id = ? AND user_id = ? ORDER BY created_at DESC").bind(rfqId, user.id).all<any>(); } catch (_) {}
-try { rfqActivity = await db.prepare("SELECT * FROM activity WHERE entity_type = 'rfq' AND entity_id = ? ORDER BY created_at DESC LIMIT 30").bind(rfqId).all<any>(); } catch (_) {}
 try { attachments = await db.prepare("SELECT * FROM rfq_attachments WHERE rfq_id = ? ORDER BY created_at DESC").bind(rfqId).all<any>(); } catch (_) {}
 
 
@@ -1156,13 +1145,9 @@ const terminalOwnerLabel = isHeaderTerminal ? 'Closed' : null;
 
 if (effectiveStatus === 'costing' || effectiveStatus === 'quote_ready') {
   try {
-    const catResult = await db.prepare("SELECT * FROM rfq_review_categories WHERE rfq_id = ? ORDER BY sort_order").bind(rfqId).all<any>();
-    reviewCategories = catResult.results as ReviewCategoryRow[];
-
-    for (const cat of reviewCategories) {
-      const acts = await db.prepare("SELECT * FROM rfq_review_activities WHERE review_category_id = ? ORDER BY sort_order").bind(cat.id).all<any>();
-      reviewActivities[cat.id] = acts.results as ReviewActivityRow[];
-    }
+    const costingData = await loadCostingReviewData(db, rfqId);
+    reviewCategories = costingData.categories;
+    reviewActivities = costingData.activitiesByCategory;
 
     costingCompletion = computeCompletion(reviewCategories);
     quoteReadyCheck = canTransitionToQuoteReady(reviewCategories, reviewActivities);
@@ -1194,7 +1179,7 @@ try {
 let activityLog: any[] = [];
 try {
   const actResult = await db.prepare(
-    `SELECT a.*, u.name as user_name FROM activity a LEFT JOIN users u ON a.user_id = u.id WHERE a.entity_type = 'rfq' AND a.entity_id = ? ORDER BY a.created_at DESC LIMIT 50`
+    `SELECT a.id, a.type, a.description, a.created_at, u.name as user_name FROM activity a LEFT JOIN users u ON a.user_id = u.id WHERE a.entity_type = 'rfq' AND a.entity_id = ? ORDER BY a.created_at DESC LIMIT 50`
   ).bind(rfqId).all<any>();
   activityLog = actResult.results || [];
 } catch (_) {}
@@ -1222,6 +1207,9 @@ if (activityLog.length === 0) {
   } catch (_) {}
 }
 
+// P2-02: Derive rfqActivity from activityLog (eliminates duplicate activity table query)
+const rfqActivity = { results: activityLog };
+
 // Compute department workflow metrics
 const todayDate = todayIST();
 const deptCompleted = deptTasks.filter((t: any) => t.status === 'completed').length;
@@ -1240,7 +1228,7 @@ const FALLBACK_OWNER_MAP: Record<string, string> = {
 };
 let OWNER_MAP: Record<string, string> = FALLBACK_OWNER_MAP;
 if (isDynamic) {
-  try { OWNER_MAP = await buildOwnerMapFromTemplate(db, user.company_id!); } catch { OWNER_MAP = FALLBACK_OWNER_MAP; }
+  try { OWNER_MAP = await buildOwnerMapFromTemplate(db, user.company_id!, dynamicWorkflowSteps); } catch { OWNER_MAP = FALLBACK_OWNER_MAP; }
 }
 const currentOwner = (() => {
   // RULE: Terminal states always override workflow step department
@@ -1283,7 +1271,7 @@ const userCanEditHeader = canEditRfqHeader(userAccessType);
 let effectiveAccessType = userAccessType as string;
 if (isDynamic) {
   try {
-    effectiveAccessType = await resolveEffectiveAccessType(db, user.company_id!, userAccessType);
+    effectiveAccessType = await resolveEffectiveAccessType(db, user.company_id!, userAccessType, dynamicWorkflowSteps);
   } catch { /* fall back to raw values if resolution fails */ }
 }
 
@@ -1293,7 +1281,7 @@ const isDeptReviewer = !!myDeptTask || await (async () => {
   if (isDynamic) {
     // Dynamic path: check if user's access_type is a parallel department in the template
     try {
-      const parallelDepts = await getParallelDepartments(db, user.company_id!);
+      const parallelDepts = await getParallelDepartments(db, user.company_id!, dynamicWorkflowSteps);
       return parallelDepts.some(d => toAccessType(d.department_name) === userAccessType);
     } catch { /* fall through to legacy check */ }
   }
@@ -1327,7 +1315,7 @@ if (isDynamic && isDeptReviewer) {
     }
     // Priority 2: Fall back to matching access_type against template parallel departments
     if (!userDeptStep) {
-      const parallelDepts = await getParallelDepartments(db, user.company_id!);
+      const parallelDepts = await getParallelDepartments(db, user.company_id!, dynamicWorkflowSteps);
       const myDept = parallelDepts.find(d => toAccessType(d.department_name) === userAccessType);
       if (myDept) {
         userDeptStep = {

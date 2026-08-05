@@ -262,3 +262,46 @@ export function isCategoryFullyComplete(activities: ReviewActivityRow[]): boolea
 export function getCategoryLabel(key: string): string {
   return REVIEW_CATEGORIES.find(c => c.key === key)?.label || key;
 }
+
+
+/**
+ * Load ALL review categories and their activities for an RFQ in exactly 2 queries
+ * (eliminates the N+1 pattern of querying activities per category in a loop).
+ * Returns categories and a map of category_id → activities[].
+ */
+export async function loadCostingReviewData(
+  db: D1Database,
+  rfqId: string
+): Promise<{ categories: ReviewCategoryRow[]; activitiesByCategory: Record<string, ReviewActivityRow[]> }> {
+  // P2-06: Select only required columns instead of SELECT *
+  const catResult = await db.prepare(
+    "SELECT id, rfq_id, category_key, status, is_required, sort_order, assigned_department, completed_date, remarks FROM rfq_review_categories WHERE rfq_id = ? ORDER BY sort_order"
+  ).bind(rfqId).all<ReviewCategoryRow>();
+  const categories = (catResult.results || []) as ReviewCategoryRow[];
+
+  // Single batched query: fetch ALL activities for ALL categories of this RFQ via JOIN
+  const activitiesByCategory: Record<string, ReviewActivityRow[]> = {};
+  if (categories.length > 0) {
+    const actResult = await db.prepare(
+      `SELECT a.id, a.review_category_id, a.name, a.status, a.sort_order, a.completed_date FROM rfq_review_activities a
+       JOIN rfq_review_categories c ON a.review_category_id = c.id
+       WHERE c.rfq_id = ?
+       ORDER BY a.review_category_id, a.sort_order`
+    ).bind(rfqId).all<ReviewActivityRow>();
+    // Group activities by review_category_id
+    for (const act of (actResult.results || []) as ReviewActivityRow[]) {
+      if (!activitiesByCategory[act.review_category_id]) {
+        activitiesByCategory[act.review_category_id] = [];
+      }
+      activitiesByCategory[act.review_category_id].push(act);
+    }
+  }
+  // Ensure every category has an entry (even if empty)
+  for (const cat of categories) {
+    if (!activitiesByCategory[cat.id]) {
+      activitiesByCategory[cat.id] = [];
+    }
+  }
+
+  return { categories, activitiesByCategory };
+}

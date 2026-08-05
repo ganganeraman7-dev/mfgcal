@@ -16,17 +16,21 @@ const user = Astro.locals.user!;
 const db = env.DB;
 import { getWorkflowRole } from '../../lib/rbac';
 import { getUserTier } from '../../lib/workspaces';
-import { getKpiProfile } from '../../lib/workflow/template-service';
+import { getKpiProfile, getTemplateSteps } from '../../lib/workflow/template-service';
 const wfRole = getWorkflowRole(user);
 const userTier = getUserTier(user.role);
 const isDeptUser = userTier === 'department';
+
+// P1-01/P1-03: Fetch template steps ONCE for the entire request.
+// Passed to getKpiProfile (saves 2 queries) and to child dashboards (saves 2+ queries each).
+const templateSteps = await getTemplateSteps(db, user.company_id);
 
 // Template-driven dashboard routing (Task #12)
 let kpiProfile: string = 'generic';
 if (['management', 'admin', 'read_only'].includes(wfRole)) {
   kpiProfile = 'approval';
 } else {
-  kpiProfile = await getKpiProfile(db, user.company_id, wfRole);
+  kpiProfile = await getKpiProfile(db, user.company_id, wfRole, templateSteps);
 }
 
 // Role-specific queries
@@ -181,11 +185,11 @@ function humanizeActivity(desc: string): string {
 
     <!-- ROLE-BASED KPIs -->
     {
-      kpiProfile === 'intake' ? <BdDashboard user={user} db={db} /> :
-      kpiProfile === 'technical' ? <PdDashboard user={user} db={db} /> :
+      kpiProfile === 'intake' ? <BdDashboard user={user} db={db} templateSteps={templateSteps} /> :
+      kpiProfile === 'technical' ? <PdDashboard user={user} db={db} templateSteps={templateSteps} /> :
       kpiProfile === 'reviewer' ? <DeptReviewerDashboard user={user} db={db} deptType={wfRole} /> :
       kpiProfile === 'pricing' ? <PricingDashboard user={user} db={db} /> :
-      kpiProfile === 'approval' ? <MgmtDashboard user={user} db={db} /> :
+      kpiProfile === 'approval' ? <MgmtDashboard user={user} db={db} templateSteps={templateSteps} /> :
       <DeptReviewerDashboard user={user} db={db} deptType={wfRole} />
     }
 

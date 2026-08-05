@@ -2,19 +2,23 @@
 import { SQL, REMINDER_SQL, DATE_NOW_IST, todayIST } from '../lib/rfq-filters';
 import { formatCompactCurrency } from '../lib/currency';
 import { waitingOn as computeWaitingOn } from '../lib/pd-monitor';
-import { getDepartmentLabelsMap } from '../lib/workflow/template-service';
+import { getTemplateSteps, getDepartmentLabelsMap } from '../lib/workflow/template-service';
+import type { TemplateStep } from '../lib/workflow/template-service';
 import { getParallelDeptKpis } from '../lib/kpi/profile-queries';
 import WorkQueue from './WorkQueue.astro';
 import PersonalNotifications from './PersonalNotifications.astro';
 
-interface Props { user: any; db: any; }
-const { user, db } = Astro.props;
+interface Props { user: any; db: any; templateSteps?: TemplateStep[]; }
+const { user, db, templateSteps: parentSteps } = Astro.props;
 
 const today = todayIST();
 const companyId = user.company_id;
 
-// Dynamic labels: resolve department display names from template
-const deptLabelsMap: Record<string, string> = await getDepartmentLabelsMap(db, companyId);
+// Use parent-provided template steps if available; otherwise fetch once (P1-01 + P1-03)
+const templateSteps = parentSteps ?? await getTemplateSteps(db, companyId);
+
+// Dynamic labels: resolve department display names from template (zero additional DB queries)
+const deptLabelsMap: Record<string, string> = await getDepartmentLabelsMap(db, companyId, templateSteps);
 
 const stageLabels: Record<string, string> = { reviewing: 'Preparation', parallel_review: 'Dept Review', consolidation: 'Consolidation' };
 const priorityIcons: Record<string, string> = { high: '🔴', medium: '🟡', low: '🟢' };
@@ -26,14 +30,16 @@ function daysLeft(dueDate: string | null): number | null {
   return Math.ceil((due.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
 }
 
-// KPIs
-const assigned = await db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('reviewing','parallel_review','consolidation')`).bind(companyId).first();
-const inPrep = await db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status='reviewing'`).bind(companyId).first();
-const parallelReview = await db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status='parallel_review'`).bind(companyId).first();
-const consolidation = await db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status='consolidation'`).bind(companyId).first();
-const dueToday = await db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('reviewing','parallel_review','consolidation') AND quote_submission_due_date=?`).bind(companyId, today).first();
-const overdue = await db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('reviewing','parallel_review','consolidation') AND quote_submission_due_date<?`).bind(companyId, today).first();
-const completedToday = await db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND DATE(updated_at)=? AND status NOT IN ('reviewing','parallel_review','consolidation')`).bind(companyId, today).first();
+// KPIs — all independent COUNT queries, run in parallel
+const [assigned, inPrep, parallelReview, consolidation, dueToday, overdue, completedToday] = await Promise.all([
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('reviewing','parallel_review','consolidation')`).bind(companyId).first(),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status='reviewing'`).bind(companyId).first(),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status='parallel_review'`).bind(companyId).first(),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status='consolidation'`).bind(companyId).first(),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('reviewing','parallel_review','consolidation') AND quote_submission_due_date=?`).bind(companyId, today).first(),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('reviewing','parallel_review','consolidation') AND quote_submission_due_date<?`).bind(companyId, today).first(),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND DATE(updated_at)=? AND status NOT IN ('reviewing','parallel_review','consolidation')`).bind(companyId, today).first(),
+]);
 
 // Work Queue
 const workQueue = await db.prepare(`SELECT r.id, r.rfq_number, r.part_name, r.status, r.priority, r.quote_submission_due_date, r.estimated_value, r.updated_at, c.company_name as customer_name FROM rfqs r LEFT JOIN customers c ON r.customer_id=c.id WHERE r.company_id=? AND r.status IN ('reviewing','parallel_review','consolidation') ORDER BY CASE WHEN r.quote_submission_due_date<? THEN 0 WHEN r.quote_submission_due_date=? THEN 1 WHEN r.priority='high' THEN 2 ELSE 3 END, r.quote_submission_due_date ASC LIMIT 15`).bind(companyId, today, today).all();
@@ -55,8 +61,8 @@ if (waitingIds.length > 0) {
 }
 const waitingWithLabels = waitingRows.map((r: any) => ({ ...r, owner_label: computeWaitingOn(r.status, waitingTasksByRfq[r.id] || [], [], deptLabelsMap) }));
 
-// Department Review Status
-const parallelDeptKpis = await getParallelDeptKpis(db, companyId);
+// Department Review Status (uses pre-fetched template steps — zero additional template queries)
+const parallelDeptKpis = await getParallelDeptKpis(db, companyId, templateSteps);
 
 // Upcoming Deadlines
 const dueThisWeek = await db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('reviewing','parallel_review','consolidation') AND quote_submission_due_date>? AND quote_submission_due_date<=DATE(?,'+7 days')`).bind(companyId, today, today).first();

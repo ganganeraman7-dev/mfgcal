@@ -20,6 +20,7 @@ export interface User {
   role: import('./rbac').Role;
   access_type: import('./rbac').AccessType | null;
   vendor_id?: string | null;
+  onboarding_completed?: number;
 }
 
 export interface Session {
@@ -129,7 +130,7 @@ export async function createSession(db: D1Database, userId: string, request?: Re
 
 export async function validateSession(db: D1Database, sessionId: string): Promise<{ user: User; session: Session } | null> {
   const row = await db.prepare(`
-    SELECT s.id as sid, s.user_id, s.expires_at, u.id as uid, u.email, u.name, u.company, u.company_id, u.department, u.created_at, u.role, u.vendor_id, u.access_type
+    SELECT s.id as sid, s.user_id, s.expires_at, u.id as uid, u.email, u.name, u.company, u.company_id, u.department, u.created_at, u.role, u.vendor_id, u.access_type, u.onboarding_completed
     FROM sessions s JOIN users u ON s.user_id = u.id WHERE s.id = ?
   `).bind(sessionId).first<any>();
   if (!row) return null;
@@ -138,7 +139,7 @@ export async function validateSession(db: D1Database, sessionId: string): Promis
     return null;
   }
   return {
-    user: { id: row.uid, email: row.email, name: row.name, company: row.company, company_id: row.company_id || null, department: row.department || null, created_at: row.created_at, role: row.role || 'viewer', access_type: row.access_type || null, vendor_id: row.vendor_id || null },
+    user: { id: row.uid, email: row.email, name: row.name, company: row.company, company_id: row.company_id || null, department: row.department || null, created_at: row.created_at, role: row.role || 'viewer', access_type: row.access_type || null, vendor_id: row.vendor_id || null, onboarding_completed: row.onboarding_completed ?? 1 },
     session: { id: row.sid, user_id: row.user_id, expires_at: row.expires_at }
   };
 }

@@ -8,8 +8,8 @@
 
 import {
   getTemplateSteps,
-  getParallelDepartments,
   toAccessType,
+  type TemplateStep,
 } from '../workflow/template-service';
 
 // ---------------------------------------------------------------------------
@@ -120,34 +120,41 @@ export async function buildDynamicOwnerGroups(
  */
 export async function getParallelDeptKpis(
   db: D1Database,
-  companyId: string
+  companyId: string,
+  steps?: TemplateStep[]
 ): Promise<Array<DeptKpi>> {
-  const parallelDepts = await getParallelDepartments(db, companyId);
+  const resolvedSteps = steps ?? await getTemplateSteps(db, companyId);
+  const parallelDepts = resolvedSteps.filter(s => s.is_parallel === 1);
 
   if (!parallelDepts || parallelDepts.length === 0) {
     return [];
   }
 
-  const results: DeptKpi[] = [];
+  const deptNames = parallelDepts.map(d => d.department_name);
+  const placeholders = deptNames.map(() => '?').join(', ');
 
-  for (const dept of parallelDepts) {
-    const row = await db
-      .prepare(
-        `SELECT COUNT(*) as c FROM rfq_department_tasks dt
-         JOIN departments d ON dt.department_id = d.id
-         WHERE dt.company_id = ? AND d.department_name = ? AND dt.status = 'assigned'`
-      )
-      .bind(companyId, dept.department_name)
-      .first<{ c: number }>();
+  const rows = await db
+    .prepare(
+      `SELECT d.department_name, COUNT(*) as c
+       FROM rfq_department_tasks dt
+       JOIN departments d ON dt.department_id = d.id
+       WHERE dt.company_id = ? AND dt.status = 'assigned'
+         AND d.department_name IN (${placeholders})
+       GROUP BY d.department_name`
+    )
+    .bind(companyId, ...deptNames)
+    .all<{ department_name: string; c: number }>();
 
-    results.push({
-      label: dept.department_name,
-      code: toAccessType(dept.department_name),
-      count: row?.c ?? 0,
-    });
+  const countMap = new Map<string, number>();
+  for (const row of rows.results) {
+    countMap.set(row.department_name, row.c);
   }
 
-  return results;
+  return parallelDepts.map(dept => ({
+    label: dept.department_name,
+    code: toAccessType(dept.department_name),
+    count: countMap.get(dept.department_name) ?? 0,
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -161,11 +168,12 @@ export async function getParallelDeptKpis(
  */
 export async function getDepartmentBottlenecks(
   db: D1Database,
-  companyId: string
+  companyId: string,
+  steps?: TemplateStep[]
 ): Promise<Array<BottleneckKpi>> {
-  const steps = await getTemplateSteps(db, companyId);
-  const sequential = steps.filter((s) => s.is_parallel === 0);
-  const parallel = steps.filter((s) => s.is_parallel === 1);
+  const resolvedSteps = steps ?? await getTemplateSteps(db, companyId);
+  const sequential = resolvedSteps.filter((s) => s.is_parallel === 0);
+  const parallel = resolvedSteps.filter((s) => s.is_parallel === 1);
 
   // Build status groups by position (same logic as buildDynamicOwnerGroups)
   const stageGroups: Array<{ label: string; code: string; statuses: string[] }> = [];
@@ -230,27 +238,29 @@ export async function getDepartmentBottlenecks(
     statuses: ['quote_sent', 'quote_submitted'],
   });
 
-  // Query counts for each stage group
-  const results: BottleneckKpi[] = [];
+  // Collect all statuses from all groups into a single query
+  const allStatuses = stageGroups.flatMap(g => g.statuses);
+  const placeholders = allStatuses.map(() => '?').join(', ');
 
-  for (const group of stageGroups) {
-    const placeholders = group.statuses.map(() => '?').join(', ');
-    const row = await db
-      .prepare(
-        `SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status IN (${placeholders})`
-      )
-      .bind(companyId, ...group.statuses)
-      .first<{ c: number }>();
+  const rows = await db
+    .prepare(
+      `SELECT status, COUNT(*) as c FROM rfqs WHERE company_id = ? AND status IN (${placeholders}) GROUP BY status`
+    )
+    .bind(companyId, ...allStatuses)
+    .all<{ status: string; c: number }>();
 
-    results.push({
-      label: group.label,
-      code: group.code,
-      count: row?.c ?? 0,
-      statuses: group.statuses,
-    });
+  const countMap = new Map<string, number>();
+  for (const row of rows.results) {
+    countMap.set(row.status, row.c);
   }
 
-  return results;
+  // Sum counts for each group from the grouped results
+  return stageGroups.map(group => ({
+    label: group.label,
+    code: group.code,
+    count: group.statuses.reduce((sum, s) => sum + (countMap.get(s) ?? 0), 0),
+    statuses: group.statuses,
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -263,11 +273,12 @@ export async function getDepartmentBottlenecks(
  */
 export async function getWorkflowStatusCounts(
   db: D1Database,
-  companyId: string
+  companyId: string,
+  steps?: TemplateStep[]
 ): Promise<Array<WorkflowStatusKpi>> {
-  const steps = await getTemplateSteps(db, companyId);
-  const sequential = steps.filter((s) => s.is_parallel === 0);
-  const parallel = steps.filter((s) => s.is_parallel === 1);
+  const resolvedSteps = steps ?? await getTemplateSteps(db, companyId);
+  const sequential = resolvedSteps.filter((s) => s.is_parallel === 0);
+  const parallel = resolvedSteps.filter((s) => s.is_parallel === 1);
 
   // Build ordered workflow groups with colors
   const workflowGroups: Array<{
@@ -345,26 +356,28 @@ export async function getWorkflowStatusCounts(
     });
   }
 
-  // Query counts for each group
-  const results: WorkflowStatusKpi[] = [];
+  // Collect all statuses from all groups into a single query
+  const allStatuses = workflowGroups.flatMap(g => g.statuses);
+  const placeholders = allStatuses.map(() => '?').join(', ');
 
-  for (const group of workflowGroups) {
-    const placeholders = group.statuses.map(() => '?').join(', ');
-    const row = await db
-      .prepare(
-        `SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status IN (${placeholders})`
-      )
-      .bind(companyId, ...group.statuses)
-      .first<{ c: number }>();
+  const rows = await db
+    .prepare(
+      `SELECT status, COUNT(*) as c FROM rfqs WHERE company_id = ? AND status IN (${placeholders}) GROUP BY status`
+    )
+    .bind(companyId, ...allStatuses)
+    .all<{ status: string; c: number }>();
 
-    results.push({
-      label: group.label,
-      code: group.code,
-      count: row?.c ?? 0,
-      statuses: group.statuses,
-      color: group.color,
-    });
+  const countMap = new Map<string, number>();
+  for (const row of rows.results) {
+    countMap.set(row.status, row.c);
   }
 
-  return results;
+  // Sum counts for each group from the grouped results
+  return workflowGroups.map(group => ({
+    label: group.label,
+    code: group.code,
+    count: group.statuses.reduce((sum, s) => sum + (countMap.get(s) ?? 0), 0),
+    statuses: group.statuses,
+    color: group.color,
+  }));
 }

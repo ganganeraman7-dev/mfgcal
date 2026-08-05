@@ -136,25 +136,25 @@ export async function getStepsByTemplateId(db: D1Database, templateId: string): 
  * Get all parallel review departments from the active template.
  * These are steps where is_parallel = 1.
  */
-export async function getParallelDepartments(db: D1Database, companyId: string): Promise<TemplateStep[]> {
-  const steps = await getTemplateSteps(db, companyId);
-  return steps.filter(s => s.is_parallel === 1);
+export async function getParallelDepartments(db: D1Database, companyId: string, steps?: TemplateStep[]): Promise<TemplateStep[]> {
+  const resolvedSteps = steps ?? await getTemplateSteps(db, companyId);
+  return resolvedSteps.filter(s => s.is_parallel === 1);
 }
 
 /**
  * Get all sequential departments from the active template.
  */
-export async function getSequentialDepartments(db: D1Database, companyId: string): Promise<TemplateStep[]> {
-  const steps = await getTemplateSteps(db, companyId);
-  return steps.filter(s => s.is_parallel === 0);
+export async function getSequentialDepartments(db: D1Database, companyId: string, steps?: TemplateStep[]): Promise<TemplateStep[]> {
+  const resolvedSteps = steps ?? await getTemplateSteps(db, companyId);
+  return resolvedSteps.filter(s => s.is_parallel === 0);
 }
 
 /**
  * Check if a department_name corresponds to a parallel review department
  * in this company's template.
  */
-export async function isReviewDepartment(db: D1Database, companyId: string, deptNameOrCode: string): Promise<boolean> {
-  const parallelDepts = await getParallelDepartments(db, companyId);
+export async function isReviewDepartment(db: D1Database, companyId: string, deptNameOrCode: string, steps?: TemplateStep[]): Promise<boolean> {
+  const parallelDepts = await getParallelDepartments(db, companyId, steps);
   const normalized = deptNameOrCode.toLowerCase().replace(/\s+/g, '_');
   return parallelDepts.some(d =>
     d.department_name.toLowerCase().replace(/\s+/g, '_') === normalized ||
@@ -169,12 +169,12 @@ export async function isReviewDepartment(db: D1Database, companyId: string, dept
  * Matches by normalizing department_name to access_type format (lowercase, underscored).
  * Also checks canonical access_type codes (e.g. 'customer_pricing' matches "Costing" dept).
  */
-export async function getStepForAccessType(db: D1Database, companyId: string, accessType: string): Promise<TemplateStep | null> {
-  const steps = await getTemplateSteps(db, companyId);
+export async function getStepForAccessType(db: D1Database, companyId: string, accessType: string, steps?: TemplateStep[]): Promise<TemplateStep | null> {
+  const resolvedSteps = steps ?? await getTemplateSteps(db, companyId);
   const normalized = accessType.toLowerCase().replace(/\s+/g, '_');
 
   // Direct match: department_name derived code matches the input
-  const direct = steps.find(s =>
+  const direct = resolvedSteps.find(s =>
     s.department_name.toLowerCase().replace(/\s+/g, '_') === normalized ||
     s.department_id === accessType
   );
@@ -182,7 +182,7 @@ export async function getStepForAccessType(db: D1Database, companyId: string, ac
 
   // Reverse canonical match: input is a canonical code (e.g. 'customer_pricing')
   // that maps to a template department via resolveCanonicalAccessType
-  return steps.find(s => resolveCanonicalAccessType(s.department_name) === accessType) || null;
+  return resolvedSteps.find(s => resolveCanonicalAccessType(s.department_name) === accessType) || null;
 }
 
 /**
@@ -255,16 +255,16 @@ export async function getStageOwnerFromTemplate(
  * Get human-readable department label from template.
  * Falls back to formatting the raw code if not found.
  */
-export async function getDepartmentLabel(db: D1Database, companyId: string, deptNameOrCode: string): Promise<string> {
-  const steps = await getTemplateSteps(db, companyId);
+export async function getDepartmentLabel(db: D1Database, companyId: string, deptNameOrCode: string, steps?: TemplateStep[]): Promise<string> {
+  const resolvedSteps = steps ?? await getTemplateSteps(db, companyId);
   const normalized = deptNameOrCode.toLowerCase().replace(/\s+/g, '_');
-  const match = steps.find(s =>
+  const match = resolvedSteps.find(s =>
     s.department_name.toLowerCase().replace(/\s+/g, '_') === normalized ||
     s.department_id === deptNameOrCode
   );
   if (match) return match.department_name;
   // Reverse canonical match: 'customer_pricing' → find "Costing" step
-  const canonicalMatch = steps.find(s => resolveCanonicalAccessType(s.department_name) === deptNameOrCode);
+  const canonicalMatch = resolvedSteps.find(s => resolveCanonicalAccessType(s.department_name) === deptNameOrCode);
   if (canonicalMatch) return canonicalMatch.department_name;
   // Fallback: convert code to title case
   return deptNameOrCode.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
@@ -274,10 +274,10 @@ export async function getDepartmentLabel(db: D1Database, companyId: string, dept
  * Get all department labels as a map (access_type_code → display name).
  * Uses canonical access_type codes as keys for backward compatibility.
  */
-export async function getDepartmentLabelsMap(db: D1Database, companyId: string): Promise<Record<string, string>> {
-  const steps = await getTemplateSteps(db, companyId);
+export async function getDepartmentLabelsMap(db: D1Database, companyId: string, steps?: TemplateStep[]): Promise<Record<string, string>> {
+  const resolvedSteps = steps ?? await getTemplateSteps(db, companyId);
   const map: Record<string, string> = {};
-  for (const s of steps) {
+  for (const s of resolvedSteps) {
     // Map both the raw derived code and the canonical code (they may differ)
     const raw = toAccessType(s.department_name);
     const canonical = resolveCanonicalAccessType(s.department_name);
@@ -326,10 +326,19 @@ function resolveCanonicalAccessType(departmentName: string): string {
 
 /**
  * Get assignable access types for a company.
- * System roles (admin, management, read_only) + department names from template.
+ * System roles (admin, management, read_only) + all active departments.
  *
- * Uses resolveCanonicalAccessType to ensure that template department names are
- * mapped to their legacy canonical access_type codes (e.g. "Costing" → "customer_pricing")
+ * CANONICAL SOURCE: The `departments` table is the single source of truth for
+ * "what departments exist in this company." Any active department created via
+ * Settings → Departments automatically becomes assignable here — no need to
+ * add it to a workflow template first.
+ *
+ * BACKWARD-COMPAT FALLBACK: Workflow template steps are checked as a secondary
+ * source, catching any departments that exist only in templates (e.g., legacy
+ * data before the departments table was fully adopted).
+ *
+ * Uses resolveCanonicalAccessType to ensure that department names are mapped to
+ * their legacy canonical access_type codes (e.g. "Costing" → "customer_pricing")
  * so that dashboard routing, permissions, and work queue continue to work correctly.
  */
 export async function getAssignableRoles(db: D1Database, companyId: string): Promise<{ code: string; label: string }[]> {
@@ -339,27 +348,38 @@ export async function getAssignableRoles(db: D1Database, companyId: string): Pro
     { code: 'read_only', label: 'Read Only' },
   ];
 
+  const seen = new Set<string>(SYSTEM_ROLES.map(r => r.code));
+  const deptRoles: { code: string; label: string }[] = [];
+
+  // PRIMARY SOURCE: departments table (canonical registry of all company departments)
+  try {
+    const { results } = await db.prepare(
+      `SELECT department_name, department_code FROM departments
+       WHERE company_id = ? AND is_active = 1
+       ORDER BY sort_order, department_name`
+    ).bind(companyId).all<{ department_name: string; department_code: string }>();
+
+    for (const d of results || []) {
+      const code = resolveCanonicalAccessType(d.department_name);
+      if (seen.has(code)) continue;
+      seen.add(code);
+      deptRoles.push({ code, label: d.department_name });
+    }
+  } catch {
+    // departments table unavailable (pre-migration) — fall through to template
+  }
+
+  // SECONDARY SOURCE: workflow template steps (backward-compat fallback)
+  // Catches departments that exist only in templates but not in the departments table
   const steps = await getTemplateSteps(db, companyId);
-  const templateRoles = steps
-    .filter(s => {
-      // Exclude departments that are already covered by system roles
-      const canonical = resolveCanonicalAccessType(s.department_name);
-      return !SYSTEM_ROLES.some(sr => sr.code === canonical);
-    })
-    .map(s => ({
-      code: resolveCanonicalAccessType(s.department_name),
-      label: s.department_name,
-    }));
+  for (const s of steps) {
+    const code = resolveCanonicalAccessType(s.department_name);
+    if (seen.has(code)) continue;
+    seen.add(code);
+    deptRoles.push({ code, label: s.department_name });
+  }
 
-  // Deduplicate (parallel depts may have same name across steps)
-  const seen = new Set<string>();
-  const unique = templateRoles.filter(r => {
-    if (seen.has(r.code)) return false;
-    seen.add(r.code);
-    return true;
-  });
-
-  return [...SYSTEM_ROLES, ...unique];
+  return [...SYSTEM_ROLES, ...deptRoles];
 }
 
 // ─── KPI Profile ──────────────────────────────────────────────────────────────
@@ -380,19 +400,19 @@ export async function getAssignableRoles(db: D1Database, companyId: string): Pro
  *   - approval: Steps with screen_key 'management_approval'
  *   - generic: Not found in template
  */
-export async function getKpiProfile(db: D1Database, companyId: string, accessType: string): Promise<KpiProfile> {
-  const steps = await getTemplateSteps(db, companyId);
-  if (steps.length === 0) return 'generic';
+export async function getKpiProfile(db: D1Database, companyId: string, accessType: string, steps?: TemplateStep[]): Promise<KpiProfile> {
+  const resolvedSteps = steps ?? await getTemplateSteps(db, companyId);
+  if (resolvedSteps.length === 0) return 'generic';
 
   const normalized = accessType.toLowerCase().replace(/\s+/g, '_');
-  let userStep = steps.find(s =>
+  let userStep = resolvedSteps.find(s =>
     s.department_name.toLowerCase().replace(/\s+/g, '_') === normalized ||
     s.department_id === accessType
   );
 
   // Reverse canonical match: input is a canonical code (e.g. 'customer_pricing')
   if (!userStep) {
-    userStep = steps.find(s => resolveCanonicalAccessType(s.department_name) === accessType);
+    userStep = resolvedSteps.find(s => resolveCanonicalAccessType(s.department_name) === accessType);
   }
 
   if (!userStep) return 'generic';
@@ -426,7 +446,7 @@ export async function getKpiProfile(db: D1Database, companyId: string, accessTyp
 
   // PRIORITY 3: Positional fallback (pre-migration templates without screen_keys).
   // Only reliable for simple templates where each department appears once.
-  const sequential = steps.filter(s => s.is_parallel === 0);
+  const sequential = resolvedSteps.filter(s => s.is_parallel === 0);
   const idx = sequential.findIndex(s => s.id === userStep!.id);
 
   if (idx === 0) return 'intake';
@@ -434,7 +454,7 @@ export async function getKpiProfile(db: D1Database, companyId: string, accessTyp
   if (idx === sequential.length - 1) return 'approval';
 
   // For pricing detection, use position relative to parallel group (more robust than length-2)
-  const parallelSeqs = steps.filter(s => s.is_parallel === 1).map(s => s.sequence);
+  const parallelSeqs = resolvedSteps.filter(s => s.is_parallel === 1).map(s => s.sequence);
   const maxParallelSeq = parallelSeqs.length > 0 ? Math.max(...parallelSeqs) : -1;
   if (maxParallelSeq > 0 && userStep!.sequence > maxParallelSeq && idx < sequential.length - 1) {
     // First sequential step after parallel group that isn't the last step = pricing
@@ -450,14 +470,42 @@ export async function getKpiProfile(db: D1Database, companyId: string, accessTyp
 
 /**
  * Validate that an access_type is valid for a company.
- * Checks system roles + template departments + canonical access_type codes.
+ * Checks system roles + departments table + template departments + canonical access_type codes.
+ *
+ * CANONICAL SOURCE: The `departments` table. Any active department's code or name
+ * (normalized to access_type format) is valid for assignment.
+ *
+ * BACKWARD-COMPAT FALLBACK: Workflow template steps are checked as secondary source.
  */
 export async function isValidAccessType(db: D1Database, companyId: string, accessType: string): Promise<boolean> {
   const SYSTEM_TYPES = ['admin', 'management', 'read_only'];
   if (SYSTEM_TYPES.includes(accessType)) return true;
 
-  const steps = await getTemplateSteps(db, companyId);
   const normalized = accessType.toLowerCase().replace(/\s+/g, '_');
+
+  // PRIMARY SOURCE: departments table
+  try {
+    const { results } = await db.prepare(
+      `SELECT department_name, department_code FROM departments
+       WHERE company_id = ? AND is_active = 1`
+    ).bind(companyId).all<{ department_name: string; department_code: string }>();
+
+    for (const d of results || []) {
+      const deptCode = d.department_code.toLowerCase();
+      const deptNameNorm = d.department_name.toLowerCase().replace(/\s+/g, '_');
+      const canonical = resolveCanonicalAccessType(d.department_name);
+
+      // Match: department_code (lowercase), department_name (normalized), or canonical code
+      if (deptCode === normalized || deptNameNorm === normalized || canonical === accessType) {
+        return true;
+      }
+    }
+  } catch {
+    // departments table unavailable — fall through to template
+  }
+
+  // SECONDARY SOURCE: workflow template steps (backward-compat fallback)
+  const steps = await getTemplateSteps(db, companyId);
 
   // Direct match against template department names (converted to access_type format)
   const directMatch = steps.some(s =>
@@ -510,14 +558,14 @@ function toAccessType(deptName: string | undefined): string {
  * Build a full OWNER_MAP (status → department display name) from template.
  * Used by the RFQ detail page to display the "Current Owner" dynamically.
  */
-export async function buildOwnerMapFromTemplate(db: D1Database, companyId: string): Promise<Record<string, string>> {
-  const steps = await getTemplateSteps(db, companyId);
-  if (steps.length === 0) return {};
+export async function buildOwnerMapFromTemplate(db: D1Database, companyId: string, steps?: TemplateStep[]): Promise<Record<string, string>> {
+  const resolvedSteps = steps ?? await getTemplateSteps(db, companyId);
+  if (resolvedSteps.length === 0) return {};
 
-  const sequential = steps.filter(s => s.is_parallel === 0);
+  const sequential = resolvedSteps.filter(s => s.is_parallel === 0);
   if (sequential.length === 0) return {};
 
-  const parallelSeqs = steps.filter(s => s.is_parallel === 1).map(s => s.sequence);
+  const parallelSeqs = resolvedSteps.filter(s => s.is_parallel === 1).map(s => s.sequence);
   const maxParallelSeq = parallelSeqs.length > 0 ? Math.max(...parallelSeqs) : 1;
   const postParallel = sequential.find(s => s.sequence > maxParallelSeq);
 
@@ -589,14 +637,14 @@ export function toDepartmentDomId(deptName: string): string {
  * Build a DEPT_CODE_MAP (status → short dept code) from template.
  * Used by the reminder system to identify the department owning each stage.
  */
-export async function buildDeptCodeMapFromTemplate(db: D1Database, companyId: string): Promise<Record<string, string>> {
-  const steps = await getTemplateSteps(db, companyId);
-  if (steps.length === 0) return {};
+export async function buildDeptCodeMapFromTemplate(db: D1Database, companyId: string, steps?: TemplateStep[]): Promise<Record<string, string>> {
+  const resolvedSteps = steps ?? await getTemplateSteps(db, companyId);
+  if (resolvedSteps.length === 0) return {};
 
-  const sequential = steps.filter(s => s.is_parallel === 0);
+  const sequential = resolvedSteps.filter(s => s.is_parallel === 0);
   if (sequential.length === 0) return {};
 
-  const parallelSeqs = steps.filter(s => s.is_parallel === 1).map(s => s.sequence);
+  const parallelSeqs = resolvedSteps.filter(s => s.is_parallel === 1).map(s => s.sequence);
   const maxParallelSeq = parallelSeqs.length > 0 ? Math.max(...parallelSeqs) : 1;
   const postParallel = sequential.find(s => s.sequence > maxParallelSeq);
 
@@ -755,7 +803,7 @@ export async function resolveEffectiveStatus(db: D1Database, companyId: string, 
  *
  * @returns The effective access_type for UI matching, or original if already recognized.
  */
-export async function resolveEffectiveAccessType(db: D1Database, companyId: string, accessType: string): Promise<string> {
+export async function resolveEffectiveAccessType(db: D1Database, companyId: string, accessType: string, preloadedSteps?: { id: string; department_name: string; sequence: number; is_parallel: number; parallel_group: number | null; screen_key: string }[]): Promise<string> {
   // If it's already a recognized system access type, return as-is
   const SYSTEM_ACCESS_TYPES = [
     'admin', 'management', 'business_development', 'product_development',
@@ -770,8 +818,8 @@ export async function resolveEffectiveAccessType(db: D1Database, companyId: stri
   const canonical = CANONICAL_ACCESS_TYPE_MAP[accessType.toLowerCase()];
   if (canonical && SYSTEM_ACCESS_TYPES.includes(canonical)) return canonical;
 
-  // Dynamic: resolve from template position
-  const steps = await getTemplateSteps(db, companyId);
+  // Dynamic: resolve from template position (use preloaded steps if available)
+  const steps = preloadedSteps || await getTemplateSteps(db, companyId);
   if (steps.length === 0) return accessType;
 
   const normalized = accessType.toLowerCase().replace(/[-\s]+/g, '_');

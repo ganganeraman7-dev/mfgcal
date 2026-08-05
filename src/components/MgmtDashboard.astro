@@ -2,11 +2,12 @@
 import { SQL, REMINDER_SQL, DATE_NOW_IST, todayIST } from '../lib/rfq-filters';
 import { formatCompactCurrency } from '../lib/currency';
 import { getDepartmentBottlenecks } from '../lib/kpi/profile-queries';
+import type { TemplateStep } from '../lib/workflow/template-service';
 import WorkQueue from './WorkQueue.astro';
 import PersonalNotifications from './PersonalNotifications.astro';
 
-interface Props { user: any; db: any; }
-const { user, db } = Astro.props;
+interface Props { user: any; db: any; templateSteps?: TemplateStep[]; }
+const { user, db, templateSteps } = Astro.props;
 const today = todayIST();
 const cc = (v: number) => formatCompactCurrency(v, 'INR');
 const cid = user.company_id;
@@ -33,8 +34,8 @@ const workQueue = await db.prepare(`
   ORDER BY CASE WHEN r.quote_submission_due_date<${DATE_NOW_IST} THEN 0 WHEN r.quote_submission_due_date=${DATE_NOW_IST} THEN 1 WHEN r.priority='critical' THEN 2 ELSE 3 END, r.quote_submission_due_date ASC NULLS LAST LIMIT 15
 `).bind(cid).all();
 
-// Department Bottlenecks
-const bottlenecks = await getDepartmentBottlenecks(db, cid);
+// Department Bottlenecks (uses pre-fetched template steps — zero additional template queries)
+const bottlenecks = await getDepartmentBottlenecks(db, cid, templateSteps);
 
 // Overdue & Due Today lists
 const [overdueList, dueTodayList] = await Promise.all([

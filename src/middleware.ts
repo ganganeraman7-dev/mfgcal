@@ -40,8 +40,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
 
   // Redirect to onboarding if not completed (allow onboarding pages themselves)
   if (!pathname.startsWith('/workspace/onboarding') && !pathname.startsWith('/workspace/logout')) {
-    const onboarded = await db.prepare("SELECT onboarding_completed FROM users WHERE id = ?").bind(result.user.id).first<any>();
-    if (onboarded && !onboarded.onboarding_completed) {
+    if (!result.user.onboarding_completed) {
       return context.redirect('/workspace/onboarding/');
     }
   }

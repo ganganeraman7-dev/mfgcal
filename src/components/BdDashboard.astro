@@ -2,11 +2,12 @@
 import { SQL, REMINDER_SQL, DATE_NOW_IST, todayIST, WORKFLOW_OWNER_GROUPS, ownerGroupCsv, ownerGroupInClause } from '../lib/rfq-filters';
 import { formatCompactCurrency } from '../lib/currency';
 import { getWorkflowStatusCounts } from '../lib/kpi/profile-queries';
+import type { TemplateStep } from '../lib/workflow/template-service';
 import WorkQueue from './WorkQueue.astro';
 import PersonalNotifications from './PersonalNotifications.astro';
 
-interface Props { user: any; db: any; }
-const { user, db } = Astro.props;
+interface Props { user: any; db: any; templateSteps?: TemplateStep[]; }
+const { user, db, templateSteps } = Astro.props;
 const today = todayIST();
 
 // Owner/stage groups for the Workflow Status cards. Counts use the SAME status
@@ -47,8 +48,8 @@ const kpi1 = {
   pipelineVal: pipelineVal?.v||0,
 };
 
-// Dynamic workflow status counts
-const dynamicWfCounts = await getWorkflowStatusCounts(db, user.company_id);
+// Dynamic workflow status counts (uses pre-fetched template steps — zero additional template queries)
+const dynamicWfCounts = await getWorkflowStatusCounts(db, user.company_id, templateSteps);
 
 // Section 2 — Performance KPI queries (BD-scoped: user_id = current user)
 const [wonMonth, lostMonth, wonAll, lostAll, avgVal, avgAgeRow, cycleTimeRow, revenueWon] = await Promise.all([

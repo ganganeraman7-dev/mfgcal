@@ -59,8 +59,10 @@ const page = Math.max(1, parseInt(Astro.url.searchParams.get('page') || '1'));
 const perPage = [5, 10, 20, 50].includes(Number(Astro.url.searchParams.get('per_page'))) ? Number(Astro.url.searchParams.get('per_page')) : 10;
 
 if (tab === 'queue') {
-  const activeRfqs = await db.prepare(
-    `SELECT id, status, quote_submission_due_date as due_date, created_at, updated_at FROM rfqs WHERE company_id = ? AND status NOT IN ('won','lost','cancelled','archived')`
+  // Use SQL aggregation for department stats instead of loading ALL rows into JS
+  // 1. Aggregate active RFQs by status (replaces unbounded activeRfqs load)
+  const rfqStatusAgg = await db.prepare(
+    `SELECT status, COUNT(*) as cnt, SUM(CASE WHEN quote_submission_due_date < date('now','+5 hours','+30 minutes') THEN 1 ELSE 0 END) as overdue_cnt FROM rfqs WHERE company_id = ? AND status NOT IN ('won','lost','cancelled','archived') GROUP BY status`
   ).bind(user.company_id).all<any>();
 
   // Fetch all company departments to always show them
@@ -70,25 +72,27 @@ if (tab === 'queue') {
     allDepts = (res.results || []).map((d: any) => d.department_name);
   } catch {}
 
-  let deptTargets: any[] = [];
-  try { const res = await db.prepare(`SELECT * FROM rfq_department_targets WHERE company_id = ?`).bind(user.company_id).all<any>(); deptTargets = res.results || []; } catch {}
+  // 2. Check if dept targets exist (single count query first to avoid loading all rows for aggregation check)
+  let hasDeptTargets = false;
+  try { const c = await db.prepare(`SELECT COUNT(*) as cnt FROM rfq_department_targets WHERE company_id = ? LIMIT 1`).bind(user.company_id).first<{cnt:number}>(); hasDeptTargets = (c?.cnt || 0) > 0; } catch {}
 
-  let deptTasks: any[] = [];
-  if (deptTargets.length === 0) {
+  // 3. Aggregate review data by department using SQL GROUP BY (replaces loading ALL targets/tasks)
+  let reviewAgg: any[] = [];
+  if (hasDeptTargets) {
     try {
-      const res = await db.prepare(`SELECT dt.rfq_id, dt.status, dt.target_date, dt.actual_completion_date, dt.assigned_date, d.department_name FROM rfq_department_tasks dt JOIN departments d ON dt.department_id = d.id WHERE dt.company_id = ?`).bind(user.company_id).all<any>();
-      deptTasks = res.results || [];
+      const res = await db.prepare(`SELECT department_name, SUM(CASE WHEN status = 'completed' OR actual_completion_date IS NOT NULL THEN 1 ELSE 0 END) as processed, SUM(CASE WHEN status != 'completed' AND actual_completion_date IS NULL THEN 1 ELSE 0 END) as pending, SUM(CASE WHEN status != 'completed' AND actual_completion_date IS NULL AND target_date < date('now','+5 hours','+30 minutes') THEN 1 ELSE 0 END) as overdue, SUM(CASE WHEN (status = 'completed' OR actual_completion_date IS NOT NULL) AND target_date IS NOT NULL AND actual_completion_date <= target_date THEN 1 ELSE 0 END) as on_time FROM rfq_department_targets WHERE company_id = ? GROUP BY department_name`).bind(user.company_id).all<any>();
+      reviewAgg = res.results || [];
+    } catch {}
+  } else {
+    try {
+      const res = await db.prepare(`SELECT d.department_name, SUM(CASE WHEN dt.status = 'completed' OR dt.actual_completion_date IS NOT NULL THEN 1 ELSE 0 END) as processed, SUM(CASE WHEN dt.status != 'completed' AND dt.actual_completion_date IS NULL THEN 1 ELSE 0 END) as pending, SUM(CASE WHEN dt.status != 'completed' AND dt.actual_completion_date IS NULL AND dt.target_date < date('now','+5 hours','+30 minutes') THEN 1 ELSE 0 END) as overdue, SUM(CASE WHEN (dt.status = 'completed' OR dt.actual_completion_date IS NOT NULL) AND dt.target_date IS NOT NULL AND dt.actual_completion_date <= dt.target_date THEN 1 ELSE 0 END) as on_time FROM rfq_department_tasks dt JOIN departments d ON dt.department_id = d.id WHERE dt.company_id = ? GROUP BY d.department_name`).bind(user.company_id).all<any>();
+      reviewAgg = res.results || [];
     } catch {}
   }
 
-  const reviewData = deptTargets.length > 0 ? deptTargets.map((t: any) => ({
-    rfq_id: t.rfq_id, department_name: t.department_name, target_date: t.target_date, actual_completion_date: t.actual_completion_date, status: t.status,
-  })) : deptTasks.map((t: any) => ({
-    rfq_id: t.rfq_id, department_name: t.department_name, target_date: t.target_date, actual_completion_date: t.actual_completion_date, status: t.status,
-  }));
-
-  let stageTargets: any[] = [];
-  try { const res = await db.prepare(`SELECT * FROM rfq_stage_targets WHERE company_id = ?`).bind(user.company_id).all<any>(); stageTargets = res.results || []; } catch {}
+  // 4. Aggregate stage targets by owner_department
+  let stageAgg: any[] = [];
+  try { const res = await db.prepare(`SELECT owner_department, SUM(CASE WHEN actual_completion_date IS NOT NULL THEN 1 ELSE 0 END) as processed, SUM(CASE WHEN actual_completion_date IS NOT NULL AND actual_completion_date <= target_date THEN 1 ELSE 0 END) as on_time FROM rfq_stage_targets WHERE company_id = ? GROUP BY owner_department`).bind(user.company_id).all<any>(); stageAgg = res.results || []; } catch {}
 
   const deptMap: Record<string, DeptStat> = {};
   function ensure(dept: string) { if (!deptMap[dept]) deptMap[dept] = { dept, pending: 0, overdue: 0, processed: 0, onTime: 0 }; }
@@ -96,31 +100,36 @@ if (tab === 'queue') {
   // Pre-seed all departments so they always show
   for (const d of allDepts) ensure(d);
 
-  for (const r of activeRfqs.results || []) {
-    if (r.status === 'parallel_review' && reviewData.length > 0) continue;
+  // Check if any parallel_review RFQs exist (for the skip logic)
+  const hasParallelReview = (rfqStatusAgg.results || []).some((r: any) => r.status === 'parallel_review');
+
+  // Build dept stats from aggregated RFQ status counts
+  for (const r of rfqStatusAgg.results || []) {
+    if (r.status === 'parallel_review' && (hasDeptTargets || reviewAgg.length > 0)) continue;
     const dept = stageOwner[r.status] || 'Other';
     ensure(dept);
-    if (completedStages.has(r.status)) { deptMap[dept].processed++; }
-    else { deptMap[dept].pending++; if (r.due_date && r.due_date.slice(0,10) < today) deptMap[dept].overdue++; }
+    if (completedStages.has(r.status)) { deptMap[dept].processed += r.cnt; }
+    else { deptMap[dept].pending += r.cnt; deptMap[dept].overdue += r.overdue_cnt || 0; }
   }
 
   let completedRfqCount = 0;
   try { const res = await db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status IN ('won','lost')`).bind(user.company_id).first<{c:number}>(); completedRfqCount = res?.c || 0; } catch {}
 
-  for (const t of reviewData) {
-    ensure(t.department_name);
-    if (t.status === 'completed' || t.actual_completion_date) {
-      deptMap[t.department_name].processed++;
-      if (t.target_date && t.actual_completion_date && t.actual_completion_date.slice(0,10) <= t.target_date.slice(0,10)) deptMap[t.department_name].onTime++;
-    } else {
-      deptMap[t.department_name].pending++;
-      if (t.target_date && t.target_date.slice(0,10) < today) deptMap[t.department_name].overdue++;
-    }
+  // Apply review aggregation stats
+  for (const ra of reviewAgg) {
+    ensure(ra.department_name);
+    deptMap[ra.department_name].processed += ra.processed || 0;
+    deptMap[ra.department_name].pending += ra.pending || 0;
+    deptMap[ra.department_name].overdue += ra.overdue || 0;
+    deptMap[ra.department_name].onTime += ra.on_time || 0;
   }
 
-  for (const st of stageTargets) {
-    const dept = st.owner_department; ensure(dept);
-    if (st.actual_completion_date) { deptMap[dept].processed++; if (st.target_date && st.actual_completion_date.slice(0,10) <= st.target_date.slice(0,10)) deptMap[dept].onTime++; }
+  // Apply stage target aggregation
+  for (const st of stageAgg) {
+    if (!st.owner_department) continue;
+    ensure(st.owner_department);
+    deptMap[st.owner_department].processed += st.processed || 0;
+    deptMap[st.owner_department].onTime += st.on_time || 0;
   }
 
   if (completedRfqCount > 0) {
@@ -137,13 +146,43 @@ if (tab === 'queue') {
   const bottleneckDepts = deptQueue.filter(d => d.overdue > 0).sort((a, b) => b.overdue - a.overdue);
   largestBottleneck = bottleneckDepts.length > 0 ? bottleneckDepts[0] : null;
 
-  // Parallel Review Monitor
-  const reviewRfqIds = [...new Set(reviewData.filter(t => !t.actual_completion_date).map(t => t.rfq_id))];
+  // Parallel Review Monitor — only load row-level data for incomplete review tasks (bounded)
+  // Load only incomplete review tasks for the review monitor (not ALL targets)
+  let reviewData: { rfq_id: string; department_name: string; target_date: string | null; actual_completion_date: string | null; status: string }[] = [];
+  if (hasDeptTargets) {
+    try {
+      const res = await db.prepare(`SELECT rfq_id, department_name, target_date, actual_completion_date, status FROM rfq_department_targets WHERE company_id = ? AND actual_completion_date IS NULL AND status != 'completed' LIMIT 200`).bind(user.company_id).all<any>();
+      reviewData = (res.results || []).map((t: any) => ({ rfq_id: t.rfq_id, department_name: t.department_name, target_date: t.target_date, actual_completion_date: t.actual_completion_date, status: t.status }));
+    } catch {}
+  } else {
+    try {
+      const res = await db.prepare(`SELECT dt.rfq_id, d.department_name, dt.target_date, dt.actual_completion_date, dt.status FROM rfq_department_tasks dt JOIN departments d ON dt.department_id = d.id WHERE dt.company_id = ? AND dt.actual_completion_date IS NULL AND dt.status != 'completed' LIMIT 200`).bind(user.company_id).all<any>();
+      reviewData = (res.results || []).map((t: any) => ({ rfq_id: t.rfq_id, department_name: t.department_name, target_date: t.target_date, actual_completion_date: t.actual_completion_date, status: t.status }));
+    } catch {}
+  }
+
+  // Also load completed tasks for review monitor RFQs (to show progress %)
+  const reviewRfqIds = [...new Set(reviewData.map(t => t.rfq_id))];
   if (reviewRfqIds.length > 0) {
+    // Fetch completed tasks for the same RFQs to show full progress
+    let completedForReview: typeof reviewData = [];
+    if (hasDeptTargets) {
+      try {
+        const res = await db.prepare(`SELECT rfq_id, department_name, target_date, actual_completion_date, status FROM rfq_department_targets WHERE company_id = ? AND (actual_completion_date IS NOT NULL OR status = 'completed') AND rfq_id IN (${reviewRfqIds.map(() => '?').join(',')})`).bind(user.company_id, ...reviewRfqIds).all<any>();
+        completedForReview = (res.results || []).map((t: any) => ({ rfq_id: t.rfq_id, department_name: t.department_name, target_date: t.target_date, actual_completion_date: t.actual_completion_date, status: t.status }));
+      } catch {}
+    } else {
+      try {
+        const res = await db.prepare(`SELECT dt.rfq_id, d.department_name, dt.target_date, dt.actual_completion_date, dt.status FROM rfq_department_tasks dt JOIN departments d ON dt.department_id = d.id WHERE dt.company_id = ? AND (dt.actual_completion_date IS NOT NULL OR dt.status = 'completed') AND dt.rfq_id IN (${reviewRfqIds.map(() => '?').join(',')})`).bind(user.company_id, ...reviewRfqIds).all<any>();
+        completedForReview = (res.results || []).map((t: any) => ({ rfq_id: t.rfq_id, department_name: t.department_name, target_date: t.target_date, actual_completion_date: t.actual_completion_date, status: t.status }));
+      } catch {}
+    }
+    const allReviewData = [...reviewData, ...completedForReview];
+
     try {
       const res = await db.prepare(`SELECT r.id, r.rfq_number, r.part_name, c.company_name FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id WHERE r.id IN (${reviewRfqIds.map(() => '?').join(',')})`).bind(...reviewRfqIds).all<any>();
       reviewRfqDetails = (res.results || []).map((r: any) => {
-        const tasks = reviewData.filter(t => t.rfq_id === r.id);
+        const tasks = allReviewData.filter(t => t.rfq_id === r.id);
         const completed = tasks.filter(t => t.actual_completion_date || t.status === 'completed').map(t => t.department_name);
         const pending = tasks.filter(t => !t.actual_completion_date && t.status !== 'completed').map(t => t.department_name);
         let bottleneck = '', delay = 0;
@@ -159,11 +198,20 @@ if (tab === 'queue') {
     } catch {}
   }
 
-  // Dept drill-down
+  // Dept drill-down — use targeted queries instead of filtering full dataset
   if (deptFilter) {
-    const rfqIdsForDept = reviewData.filter(t => t.department_name === deptFilter && !t.actual_completion_date && t.status !== 'completed').map(t => t.rfq_id);
-    const stageRfqs = (activeRfqs.results || []).filter((r: any) => stageOwner[r.status] === deptFilter && r.status !== 'parallel_review').map((r: any) => r.id);
-    const allIds = [...new Set([...rfqIdsForDept, ...stageRfqs])];
+    // Get RFQ IDs for this department from review data (incomplete tasks only)
+    const rfqIdsForDept = reviewData.filter(t => t.department_name === deptFilter).map(t => t.rfq_id);
+    // Get RFQ IDs from stage ownership (bounded query)
+    const stageStatuses = Object.entries(stageOwner).filter(([_, dept]) => dept === deptFilter).map(([status]) => status).filter(s => s !== 'parallel_review');
+    let stageRfqIds: string[] = [];
+    if (stageStatuses.length > 0) {
+      try {
+        const res = await db.prepare(`SELECT id FROM rfqs WHERE company_id = ? AND status IN (${stageStatuses.map(() => '?').join(',')}) LIMIT 200`).bind(user.company_id, ...stageStatuses).all<any>();
+        stageRfqIds = (res.results || []).map((r: any) => r.id);
+      } catch {}
+    }
+    const allIds = [...new Set([...rfqIdsForDept, ...stageRfqIds])];
     totalFiltered = allIds.length;
     if (allIds.length > 0) {
       const offset = (page - 1) * perPage;

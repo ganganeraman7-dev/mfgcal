@@ -458,3 +458,259 @@ describe('Browser-Path: Permission Guards', () => {
     expect(canEscalateToManagement('manufacturing_engineering')).toBe(false);
   });
 });
+
+
+// ══════════════════════════════════════════════════════════════════════════════
+// TEST SECTION 6: Production Scenario — Workflow Exists but Resolution Fails
+//
+// This tests the CRITICAL production bug:
+//   - workflow_instances exists with current_step_id
+//   - workflow_template_steps.department_id = random UUID (from crypto.randomUUID())
+//   - rfq_department_tasks.department_id = REAL department ID from departments table
+//   - rfq_department_tasks.workflow_step_id = NULL (never set by rfq-pipeline.ts)
+//   - Name-based fallback may fail due to slight text mismatches
+//
+// Expected behavior: falls back to DIRECT rfq_department_tasks query.
+// ══════════════════════════════════════════════════════════════════════════════
+
+describe('Browser-Path: Production Fallback (workflow exists, step_id mismatch)', () => {
+  // The production scenario:
+  // - Template steps have random UUIDs as department_id
+  // - rfq_department_tasks have REAL department UUIDs
+  // - workflow_step_id is NULL on tasks
+  function createProductionMismatchMockDb() {
+    // Template step IDs (random during template creation)
+    const TEMPLATE_STEP_IDS = {
+      mfg: 'step-uuid-mfg-random',
+      tool: 'step-uuid-tool-random',
+      mat: 'step-uuid-mat-random',
+      src: 'step-uuid-src-random',
+    };
+    // Template step department_ids (ALSO random — NOT the real dept IDs)
+    const TEMPLATE_DEPT_IDS = {
+      mfg: 'phantom-dept-uuid-mfg',
+      tool: 'phantom-dept-uuid-tool',
+      mat: 'phantom-dept-uuid-mat',
+      src: 'phantom-dept-uuid-src',
+    };
+    // Real department IDs from the departments table
+    const REAL_DEPT_IDS = {
+      mfg: 'real-dept-uuid-mfg',
+      tool: 'real-dept-uuid-tool',
+      mat: 'real-dept-uuid-mat',
+      src: 'real-dept-uuid-src',
+    };
+
+    const templateSteps = [
+      { id: TEMPLATE_STEP_IDS.mfg, department_name: 'Manufacturing Engg', department_id: TEMPLATE_DEPT_IDS.mfg, sequence: 3, is_parallel: 1, parallel_group: 1 },
+      { id: TEMPLATE_STEP_IDS.tool, department_name: 'Tool Engg', department_id: TEMPLATE_DEPT_IDS.tool, sequence: 3, is_parallel: 1, parallel_group: 1 },
+      { id: TEMPLATE_STEP_IDS.mat, department_name: 'Material Dept', department_id: TEMPLATE_DEPT_IDS.mat, sequence: 3, is_parallel: 1, parallel_group: 1 },
+      { id: TEMPLATE_STEP_IDS.src, department_name: 'Sourcing Dept', department_id: TEMPLATE_DEPT_IDS.src, sequence: 3, is_parallel: 1, parallel_group: 1 },
+    ];
+
+    // Real department tasks with REAL dept IDs and NO workflow_step_id
+    const deptTasks = [
+      { id: 'dt-mfg', rfq_id: RFQ_ID, company_id: COMPANY_ID, department_id: REAL_DEPT_IDS.mfg, workflow_step_id: null, assigned_to: 'user-vikas', status: 'assigned', target_date: '2026-08-04', created_at: '2026-08-01' },
+      { id: 'dt-tool', rfq_id: RFQ_ID, company_id: COMPANY_ID, department_id: REAL_DEPT_IDS.tool, workflow_step_id: null, assigned_to: 'user-sandeep', status: 'assigned', target_date: '2026-08-04', created_at: '2026-08-01' },
+      { id: 'dt-mat', rfq_id: RFQ_ID, company_id: COMPANY_ID, department_id: REAL_DEPT_IDS.mat, workflow_step_id: null, assigned_to: 'user-ankit', status: 'assigned', target_date: '2026-08-04', created_at: '2026-08-01' },
+      { id: 'dt-src', rfq_id: RFQ_ID, company_id: COMPANY_ID, department_id: REAL_DEPT_IDS.src, workflow_step_id: null, assigned_to: 'user-kunal', status: 'assigned', target_date: '2026-08-04', created_at: '2026-08-01' },
+    ];
+
+    // Note: department names in template DON'T match the departments table
+    // (e.g., "Manufacturing Engg" vs "Manufacturing Engineering")
+    const departments = [
+      { id: REAL_DEPT_IDS.mfg, department_name: 'Manufacturing Engineering', company_id: COMPANY_ID, sort_order: 1 },
+      { id: REAL_DEPT_IDS.tool, department_name: 'Tool Engineering', company_id: COMPANY_ID, sort_order: 2 },
+      { id: REAL_DEPT_IDS.mat, department_name: 'Material', company_id: COMPANY_ID, sort_order: 3 },
+      { id: REAL_DEPT_IDS.src, department_name: 'Sourcing', company_id: COMPANY_ID, sort_order: 4 },
+    ];
+
+    const users = [
+      { id: 'user-vikas', name: 'Vikas Singh', email: 'vikas@test.com', company_id: COMPANY_ID, status: 'active' },
+      { id: 'user-sandeep', name: 'Sandeep Verma', email: 'sandeep@test.com', company_id: COMPANY_ID, status: 'active' },
+      { id: 'user-ankit', name: 'Ankit Shah', email: 'ankit@test.com', company_id: COMPANY_ID, status: 'active' },
+      { id: 'user-kunal', name: 'Kunal Desai', email: 'kunal@test.com', company_id: COMPANY_ID, status: 'active' },
+    ];
+
+    return {
+      prepare: (sql: string) => ({
+        bind: (...params: any[]) => ({
+          run: async () => ({ meta: { changes: 1 } }),
+          first: async () => {
+            // workflow_instances → EXISTS with current_step_id
+            if (sql.includes('FROM workflow_instances')) {
+              return {
+                id: 'wi-prod-001',
+                current_step_id: TEMPLATE_STEP_IDS.mfg,
+                current_sequence: 3,
+                template_id: 'tmpl-prod-001',
+              };
+            }
+            // workflow_template_steps WHERE id = ? (current step lookup)
+            if (sql.includes('FROM workflow_template_steps WHERE id =') || sql.includes('FROM workflow_template_steps') && !sql.includes('COUNT') && !sql.includes('parallel_group') && !sql.includes('IN (')) {
+              const stepId = params[0];
+              const found = templateSteps.find(s => s.id === stepId);
+              return found || null;
+            }
+            // COUNT(*) for department occurrences (ambiguity check)
+            if (sql.includes('COUNT(*)') && sql.includes('workflow_template_steps')) {
+              if (sql.includes('department_id')) {
+                const deptId = params[params.length - 1];
+                const cnt = templateSteps.filter(s => s.department_id === deptId).length;
+                return { cnt };
+              }
+              if (sql.includes('department_name')) {
+                const name = params[params.length - 1];
+                const cnt = templateSteps.filter(s => s.department_name.toLowerCase() === name.toLowerCase()).length;
+                return { cnt };
+              }
+              return { cnt: 0 };
+            }
+            // rfq_department_tasks with workflow_step_id match → FAILS (null in tasks)
+            if (sql.includes('FROM rfq_department_tasks') && sql.includes('workflow_step_id = ?')) {
+              // In production, tasks have workflow_step_id = NULL, so this never matches
+              return null;
+            }
+            // rfq_department_tasks with department_id + workflow_step_id IS NULL
+            if (sql.includes('FROM rfq_department_tasks') && sql.includes('workflow_step_id IS NULL')) {
+              const deptId = params[params.length - 1] || params[3];
+              // This uses the template's phantom dept ID (won't match real tasks)
+              // OR the realDept.id from name lookup (would match if name matched)
+              const task = deptTasks.find(t =>
+                t.department_id === deptId && t.workflow_step_id === null
+              );
+              if (!task) return null;
+              const user = users.find(u => u.id === task.assigned_to);
+              return {
+                task_id: task.id,
+                assigned_to: task.assigned_to,
+                target_date: task.target_date,
+                status: task.status,
+                user_id: user?.id || null,
+                user_name: user?.name || null,
+                user_email: user?.email || null,
+                is_active: 1,
+              };
+            }
+            // departments table lookup by name (third fallback)
+            if (sql.includes('FROM departments') && sql.includes('department_name')) {
+              const name = params[params.length - 1];
+              // Names DON'T match because template has "Manufacturing Engg" but table has "Manufacturing Engineering"
+              const dept = departments.find(d => d.department_name.toLowerCase() === name.toLowerCase());
+              return dept ? { id: dept.id } : null;
+            }
+            return null;
+          },
+          all: async () => {
+            // Parallel group steps
+            if (sql.includes('FROM workflow_template_steps') && sql.includes('parallel_group')) {
+              return { results: templateSteps };
+            }
+            // Pending step metadata
+            if (sql.includes('FROM workflow_template_steps') && sql.includes('IN (')) {
+              const ids = params;
+              return { results: templateSteps.filter(s => ids.includes(s.id)) };
+            }
+            // workflow_step_completions → none completed
+            if (sql.includes('FROM workflow_step_completions')) {
+              return { results: [] };
+            }
+            // DIRECT FALLBACK: rfq_department_tasks with NOT IN status (used by direct fallback)
+            if (sql.includes('FROM rfq_department_tasks') && sql.includes('NOT IN')) {
+              const results = deptTasks.filter(t => t.status !== 'completed' && t.status !== 'rejected').map(t => {
+                const user = users.find(u => u.id === t.assigned_to);
+                const dept = departments.find(d => d.id === t.department_id);
+                return {
+                  task_id: t.id,
+                  department_id: t.department_id,
+                  assigned_to: t.assigned_to,
+                  target_date: t.target_date,
+                  status: t.status,
+                  workflow_step_id: t.workflow_step_id,
+                  user_id: user?.id || null,
+                  user_name: user?.name || null,
+                  user_email: user?.email || null,
+                  is_active: 1,
+                  department_name: dept?.department_name || null,
+                };
+              });
+              return { results };
+            }
+            return { results: [] };
+          },
+        }),
+      }),
+    } as any;
+  }
+
+  it('B27. Production: workflow exists but all step resolutions fail → falls back to direct query', async () => {
+    const db = createProductionMismatchMockDb();
+    const result = await resolveCurrentlyActionableRfqTasks(db, COMPANY_ID, RFQ_ID);
+
+    // The direct fallback should resolve ALL 4 department tasks
+    expect(result.tasks).toHaveLength(4);
+    expect(result.tasks.every(t => !t.owner_missing)).toBe(true);
+    expect(result.tasks.every(t => t.task_id !== '')).toBe(true);
+  });
+
+  it('B28. Production: fallback recipients have correct names and emails', async () => {
+    const db = createProductionMismatchMockDb();
+    const result = await resolveCurrentlyActionableRfqTasks(db, COMPANY_ID, RFQ_ID);
+
+    const names = result.tasks.map(t => t.assigned_user_name).sort();
+    expect(names).toEqual(['Ankit Shah', 'Kunal Desai', 'Sandeep Verma', 'Vikas Singh']);
+
+    const emails = result.tasks.map(t => t.assigned_user_email).sort();
+    expect(emails).toEqual(['ankit@test.com', 'kunal@test.com', 'sandeep@test.com', 'vikas@test.com']);
+  });
+
+  it('B29. Production: fallback uses REAL department_id (not phantom UUID)', async () => {
+    const db = createProductionMismatchMockDb();
+    const result = await resolveCurrentlyActionableRfqTasks(db, COMPANY_ID, RFQ_ID);
+
+    // All department_ids should be REAL UUIDs from departments table
+    for (const task of result.tasks) {
+      expect(task.department_id).toMatch(/^real-dept-uuid/);
+    }
+  });
+
+  it('B30. Production: is_parallel correctly detected from fallback', async () => {
+    const db = createProductionMismatchMockDb();
+    const result = await resolveCurrentlyActionableRfqTasks(db, COMPANY_ID, RFQ_ID);
+
+    expect(result.is_parallel).toBe(true);
+    expect(result.stage_label).toBe('Department Review');
+  });
+
+  it('B31. Production: simulated frontend chip rendering succeeds', async () => {
+    const db = createProductionMismatchMockDb();
+    const result = await resolveCurrentlyActionableRfqTasks(db, COMPANY_ID, RFQ_ID);
+
+    // Simulate exactly what rfq-communications.ts + rfq-communication-composer.js does:
+    const defaultRecipients: any[] = [];
+    const seenEmails = new Set<string>();
+    for (const task of result.tasks) {
+      if (!task.owner_missing && !task.owner_inactive && !task.email_missing && task.assigned_user_email) {
+        const emailLower = task.assigned_user_email.toLowerCase();
+        if (!seenEmails.has(emailLower)) {
+          seenEmails.add(emailLower);
+          defaultRecipients.push({
+            type: 'to',
+            user_id: task.assigned_user_id,
+            email: task.assigned_user_email,
+            name: task.assigned_user_name,
+            department_name: task.department_name,
+            department_id: task.department_id,
+          });
+        }
+      }
+    }
+
+    // Frontend filters recipients with type='to' and checks r.email
+    const toRecipients = defaultRecipients.filter(r => r.type === 'to');
+    const chipsRendered = toRecipients.filter(r => r.email);
+
+    expect(chipsRendered).toHaveLength(4);
+    expect(chipsRendered.map(r => r.name).sort()).toEqual(['Ankit Shah', 'Kunal Desai', 'Sandeep Verma', 'Vikas Singh']);
+  });
+});

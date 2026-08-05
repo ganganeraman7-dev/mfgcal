@@ -5,14 +5,18 @@ import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 import Pagination from '../../../components/Pagination.astro';
 import { resolveAccessType } from '../../../lib/rbac';
 import { loadWorkQueue, getQuickActions, getDepartmentDisplayLabel, formatRemainingDays, computeSla, PRIORITY_BADGES, type QueueItem } from '../../../lib/work-queue';
+import { getTemplateSteps } from '../../../lib/workflow/template-service';
 
 const user = Astro.locals.user!;
 if (!user.company_id) return Astro.redirect('/workspace/');
 const db = env.DB;
 const accessType = resolveAccessType(user);
-const deptLabel = await getDepartmentDisplayLabel(db, user.company_id, accessType);
 
-const items = await loadWorkQueue(db, user);
+// P1-06: Fetch template steps ONCE for both label resolution and queue loading
+const templateSteps = await getTemplateSteps(db, user.company_id);
+const deptLabel = await getDepartmentDisplayLabel(db, user.company_id, accessType, templateSteps);
+
+const items = await loadWorkQueue(db, user, templateSteps);
 const overdueCount = items.filter(i => i.sla === 'Overdue' || i.sla === 'Critical').length;
 
 // Shorter action labels for display

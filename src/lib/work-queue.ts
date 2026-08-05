@@ -172,12 +172,21 @@ const LEGACY_PARALLEL_REVIEW_ACCESS_TYPES = new Set([
  * Check if a given access_type corresponds to a parallel review department.
  * Queries the workflow template to determine this dynamically.
  * Falls back to legacy set if template query fails.
+ * P1-06: Accepts optional pre-fetched template steps to avoid redundant DB query.
  */
-async function isParallelReviewAccessType(db: D1Database, companyId: string, accessType: string): Promise<boolean> {
+async function isParallelReviewAccessType(db: D1Database, companyId: string, accessType: string, steps?: any[]): Promise<boolean> {
   try {
+    // If pre-fetched steps are available, check in-memory (zero DB queries)
+    if (steps && steps.length > 0) {
+      const match = steps.some((s: any) =>
+        s.is_parallel === 1 &&
+        s.department_name.toLowerCase().replace(/\s+/g, '_') === accessType
+      );
+      if (match) return true;
+      return LEGACY_PARALLEL_REVIEW_ACCESS_TYPES.has(accessType);
+    }
+
     // Check if this access_type matches any department that is configured as parallel in the template
-    // NOTE: workflow_template_steps.department_id is NOT a FK to departments.id.
-    // Resolution goes through department_name matching.
     const result = await db.prepare(
       `SELECT COUNT(*) as cnt FROM workflow_template_steps wts
        JOIN workflow_templates wt ON wts.template_id = wt.id
@@ -196,7 +205,7 @@ async function isParallelReviewAccessType(db: D1Database, companyId: string, acc
 // QUERY + SORT
 // ============================================================
 
-export async function loadWorkQueue(db: D1Database, user: { id: string; company_id: string | null; access_type?: string | null; role?: string | null; department?: string | null }): Promise<QueueItem[]> {
+export async function loadWorkQueue(db: D1Database, user: { id: string; company_id: string | null; access_type?: string | null; role?: string | null; department?: string | null }, steps?: any[]): Promise<QueueItem[]> {
   if (!user.company_id) return [];
   const accessType = resolveAccessType(user);
   const today = todayIST();
@@ -206,8 +215,8 @@ export async function loadWorkQueue(db: D1Database, user: { id: string; company_
   // This is the SAME table the Dashboard KPIs and Work Queue widget query,
   // ensuring Dashboard and My Queue can never disagree.
   // ──────────────────────────────────────────────────────────────────────────
-  if (await isParallelReviewAccessType(db, user.company_id, accessType)) {
-    return loadParallelReviewQueue(db, user, accessType, today);
+  if (await isParallelReviewAccessType(db, user.company_id, accessType, steps)) {
+    return loadParallelReviewQueue(db, user, accessType, today, steps);
   }
 
   // Determine which statuses this user's department owns (excluding entry &
@@ -492,14 +501,15 @@ async function loadParallelReviewQueue(
   db: D1Database,
   user: { id: string; company_id: string | null },
   accessType: string,
-  today: string
+  today: string,
+  steps?: any[]
 ): Promise<QueueItem[]> {
   // Resolve the department display name for dynamic label generation
   let departmentLabel: string | undefined;
   try {
     if (user.company_id) {
       const { getDepartmentLabel } = await import('./workflow/template-service');
-      departmentLabel = await getDepartmentLabel(db, user.company_id, accessType);
+      departmentLabel = await getDepartmentLabel(db, user.company_id, accessType, steps);
     }
   } catch {
     // Template service unavailable — labels will be generated from accessType
@@ -633,15 +643,15 @@ export const PRIORITY_BADGES: Record<string, string> = {
  * This replaces the queue page's direct ACCESS_TYPE_LABELS[accessType] lookup
  * with a template-aware resolution that works for dynamic departments.
  */
-export async function getDepartmentDisplayLabel(db: D1Database, companyId: string, accessType: string): Promise<string> {
+export async function getDepartmentDisplayLabel(db: D1Database, companyId: string, accessType: string, steps?: any[]): Promise<string> {
   // System roles from the static map
   const staticLabel = ACCESS_TYPE_LABELS[accessType as keyof typeof ACCESS_TYPE_LABELS];
   if (staticLabel) return staticLabel;
 
-  // Dynamic department: query template
+  // Dynamic department: query template (use pre-fetched steps if available)
   try {
     const { getDepartmentLabel } = await import('./workflow/template-service');
-    return await getDepartmentLabel(db, companyId, accessType);
+    return await getDepartmentLabel(db, companyId, accessType, steps);
   } catch {
     // Fallback: format code as title case
     return accessType.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
