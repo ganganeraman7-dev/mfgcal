@@ -477,32 +477,51 @@ export async function getActivityDetail(
   companyId: string,
   taskId: string
 ): Promise<ServiceResult<ActivityDetail>> {
-  // Get the task
-  const task = await db.prepare(
-    `SELECT * FROM project_tasks WHERE id = ? AND company_id = ?`
-  ).bind(taskId, companyId).first<ActivityTask>();
+  // Single batch: merge task query + all secondary queries into ONE D1 round-trip
+  // [0] task, [1] project info (uses subquery for project_id), [2] predecessors, [3] successors, [4] active predecessors
+  const [taskResult, projectResult, predsResult, succsResult, activePredsResult] = await db.batch([
+    db.prepare(
+      `SELECT * FROM project_tasks WHERE id = ? AND company_id = ?`
+    ).bind(taskId, companyId),
+    db.prepare(
+      `SELECT p.project_name, p.project_number, p.status
+       FROM projects p
+       WHERE p.id = (SELECT project_id FROM project_tasks WHERE id = ? AND company_id = ?)
+         AND p.company_id = ?`
+    ).bind(taskId, companyId, companyId),
+    db.prepare(
+      `SELECT ptd.dependency_type, ptd.lag_days, pt.id as task_id, pt.task_name, pt.task_code, pt.status
+       FROM project_task_dependencies ptd
+       JOIN project_tasks pt ON pt.id = ptd.predecessor_task_id
+       WHERE ptd.successor_task_id = ? AND ptd.company_id = ?`
+    ).bind(taskId, companyId),
+    db.prepare(
+      `SELECT ptd.dependency_type, ptd.lag_days, pt.id as task_id, pt.task_name, pt.task_code, pt.status
+       FROM project_task_dependencies ptd
+       JOIN project_tasks pt ON pt.id = ptd.successor_task_id
+       WHERE ptd.predecessor_task_id = ? AND ptd.company_id = ?`
+    ).bind(taskId, companyId),
+    db.prepare(
+      `SELECT ptd.dependency_type, ptd.lag_days,
+              pt.id as task_id, pt.task_name, pt.task_code, pt.status
+       FROM project_task_dependencies ptd
+       JOIN project_tasks pt ON pt.id = ptd.predecessor_task_id
+       WHERE ptd.successor_task_id = ? AND ptd.company_id = ? AND ptd.is_active = 1`
+    ).bind(taskId, companyId),
+  ]);
 
+  const task = taskResult.results?.[0] as ActivityTask | undefined;
   if (!task) {
     return { success: false, error: 'Activity not found' };
   }
 
-  // Get project info
-  const project = await db.prepare(
-    `SELECT project_name, project_number, status FROM projects WHERE id = ? AND company_id = ?`
-  ).bind(task.project_id, companyId).first<{ project_name: string; project_number: string; status: string }>();
-
+  const project = projectResult.results?.[0] as { project_name: string; project_number: string; status: string } | undefined;
   if (!project) {
     return { success: false, error: 'Parent project not found' };
   }
 
-  // Get predecessors
-  const predsResult = await db.prepare(
-    `SELECT ptd.dependency_type, ptd.lag_days, pt.id as task_id, pt.task_name, pt.task_code, pt.status
-     FROM project_task_dependencies ptd
-     JOIN project_tasks pt ON pt.id = ptd.predecessor_task_id
-     WHERE ptd.successor_task_id = ? AND ptd.company_id = ?`
-  ).bind(taskId, companyId).all<DependencyInfo & { dependency_type: string; lag_days: number }>();
-  const predecessors: DependencyInfo[] = (predsResult.results || []).map(r => ({
+  // Map predecessors (all, for display)
+  const predecessors: DependencyInfo[] = ((predsResult.results || []) as any[]).map(r => ({
     task_id: r.task_id,
     task_name: r.task_name,
     task_code: r.task_code,
@@ -511,14 +530,8 @@ export async function getActivityDetail(
     lag_days: r.lag_days,
   }));
 
-  // Get successors
-  const succsResult = await db.prepare(
-    `SELECT ptd.dependency_type, ptd.lag_days, pt.id as task_id, pt.task_name, pt.task_code, pt.status
-     FROM project_task_dependencies ptd
-     JOIN project_tasks pt ON pt.id = ptd.successor_task_id
-     WHERE ptd.predecessor_task_id = ? AND ptd.company_id = ?`
-  ).bind(taskId, companyId).all<DependencyInfo & { dependency_type: string; lag_days: number }>();
-  const successors: DependencyInfo[] = (succsResult.results || []).map(r => ({
+  // Map successors
+  const successors: DependencyInfo[] = ((succsResult.results || []) as any[]).map(r => ({
     task_id: r.task_id,
     task_name: r.task_name,
     task_code: r.task_code,
@@ -551,15 +564,95 @@ export async function getActivityDetail(
     scheduleVarianceDays = Math.round((actual.getTime() - planned.getTime()) / 86400000);
   }
 
-  // Can start: use the full dependency enforcement engine
-  const eligibility = await checkActivityEligibility(db, companyId, taskId);
-  const canStart = eligibility.can_start;
-  const blockingPredecessors = eligibility.blocking_predecessors.map(bp => bp.task_name);
+  // Compute eligibility in-memory using the active predecessors (same logic as enforceDependencyConstraints)
+  const activePreds = (activePredsResult.results || []) as any[];
 
-  // Also check if can_complete (for FF/SF constraints)
-  const completeEligibility = await enforceDependencyConstraints(db, companyId, taskId, 'completed');
-  const canComplete = completeEligibility === null;
-  const blockingForCompletion = completeEligibility?.blocking_predecessors || [];
+  // can_start: check constraints for 'in_progress' transition
+  const blockingForStart: BlockingPredecessorInfo[] = [];
+  for (const pred of activePreds) {
+    const depType = pred.dependency_type as string;
+    const predStatus = pred.status as TaskStatus;
+    const isFinished = predStatus === 'completed' || predStatus === 'skipped';
+    const isStarted = predStatus === 'in_progress' || isFinished;
+
+    let blocked = false;
+    let reason = '';
+
+    switch (depType) {
+      case 'FS':
+        if (!isFinished) {
+          blocked = true;
+          reason = `Predecessor must be completed before this activity can start (FS dependency)`;
+        }
+        break;
+      case 'SS':
+        if (!isStarted) {
+          blocked = true;
+          reason = `Predecessor must be started before this activity can start (SS dependency)`;
+        }
+        break;
+    }
+
+    if (blocked) {
+      blockingForStart.push({
+        task_id: pred.task_id,
+        task_name: pred.task_name,
+        task_code: pred.task_code,
+        status: predStatus,
+        dependency_type: depType,
+        lag_days: pred.lag_days || 0,
+        reason,
+      });
+    }
+  }
+  const canStart = blockingForStart.length === 0;
+  const blockingPredecessors = blockingForStart.map(bp => bp.task_name);
+
+  // can_complete: check constraints for 'completed' transition
+  const blockingForCompletion: BlockingPredecessorInfo[] = [];
+  for (const pred of activePreds) {
+    const depType = pred.dependency_type as string;
+    const predStatus = pred.status as TaskStatus;
+    const isFinished = predStatus === 'completed' || predStatus === 'skipped';
+    const isStarted = predStatus === 'in_progress' || isFinished;
+
+    let blocked = false;
+    let reason = '';
+
+    switch (depType) {
+      case 'FF':
+        if (!isFinished) {
+          blocked = true;
+          reason = `Predecessor must be completed before this activity can complete (FF dependency)`;
+        }
+        break;
+      case 'SF':
+        if (!isStarted) {
+          blocked = true;
+          reason = `Predecessor must be started before this activity can complete (SF dependency)`;
+        }
+        break;
+      case 'FS':
+        if (!isFinished) {
+          blocked = true;
+          reason = `Predecessor must be completed (FS dependency)`;
+        }
+        break;
+    }
+
+    if (blocked) {
+      blockingForCompletion.push({
+        task_id: pred.task_id,
+        task_name: pred.task_name,
+        task_code: pred.task_code,
+        status: predStatus,
+        dependency_type: depType,
+        lag_days: pred.lag_days || 0,
+        reason,
+      });
+    }
+  }
+  const canComplete = blockingForCompletion.length === 0;
 
   return {
     success: true,

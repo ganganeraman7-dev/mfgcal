@@ -345,13 +345,20 @@ class D1Mock {
   prepare(sql: string) { return new Stmt(this, sql); }
 
   async batch(stmts: any[]) {
-    // Execute each statement in sequence
+    // Execute each statement and return D1-compatible results
+    const results = [];
     for (const stmt of stmts) {
-      if (stmt && typeof stmt.run === 'function') {
+      if (stmt && typeof stmt.all === 'function') {
+        const r = await stmt.all();
+        results.push({ success: true, results: r.results || [] });
+      } else if (stmt && typeof stmt.run === 'function') {
         await stmt.run();
+        results.push({ success: true, results: [] });
+      } else {
+        results.push({ success: true, results: [] });
       }
     }
-    return stmts.map(() => ({ success: true }));
+    return results;
   }
 
   _query(sql: string, params: any[], mode: string): any {
@@ -390,10 +397,12 @@ class D1Mock {
     }
 
     // ── SELECT from project_tasks (single — no count, no sum)
-    if (s.includes('select') && !s.includes('count(*)') && s.includes('from project_tasks') && s.includes('where') && mode === 'first') {
+    if (s.includes('select') && !s.includes('count(*)') && s.includes('from project_tasks') && s.includes('where') && !s.includes('select pt.*') && !s.includes('from projects') && (mode === 'first' || mode === 'all')) {
       const taskId = params[0];
       const companyId = params[1];
-      return this.tasks.find(t => t.id === taskId && t.company_id === companyId) || null;
+      const found = this.tasks.find(t => t.id === taskId && t.company_id === companyId) || null;
+      if (mode === 'first') return found;
+      return found ? [found] : [];
     }
 
     // ── SELECT all from project_tasks (list)
@@ -411,10 +420,23 @@ class D1Mock {
     }
 
     // ── SELECT from projects
-    if (s.includes('from projects') && mode === 'first') {
+    if (s.includes('from projects') && !s.includes('select id from projects') && (mode === 'first' || mode === 'all')) {
+      // Handle subquery pattern: WHERE p.id = (SELECT project_id FROM project_tasks WHERE id = ? AND company_id = ?) AND p.company_id = ?
+      if (s.includes('select project_id from project_tasks')) {
+        const taskId = params[0];
+        const taskCompanyId = params[1];
+        const projectCompanyId = params[2];
+        const task = this.tasks.find(t => t.id === taskId && t.company_id === taskCompanyId);
+        if (!task) { if (mode === 'first') return null; return []; }
+        const found = this.projects.find(p => p.id === task.project_id && p.company_id === projectCompanyId) || null;
+        if (mode === 'first') return found;
+        return found ? [found] : [];
+      }
       const projectId = params[0];
       const companyId = params[1];
-      return this.projects.find(p => p.id === projectId && p.company_id === companyId) || null;
+      const found = this.projects.find(p => p.id === projectId && p.company_id === companyId) || null;
+      if (mode === 'first') return found;
+      return found ? [found] : [];
     }
 
     // ── SELECT from projects (existence check)
@@ -446,8 +468,9 @@ class D1Mock {
     // ── SELECT from project_task_dependencies (predecessors — WHERE successor_task_id = ?)
     if (s.includes('from project_task_dependencies') && s.includes('where') && s.includes('successor_task_id =') && mode === 'all') {
       const taskId = params[0];
+      const filterActive = s.includes('is_active');
       return this.dependencies
-        .filter(d => d.successor_task_id === taskId)
+        .filter(d => d.successor_task_id === taskId && (!filterActive || d.is_active !== 0))
         .map(d => {
           const pred = this.tasks.find(t => t.id === d.predecessor_task_id);
           return {

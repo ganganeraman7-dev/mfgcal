@@ -8,6 +8,8 @@ import { listActivities, getActivitiesSummary } from '../../../../lib/project-in
 import type { ActivityTask, ActivityPriority } from '../../../../lib/project-instance/activity-execution-service';
 import { getProjectDocumentCount, getActivityDocumentCounts } from '../../../../lib/documents/service';
 import { getProjectCommentCount } from '../../../../lib/project-instance/comments-service';
+import { getProgressTrend, getVelocityMetrics } from '../../../../lib/project-instance/project-dashboard-service';
+import type { ProgressTrendPoint, VelocityMetrics } from '../../../../lib/project-instance/project-dashboard-service';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
@@ -39,6 +41,14 @@ const activitySummary = summaryResult.success ? summaryResult.data! : null;
 // ─── Load Document & Comment Counts (Phase 7.3) ──────────────────────────────
 const projectDocCount = await getProjectDocumentCount(db, user.company_id, projectId);
 const projectCommentCount = await getProjectCommentCount(db, user.company_id, projectId);
+
+// ─── Load Progress Trend & Velocity (for Overview charts) ─────────────────────
+const [progressTrendResult, velocityResult] = await Promise.all([
+  !isPlanning ? getProgressTrend(db, user.company_id, projectId) : Promise.resolve({ success: true, data: [] as ProgressTrendPoint[] }),
+  !isPlanning ? getVelocityMetrics(db, user.company_id, projectId) : Promise.resolve({ success: true, data: { completed_last_7_days: 0, completed_last_14_days: 0, completed_last_30_days: 0, average_per_week: 0, estimated_weeks_remaining: null, tasks_remaining: 0 } as VelocityMetrics }),
+]);
+const progressTrend: ProgressTrendPoint[] = progressTrendResult.success && progressTrendResult.data ? progressTrendResult.data : [];
+const velocity: VelocityMetrics = velocityResult.success && velocityResult.data ? velocityResult.data : { completed_last_7_days: 0, completed_last_14_days: 0, completed_last_30_days: 0, average_per_week: 0, estimated_weeks_remaining: null, tasks_remaining: 0 };
 
 // Get activity document counts (batch)
 const activityIds = activities.map(a => a.id);
@@ -283,10 +293,6 @@ function statusLabel(s: string): string {
           <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
           Team
         </button>
-        <button role="tab" aria-selected="false" aria-controls="tab-panel-dashboard" id="tab-dashboard" data-tab="dashboard" class="project-tab flex items-center gap-1.5 px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 border-transparent text-text-muted hover:text-text transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 rounded-t">
-          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 5a1 1 0 011-1h14a1 1 0 011 1v2a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM4 13a1 1 0 011-1h6a1 1 0 011 1v6a1 1 0 01-1 1H5a1 1 0 01-1-1v-6zM16 13a1 1 0 011-1h2a1 1 0 011 1v6a1 1 0 01-1 1h-2a1 1 0 01-1-1v-6z"/></svg>
-          Dashboard
-        </button>
       </nav>
     </div>
 
@@ -299,13 +305,18 @@ function statusLabel(s: string): string {
       {!isPlanning ? (
       <>
       <!-- ─── KPI Summary Cards ────────────────────────────────────────────── -->
-      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
         <div class="bg-surface-card border border-border rounded-xl p-4">
           <p class="text-xs text-text-muted">Progress</p>
           <p class="text-2xl font-bold mt-1">{kpi.progress_percentage}%</p>
           <div class="mt-2 h-1.5 bg-surface-elevated rounded-full overflow-hidden">
             <div class="h-full bg-primary rounded-full transition-all" style={`width: ${kpi.progress_percentage}%`}></div>
           </div>
+        </div>
+        <div class:list={["bg-surface-card border border-border rounded-xl p-4", healthColor(kpi.health).split(' ')[0]]}>
+          <p class="text-xs text-text-muted">Project Health</p>
+          <p class:list={["text-lg font-bold mt-1", healthColor(kpi.health).split(' ')[1] || healthColor(kpi.health)]}>{healthIcon(kpi.health)} {healthLabel(kpi.health)}</p>
+          <p class="text-xs text-text-muted mt-1">{kpi.completed_tasks}/{kpi.total_tasks} activities</p>
         </div>
         <div class="bg-surface-card border border-border rounded-xl p-4">
           <p class="text-xs text-text-muted">On-Time</p>
@@ -464,19 +475,24 @@ function statusLabel(s: string): string {
               </div>
             </div>
 
-            {/* Category breakdown */}
-            {progress.category_breakdown.length > 1 && (
+            {/* Department Progress */}
+            {progress.department_progress.length > 0 ? (
               <div class="space-y-2">
-                <p class="text-xs text-text-muted font-medium uppercase tracking-wide">By Category</p>
-                {progress.category_breakdown.map(cat => (
+                <p class="text-xs text-text-muted font-medium uppercase tracking-wide">Department Progress</p>
+                {progress.department_progress.map(dept => (
                   <div class="flex items-center gap-3">
-                    <span class="text-xs text-text-muted w-28 truncate">{cat.category}</span>
+                    <span class="text-xs text-text-muted w-36 truncate" title={dept.department_name}>{dept.department_name}</span>
                     <div class="flex-1 h-2 bg-surface-elevated rounded-full overflow-hidden">
-                      <div class="h-full bg-primary/70 rounded-full" style={`width: ${cat.percentage}%`}></div>
+                      <div class:list={["h-full rounded-full", dept.percentage === 100 ? "bg-success" : "bg-primary/70"]} style={`width: ${dept.percentage}%`}></div>
                     </div>
-                    <span class="text-xs font-medium w-16 text-right">{cat.completed}/{cat.total}</span>
+                    <span class="text-xs font-medium w-12 text-right">{dept.completed}/{dept.total}</span>
+                    <span class="text-xs text-text-muted w-10 text-right">{dept.percentage}%</span>
                   </div>
                 ))}
+              </div>
+            ) : (
+              <div class="text-center py-3">
+                <p class="text-xs text-text-muted">No activities generated yet.</p>
               </div>
             )}
 
@@ -591,6 +607,74 @@ function statusLabel(s: string): string {
             </div>
           </div>
 
+        </div>
+      </div>
+
+      <!-- ─── Execution Analytics (Progress Trend + Schedule Variance) ─────── -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <!-- Progress Trend Chart -->
+        <div class="bg-surface-card border border-border rounded-xl p-5">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-sm font-semibold text-text">Progress Trend</h2>
+            <div class="flex items-center gap-2 text-xs text-text-muted">
+              {velocity.average_per_week > 0 ? (
+                <>
+                  <span class="px-2 py-0.5 rounded-full bg-primary/10 text-primary">{velocity.average_per_week}/wk avg</span>
+                  <span>{velocity.completed_last_7_days} this week</span>
+                </>
+              ) : (
+                <span>No velocity data yet</span>
+              )}
+            </div>
+          </div>
+          {progressTrend.length > 0 ? (
+            <div class="relative h-48" id="overview-progress-chart-container">
+              <canvas id="overview-progress-chart" class="w-full h-full"></canvas>
+            </div>
+          ) : (
+            <div class="flex items-center justify-center h-32 text-sm text-text-muted">
+              <p>Progress trend will appear as activities are completed.</p>
+            </div>
+          )}
+          {progressTrend.length > 0 && (
+            <div class="mt-3 flex items-center gap-4 text-xs text-text-muted">
+              <span class="flex items-center gap-1"><span class="w-3 h-0.5 bg-primary inline-block rounded"></span> Completed</span>
+              <span class="flex items-center gap-1"><span class="w-3 h-0.5 bg-text-muted/30 inline-block rounded"></span> Total</span>
+            </div>
+          )}
+        </div>
+
+        <!-- Schedule Variance Chart -->
+        <div class="bg-surface-card border border-border rounded-xl p-5">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-sm font-semibold text-text">Schedule Variance</h2>
+            {(schedule_variance.tasks_early + schedule_variance.tasks_on_time + schedule_variance.tasks_late) > 0 && (
+              <span class:list={["text-xs px-2 py-0.5 rounded-full",
+                schedule_variance.average_task_delay_days > 0 ? 'bg-danger/10 text-danger' :
+                schedule_variance.average_task_delay_days < 0 ? 'bg-success/10 text-success' :
+                'bg-success/10 text-success']}>
+                {schedule_variance.average_task_delay_days > 0 ? `Avg ${schedule_variance.average_task_delay_days}d late` :
+                 schedule_variance.average_task_delay_days < 0 ? `Avg ${Math.abs(schedule_variance.average_task_delay_days)}d early` :
+                 'On Time'}
+              </span>
+            )}
+          </div>
+          {(schedule_variance.tasks_early + schedule_variance.tasks_on_time + schedule_variance.tasks_late) > 0 ? (
+            <div>
+              <div class="relative h-48" id="overview-variance-chart-container">
+                <canvas id="overview-variance-chart" class="w-full h-full"></canvas>
+              </div>
+              <div class="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
+                <div><span class="block text-lg font-bold text-success">{schedule_variance.tasks_early}</span><span class="text-text-muted">Early</span></div>
+                <div><span class="block text-lg font-bold text-primary">{schedule_variance.tasks_on_time}</span><span class="text-text-muted">On Time</span></div>
+                <div><span class="block text-lg font-bold text-danger">{schedule_variance.tasks_late}</span><span class="text-text-muted">Late</span></div>
+              </div>
+            </div>
+          ) : (
+            <div class="flex items-center justify-center h-32 text-sm text-text-muted">
+              <p>Schedule variance will appear when actual execution dates are recorded.</p>
+            </div>
+          )}
         </div>
       </div>
       </>
@@ -1170,119 +1254,6 @@ function statusLabel(s: string): string {
     </div>
 
 
-    <!-- ═══════════════════════════════════════════════════════════════════════ -->
-    <!-- TAB PANEL: Dashboard (Phase 7.5)                                        -->
-    <!-- ═══════════════════════════════════════════════════════════════════════ -->
-    <div id="tab-panel-dashboard" role="tabpanel" aria-labelledby="tab-dashboard" data-tab-panel="dashboard" class="hidden">
-      {!isPlanning ? (
-      <div class="space-y-6" id="dashboard-content">
-        <!-- Loading State -->
-        <div id="dashboard-loading" class="bg-surface-card border border-border rounded-xl p-8 text-center">
-          <div class="flex flex-col items-center gap-3">
-            <svg class="w-8 h-8 text-primary animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
-            <p class="text-sm text-text-muted">Loading dashboard...</p>
-          </div>
-        </div>
-
-        <!-- Error State (hidden by default) -->
-        <div id="dashboard-error" class="hidden bg-danger/5 border border-danger/20 rounded-xl p-6 text-center">
-          <p class="text-sm text-danger" id="dashboard-error-text">Failed to load dashboard data.</p>
-          <button id="dashboard-retry-btn" class="mt-3 text-xs px-3 py-1.5 bg-danger/10 text-danger rounded-lg hover:bg-danger/20 transition-colors">Retry</button>
-        </div>
-
-        <!-- Dashboard Widgets (hidden until loaded) -->
-        <div id="dashboard-widgets" class="hidden space-y-6">
-
-          <!-- ─── ROW 1: Project Health KPIs ─────────────────────────────────── -->
-          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3" id="kpi-grid">
-            <!-- KPI cards injected by JS -->
-          </div>
-
-          <!-- ─── ROW 2: Progress Analytics + Schedule Variance ──────────────── -->
-          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <!-- Progress Trend Chart -->
-            <div class="bg-surface-card border border-border rounded-xl p-5">
-              <div class="flex items-center justify-between mb-4">
-                <h4 class="text-sm font-semibold text-text">Progress Trend</h4>
-                <div class="flex items-center gap-2 text-xs text-text-muted" id="velocity-badge">
-                  <!-- Velocity badge injected by JS -->
-                </div>
-              </div>
-              <div class="relative h-48" id="progress-chart-container">
-                <canvas id="progress-chart" class="w-full h-full"></canvas>
-              </div>
-              <div class="mt-3 flex items-center gap-4 text-xs text-text-muted" id="progress-legend">
-                <span class="flex items-center gap-1"><span class="w-3 h-0.5 bg-primary inline-block rounded"></span> Completed</span>
-                <span class="flex items-center gap-1"><span class="w-3 h-0.5 bg-text-muted/30 inline-block rounded"></span> Total</span>
-              </div>
-            </div>
-
-            <!-- Schedule Variance Chart -->
-            <div class="bg-surface-card border border-border rounded-xl p-5">
-              <div class="flex items-center justify-between mb-4">
-                <h4 class="text-sm font-semibold text-text">Schedule Variance</h4>
-                <span class="text-xs px-2 py-0.5 rounded-full" id="variance-badge">—</span>
-              </div>
-              <div class="relative h-48" id="variance-chart-container">
-                <canvas id="variance-chart" class="w-full h-full"></canvas>
-              </div>
-              <div class="mt-3 grid grid-cols-3 gap-2 text-center text-xs" id="variance-stats">
-                <!-- Variance stats injected by JS -->
-              </div>
-            </div>
-          </div>
-
-          <!-- ─── ROW 3: Activity Status + Department Performance ────────────── -->
-          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <!-- Activity Status Distribution -->
-            <div class="bg-surface-card border border-border rounded-xl p-5">
-              <h4 class="text-sm font-semibold text-text mb-4">Activity Status</h4>
-              <div id="status-chart-container" class="space-y-3">
-                <!-- Status bars injected by JS -->
-              </div>
-            </div>
-
-            <!-- Department Performance -->
-            <div class="bg-surface-card border border-border rounded-xl p-5">
-              <h4 class="text-sm font-semibold text-text mb-4">Department Performance</h4>
-              <div id="department-metrics-container" class="space-y-3 max-h-64 overflow-y-auto">
-                <!-- Department rows injected by JS -->
-              </div>
-            </div>
-          </div>
-
-          <!-- ─── ROW 4: Attention Required ──────────────────────────────────── -->
-          <div class="bg-surface-card border border-border rounded-xl p-5" id="attention-section">
-            <div class="flex items-center justify-between mb-4">
-              <h4 class="text-sm font-semibold text-text flex items-center gap-2">
-                <svg class="w-4 h-4 text-warning" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-                Attention Required
-              </h4>
-              <span class="text-xs px-2 py-0.5 rounded-full bg-warning/10 text-warning" id="attention-count">0</span>
-            </div>
-            <div id="attention-items-container">
-              <!-- Attention items injected by JS -->
-              <p class="text-sm text-text-muted text-center py-4" id="attention-empty">No items require attention.</p>
-            </div>
-          </div>
-
-          <!-- ─── Refresh indicator ──────────────────────────────────────────── -->
-          <div class="flex items-center justify-between text-xs text-text-muted px-1">
-            <span id="dashboard-last-refresh">Last refreshed: just now</span>
-            <button id="dashboard-refresh-btn" class="flex items-center gap-1 px-2 py-1 rounded hover:bg-surface-elevated transition-colors" title="Refresh dashboard data">
-              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
-              Refresh
-            </button>
-          </div>
-        </div>
-      </div>
-      ) : (
-        <div class="bg-surface-card border border-border rounded-xl p-8 text-center">
-          <p class="text-sm text-text-muted">Start project execution to access this section.</p>
-        </div>
-      )}
-    </div>
-
   </div>
 
   <!-- ═══════════════════════════════════════════════════════════════════════════ -->
@@ -1293,10 +1264,16 @@ function statusLabel(s: string): string {
   <div id="activity-drawer" class="fixed inset-y-0 right-0 w-full sm:w-[600px] bg-surface-card border-l border-border shadow-2xl transform translate-x-full transition-transform duration-300 ease-in-out z-50 overflow-hidden" aria-hidden="true">
     <div class="h-full flex flex-col">
       <div class="flex items-center justify-between px-5 py-4 border-b border-border flex-shrink-0">
-        <h3 class="text-sm font-semibold text-text" id="drawer-title">Activity Details</h3>
-        <button id="drawer-close-btn" class="text-text-muted hover:text-text p-1 rounded-lg hover:bg-surface-elevated transition-colors">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
-        </button>
+        <h3 class="text-sm font-semibold text-text truncate flex-1 mr-3" id="drawer-title">Activity Details</h3>
+        <div class="flex items-center gap-2 flex-shrink-0">
+          <button id="drawer-add-subactivity-btn" class="hidden px-3 py-1.5 text-xs font-medium bg-primary/10 text-primary rounded-lg hover:bg-primary/20 transition-colors inline-flex items-center gap-1">
+            <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 4v16m8-8H4"/></svg>
+            Subactivity
+          </button>
+          <button id="drawer-close-btn" class="text-text-muted hover:text-text p-1 rounded-lg hover:bg-surface-elevated transition-colors">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
+          </button>
+        </div>
       </div>
       <div class="flex-1 overflow-y-auto px-5 py-4" id="drawer-body">
         <div class="text-center py-8 text-text-muted text-sm">Loading...</div>
@@ -1465,7 +1442,7 @@ function statusLabel(s: string): string {
 
 
   <!-- ─── Client-side JavaScript ───────────────────────────────────────────── -->
-  <script define:vars={{ projectId, canEdit, canDelete, isPlanning }}>
+  <script define:vars={{ projectId, canEdit, canDelete, isPlanning, progressTrend, velocity, schedule_variance }}>
     // ─── Inject drag-and-drop styles ─────────────────────────────────────────
     (function injectDragStyles() {
       const style = document.createElement('style');
@@ -1546,11 +1523,12 @@ function statusLabel(s: string): string {
     (function initTabs() {
       const tabs = document.querySelectorAll('.project-tab');
       const panels = document.querySelectorAll('[data-tab-panel]');
-      const validTabs = ['overview', 'rfqs', 'activities', 'timeline', 'documents', 'team', 'dashboard'];
+      const validTabs = ['overview', 'rfqs', 'activities', 'timeline', 'documents', 'team'];
       let teamLoaded = false;
-      let dashboardLoaded = false;
 
       function activateTab(tabName, pushHistory = true) {
+        // Redirect old #dashboard URLs to #overview
+        if (tabName === 'dashboard') tabName = 'overview';
         if (!validTabs.includes(tabName)) tabName = 'overview';
 
         // Update tab buttons
@@ -1584,12 +1562,6 @@ function statusLabel(s: string): string {
         if (tabName === 'team' && !teamLoaded) {
           teamLoaded = true;
           loadTeamMembers();
-        }
-
-        // Lazy load dashboard data
-        if (tabName === 'dashboard' && !dashboardLoaded && !isPlanning) {
-          dashboardLoaded = true;
-          loadDashboard();
         }
       }
 
@@ -1628,6 +1600,196 @@ function statusLabel(s: string): string {
       // Initialize from hash on page load
       const initialHash = window.location.hash.slice(1);
       activateTab(initialHash || 'overview', false);
+    })();
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // OVERVIEW: Progress Trend + Schedule Variance Charts (server-rendered data)
+    // ═══════════════════════════════════════════════════════════════════════════
+    (function initOverviewCharts() {
+      if (isPlanning) return;
+
+      // ─── Progress Trend Chart ────────────────────────────────────────────────
+      function renderOverviewProgressChart() {
+        const canvas = document.getElementById('overview-progress-chart');
+        if (!canvas || !canvas.getContext) return;
+
+        const ctx = canvas.getContext('2d');
+        const rect = canvas.parentElement.getBoundingClientRect();
+        canvas.width = rect.width * (window.devicePixelRatio || 1);
+        canvas.height = rect.height * (window.devicePixelRatio || 1);
+        canvas.style.width = rect.width + 'px';
+        canvas.style.height = rect.height + 'px';
+        ctx.scale(window.devicePixelRatio || 1, window.devicePixelRatio || 1);
+
+        const w = rect.width;
+        const h = rect.height;
+        const pad = { top: 10, right: 10, bottom: 25, left: 35 };
+        const chartW = w - pad.left - pad.right;
+        const chartH = h - pad.top - pad.bottom;
+
+        ctx.clearRect(0, 0, w, h);
+
+        const trend = progressTrend;
+        if (!trend || trend.length === 0) return;
+
+        const totalTasks = trend[0]?.total_tasks || 1;
+        const maxY = Math.max(totalTasks, Math.max(...trend.map(p => p.completed_count)));
+        const textMuted = getComputedStyle(document.body).getPropertyValue('--text-muted') || '#888';
+        const primaryColor = getComputedStyle(document.body).getPropertyValue('--primary') || '#3b82f6';
+
+        // Y-axis labels
+        ctx.fillStyle = textMuted;
+        ctx.font = '10px system-ui';
+        ctx.textAlign = 'right';
+        for (let i = 0; i <= 4; i++) {
+          const y = pad.top + chartH - (i / 4) * chartH;
+          const val = Math.round((i / 4) * maxY);
+          ctx.fillText(val.toString(), pad.left - 5, y + 3);
+          ctx.strokeStyle = textMuted + '20';
+          ctx.lineWidth = 0.5;
+          ctx.beginPath();
+          ctx.moveTo(pad.left, y);
+          ctx.lineTo(pad.left + chartW, y);
+          ctx.stroke();
+        }
+
+        // Total tasks line (dashed)
+        const totalY = pad.top + chartH - (totalTasks / maxY) * chartH;
+        ctx.strokeStyle = textMuted + '40';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(pad.left, totalY);
+        ctx.lineTo(pad.left + chartW, totalY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Progress line
+        ctx.strokeStyle = primaryColor;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        trend.forEach((point, i) => {
+          const x = pad.left + (i / Math.max(trend.length - 1, 1)) * chartW;
+          const y = pad.top + chartH - (point.completed_count / maxY) * chartH;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+
+        // Fill area under line
+        ctx.globalAlpha = 0.1;
+        ctx.fillStyle = primaryColor;
+        ctx.lineTo(pad.left + chartW, pad.top + chartH);
+        ctx.lineTo(pad.left, pad.top + chartH);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = 1;
+
+        // X-axis labels (first, middle, last)
+        ctx.fillStyle = textMuted;
+        ctx.font = '9px system-ui';
+        ctx.textAlign = 'center';
+        if (trend.length > 0) {
+          ctx.fillText(trend[0].date.slice(5), pad.left, h - 5);
+          if (trend.length > 2) {
+            const mid = Math.floor(trend.length / 2);
+            ctx.fillText(trend[mid].date.slice(5), pad.left + chartW / 2, h - 5);
+          }
+          ctx.fillText(trend[trend.length - 1].date.slice(5), pad.left + chartW, h - 5);
+        }
+      }
+
+      // ─── Schedule Variance Chart ─────────────────────────────────────────────
+      function renderOverviewVarianceChart() {
+        const canvas = document.getElementById('overview-variance-chart');
+        if (!canvas || !canvas.getContext) return;
+
+        const ctx = canvas.getContext('2d');
+        const rect = canvas.parentElement.getBoundingClientRect();
+        canvas.width = rect.width * (window.devicePixelRatio || 1);
+        canvas.height = rect.height * (window.devicePixelRatio || 1);
+        canvas.style.width = rect.width + 'px';
+        canvas.style.height = rect.height + 'px';
+        ctx.scale(window.devicePixelRatio || 1, window.devicePixelRatio || 1);
+
+        const w = rect.width;
+        const h = rect.height;
+        const pad = { top: 20, right: 20, bottom: 30, left: 20 };
+        const chartW = w - pad.left - pad.right;
+        const chartH = h - pad.top - pad.bottom;
+
+        ctx.clearRect(0, 0, w, h);
+
+        const { tasks_early, tasks_on_time, tasks_late } = schedule_variance;
+        const total = tasks_early + tasks_on_time + tasks_late;
+        if (total === 0) return;
+
+        // Horizontal stacked bar chart
+        const barH = 40;
+        const barY = pad.top + (chartH - barH) / 2;
+        const segments = [
+          { value: tasks_early, color: '#22c55e', label: `Early (${tasks_early})` },
+          { value: tasks_on_time, color: '#3b82f6', label: `On Time (${tasks_on_time})` },
+          { value: tasks_late, color: '#ef4444', label: `Late (${tasks_late})` },
+        ];
+
+        let x = pad.left;
+        segments.forEach(seg => {
+          const segW = (seg.value / total) * chartW;
+          if (segW > 0) {
+            ctx.fillStyle = seg.color;
+            ctx.beginPath();
+            ctx.roundRect(x, barY, Math.max(segW - 1, 2), barH, 4);
+            ctx.fill();
+
+            if (segW > 50) {
+              ctx.fillStyle = '#fff';
+              ctx.font = 'bold 11px system-ui';
+              ctx.textAlign = 'center';
+              ctx.fillText(seg.value.toString(), x + segW / 2, barY + barH / 2 + 4);
+            }
+            x += segW;
+          }
+        });
+
+        // Legend below
+        ctx.font = '10px system-ui';
+        ctx.textAlign = 'center';
+        const legendY = barY + barH + 20;
+        const legendSpacing = chartW / 3;
+        segments.forEach((seg, i) => {
+          const lx = pad.left + legendSpacing * i + legendSpacing / 2;
+          ctx.fillStyle = seg.color;
+          ctx.fillRect(lx - 30, legendY - 4, 8, 8);
+          ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--text-muted') || '#888';
+          ctx.textAlign = 'left';
+          ctx.fillText(seg.label, lx - 18, legendY + 3);
+        });
+      }
+
+      // Render charts after DOM is ready
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', () => {
+          renderOverviewProgressChart();
+          renderOverviewVarianceChart();
+        });
+      } else {
+        // Use requestAnimationFrame to ensure canvas dimensions are settled
+        requestAnimationFrame(() => {
+          renderOverviewProgressChart();
+          renderOverviewVarianceChart();
+        });
+      }
+
+      // Re-render on resize for responsiveness
+      let resizeTimer;
+      window.addEventListener('resize', () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+          renderOverviewProgressChart();
+          renderOverviewVarianceChart();
+        }, 200);
+      });
     })();
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -1686,7 +1848,23 @@ function statusLabel(s: string): string {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ action: 'start_execution', project_id: projectId, start_date: startDate, deadline: deadline }),
           });
-          const data = await res.json();
+
+          let data;
+          try {
+            data = await res.json();
+          } catch {
+            // Non-JSON response (e.g. HTML error page from server crash)
+            const errorMsg = res.status >= 500
+              ? 'Server error. Please try again or contact support.'
+              : res.status >= 400
+              ? `Request failed (${res.status}). Please check your inputs.`
+              : 'Unexpected response from server. Please try again.';
+            if (execModalError) { execModalError.textContent = errorMsg; execModalError.classList.remove('hidden'); }
+            execConfirmBtn.disabled = false;
+            execConfirmBtn.innerHTML = '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M5 3l14 9-14 9V3z"/></svg> Confirm & Start Execution';
+            return;
+          }
+
           if (data.success) {
             window.location.reload();
           } else {
@@ -1695,7 +1873,7 @@ function statusLabel(s: string): string {
             execConfirmBtn.innerHTML = '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M5 3l14 9-14 9V3z"/></svg> Confirm & Start Execution';
           }
         } catch (err) {
-          if (execModalError) { execModalError.textContent = 'Network error. Please try again.'; execModalError.classList.remove('hidden'); }
+          if (execModalError) { execModalError.textContent = 'Network error. Please check your connection and try again.'; execModalError.classList.remove('hidden'); }
           execConfirmBtn.disabled = false;
           execConfirmBtn.innerHTML = '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M5 3l14 9-14 9V3z"/></svg> Confirm & Start Execution';
         }
@@ -1742,6 +1920,7 @@ function statusLabel(s: string): string {
     const drawerBody = document.getElementById('drawer-body');
     const drawerTitle = document.getElementById('drawer-title');
     const closeBtn = document.getElementById('drawer-close-btn');
+    const drawerAddSubBtn = document.getElementById('drawer-add-subactivity-btn');
 
     function openDrawer(taskId) {
       if (!drawer || !backdrop || !drawerBody) return;
@@ -1750,6 +1929,7 @@ function statusLabel(s: string): string {
       drawer.setAttribute('aria-hidden', 'false');
       backdrop.classList.remove('hidden');
       drawerBody.innerHTML = '<div class="text-center py-8 text-text-muted text-sm">Loading...</div>';
+      if (drawerAddSubBtn) drawerAddSubBtn.classList.add('hidden');
 
       fetch(`/workspace/api/project-activities?task_id=${taskId}`)
         .then(r => r.json())
@@ -1887,6 +2067,41 @@ function statusLabel(s: string): string {
           ${canEdit ? renderExecutionControls(task, transitions, can_start, can_complete, blocking_predecessors, blocking_for_completion) : ''}
 
           <div>
+            <p class="text-xs text-text-muted font-medium uppercase tracking-wide mb-2">Documents</p>
+            <div class="flex items-center gap-2">
+              <button class="activity-drawer-docs-btn px-3 py-1.5 text-xs font-medium bg-surface-elevated border border-border rounded-lg hover:bg-surface-elevated/80 transition-colors inline-flex items-center gap-1.5" data-task-id="${task.id}" data-task-name="${task.task_name}">
+                <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                View Documents <span id="drawer-doc-count" class="text-text-muted">(…)</span>
+              </button>
+              ${canEdit ? `<button id="drawer-upload-doc-btn" class="px-3 py-1.5 text-xs font-medium bg-primary/10 text-primary rounded-lg hover:bg-primary/20 transition-colors inline-flex items-center gap-1.5" data-task-id="${task.id}" data-task-name="${task.task_name}">
+                <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+                Upload Document
+              </button>
+              <input type="file" id="drawer-inline-file-input" class="hidden" />` : ''}
+            </div>
+            ${canEdit ? `<div id="drawer-inline-upload-panel" class="hidden mt-3 p-3 rounded-lg border border-border bg-surface-elevated/30 space-y-2">
+              <div class="flex items-center gap-2 text-xs">
+                <svg class="w-3.5 h-3.5 text-primary flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                <span id="drawer-inline-file-name" class="truncate text-text font-medium"></span>
+                <button id="drawer-inline-upload-cancel" class="ml-auto text-text-muted hover:text-danger text-xs">✕</button>
+              </div>
+              <div class="flex items-center gap-2">
+                <select id="drawer-inline-upload-category" class="flex-1 px-2 py-1.5 text-xs bg-surface-elevated border border-border rounded-lg">
+                  <option value="other">Other</option>
+                  <option value="2d_drawing">2D Drawing</option>
+                  <option value="3d_model">3D Model</option>
+                  <option value="step_file">STEP File</option>
+                  <option value="pdf_drawing">PDF Drawing</option>
+                  <option value="customer_specification">Specification</option>
+                  <option value="technical_requirement">Technical</option>
+                </select>
+                <button id="drawer-inline-upload-submit" class="px-3 py-1.5 text-xs font-medium bg-primary text-white rounded-lg hover:bg-primary/90 transition-colors">Upload</button>
+              </div>
+              <div id="drawer-inline-upload-status" class="hidden text-xs"></div>
+            </div>` : ''}
+          </div>
+
+          <div>
             <p class="text-xs text-text-muted font-medium uppercase tracking-wide mb-2">Assignment</p>
             <div class="space-y-2">
               <div class="flex items-center justify-between"><span class="text-xs text-text-muted">Department</span><span class="text-sm font-medium">${dept}</span></div>
@@ -1962,8 +2177,6 @@ function statusLabel(s: string): string {
           </div>
 
           <div class="pt-3 border-t border-border/50 space-y-2">
-            <button class="text-xs text-primary hover:underline activity-drawer-docs-btn" data-task-id="${task.id}" data-task-name="${task.task_name}">📎 View Activity Documents</button>
-            ${canEdit ? `<button class="text-xs text-primary hover:underline" onclick="window.__openAddActivityModal && window.__openAddActivityModal('${task.id}', '${task.task_name.replace(/'/g, "\\'")}')">+ Add Subactivity</button>` : ''}
             ${canEdit ? `
             <div class="pt-2">
               <p class="text-xs text-text-muted font-medium uppercase tracking-wide mb-2">Hierarchy</p>
@@ -2014,6 +2227,100 @@ function statusLabel(s: string): string {
       `;
       drawerBody.innerHTML = html;
       bindDrawerExecutionEvents(task);
+
+      // Show "+ Subactivity" button in drawer header (only if user can edit)
+      if (drawerAddSubBtn && canEdit) {
+        drawerAddSubBtn.classList.remove('hidden');
+        drawerAddSubBtn.onclick = () => {
+          window.__openAddActivityModal && window.__openAddActivityModal(task.id, task.task_name);
+        };
+      } else if (drawerAddSubBtn) {
+        drawerAddSubBtn.classList.add('hidden');
+      }
+
+      // Lazy-load document count (non-blocking)
+      loadDrawerDocCount(task.id);
+
+      // Bind inline upload flow (Upload Document → file picker → confirm → upload)
+      bindInlineUpload(task.id);
+    }
+
+    // ─── Inline Upload Logic ────────────────────────────────────────────────
+    function bindInlineUpload(taskId) {
+      const fileInput = document.getElementById('drawer-inline-file-input');
+      const panel = document.getElementById('drawer-inline-upload-panel');
+      const fileName = document.getElementById('drawer-inline-file-name');
+      const cancelBtn = document.getElementById('drawer-inline-upload-cancel');
+      const submitBtn = document.getElementById('drawer-inline-upload-submit');
+      const categorySelect = document.getElementById('drawer-inline-upload-category');
+      const statusEl = document.getElementById('drawer-inline-upload-status');
+
+      if (!fileInput || !panel) return;
+
+      fileInput.addEventListener('change', () => {
+        const file = fileInput.files?.[0];
+        if (!file) return;
+        if (fileName) fileName.textContent = file.name;
+        panel.classList.remove('hidden');
+        if (statusEl) { statusEl.classList.add('hidden'); statusEl.textContent = ''; }
+      });
+
+      cancelBtn?.addEventListener('click', () => {
+        panel.classList.add('hidden');
+        fileInput.value = '';
+      });
+
+      submitBtn?.addEventListener('click', async () => {
+        const file = fileInput.files?.[0];
+        if (!file) { alert('Select a file'); return; }
+
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Uploading…';
+        if (statusEl) { statusEl.classList.add('hidden'); }
+
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('project_id', projectId);
+        formData.append('activity_id', taskId);
+        formData.append('category', categorySelect?.value || 'other');
+
+        try {
+          const res = await fetch('/workspace/api/project-documents', { method: 'POST', body: formData });
+          const data = await res.json();
+          if (data.success) {
+            panel.classList.add('hidden');
+            fileInput.value = '';
+            // Refresh document count
+            loadDrawerDocCount(taskId);
+            if (statusEl) { statusEl.textContent = '✓ Uploaded'; statusEl.className = 'text-xs text-success mt-1'; statusEl.classList.remove('hidden'); setTimeout(() => statusEl.classList.add('hidden'), 2000); }
+          } else {
+            if (statusEl) { statusEl.textContent = data.error || 'Upload failed'; statusEl.className = 'text-xs text-danger mt-1'; statusEl.classList.remove('hidden'); }
+          }
+        } catch {
+          if (statusEl) { statusEl.textContent = 'Network error'; statusEl.className = 'text-xs text-danger mt-1'; statusEl.classList.remove('hidden'); }
+        } finally {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Upload';
+        }
+      });
+    }
+
+    // ─── Lazy Document Count Loader ─────────────────────────────────────────
+    async function loadDrawerDocCount(taskId) {
+      const countEl = document.getElementById('drawer-doc-count');
+      if (!countEl) return;
+      try {
+        const res = await fetch(`/workspace/api/project-documents?project_id=${projectId}&activity_counts=true&activity_ids=${taskId}`);
+        const data = await res.json();
+        if (data.success && data.data) {
+          const count = data.data[taskId] || 0;
+          countEl.textContent = `(${count})`;
+        } else {
+          countEl.textContent = '(0)';
+        }
+      } catch {
+        countEl.textContent = '(0)';
+      }
     }
 
     // ─── Execution Controls Renderer ────────────────────────────────────────
@@ -3214,6 +3521,11 @@ function statusLabel(s: string): string {
     drawerBody?.addEventListener('click', (e) => {
       const btn = e.target.closest('.activity-drawer-docs-btn');
       if (btn) { closeDrawer(); setTimeout(() => openDocDrawer('activity', btn.dataset.taskId, btn.dataset.taskName || ''), 200); }
+      const uploadBtn = e.target.closest('#drawer-upload-doc-btn');
+      if (uploadBtn) {
+        const fileInput = document.getElementById('drawer-inline-file-input');
+        if (fileInput) fileInput.click();
+      }
     });
 
 
@@ -3771,511 +4083,6 @@ function statusLabel(s: string): string {
         btn.innerHTML = '<svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg> Repair Ownership';
       }
     });
-    // ═══════════════════════════════════════════════════════════════════════════
-    // DASHBOARD — Phase 7.5
-    // ═══════════════════════════════════════════════════════════════════════════
-    let dashboardData = null;
-    let dashboardDirty = false; // set true when activity mutations occur
-
-    async function loadDashboard() {
-      const loading = document.getElementById('dashboard-loading');
-      const errorDiv = document.getElementById('dashboard-error');
-      const widgets = document.getElementById('dashboard-widgets');
-
-      if (loading) loading.classList.remove('hidden');
-      if (errorDiv) errorDiv.classList.add('hidden');
-      if (widgets) widgets.classList.add('hidden');
-
-      try {
-        const res = await fetch(`/workspace/api/project-dashboard?id=${projectId}`);
-        const json = await res.json();
-
-        if (loading) loading.classList.add('hidden');
-
-        if (!json.success) {
-          showDashboardError(json.error || 'Failed to load dashboard.');
-          return;
-        }
-
-        dashboardData = json.data;
-        dashboardDirty = false;
-        renderDashboard(dashboardData);
-        if (widgets) widgets.classList.remove('hidden');
-        updateLastRefresh();
-      } catch (err) {
-        if (loading) loading.classList.add('hidden');
-        showDashboardError('Network error loading dashboard.');
-      }
-    }
-
-    function showDashboardError(msg) {
-      const errorDiv = document.getElementById('dashboard-error');
-      const errorText = document.getElementById('dashboard-error-text');
-      if (errorDiv) errorDiv.classList.remove('hidden');
-      if (errorText) errorText.textContent = msg;
-    }
-
-    function updateLastRefresh() {
-      const el = document.getElementById('dashboard-last-refresh');
-      if (el) el.textContent = `Last refreshed: ${new Date().toLocaleTimeString()}`;
-    }
-
-    // ─── Main Render Function ─────────────────────────────────────────────────
-    function renderDashboard(data) {
-      renderKpiWidgets(data.kpi, data.velocity);
-      renderProgressChart(data.progress_trend, data.kpi.total_tasks);
-      renderVarianceChart(data.schedule_variance);
-      renderStatusBars(data.activity_summary);
-      renderDepartmentMetrics(data.department_metrics);
-      renderAttentionItems(data.attention_items);
-      renderVelocityBadge(data.velocity);
-    }
-
-    // ─── KPI Widgets (P7-05-02) ───────────────────────────────────────────────
-    function renderKpiWidgets(kpi, velocity) {
-      const grid = document.getElementById('kpi-grid');
-      if (!grid) return;
-
-      const healthColors = { on_track: 'text-success bg-success/10', at_risk: 'text-warning bg-warning/10', delayed: 'text-danger bg-danger/10', completed: 'text-primary bg-primary/10', on_hold: 'text-text-muted bg-text-muted/10' };
-      const healthLabels = { on_track: 'On Track', at_risk: 'At Risk', delayed: 'Delayed', completed: 'Completed', on_hold: 'On Hold' };
-      const healthIcons = { on_track: '✓', at_risk: '⚠', delayed: '✕', completed: '★', on_hold: '⏸' };
-
-      const widgets = [
-        { label: 'Overall Progress', value: `${kpi.progress_percentage}%`, sub: `${kpi.completed_tasks}/${kpi.total_tasks} activities`, color: 'text-primary' },
-        { label: 'Project Health', value: healthLabels[kpi.health] || kpi.health, sub: `${healthIcons[kpi.health] || ''} ${kpi.health}`, color: healthColors[kpi.health] || 'text-text', isHealth: true },
-        { label: 'On-Time', value: `${kpi.on_time_percentage}%`, sub: `${kpi.overdue_tasks} overdue`, color: kpi.on_time_percentage >= 80 ? 'text-success' : kpi.on_time_percentage >= 60 ? 'text-warning' : 'text-danger' },
-        { label: 'Overdue', value: kpi.overdue_tasks.toString(), sub: 'activities past due', color: kpi.overdue_tasks > 0 ? 'text-danger' : 'text-success' },
-        { label: 'Critical Path', value: kpi.critical_path_tasks.toString(), sub: 'activities', color: 'text-primary' },
-        { label: 'Schedule', value: kpi.days_to_deadline !== null ? (kpi.days_to_deadline >= 0 ? `${kpi.days_to_deadline}d left` : `${Math.abs(kpi.days_to_deadline)}d over`) : 'No deadline', sub: velocity.estimated_weeks_remaining !== null ? `~${velocity.estimated_weeks_remaining}w to complete` : 'velocity N/A', color: kpi.days_to_deadline !== null ? (kpi.days_to_deadline >= 0 ? 'text-success' : 'text-danger') : 'text-text-muted' },
-      ];
-
-      grid.innerHTML = widgets.map(w => `
-        <div class="bg-surface-card border border-border rounded-xl p-4 flex flex-col gap-1">
-          <span class="text-xs text-text-muted font-medium">${w.label}</span>
-          <span class="text-lg font-bold ${w.color} ${w.isHealth ? 'text-sm px-2 py-0.5 rounded-full w-fit ' + (healthColors[dashboardData.kpi.health] || '') : ''}">${w.value}</span>
-          <span class="text-xs text-text-muted">${w.sub}</span>
-        </div>
-      `).join('');
-    }
-
-    // ─── Progress Trend Chart (P7-05-03 + P7-05-06) ──────────────────────────
-    function renderProgressChart(trend, totalTasks) {
-      const canvas = document.getElementById('progress-chart');
-      if (!canvas || !canvas.getContext) return;
-
-      const ctx = canvas.getContext('2d');
-      const rect = canvas.parentElement.getBoundingClientRect();
-      canvas.width = rect.width * (window.devicePixelRatio || 1);
-      canvas.height = rect.height * (window.devicePixelRatio || 1);
-      canvas.style.width = rect.width + 'px';
-      canvas.style.height = rect.height + 'px';
-      ctx.scale(window.devicePixelRatio || 1, window.devicePixelRatio || 1);
-
-      const w = rect.width;
-      const h = rect.height;
-      const pad = { top: 10, right: 10, bottom: 25, left: 35 };
-      const chartW = w - pad.left - pad.right;
-      const chartH = h - pad.top - pad.bottom;
-
-      ctx.clearRect(0, 0, w, h);
-
-      if (!trend || trend.length === 0) {
-        ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--text-muted') || '#888';
-        ctx.font = '12px system-ui';
-        ctx.textAlign = 'center';
-        ctx.fillText('No completion data yet', w / 2, h / 2);
-        return;
-      }
-
-      const maxY = Math.max(totalTasks, Math.max(...trend.map(p => p.completed_count)));
-      const textMuted = getComputedStyle(document.body).getPropertyValue('--text-muted') || '#888';
-      const primaryColor = getComputedStyle(document.body).getPropertyValue('--primary') || '#3b82f6';
-
-      // Y-axis labels
-      ctx.fillStyle = textMuted;
-      ctx.font = '10px system-ui';
-      ctx.textAlign = 'right';
-      for (let i = 0; i <= 4; i++) {
-        const y = pad.top + chartH - (i / 4) * chartH;
-        const val = Math.round((i / 4) * maxY);
-        ctx.fillText(val.toString(), pad.left - 5, y + 3);
-        // Grid line
-        ctx.strokeStyle = textMuted + '20';
-        ctx.lineWidth = 0.5;
-        ctx.beginPath();
-        ctx.moveTo(pad.left, y);
-        ctx.lineTo(pad.left + chartW, y);
-        ctx.stroke();
-      }
-
-      // Total tasks line (dashed)
-      const totalY = pad.top + chartH - (totalTasks / maxY) * chartH;
-      ctx.strokeStyle = textMuted + '40';
-      ctx.lineWidth = 1;
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath();
-      ctx.moveTo(pad.left, totalY);
-      ctx.lineTo(pad.left + chartW, totalY);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      // Progress line
-      ctx.strokeStyle = primaryColor;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      trend.forEach((point, i) => {
-        const x = pad.left + (i / Math.max(trend.length - 1, 1)) * chartW;
-        const y = pad.top + chartH - (point.completed_count / maxY) * chartH;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      });
-      ctx.stroke();
-
-      // Fill area under line
-      ctx.globalAlpha = 0.1;
-      ctx.fillStyle = primaryColor;
-      ctx.lineTo(pad.left + chartW, pad.top + chartH);
-      ctx.lineTo(pad.left, pad.top + chartH);
-      ctx.closePath();
-      ctx.fill();
-      ctx.globalAlpha = 1;
-
-      // X-axis labels (first, middle, last)
-      ctx.fillStyle = textMuted;
-      ctx.font = '9px system-ui';
-      ctx.textAlign = 'center';
-      if (trend.length > 0) {
-        ctx.fillText(trend[0].date.slice(5), pad.left, h - 5);
-        if (trend.length > 2) {
-          const mid = Math.floor(trend.length / 2);
-          ctx.fillText(trend[mid].date.slice(5), pad.left + chartW / 2, h - 5);
-        }
-        ctx.fillText(trend[trend.length - 1].date.slice(5), pad.left + chartW, h - 5);
-      }
-    }
-
-    // ─── Schedule Variance Chart (P7-05-04 + P7-05-06) ───────────────────────
-    function renderVarianceChart(variance) {
-      const canvas = document.getElementById('variance-chart');
-      if (!canvas || !canvas.getContext) return;
-
-      const ctx = canvas.getContext('2d');
-      const rect = canvas.parentElement.getBoundingClientRect();
-      canvas.width = rect.width * (window.devicePixelRatio || 1);
-      canvas.height = rect.height * (window.devicePixelRatio || 1);
-      canvas.style.width = rect.width + 'px';
-      canvas.style.height = rect.height + 'px';
-      ctx.scale(window.devicePixelRatio || 1, window.devicePixelRatio || 1);
-
-      const w = rect.width;
-      const h = rect.height;
-      const pad = { top: 20, right: 20, bottom: 30, left: 20 };
-      const chartW = w - pad.left - pad.right;
-      const chartH = h - pad.top - pad.bottom;
-
-      ctx.clearRect(0, 0, w, h);
-
-      const { tasks_early, tasks_on_time, tasks_late } = variance;
-      const total = tasks_early + tasks_on_time + tasks_late;
-
-      if (total === 0) {
-        ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--text-muted') || '#888';
-        ctx.font = '12px system-ui';
-        ctx.textAlign = 'center';
-        ctx.fillText('No completed tasks with schedule data', w / 2, h / 2);
-        return;
-      }
-
-      // Horizontal stacked bar chart
-      const barH = 40;
-      const barY = pad.top + (chartH - barH) / 2;
-      const segments = [
-        { value: tasks_early, color: '#22c55e', label: `Early (${tasks_early})` },
-        { value: tasks_on_time, color: '#3b82f6', label: `On Time (${tasks_on_time})` },
-        { value: tasks_late, color: '#ef4444', label: `Late (${tasks_late})` },
-      ];
-
-      let x = pad.left;
-      segments.forEach(seg => {
-        const segW = (seg.value / total) * chartW;
-        if (segW > 0) {
-          ctx.fillStyle = seg.color;
-          ctx.beginPath();
-          ctx.roundRect(x, barY, Math.max(segW - 1, 2), barH, 4);
-          ctx.fill();
-
-          // Label inside bar if wide enough
-          if (segW > 50) {
-            ctx.fillStyle = '#fff';
-            ctx.font = 'bold 11px system-ui';
-            ctx.textAlign = 'center';
-            ctx.fillText(seg.value.toString(), x + segW / 2, barY + barH / 2 + 4);
-          }
-          x += segW;
-        }
-      });
-
-      // Legend below
-      ctx.font = '10px system-ui';
-      ctx.textAlign = 'center';
-      const legendY = barY + barH + 20;
-      const legendSpacing = chartW / 3;
-      segments.forEach((seg, i) => {
-        const lx = pad.left + legendSpacing * i + legendSpacing / 2;
-        ctx.fillStyle = seg.color;
-        ctx.fillRect(lx - 30, legendY - 4, 8, 8);
-        ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--text-muted') || '#888';
-        ctx.textAlign = 'left';
-        ctx.fillText(seg.label, lx - 18, legendY + 3);
-      });
-
-      // Update variance badge
-      const badge = document.getElementById('variance-badge');
-      if (badge) {
-        const avgDelay = variance.average_task_delay_days;
-        if (avgDelay > 0) {
-          badge.textContent = `Avg ${avgDelay}d late`;
-          badge.className = 'text-xs px-2 py-0.5 rounded-full bg-danger/10 text-danger';
-        } else if (avgDelay < 0) {
-          badge.textContent = `Avg ${Math.abs(avgDelay)}d early`;
-          badge.className = 'text-xs px-2 py-0.5 rounded-full bg-success/10 text-success';
-        } else {
-          badge.textContent = 'On Time';
-          badge.className = 'text-xs px-2 py-0.5 rounded-full bg-success/10 text-success';
-        }
-      }
-
-      // Variance stats
-      const stats = document.getElementById('variance-stats');
-      if (stats) {
-        stats.innerHTML = `
-          <div><span class="block text-lg font-bold text-success">${tasks_early}</span><span class="text-text-muted">Early</span></div>
-          <div><span class="block text-lg font-bold text-primary">${tasks_on_time}</span><span class="text-text-muted">On Time</span></div>
-          <div><span class="block text-lg font-bold text-danger">${tasks_late}</span><span class="text-text-muted">Late</span></div>
-        `;
-      }
-    }
-
-    // ─── Activity Status Bars (P7-05-05) ─────────────────────────────────────
-    function renderStatusBars(summary) {
-      const container = document.getElementById('status-chart-container');
-      if (!container) return;
-
-      const statuses = [
-        { key: 'completed', label: 'Completed', color: 'bg-success', textColor: 'text-success' },
-        { key: 'in_progress', label: 'In Progress', color: 'bg-primary', textColor: 'text-primary' },
-        { key: 'not_started', label: 'Not Started', color: 'bg-text-muted/40', textColor: 'text-text-muted' },
-        { key: 'blocked', label: 'Blocked', color: 'bg-danger', textColor: 'text-danger' },
-        { key: 'skipped', label: 'Skipped', color: 'bg-text-muted/20', textColor: 'text-text-muted' },
-      ];
-
-      const total = summary.total || 1;
-
-      container.innerHTML = statuses.map(s => {
-        const count = summary.by_status[s.key] || 0;
-        const pct = Math.round((count / total) * 100);
-        return `
-          <div class="flex items-center gap-3">
-            <span class="text-xs w-20 text-text-muted shrink-0">${s.label}</span>
-            <div class="flex-1 h-5 bg-surface-elevated rounded-full overflow-hidden relative">
-              <div class="${s.color} h-full rounded-full transition-all duration-500" style="width: ${pct}%"></div>
-            </div>
-            <span class="text-xs font-medium ${s.textColor} w-14 text-right">${count} (${pct}%)</span>
-          </div>
-        `;
-      }).join('');
-    }
-
-    // ─── Department Performance (P7-05-05) ───────────────────────────────────
-    function renderDepartmentMetrics(metrics) {
-      const container = document.getElementById('department-metrics-container');
-      if (!container) return;
-
-      if (!metrics || metrics.length === 0) {
-        container.innerHTML = '<p class="text-sm text-text-muted text-center py-4">No department assignments found.</p>';
-        return;
-      }
-
-      container.innerHTML = metrics.map(dept => {
-        const pct = dept.completion_percentage;
-        const barColor = dept.overdue > 0 ? 'bg-danger' : pct === 100 ? 'bg-success' : 'bg-primary';
-        return `
-          <div class="flex items-center gap-3 py-1">
-            <div class="flex-1 min-w-0">
-              <div class="flex items-center justify-between mb-1">
-                <span class="text-xs font-medium text-text truncate">${dept.department_name}</span>
-                <span class="text-xs text-text-muted shrink-0 ml-2">${dept.completed}/${dept.total_activities}</span>
-              </div>
-              <div class="h-2 bg-surface-elevated rounded-full overflow-hidden">
-                <div class="${barColor} h-full rounded-full transition-all duration-500" style="width: ${pct}%"></div>
-              </div>
-              <div class="flex gap-2 mt-1 text-[10px] text-text-muted">
-                ${dept.in_progress > 0 ? `<span>${dept.in_progress} active</span>` : ''}
-                ${dept.blocked > 0 ? `<span class="text-danger">${dept.blocked} blocked</span>` : ''}
-                ${dept.overdue > 0 ? `<span class="text-danger">${dept.overdue} overdue</span>` : ''}
-              </div>
-            </div>
-            <span class="text-sm font-bold ${pct === 100 ? 'text-success' : dept.overdue > 0 ? 'text-danger' : 'text-text'} w-10 text-right">${pct}%</span>
-          </div>
-        `;
-      }).join('');
-    }
-
-    // ─── Attention Required (P7-05-01) ───────────────────────────────────────
-    function renderAttentionItems(items) {
-      const container = document.getElementById('attention-items-container');
-      const countBadge = document.getElementById('attention-count');
-      const emptyMsg = document.getElementById('attention-empty');
-
-      if (countBadge) countBadge.textContent = items.length.toString();
-
-      if (!items || items.length === 0) {
-        if (emptyMsg) emptyMsg.classList.remove('hidden');
-        if (container) container.querySelectorAll('.attention-item').forEach(el => el.remove());
-        return;
-      }
-
-      if (emptyMsg) emptyMsg.classList.add('hidden');
-
-      const typeIcons = {
-        overdue: '<svg class="w-4 h-4 text-danger shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>',
-        blocked: '<svg class="w-4 h-4 text-danger shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/></svg>',
-        unassigned: '<svg class="w-4 h-4 text-warning shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>',
-        critical_at_risk: '<svg class="w-4 h-4 text-danger shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>',
-      };
-
-      const severityColors = { high: 'border-l-danger', medium: 'border-l-warning', low: 'border-l-text-muted' };
-
-      // Remove old items
-      container.querySelectorAll('.attention-item').forEach(el => el.remove());
-
-      const html = items.map(item => `
-        <div class="attention-item flex items-start gap-3 p-3 border-l-2 ${severityColors[item.severity] || ''} bg-surface-elevated/30 rounded-r-lg mb-2 cursor-pointer hover:bg-surface-elevated/60 transition-colors" data-task-id="${item.task_id}">
-          ${typeIcons[item.attention_type] || ''}
-          <div class="flex-1 min-w-0">
-            <div class="flex items-center gap-2">
-              <span class="text-xs font-mono text-text-muted">${item.task_code}</span>
-              <span class="text-sm font-medium text-text truncate">${item.task_name}</span>
-            </div>
-            <p class="text-xs text-text-muted mt-0.5">${item.description}${item.days_overdue ? ` (${item.days_overdue} days)` : ''}</p>
-            ${item.assigned_department ? `<span class="text-[10px] text-text-muted mt-1 inline-block">${item.assigned_department}</span>` : ''}
-          </div>
-          <span class="text-[10px] px-1.5 py-0.5 rounded ${item.attention_type === 'overdue' ? 'bg-danger/10 text-danger' : item.attention_type === 'blocked' ? 'bg-danger/10 text-danger' : item.attention_type === 'unassigned' ? 'bg-warning/10 text-warning' : 'bg-danger/10 text-danger'}">${item.attention_type.replace('_', ' ')}</span>
-        </div>
-      `).join('');
-
-      // Insert before the empty message
-      if (emptyMsg) emptyMsg.insertAdjacentHTML('beforebegin', html);
-      else container.innerHTML = html;
-
-      // Click handler: open activity drawer
-      container.querySelectorAll('.attention-item').forEach(el => {
-        el.addEventListener('click', () => {
-          const taskId = el.dataset.taskId;
-          if (taskId && typeof openActivityDrawer === 'function') {
-            openActivityDrawer(taskId);
-          } else if (taskId) {
-            // Fallback: switch to Activities tab and highlight
-            window.location.hash = 'activities';
-          }
-        });
-      });
-    }
-
-    // ─── Velocity Badge (P7-05-03) ───────────────────────────────────────────
-    function renderVelocityBadge(velocity) {
-      const badge = document.getElementById('velocity-badge');
-      if (!badge) return;
-
-      if (velocity.average_per_week > 0) {
-        badge.innerHTML = `
-          <span class="px-2 py-0.5 rounded-full bg-primary/10 text-primary">${velocity.average_per_week}/wk avg</span>
-          <span>${velocity.completed_last_7_days} this week</span>
-        `;
-      } else {
-        badge.innerHTML = '<span>No velocity data yet</span>';
-      }
-    }
-
-    // ─── Live Refresh Mechanism ──────────────────────────────────────────────
-    // Marks dashboard as dirty when activity mutations occur.
-    // On tab re-activation, refreshes dashboard data.
-    function markDashboardDirty() {
-      dashboardDirty = true;
-    }
-
-    // Patch into the existing tab activation — refresh dashboard when returning
-    const origActivateTab = (function() {
-      // Store reference to detect re-activation of dashboard tab
-      let lastActiveTab = window.location.hash.slice(1) || 'overview';
-
-      document.addEventListener('visibilitychange', () => {
-        if (!document.hidden && dashboardDirty && lastActiveTab === 'dashboard') {
-          refreshDashboard();
-        }
-      });
-
-      // Listen for custom event from activity mutations
-      document.addEventListener('activity-mutated', () => {
-        markDashboardDirty();
-        // If dashboard is currently visible, refresh immediately
-        const panel = document.getElementById('tab-panel-dashboard');
-        if (panel && !panel.classList.contains('hidden')) {
-          refreshDashboard();
-        }
-      });
-
-      return lastActiveTab;
-    })();
-
-    async function refreshDashboard() {
-      if (!dashboardData) return; // Never loaded yet
-      try {
-        const res = await fetch(`/workspace/api/project-dashboard?id=${projectId}`);
-        const json = await res.json();
-        if (json.success) {
-          dashboardData = json.data;
-          dashboardDirty = false;
-          renderDashboard(dashboardData);
-          updateLastRefresh();
-        }
-      } catch { /* silently fail on refresh */ }
-    }
-
-    // Manual refresh button
-    document.getElementById('dashboard-refresh-btn')?.addEventListener('click', () => {
-      refreshDashboard();
-    });
-
-    // Retry button
-    document.getElementById('dashboard-retry-btn')?.addEventListener('click', () => {
-      dashboardLoaded = false;
-      loadDashboard();
-    });
-
-    // ─── Dispatch activity-mutated event from existing mutation handlers ──────
-    // Patch the existing activity update flows to emit custom event
-    (function patchActivityMutations() {
-      // Override fetch to detect activity mutations
-      const originalFetch = window.fetch;
-      window.fetch = function(...args) {
-        const result = originalFetch.apply(this, args);
-        result.then(response => {
-          const url = typeof args[0] === 'string' ? args[0] : args[0]?.url || '';
-          if ((url.includes('/workspace/api/project-activities') || url.includes('/workspace/api/activity-planning')) && args[1]?.method === 'POST') {
-            // Activity mutation detected — mark dashboard dirty
-            setTimeout(() => document.dispatchEvent(new CustomEvent('activity-mutated')), 200);
-          }
-        }).catch(() => {});
-        return result;
-      };
-    })();
-
-    // ─── Activity Mutated Event Dispatcher ────────────────────────────────────
-    function dispatchActivityMutated() {
-      document.dispatchEvent(new CustomEvent('activity-mutated'));
-    }
-
     // ─── Add Activity Modal ──────────────────────────────────────────────────
     (function initAddActivity() {
       const addBtn = document.getElementById('add-activity-btn');
