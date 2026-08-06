@@ -261,7 +261,6 @@ if (Astro.request.method === 'POST') {
     if (rfq.status === 'quote_ready' && fields.status === 'quote_sent') {
       const missingFields: string[] = [];
       if (!rfq.quoted_price) missingFields.push('Quoted Price Per Piece');
-      if (!rfq.total_quote_value) missingFields.push('Total Quote Value');
       if (missingFields.length > 0) {
         return Astro.redirect(`/workspace/rfqs/${rfqId}?fill_commercial=1&error=${encodeURIComponent('Please complete required fields: ' + missingFields.join(', '))}#commercial-quotation`);
       }
@@ -385,10 +384,13 @@ if (Astro.request.method === 'POST') {
       if (permStatus === 'quote_ready' && newStatus === 'quote_sent') {
         const missing: string[] = [];
         if (!rfq.quoted_price) missing.push('Quoted Price Per Piece');
-        if (!rfq.total_quote_value) missing.push('Total Quote Value');
         if (missing.length > 0) {
           return Astro.redirect(`/workspace/rfqs/${rfqId}?fill_commercial=1&error=${encodeURIComponent('Please complete required fields: ' + missing.join(', '))}#commercial-quotation`);
         }
+        // Auto-set customer_submission_date and quote_submitted_at on successful submission
+        const submissionTs = new Date().toISOString().replace('T', ' ').slice(0, 19);
+        await db.prepare("UPDATE rfqs SET quote_submitted_at = ?, customer_submission_date = ?, updated_at = ? WHERE id = ? AND company_id = ?")
+          .bind(submissionTs, submissionTs, submissionTs, rfqId, user.company_id).run();
       }
       // PD Consolidation → Customer Pricing: validate all parallel reviews complete + min 1 consolidation document
       // Guard matches both legacy status codes AND dynamic department slugs
@@ -791,73 +793,69 @@ if (Astro.request.method === 'POST') {
   }
 
   if (action === 'update_commercial') {
+    // Redesigned: only quoted_price, win_probability, commercial_remarks + components
+    // Removed: total_quote_value (calculated), customer_submission_date (auto on submit),
+    //          expected_award_date (removed), quotation_reference, process-specific costs
     const quoted_price = parseFloat(form.get('quoted_price')?.toString() || '0') || null;
-    const total_quote_value = parseFloat(form.get('total_quote_value')?.toString() || '0') || null;
-    const quotation_reference = form.get('quotation_reference')?.toString().trim() || null;
-    const customer_submission_date = form.get('customer_submission_date')?.toString() || null;
     const win_probability = parseInt(form.get('win_probability')?.toString() || '') || null;
-    const expected_award_date = form.get('expected_award_date')?.toString() || null;
     const commercial_remarks = form.get('commercial_remarks')?.toString().trim() || null;
-    // Process-specific cost fields
-    const press_tool_cost = parseFloat(form.get('press_tool_cost')?.toString() || '0') || null;
-    const prototype_cost = parseFloat(form.get('prototype_cost')?.toString() || '0') || null;
-    const development_cost = parseFloat(form.get('development_cost')?.toString() || '0') || null;
-    const mold_cost = parseFloat(form.get('mold_cost')?.toString() || '0') || null;
-    const hot_runner_cost = parseFloat(form.get('hot_runner_cost')?.toString() || '0') || null;
-    const prototype_mold_cost = parseFloat(form.get('prototype_mold_cost')?.toString() || '0') || null;
-    const fixture_cost = parseFloat(form.get('fixture_cost')?.toString() || '0') || null;
-    const cnc_programming_cost = parseFloat(form.get('cnc_programming_cost')?.toString() || '0') || null;
-    const jig_fixture_cost = parseFloat(form.get('jig_fixture_cost')?.toString() || '0') || null;
 
-    // --- DATE VALIDATION: Enforce chronological business rules ---
-    const dateValidation = validateCommercialDates({
-      rfq_received_date: rfq.rfq_received_date,
-      customer_submission_date,
-      expected_award_date,
-    });
-    if (!dateValidation.valid) {
-      const errorMsg = formatValidationErrors(dateValidation.errors);
-      return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent(errorMsg)}`);
+    // Validate quoted_price
+    if (quoted_price !== null && quoted_price < 0) {
+      return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('Quoted Price Per Unit must be non-negative.')}`);
     }
-    // --- END DATE VALIDATION ---
 
-    try {
-      await db.prepare(`UPDATE rfqs SET quoted_price=?, total_quote_value=?, quotation_reference=?, customer_submission_date=?, win_probability=?, expected_award_date=?, commercial_remarks=?, press_tool_cost=?, prototype_cost=?, development_cost=?, mold_cost=?, hot_runner_cost=?, prototype_mold_cost=?, fixture_cost=?, cnc_programming_cost=?, jig_fixture_cost=?, updated_at=datetime('now') WHERE id=? AND company_id=?`)
-        .bind(quoted_price, total_quote_value, quotation_reference, customer_submission_date, win_probability, expected_award_date, commercial_remarks, press_tool_cost, prototype_cost, development_cost, mold_cost, hot_runner_cost, prototype_mold_cost, fixture_cost, cnc_programming_cost, jig_fixture_cost, rfqId, user.company_id).run();
-    } catch (_) {
-      // Fallback: only update columns from earlier migrations
-      try {
-        await db.prepare(`UPDATE rfqs SET quoted_price=?, win_probability=?, expected_award_date=?, commercial_remarks=?, updated_at=datetime('now') WHERE id=? AND company_id=?`)
-          .bind(quoted_price, win_probability, expected_award_date, commercial_remarks, rfqId, user.company_id).run();
-      } catch (_2) {
-        await db.prepare(`UPDATE rfqs SET win_probability=?, expected_award_date=?, updated_at=datetime('now') WHERE id=? AND company_id=?`)
-          .bind(win_probability, expected_award_date, rfqId, user.company_id).run();
+    // Parse components from form
+    const componentNames = form.getAll('component_name[]').map(v => v.toString().trim());
+    const componentAmounts = form.getAll('component_amount[]').map(v => parseFloat(v.toString()) || 0);
+    const components: Array<{ name: string; amount: number }> = [];
+    for (let i = 0; i < componentNames.length; i++) {
+      const name = componentNames[i];
+      const amount = componentAmounts[i] ?? 0;
+      if (!name) continue; // skip blank rows
+      if (amount < 0) {
+        return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent(`Component "${name}": amount must be non-negative.`)}`);
       }
+      components.push({ name, amount });
     }
 
-    // Handle quotation PDF upload
-    const pdfFile = form.get('quotation_pdf') as File | null;
-    if (pdfFile && pdfFile.size > 0) {
-      const bucket = (Astro.locals as any).runtime?.env?.ATTACHMENTS;
-      if (bucket) {
-        const storageKey = `rfqs/${rfqId}/quotation/${pdfFile.name}`;
-        await bucket.put(storageKey, await pdfFile.arrayBuffer(), { httpMetadata: { contentType: pdfFile.type } });
-        // Remove previous quotation attachment if exists
-        const prev = await db.prepare("SELECT id FROM rfq_attachments WHERE rfq_id = ? AND user_id = ? AND category = 'quotation'").bind(rfqId, user.id).first<any>();
-        if (prev) {
-          await db.prepare("DELETE FROM rfq_attachments WHERE id = ?").bind(prev.id).run();
-        }
-        await db.prepare("INSERT INTO rfq_attachments (id, rfq_id, user_id, file_name, file_size, file_type, storage_key, category) VALUES (?, ?, ?, ?, ?, ?, ?, 'quotation')")
-          .bind(crypto.randomUUID(), rfqId, user.id, pdfFile.name, pdfFile.size, pdfFile.type, storageKey).run();
-        await db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'field_changed', 'rfq', ?, ?)")
-          .bind(crypto.randomUUID(), user.id, rfqId, 'Quotation PDF uploaded').run();
-      }
+    const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
+
+    // Update core commercial fields on rfqs
+    await db.prepare(
+      `UPDATE rfqs SET quoted_price = ?, win_probability = ?, commercial_remarks = ?, updated_at = ? WHERE id = ? AND company_id = ?`
+    ).bind(quoted_price, win_probability, commercial_remarks, ts, rfqId, user.company_id).run();
+
+    // Replace components (non-revision scoped)
+    await db.prepare(
+      `DELETE FROM rfq_quote_components WHERE rfq_id = ? AND company_id = ? AND revision_id IS NULL`
+    ).bind(rfqId, user.company_id).run();
+
+    for (let i = 0; i < components.length; i++) {
+      const c = components[i];
+      await db.prepare(
+        `INSERT INTO rfq_quote_components (id, company_id, rfq_id, revision_id, component_name, amount, sort_order, created_at, updated_at)
+         VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?)`
+      ).bind(crypto.randomUUID(), user.company_id, rfqId, c.name, c.amount, i, ts, ts).run();
     }
 
-    // NOTE: Save Draft must NOT create workflow timeline entries.
-    // Only the Submit Quote action (which triggers a workflow transition) creates timeline entries.
-    // "Commercial information completed" was previously logged here — removed per timeline cleanup.
+    // Recalculate total_quote_value for backward compatibility
+    const { results: volumes } = await db.prepare(
+      `SELECT volume FROM rfq_program_volumes WHERE rfq_id = ?`
+    ).bind(rfqId).all<{ volume: number }>();
 
+    const totalProgramVolume = (volumes || []).reduce((sum: number, v: any) => sum + (v.volume || 0), 0);
+    const estimatedProgramRevenue = (quoted_price || 0) * totalProgramVolume;
+    const additionalComponentsTotal = components.reduce((sum, c) => sum + c.amount, 0);
+    const estimatedTotalProgramValue = estimatedProgramRevenue + additionalComponentsTotal;
+
+    if (quoted_price !== null && quoted_price > 0) {
+      await db.prepare(
+        `UPDATE rfqs SET total_quote_value = ?, estimated_value = ?, updated_at = ? WHERE id = ? AND company_id = ?`
+      ).bind(estimatedTotalProgramValue, estimatedTotalProgramValue, ts, rfqId, user.company_id).run();
+    }
+
+    // NOTE: Save Draft must NOT create workflow timeline entries or set customer_submission_date.
     return Astro.redirect(`/workspace/rfqs/${rfqId}?saved=1`);
   }
 
@@ -865,11 +863,15 @@ if (Astro.request.method === 'POST') {
     // Validate mandatory commercial fields
     const missing: string[] = [];
     if (!rfq.quoted_price) missing.push('Quoted Price Per Piece');
-    if (!rfq.total_quote_value) missing.push('Total Quote Value');
 
     if (missing.length > 0) {
       return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('Cannot send quotation. Missing: ' + missing.join(', '))}`);
     }
+
+    // Auto-set submission date
+    const sendTs = new Date().toISOString().replace('T', ' ').slice(0, 19);
+    await db.prepare("UPDATE rfqs SET quote_submitted_at = ?, customer_submission_date = ?, updated_at = ? WHERE id = ? AND company_id = ?")
+      .bind(sendTs, sendTs, sendTs, rfqId, user.company_id).run();
 
     // Transition to quote_sent
     await db.prepare("UPDATE rfqs SET status = 'quote_sent', updated_at = datetime('now') WHERE id = ? AND company_id = ?").bind(rfqId, user.company_id).run();
@@ -1889,112 +1891,91 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
 
           {/* SECTION 1: Commercial & Quotation */}
           <div class="bg-surface-card border border-border rounded-xl">
-          {/* STATE: Draft saved — show compact summary */}
-          {rfq.quoted_price ? (
+          {/* STATE: Always show the unified form — loaded dynamically via JS */}
           <div>
             <div class="p-4 border-b border-border flex items-center justify-between">
               <h2 class="heading-2-workspace flex items-center gap-2">
                 📋 Commercial & Quotation
-                <span class="text-xs px-2 py-0.5 rounded-full bg-success/10 text-success font-medium">✓ Draft Saved</span>
+                {rfq.quoted_price
+                  ? <span class="text-xs px-2 py-0.5 rounded-full bg-success/10 text-success font-medium">✓ Draft Saved</span>
+                  : <span class="text-xs px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 font-medium">Pending</span>
+                }
               </h2>
             </div>
-            {/* Summary Card */}
-            <div id="commercial-summary-qp" class="p-4">
-              <dl class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 text-sm">
-                <div><dt class="text-text-muted text-xs">Quoted Price Per Piece</dt><dd class="mt-0.5 font-semibold">₹{Number(rfq.quoted_price).toLocaleString('en-IN')}</dd></div>
-                <div><dt class="text-text-muted text-xs">Total Quote Value</dt><dd class="mt-0.5 font-semibold">₹{Number(rfq.total_quote_value).toLocaleString('en-IN')}</dd></div>
-                <div><dt class="text-text-muted text-xs">Customer Submission Date</dt><dd class="mt-0.5">{rfq.customer_submission_date ? new Date(rfq.customer_submission_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</dd></div>
-                <div><dt class="text-text-muted text-xs">Expected Award Date</dt><dd class="mt-0.5">{rfq.expected_award_date ? new Date(rfq.expected_award_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</dd></div>
-                <div><dt class="text-text-muted text-xs">Win Probability</dt><dd class="mt-0.5">{rfq.win_probability != null ? `${rfq.win_probability}%` : '—'}</dd></div>
-                {rfq.commercial_remarks && <div class="sm:col-span-2 lg:col-span-3"><dt class="text-text-muted text-xs">Commercial Remarks</dt><dd class="mt-0.5 text-xs whitespace-pre-wrap">{rfq.commercial_remarks}</dd></div>}
-              </dl>
-              <div class="flex items-center gap-3 mt-4 pt-3 border-t border-border">
-                <button type="button" id="btn-edit-commercial-qp" class="px-4 py-2 border border-border text-text-muted rounded-lg text-xs font-medium hover:bg-surface-elevated transition-colors">Edit Commercial Details</button>
-              </div>
-            </div>
-            {/* Edit Form (hidden, toggled by Edit button) */}
-            <form id="commercial-edit-form-qp" method="POST" class="hidden p-4 border-t border-border space-y-4">
-              <input type="hidden" name="action" value="update_commercial" />
-              <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-1">Quoted Price Per Piece (₹) <span class="text-danger">*</span></label>
-                  <input type="number" step="0.01" name="quoted_price" value={rfq.quoted_price || ''} placeholder="e.g. 450.00" required class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
-                </div>
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-1">Total Quote Value (₹) <span class="text-danger">*</span></label>
-                  <input type="number" step="0.01" name="total_quote_value" value={rfq.total_quote_value || ''} placeholder="e.g. 2000000" required class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
-                </div>
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-1">Customer Submission Date</label>
-                  <input type="date" name="customer_submission_date" value={rfq.customer_submission_date || ''} class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
-                </div>
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-1">Expected Award Date</label>
-                  <input type="date" name="expected_award_date" value={rfq.expected_award_date || ''} class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
-                </div>
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-1">Win Probability (%)</label>
-                  <input type="number" min="0" max="100" name="win_probability" value={rfq.win_probability || ''} placeholder="0-100" class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
-                </div>
-              </div>
-              <div>
-                <label class="block text-xs font-medium text-text-muted mb-1">Commercial Remarks</label>
-                <textarea name="commercial_remarks" rows="2" placeholder="Any notes for the quotation..." class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors resize-none">{rfq.commercial_remarks || ''}</textarea>
-              </div>
-              <div class="flex items-center gap-3 pt-2">
-                <button type="submit" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Save Draft</button>
-                <button type="button" id="btn-cancel-commercial-qp" class="px-4 py-2 border border-border text-text-muted rounded-lg text-xs font-medium hover:bg-surface-elevated transition-colors">Cancel</button>
-              </div>
-            </form>
-          </div>
-          ) : (
-          /* STATE: No data saved — show editable form */
-          <div>
-            <div class="p-4 border-b border-border">
-              <h2 class="heading-2-workspace flex items-center gap-2">
-                📋 Commercial & Quotation
-                <span class="text-xs px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 font-medium">Pending</span>
-              </h2>
-              <p class="text-xs text-text-muted mt-1">Fill mandatory fields marked with * before submitting the quote.</p>
-            </div>
-            <form method="POST" class="p-4 space-y-4">
-              <input type="hidden" name="action" value="update_commercial" />
-              <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-1">Quoted Price Per Piece (₹) <span class="text-danger">*</span></label>
-                  <input type="number" step="0.01" name="quoted_price" value={rfq.quoted_price || ''} placeholder="e.g. 450.00" required class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
-                </div>
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-1">Total Quote Value (₹) <span class="text-danger">*</span></label>
-                  <input type="number" step="0.01" name="total_quote_value" value={rfq.total_quote_value || ''} placeholder="e.g. 2000000" required class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
-                </div>
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-1">Customer Submission Date</label>
-                  <input type="date" name="customer_submission_date" value={rfq.customer_submission_date || ''} class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
-                </div>
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-1">Expected Award Date</label>
-                  <input type="date" name="expected_award_date" value={rfq.expected_award_date || ''} class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
-                </div>
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-1">Win Probability (%)</label>
-                  <input type="number" min="0" max="100" name="win_probability" value={rfq.win_probability || ''} placeholder="0-100" class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
-                </div>
-              </div>
-              <div>
-                <label class="block text-xs font-medium text-text-muted mb-1">Commercial Remarks</label>
-                <textarea name="commercial_remarks" rows="2" placeholder="Any notes for the quotation..." class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors resize-none">{rfq.commercial_remarks || ''}</textarea>
-              </div>
-              <div class="flex items-center gap-3 pt-2">
-                <button type="submit" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Save Draft</button>
-                <span class="text-xs text-text-muted">Save first, then submit the quote.</span>
-              </div>
-            </form>
-          </div>
-          )}
-        </div>
+            <div id="commercial-quotation-form" class="p-4" data-rfq-id={rfqId} data-quantity-unit={rfq.quantity_unit || 'pieces'}>
+              <form method="POST" class="space-y-5">
+                <input type="hidden" name="action" value="update_commercial" />
 
-          {/* SECTION 2: Customer Pricing Documents */}
+                {/* Quoted Price Per Unit */}
+                <div class="max-w-xs">
+                  <label class="block text-xs font-medium text-text-muted mb-1">Quoted Price Per Unit <span class="text-danger">*</span></label>
+                  <div class="flex items-center gap-2">
+                    <div class="relative flex-1">
+                      <span class="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted text-sm">₹</span>
+                      <input type="number" step="0.01" min="0" name="quoted_price" id="cq-quoted-price" value={rfq.quoted_price || ''} placeholder="e.g. 450.00" required class="w-full pl-7 pr-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+                    </div>
+                    <span class="text-xs text-text-muted whitespace-nowrap">/ {rfq.quantity_unit === 'kg' ? 'Kg' : rfq.quantity_unit === 'tons' ? 'Ton' : rfq.quantity_unit === 'meters' ? 'Mtr' : 'Pc'}</span>
+                  </div>
+                </div>
+
+                {/* Total Program Volume (read-only, calculated from Yearly Volume Planning) */}
+                <div class="p-3 bg-surface-elevated rounded-lg border border-border/50">
+                  <div class="flex items-center justify-between">
+                    <div>
+                      <dt class="text-xs text-text-muted">Total Program Volume</dt>
+                      <dd class="text-lg font-semibold mt-0.5" id="cq-total-volume">—</dd>
+                    </div>
+                    <span class="text-[10px] text-text-muted bg-surface-card px-2 py-0.5 rounded">Calculated from Yearly Volume Planning</span>
+                  </div>
+                </div>
+
+                {/* Additional Quote Components */}
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-2">Additional Quote Components</label>
+                  <div id="cq-components-list" class="space-y-2">
+                    {/* Dynamic rows inserted by JS */}
+                  </div>
+                  <button type="button" id="cq-add-component" class="mt-2 px-3 py-1.5 text-xs text-primary border border-primary/30 rounded-lg hover:bg-primary/5 transition-colors">+ Add Component</button>
+                </div>
+
+                {/* Calculated Totals (read-only) */}
+                <div class="p-3 bg-surface-elevated rounded-lg border border-border/50 space-y-2">
+                  <div class="flex items-center justify-between text-sm">
+                    <span class="text-text-muted">Additional Components Total</span>
+                    <span class="font-medium" id="cq-components-total">₹0</span>
+                  </div>
+                  <div class="border-t border-border/50 pt-2 flex items-center justify-between text-sm">
+                    <span class="text-text-muted">Estimated Program Revenue</span>
+                    <span class="font-semibold" id="cq-program-revenue">₹0</span>
+                  </div>
+                  <div class="flex items-center justify-between text-sm">
+                    <span class="text-text-muted font-medium">Estimated Total Program Value</span>
+                    <span class="font-bold text-primary" id="cq-total-program-value">₹0</span>
+                  </div>
+                </div>
+
+                {/* Win Probability */}
+                <div class="max-w-xs">
+                  <label class="block text-xs font-medium text-text-muted mb-1">Win Probability (%)</label>
+                  <input type="number" min="0" max="100" name="win_probability" value={rfq.win_probability || ''} placeholder="0-100" class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
+                </div>
+
+                {/* Commercial Remarks */}
+                <div>
+                  <label class="block text-xs font-medium text-text-muted mb-1">Commercial Remarks</label>
+                  <textarea name="commercial_remarks" rows="2" placeholder="Any notes for the quotation..." class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors resize-none">{rfq.commercial_remarks || ''}</textarea>
+                </div>
+
+                {/* Save Draft Button */}
+                <div class="flex items-center gap-3 pt-2">
+                  <button type="submit" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Save Draft</button>
+                  <span class="text-xs text-text-muted">Save first, then submit the quote.</span>
+                  <span id="cq-save-status" class="text-[10px] text-text-muted ml-auto"></span>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
           <div class="bg-surface-card border border-border rounded-xl p-4">
             <h2 class="heading-2-workspace flex items-center gap-2 mb-3">
               <svg class="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
@@ -2101,13 +2082,13 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
           </div>
           <div class="p-4">
             <dl class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 text-sm">
-              <div><dt class="text-text-muted text-xs">Quoted Price Per Piece</dt><dd class="mt-0.5 font-medium">{rfq.quoted_price ? `₹${Number(rfq.quoted_price).toLocaleString('en-IN')}` : '—'}</dd></div>
-              <div><dt class="text-text-muted text-xs">Total Quote Value</dt><dd class="mt-0.5 font-medium">{rfq.total_quote_value ? `₹${Number(rfq.total_quote_value).toLocaleString('en-IN')}` : '—'}</dd></div>
-              <div><dt class="text-text-muted text-xs">Customer Submission Date</dt><dd class="mt-0.5">{rfq.customer_submission_date ? new Date(rfq.customer_submission_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</dd></div>
-              <div><dt class="text-text-muted text-xs">Expected Award Date</dt><dd class="mt-0.5">{rfq.expected_award_date ? new Date(rfq.expected_award_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</dd></div>
+              <div><dt class="text-text-muted text-xs">Quoted Price Per Unit</dt><dd class="mt-0.5 font-medium">{rfq.quoted_price ? `₹${Number(rfq.quoted_price).toLocaleString('en-IN')} / ${rfq.quantity_unit === 'kg' ? 'Kg' : rfq.quantity_unit === 'tons' ? 'Ton' : 'Pc'}` : '—'}</dd></div>
               <div><dt class="text-text-muted text-xs">Win Probability</dt><dd class="mt-0.5">{rfq.win_probability != null ? `${rfq.win_probability}%` : '—'}</dd></div>
+              <div><dt class="text-text-muted text-xs">Customer Submission Date</dt><dd class="mt-0.5">{(rfq.quote_submitted_at || rfq.customer_submission_date) ? new Date(rfq.quote_submitted_at || rfq.customer_submission_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}</dd></div>
               {rfq.commercial_remarks && <div class="sm:col-span-2 lg:col-span-3"><dt class="text-text-muted text-xs">Commercial Remarks</dt><dd class="mt-0.5 text-xs whitespace-pre-wrap">{rfq.commercial_remarks}</dd></div>}
             </dl>
+            {/* Dynamic totals loaded via JS */}
+            <div id="commercial-quotation-view" class="mt-3 pt-3 border-t border-border/50" data-rfq-id={rfqId}></div>
           </div>
         </div>
         ) : null}
@@ -2604,366 +2585,6 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
         <script src="/dept-review-ui.js?v=20260720b" defer></script>
         )}
 
-        <!-- Legacy per-department sections (feature flag OFF) -->
-
-        <!-- Manufacturing Engineering Review Documents (shown to MFG ENG and all viewers during/after parallel review) -->
-        {!isDynamic && isDeptReviewer && userAccessType === 'manufacturing_engineering' && myDeptTask && myDeptTask.status !== 'completed' && (
-        <div class="bg-surface-card border border-border rounded-xl mb-4 mt-4 overflow-hidden" id="mfg-review-docs-section" data-rfq-id={rfqId} data-can-edit="true">
-          <!-- Collapsible Header -->
-          <button type="button" id="mfg-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
-            <div class="flex items-center gap-2">
-              <svg id="mfg-review-chevron" class="w-4 h-4 text-text-muted transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
-              <svg class="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-              <span class="text-sm font-semibold text-text-primary">Manufacturing Engineering Documents</span>
-            </div>
-            <div class="flex items-center gap-3">
-              <span id="mfg-review-header-stats" class="text-[11px] text-text-muted"></span>
-              <span id="mfg-review-header-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-semibold"></span>
-            </div>
-          </button>
-
-          <!-- Collapsed Summary (visible when collapsed) -->
-          <div id="mfg-review-collapsed-summary" class="hidden px-4 pb-3 border-t border-border/50">
-            <div class="flex items-center gap-4 pt-2 text-[11px]">
-              <span id="mfg-review-cs-status" class="flex items-center gap-1"></span>
-              <span id="mfg-review-cs-docs" class="text-text-muted"></span>
-            </div>
-          </div>
-
-          <!-- Expanded Content -->
-          <div id="mfg-review-expanded" class="hidden border-t border-border">
-            <!-- Add Document Button -->
-            <div class="px-4 pt-3 pb-2 flex items-center justify-between">
-              <p class="text-xs text-text-muted">Upload your review documents before submitting.</p>
-              <button type="button" id="mfg-review-add-btn" onclick="window._mfgReviewAddDoc()" class="px-3 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary rounded-lg text-xs font-medium transition-colors">+ Add Document</button>
-            </div>
-
-            <!-- Document List -->
-            <div id="mfg-review-doc-list" class="border-t border-border/30">
-              <div class="flex items-center justify-center py-6">
-                <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
-                <span class="ml-2 text-sm text-text-muted">Loading...</span>
-              </div>
-            </div>
-
-            <!-- Validation Message -->
-            <div id="mfg-review-validation-msg" class="hidden mx-4 mb-3 p-3 bg-warning/10 border border-warning/30 rounded-lg text-xs text-warning font-medium"></div>
-
-            <!-- Submission Summary -->
-            <div id="mfg-review-summary" class="hidden border-t border-border px-4 py-2.5">
-              <div class="flex items-center gap-2">
-                <span class="text-success text-xs">✓</span>
-                <span id="mfg-review-summary-text" class="text-xs font-medium text-text-primary"></span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Upload Modal -->
-          <div id="mfg-review-upload-modal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-            <div class="bg-surface-card border border-border rounded-xl w-full max-w-md shadow-2xl">
-              <div class="p-4 border-b border-border flex items-center justify-between">
-                <h4 class="text-sm font-semibold" id="mfg-review-modal-title">Upload Document</h4>
-                <button type="button" id="mfg-review-modal-close" class="p-1.5 hover:bg-surface-elevated rounded-lg transition-colors text-text-muted">
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-                </button>
-              </div>
-              <form id="mfg-review-upload-form" class="p-4 space-y-3">
-                <input type="hidden" id="mfg-review-doc-id" />
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-1">Document Name <span class="text-danger">*</span></label>
-                  <input type="text" id="mfg-review-doc-name" placeholder="e.g. Manufacturing Feasibility Report, Process Flow" required class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
-                </div>
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-1">File <span class="text-danger">*</span></label>
-                  <div id="mfg-review-drop-zone" class="border-2 border-dashed border-border rounded-lg p-4 text-center hover:border-primary/50 transition-colors cursor-pointer">
-                    <svg class="w-6 h-6 mx-auto text-text-muted mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
-                    <p class="text-xs font-medium">Drag & drop or click to browse</p>
-                    <p class="text-[10px] text-text-muted mt-0.5">PDF, XLSX, DOCX, STEP, DXF, DWG, ZIP, PNG, JPG, CSV (max 50 MB)</p>
-                    <input type="file" id="mfg-review-file-input" class="hidden" accept=".pdf,.xlsx,.xls,.docx,.doc,.step,.stp,.dxf,.dwg,.zip,.rar,.7z,.png,.jpg,.jpeg,.gif,.bmp,.tif,.tiff,.pptx,.csv" />
-                  </div>
-                  <p id="mfg-review-file-selected" class="text-xs text-success mt-1 hidden"></p>
-                </div>
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-1">Remarks <span class="text-text-muted font-normal">(optional)</span></label>
-                  <textarea id="mfg-review-remarks" rows="2" placeholder="Any additional notes..." class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none"></textarea>
-                </div>
-                <div class="flex items-center gap-2 pt-2">
-                  <button type="submit" id="mfg-review-submit-upload-btn" class="flex-1 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed" disabled>Upload Document</button>
-                  <button type="button" id="mfg-review-cancel-btn" class="px-4 py-2 border border-border text-text-muted rounded-lg text-xs font-medium hover:bg-surface-elevated transition-colors">Cancel</button>
-                </div>
-                <div id="mfg-review-upload-error" class="hidden text-xs text-danger mt-1"></div>
-              </form>
-            </div>
-          </div>
-        </div>
-        <script src="/mfg-review-ui.js" defer></script>
-        )}
-
-
-        <!-- Tool Engineering Review Documents (shown to TOOL ENG during active review) -->
-        {!isDynamic && isDeptReviewer && userAccessType === 'tool_engineering' && myDeptTask && myDeptTask.status !== 'completed' && (
-        <div class="bg-surface-card border border-border rounded-xl mb-4 mt-4 overflow-hidden" id="tool-eng-review-docs-section" data-rfq-id={rfqId} data-can-edit="true">
-          <!-- Collapsible Header -->
-          <button type="button" id="tool-eng-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
-            <div class="flex items-center gap-2">
-              <svg id="tool-eng-review-chevron" class="w-4 h-4 text-text-muted transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
-              <svg class="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-              <span class="text-sm font-semibold text-text-primary">Tool Engineering Documents</span>
-            </div>
-            <div class="flex items-center gap-3">
-              <span id="tool-eng-review-header-stats" class="text-[11px] text-text-muted"></span>
-              <span id="tool-eng-review-header-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-semibold"></span>
-            </div>
-          </button>
-
-          <!-- Collapsed Summary (visible when collapsed) -->
-          <div id="tool-eng-review-collapsed-summary" class="hidden px-4 pb-3 border-t border-border/50">
-            <div class="flex items-center gap-4 pt-2 text-[11px]">
-              <span id="tool-eng-review-cs-status" class="flex items-center gap-1"></span>
-              <span id="tool-eng-review-cs-docs" class="text-text-muted"></span>
-            </div>
-          </div>
-
-          <!-- Expanded Content -->
-          <div id="tool-eng-review-expanded" class="hidden border-t border-border">
-            <!-- Add Document Button -->
-            <div class="px-4 pt-3 pb-2 flex items-center justify-between">
-              <p class="text-xs text-text-muted">Upload your review documents before submitting.</p>
-              <button type="button" id="tool-eng-review-add-btn" onclick="window._toolEngReviewAddDoc()" class="px-3 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary rounded-lg text-xs font-medium transition-colors">+ Add Document</button>
-            </div>
-
-            <!-- Document List -->
-            <div id="tool-eng-review-doc-list" class="border-t border-border/30">
-              <div class="flex items-center justify-center py-6">
-                <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
-                <span class="ml-2 text-sm text-text-muted">Loading...</span>
-              </div>
-            </div>
-
-            <!-- Validation Message -->
-            <div id="tool-eng-review-validation-msg" class="hidden mx-4 mb-3 p-3 bg-warning/10 border border-warning/30 rounded-lg text-xs text-warning font-medium"></div>
-
-            <!-- Submission Summary -->
-            <div id="tool-eng-review-summary" class="hidden border-t border-border px-4 py-2.5">
-              <div class="flex items-center gap-2">
-                <span class="text-success text-xs">✓</span>
-                <span id="tool-eng-review-summary-text" class="text-xs font-medium text-text-primary"></span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Upload Modal -->
-          <div id="tool-eng-review-upload-modal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-            <div class="bg-surface-card border border-border rounded-xl w-full max-w-md shadow-2xl">
-              <div class="p-4 border-b border-border flex items-center justify-between">
-                <h4 class="text-sm font-semibold" id="tool-eng-review-modal-title">Upload Document</h4>
-                <button type="button" id="tool-eng-review-modal-close" class="p-1.5 hover:bg-surface-elevated rounded-lg transition-colors text-text-muted">
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-                </button>
-              </div>
-              <form id="tool-eng-review-upload-form" class="p-4 space-y-3">
-                <input type="hidden" id="tool-eng-review-doc-id" />
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-1">Document Name <span class="text-danger">*</span></label>
-                  <input type="text" id="tool-eng-review-doc-name" placeholder="e.g. Tool Feasibility Report, Tool Concept, Tool Layout" required class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
-                </div>
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-1">File <span class="text-danger">*</span></label>
-                  <div id="tool-eng-review-drop-zone" class="border-2 border-dashed border-border rounded-lg p-4 text-center hover:border-primary/50 transition-colors cursor-pointer">
-                    <svg class="w-6 h-6 mx-auto text-text-muted mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
-                    <p class="text-xs font-medium">Drag & drop or click to browse</p>
-                    <p class="text-[10px] text-text-muted mt-0.5">PDF, XLSX, DOCX, STEP, DXF, DWG, ZIP, PNG, JPG, CSV (max 50 MB)</p>
-                    <input type="file" id="tool-eng-review-file-input" class="hidden" accept=".pdf,.xlsx,.xls,.docx,.doc,.step,.stp,.dxf,.dwg,.zip,.rar,.7z,.png,.jpg,.jpeg,.gif,.bmp,.tif,.tiff,.pptx,.csv" />
-                  </div>
-                  <p id="tool-eng-review-file-selected" class="text-xs text-success mt-1 hidden"></p>
-                </div>
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-1">Remarks <span class="text-text-muted font-normal">(optional)</span></label>
-                  <textarea id="tool-eng-review-remarks" rows="2" placeholder="Any additional notes..." class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none"></textarea>
-                </div>
-                <div class="flex items-center gap-2 pt-2">
-                  <button type="submit" id="tool-eng-review-submit-upload-btn" class="flex-1 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed" disabled>Upload Document</button>
-                  <button type="button" id="tool-eng-review-cancel-btn" class="px-4 py-2 border border-border text-text-muted rounded-lg text-xs font-medium hover:bg-surface-elevated transition-colors">Cancel</button>
-                </div>
-                <div id="tool-eng-review-upload-error" class="hidden text-xs text-danger mt-1"></div>
-              </form>
-            </div>
-          </div>
-        </div>
-        <script src="/tool-eng-review-ui.js" defer></script>
-        )}
-
-
-        <!-- Material Review Documents (shown to Material during active review) -->
-        {!isDynamic && isDeptReviewer && userAccessType === 'material' && myDeptTask && myDeptTask.status !== 'completed' && (
-        <div class="bg-surface-card border border-border rounded-xl mb-4 mt-4 overflow-hidden" id="material-review-docs-section" data-rfq-id={rfqId} data-can-edit="true">
-          <!-- Collapsible Header -->
-          <button type="button" id="material-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
-            <div class="flex items-center gap-2">
-              <svg id="material-review-chevron" class="w-4 h-4 text-text-muted transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
-              <svg class="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-              <span class="text-sm font-semibold text-text-primary">Material Documents</span>
-            </div>
-            <div class="flex items-center gap-3">
-              <span id="material-review-header-stats" class="text-[11px] text-text-muted"></span>
-              <span id="material-review-header-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-semibold"></span>
-            </div>
-          </button>
-
-          <!-- Collapsed Summary -->
-          <div id="material-review-collapsed-summary" class="hidden px-4 pb-3 border-t border-border/50">
-            <div class="flex items-center gap-4 pt-2 text-[11px]">
-              <span id="material-review-cs-status" class="flex items-center gap-1"></span>
-              <span id="material-review-cs-docs" class="text-text-muted"></span>
-            </div>
-          </div>
-
-          <!-- Expanded Content -->
-          <div id="material-review-expanded" class="hidden border-t border-border">
-            <div class="px-4 pt-3 pb-2 flex items-center justify-between">
-              <p class="text-xs text-text-muted">Upload your review documents before submitting.</p>
-              <button type="button" id="material-review-add-btn" onclick="window._materialReviewAddDoc()" class="px-3 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary rounded-lg text-xs font-medium transition-colors">+ Add Document</button>
-            </div>
-
-            <div id="material-review-doc-list" class="border-t border-border/30">
-              <div class="flex items-center justify-center py-6">
-                <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
-                <span class="ml-2 text-sm text-text-muted">Loading...</span>
-              </div>
-            </div>
-
-            <div id="material-review-validation-msg" class="hidden mx-4 mb-3 p-3 bg-warning/10 border border-warning/30 rounded-lg text-xs text-warning font-medium"></div>
-
-            <div id="material-review-summary" class="hidden border-t border-border px-4 py-2.5">
-              <div class="flex items-center gap-2">
-                <span class="text-success text-xs">✓</span>
-                <span id="material-review-summary-text" class="text-xs font-medium text-text-primary"></span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Upload Modal -->
-          <div id="material-review-upload-modal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-            <div class="bg-surface-card border border-border rounded-xl w-full max-w-md shadow-2xl">
-              <div class="p-4 border-b border-border flex items-center justify-between">
-                <h4 class="text-sm font-semibold" id="material-review-modal-title">Upload Document</h4>
-                <button type="button" id="material-review-modal-close" class="p-1.5 hover:bg-surface-elevated rounded-lg transition-colors text-text-muted">
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-                </button>
-              </div>
-              <form id="material-review-upload-form" class="p-4 space-y-3">
-                <input type="hidden" id="material-review-doc-id" />
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-1">Document Name <span class="text-danger">*</span></label>
-                  <input type="text" id="material-review-doc-name" placeholder="e.g. Material Feasibility Report, Material Selection Report" required class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
-                </div>
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-1">File <span class="text-danger">*</span></label>
-                  <div id="material-review-drop-zone" class="border-2 border-dashed border-border rounded-lg p-4 text-center hover:border-primary/50 transition-colors cursor-pointer">
-                    <svg class="w-6 h-6 mx-auto text-text-muted mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
-                    <p class="text-xs font-medium">Drag & drop or click to browse</p>
-                    <p class="text-[10px] text-text-muted mt-0.5">PDF, XLSX, DOCX, STEP, DXF, DWG, ZIP, PNG, JPG, CSV (max 50 MB)</p>
-                    <input type="file" id="material-review-file-input" class="hidden" accept=".pdf,.xlsx,.xls,.docx,.doc,.step,.stp,.dxf,.dwg,.zip,.rar,.7z,.png,.jpg,.jpeg,.gif,.bmp,.tif,.tiff,.pptx,.csv" />
-                  </div>
-                  <p id="material-review-file-selected" class="text-xs text-success mt-1 hidden"></p>
-                </div>
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-1">Remarks <span class="text-text-muted font-normal">(optional)</span></label>
-                  <textarea id="material-review-remarks" rows="2" placeholder="Any additional notes..." class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none"></textarea>
-                </div>
-                <div class="flex items-center gap-2 pt-2">
-                  <button type="submit" id="material-review-submit-upload-btn" class="flex-1 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed" disabled>Upload Document</button>
-                  <button type="button" id="material-review-cancel-btn" class="px-4 py-2 border border-border text-text-muted rounded-lg text-xs font-medium hover:bg-surface-elevated transition-colors">Cancel</button>
-                </div>
-                <div id="material-review-upload-error" class="hidden text-xs text-danger mt-1"></div>
-              </form>
-            </div>
-          </div>
-        </div>
-        <script src="/material-review-ui.js" defer></script>
-        )}
-
-
-        <!-- Sourcing Review Documents (shown to Sourcing during active review) -->
-        {!isDynamic && isDeptReviewer && userAccessType === 'sourcing' && myDeptTask && myDeptTask.status !== 'completed' && (
-        <div class="bg-surface-card border border-border rounded-xl mb-4 mt-4 overflow-hidden" id="sourcing-review-docs-section" data-rfq-id={rfqId} data-can-edit="true">
-          <button type="button" id="sourcing-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
-            <div class="flex items-center gap-2">
-              <svg id="sourcing-review-chevron" class="w-4 h-4 text-text-muted transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
-              <svg class="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-              <span class="text-sm font-semibold text-text-primary">Sourcing Documents</span>
-            </div>
-            <div class="flex items-center gap-3">
-              <span id="sourcing-review-header-stats" class="text-[11px] text-text-muted"></span>
-              <span id="sourcing-review-header-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-semibold"></span>
-            </div>
-          </button>
-          <div id="sourcing-review-collapsed-summary" class="hidden px-4 pb-3 border-t border-border/50">
-            <div class="flex items-center gap-4 pt-2 text-[11px]">
-              <span id="sourcing-review-cs-status" class="flex items-center gap-1"></span>
-              <span id="sourcing-review-cs-docs" class="text-text-muted"></span>
-            </div>
-          </div>
-          <div id="sourcing-review-expanded" class="hidden border-t border-border">
-            <div class="px-4 pt-3 pb-2 flex items-center justify-between">
-              <p class="text-xs text-text-muted">Upload your review documents before submitting.</p>
-              <button type="button" id="sourcing-review-add-btn" onclick="window._sourcingReviewAddDoc()" class="px-3 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary rounded-lg text-xs font-medium transition-colors">+ Add Document</button>
-            </div>
-            <div id="sourcing-review-doc-list" class="border-t border-border/30">
-              <div class="flex items-center justify-center py-6">
-                <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
-                <span class="ml-2 text-sm text-text-muted">Loading...</span>
-              </div>
-            </div>
-            <div id="sourcing-review-validation-msg" class="hidden mx-4 mb-3 p-3 bg-warning/10 border border-warning/30 rounded-lg text-xs text-warning font-medium"></div>
-            <div id="sourcing-review-summary" class="hidden border-t border-border px-4 py-2.5">
-              <div class="flex items-center gap-2">
-                <span class="text-success text-xs">✓</span>
-                <span id="sourcing-review-summary-text" class="text-xs font-medium text-text-primary"></span>
-              </div>
-            </div>
-          </div>
-          <div id="sourcing-review-upload-modal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-            <div class="bg-surface-card border border-border rounded-xl w-full max-w-md shadow-2xl">
-              <div class="p-4 border-b border-border flex items-center justify-between">
-                <h4 class="text-sm font-semibold" id="sourcing-review-modal-title">Upload Document</h4>
-                <button type="button" id="sourcing-review-modal-close" class="p-1.5 hover:bg-surface-elevated rounded-lg transition-colors text-text-muted">
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-                </button>
-              </div>
-              <form id="sourcing-review-upload-form" class="p-4 space-y-3">
-                <input type="hidden" id="sourcing-review-doc-id" />
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-1">Document Name <span class="text-danger">*</span></label>
-                  <input type="text" id="sourcing-review-doc-name" placeholder="e.g. Supplier RFQ, Supplier Quotation, Vendor Comparison" required class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
-                </div>
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-1">File <span class="text-danger">*</span></label>
-                  <div id="sourcing-review-drop-zone" class="border-2 border-dashed border-border rounded-lg p-4 text-center hover:border-primary/50 transition-colors cursor-pointer">
-                    <svg class="w-6 h-6 mx-auto text-text-muted mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
-                    <p class="text-xs font-medium">Drag & drop or click to browse</p>
-                    <p class="text-[10px] text-text-muted mt-0.5">PDF, XLSX, DOCX, STEP, DXF, DWG, ZIP, PNG, JPG, CSV (max 50 MB)</p>
-                    <input type="file" id="sourcing-review-file-input" class="hidden" accept=".pdf,.xlsx,.xls,.docx,.doc,.step,.stp,.dxf,.dwg,.zip,.rar,.7z,.png,.jpg,.jpeg,.gif,.bmp,.tif,.tiff,.pptx,.csv" />
-                  </div>
-                  <p id="sourcing-review-file-selected" class="text-xs text-success mt-1 hidden"></p>
-                </div>
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-1">Remarks <span class="text-text-muted font-normal">(optional)</span></label>
-                  <textarea id="sourcing-review-remarks" rows="2" placeholder="Any additional notes..." class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none"></textarea>
-                </div>
-                <div class="flex items-center gap-2 pt-2">
-                  <button type="submit" id="sourcing-review-submit-upload-btn" class="flex-1 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed" disabled>Upload Document</button>
-                  <button type="button" id="sourcing-review-cancel-btn" class="px-4 py-2 border border-border text-text-muted rounded-lg text-xs font-medium hover:bg-surface-elevated transition-colors">Cancel</button>
-                </div>
-                <div id="sourcing-review-upload-error" class="hidden text-xs text-danger mt-1"></div>
-              </form>
-            </div>
-          </div>
-        </div>
-        <script src="/sourcing-review-ui.js" defer></script>
-        )}
-
-
         <!-- My Department Task (shown to assigned department reviewer) -->
         {isDeptReviewer && myDeptTask && myDeptTask.status !== 'completed' && (
         <div class="bg-surface-card border border-primary/30 rounded-xl p-4 mb-4">
@@ -3041,134 +2662,6 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
             </div>
           </div>
         </div>
-        )}
-
-        <!-- Manufacturing Engineering Documents (read-only after submission, visible to MFG ENG) -->
-        {!isDynamic && userAccessType === 'manufacturing_engineering' && myDeptTask && myDeptTask.status === 'completed' && (
-        <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="mfg-review-docs-section" data-rfq-id={rfqId} data-can-edit="false">
-          <button type="button" id="mfg-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
-            <div class="flex items-center gap-2">
-              <svg id="mfg-review-chevron" class="w-4 h-4 text-text-muted transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
-              <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-              <span class="text-sm font-semibold text-text-primary">Manufacturing Engineering Documents</span>
-            </div>
-            <div class="flex items-center gap-3">
-              <span id="mfg-review-header-stats" class="text-[11px] text-text-muted"></span>
-              <span id="mfg-review-header-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-semibold"></span>
-            </div>
-          </button>
-          <div id="mfg-review-collapsed-summary" class="hidden px-4 pb-3 border-t border-border/50">
-            <div class="flex items-center gap-4 pt-2 text-[11px]">
-              <span id="mfg-review-cs-status" class="flex items-center gap-1"></span>
-              <span id="mfg-review-cs-docs" class="text-text-muted"></span>
-            </div>
-          </div>
-          <div id="mfg-review-expanded" class="hidden border-t border-border">
-            <div id="mfg-review-doc-list" class="">
-              <div class="flex items-center justify-center py-6">
-                <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
-                <span class="ml-2 text-sm text-text-muted">Loading...</span>
-              </div>
-            </div>
-          </div>
-        </div>
-        <script src="/mfg-review-ui.js" defer></script>
-        )}
-
-        <!-- Tool Engineering Documents (read-only after submission, visible to TOOL ENG) -->
-        {!isDynamic && userAccessType === 'tool_engineering' && myDeptTask && myDeptTask.status === 'completed' && (
-        <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="tool-eng-review-docs-section" data-rfq-id={rfqId} data-can-edit="false">
-          <button type="button" id="tool-eng-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
-            <div class="flex items-center gap-2">
-              <svg id="tool-eng-review-chevron" class="w-4 h-4 text-text-muted transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
-              <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-              <span class="text-sm font-semibold text-text-primary">Tool Engineering Documents</span>
-            </div>
-            <div class="flex items-center gap-3">
-              <span id="tool-eng-review-header-stats" class="text-[11px] text-text-muted"></span>
-              <span id="tool-eng-review-header-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-semibold"></span>
-            </div>
-          </button>
-          <div id="tool-eng-review-collapsed-summary" class="hidden px-4 pb-3 border-t border-border/50">
-            <div class="flex items-center gap-4 pt-2 text-[11px]">
-              <span id="tool-eng-review-cs-status" class="flex items-center gap-1"></span>
-              <span id="tool-eng-review-cs-docs" class="text-text-muted"></span>
-            </div>
-          </div>
-          <div id="tool-eng-review-expanded" class="hidden border-t border-border">
-            <div id="tool-eng-review-doc-list" class="">
-              <div class="flex items-center justify-center py-6">
-                <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
-                <span class="ml-2 text-sm text-text-muted">Loading...</span>
-              </div>
-            </div>
-          </div>
-        </div>
-        <script src="/tool-eng-review-ui.js" defer></script>
-        )}
-
-        <!-- Material Documents (read-only after submission, visible to Material) -->
-        {!isDynamic && userAccessType === 'material' && myDeptTask && myDeptTask.status === 'completed' && (
-        <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="material-review-docs-section" data-rfq-id={rfqId} data-can-edit="false">
-          <button type="button" id="material-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
-            <div class="flex items-center gap-2">
-              <svg id="material-review-chevron" class="w-4 h-4 text-text-muted transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
-              <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-              <span class="text-sm font-semibold text-text-primary">Material Documents</span>
-            </div>
-            <div class="flex items-center gap-3">
-              <span id="material-review-header-stats" class="text-[11px] text-text-muted"></span>
-              <span id="material-review-header-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-semibold"></span>
-            </div>
-          </button>
-          <div id="material-review-collapsed-summary" class="hidden px-4 pb-3 border-t border-border/50">
-            <div class="flex items-center gap-4 pt-2 text-[11px]">
-              <span id="material-review-cs-status" class="flex items-center gap-1"></span>
-              <span id="material-review-cs-docs" class="text-text-muted"></span>
-            </div>
-          </div>
-          <div id="material-review-expanded" class="hidden border-t border-border">
-            <div id="material-review-doc-list" class="">
-              <div class="flex items-center justify-center py-6">
-                <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
-                <span class="ml-2 text-sm text-text-muted">Loading...</span>
-              </div>
-            </div>
-          </div>
-        </div>
-        <script src="/material-review-ui.js" defer></script>
-        )}
-
-        <!-- Sourcing Documents (read-only after submission, visible to Sourcing) -->
-        {!isDynamic && userAccessType === 'sourcing' && myDeptTask && myDeptTask.status === 'completed' && (
-        <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-hidden" id="sourcing-review-docs-section" data-rfq-id={rfqId} data-can-edit="false">
-          <button type="button" id="sourcing-review-toggle" class="w-full px-4 py-3 flex items-center justify-between hover:bg-surface-elevated/50 transition-colors">
-            <div class="flex items-center gap-2">
-              <svg id="sourcing-review-chevron" class="w-4 h-4 text-text-muted transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
-              <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-              <span class="text-sm font-semibold text-text-primary">Sourcing Documents</span>
-            </div>
-            <div class="flex items-center gap-3">
-              <span id="sourcing-review-header-stats" class="text-[11px] text-text-muted"></span>
-              <span id="sourcing-review-header-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-semibold"></span>
-            </div>
-          </button>
-          <div id="sourcing-review-collapsed-summary" class="hidden px-4 pb-3 border-t border-border/50">
-            <div class="flex items-center gap-4 pt-2 text-[11px]">
-              <span id="sourcing-review-cs-status" class="flex items-center gap-1"></span>
-              <span id="sourcing-review-cs-docs" class="text-text-muted"></span>
-            </div>
-          </div>
-          <div id="sourcing-review-expanded" class="hidden border-t border-border">
-            <div id="sourcing-review-doc-list" class="">
-              <div class="flex items-center justify-center py-6">
-                <svg class="w-5 h-5 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
-                <span class="ml-2 text-sm text-text-muted">Loading...</span>
-              </div>
-            </div>
-          </div>
-        </div>
-        <script src="/sourcing-review-ui.js" defer></script>
         )}
 
         <!-- PD Consolidation Documents (shown to Product Development during consolidation stage) -->
@@ -3326,13 +2819,6 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
                 <div id="customer-pricing-check-doc" data-label="At least one Customer Pricing Document Uploaded" class="text-xs text-text-muted"><span class="text-text-muted mr-2">○</span>At least one Customer Pricing Document Uploaded</div>
               </div>
             </div>
-
-            <!-- Submit Button (hidden when dynamic workflow action card handles the transition) -->
-            {!isDynamic && (
-            <div class="border-t border-border px-4 py-3">
-              <button type="button" id="customer-pricing-submit-btn" disabled class="w-full px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed">Submit to Management Review</button>
-            </div>
-            )}
           </div>
 
           <!-- Upload Modal -->
@@ -4710,6 +4196,8 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
   {showReminderActions && (
     <script is:inline src="/js/rfq-communication-composer.js" defer></script>
   )}
+
+  <script is:inline src="/commercial-quotation-ui.js" defer></script>
 
   <script define:vars={{ isWonLost, isQuoteSent, rfqReceivedDate, costingBlocked, rfqId: rfq.id, showReminderActions, currentStageOwnerEmail, currentStageOwnerId, currentStageDeptCode, rfqNumber: rfq.rfq_number, userCanEscalate, userCanEscalateManager, userCanEscalateMgmt }}>
     // Auto-scroll to costing dashboard when redirected from list

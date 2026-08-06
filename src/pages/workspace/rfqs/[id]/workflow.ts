@@ -257,9 +257,10 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
     }
 
     // Record submission date/time and lock quote value
+    // Also set customer_submission_date for backward compatibility with existing consumers.
     await db.prepare(
-      "UPDATE rfqs SET quote_submitted_at = ?, quote_submitted_by = ?, updated_at = ? WHERE id = ? AND company_id = ?"
-    ).bind(submittedAt, user.id, submittedAt, rfqId, companyId).run();
+      "UPDATE rfqs SET quote_submitted_at = ?, customer_submission_date = ?, quote_submitted_by = ?, updated_at = ? WHERE id = ? AND company_id = ?"
+    ).bind(submittedAt, submittedAt, user.id, submittedAt, rfqId, companyId).run();
 
     // Lock all quote_ready documents
     await db.prepare(
