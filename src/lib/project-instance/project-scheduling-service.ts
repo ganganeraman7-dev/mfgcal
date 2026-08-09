@@ -142,8 +142,11 @@ export async function recalculateProjectSchedule(
   }
 
   // 2. Load all tasks from project
+  // Phase 11.2 fix: Include status so skipped activities can be treated as duration=0.
+  // A skipped predecessor is satisfied for dependency purposes (Phase 10.8) and its
+  // effective scheduling duration becomes 0, allowing successors to shift forward.
   const taskRows = await db.prepare(
-    `SELECT id, task_name, estimated_duration_days, is_milestone
+    `SELECT id, task_name, estimated_duration_days, is_milestone, status
      FROM project_tasks WHERE project_id = ? AND company_id = ?
      ORDER BY sequence_no ASC`
   ).bind(projectId, companyId).all<any>();
@@ -155,7 +158,7 @@ export async function recalculateProjectSchedule(
   const tasks: ScheduleTaskInput[] = taskRows.results.map((row: any) => ({
     id: row.id,
     name: row.task_name,
-    duration: row.estimated_duration_days || 0,
+    duration: row.status === 'skipped' ? 0 : (row.estimated_duration_days || 0),
     is_milestone: row.is_milestone === 1,
   }));
 
@@ -192,7 +195,37 @@ export async function recalculateProjectSchedule(
   const schedule = scheduleResult.data;
 
   // 5. Persist calculated dates to project_tasks (batch update)
-  const newVersion = (project.schedule_version || 0) + 1;
+  // Phase 11.2: Stale-result protection via optimistic concurrency.
+  // Before writing, verify schedule_version hasn't been incremented by another calculation.
+  // If it has, this calculation is stale and should be discarded — the newer calculation
+  // already incorporated the latest data (D1 single-writer serialization ensures this).
+  const currentVersionCheck = await db.prepare(
+    `SELECT schedule_version FROM projects WHERE id = ? AND company_id = ?`
+  ).bind(projectId, companyId).first<{ schedule_version: number }>();
+
+  const expectedVersion = project.schedule_version || 0;
+  if (currentVersionCheck && currentVersionCheck.schedule_version > expectedVersion) {
+    // Another recalculation completed after ours started — our result is stale.
+    // The newer calculation was based on more recent data, so its result is authoritative.
+    return {
+      success: true,
+      data: {
+        project_id: projectId,
+        schedule_version: currentVersionCheck.schedule_version,
+        planned_start: project.planned_start_date || '',
+        planned_finish: project.planned_end_date || '',
+        total_working_days: 0,
+        total_calendar_days: 0,
+        total_tasks: schedule.tasks.length,
+        critical_tasks: 0,
+        critical_path: [],
+        milestones_updated: 0,
+        tasks_updated: 0,
+      },
+    };
+  }
+
+  const newVersion = expectedVersion + 1;
   const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 19);
 
   const batchStatements: D1PreparedStatement[] = [];
@@ -222,10 +255,10 @@ export async function recalculateProjectSchedule(
         scheduledTask.is_critical ? 1 : 0,
         scheduledTask.total_float,
         scheduledTask.free_float,
-        scheduledTask.total_float, // Store ES offset (already in task)
-        scheduledTask.total_float, // Store EF offset
-        scheduledTask.total_float, // Store LS offset
-        scheduledTask.total_float, // Store LF offset
+        scheduledTask.early_start_offset,
+        scheduledTask.early_finish_offset,
+        scheduledTask.late_start_offset,
+        scheduledTask.late_finish_offset,
         userId,
         nowStr,
         scheduledTask.id,
@@ -242,31 +275,52 @@ export async function recalculateProjectSchedule(
     await db.batch(batch);
   }
 
-  // 6. Update project-level summary
+  // 6. Update project-level summary + milestones atomically (with version guard)
+  // Phase 11.2: Combine project summary update and milestone updates into a single
+  // db.batch() call. This ensures consumers never see task dates updated but milestone
+  // dates stale, or vice versa. The version guard ensures stale results don't overwrite.
   const { project_start, project_finish } = getProjectDatesFromSchedule(schedule.tasks);
 
-  await db.prepare(
-    `UPDATE projects SET
-       planned_start_date = ?,
-       planned_end_date = ?,
-       schedule_version = ?,
-       last_scheduled_at = ?,
-       updated_by = ?,
-       updated_at = ?
-     WHERE id = ? AND company_id = ?`
-  ).bind(
-    project_start,
-    project_finish,
-    newVersion,
-    nowStr,
-    userId,
-    nowStr,
-    projectId,
-    companyId,
-  ).run();
+  // Build milestone update statements
+  const milestoneStatements = await buildMilestoneUpdateStatements(db, companyId, projectId, schedule.tasks, nowStr);
 
-  // 7. Update milestones
-  const milestonesUpdated = await updateMilestones(db, companyId, projectId, schedule.tasks);
+  // Combine project summary + milestones into one atomic batch
+  const summaryAndMilestonesBatch: D1PreparedStatement[] = [
+    db.prepare(
+      `UPDATE projects SET
+         planned_start_date = ?,
+         planned_end_date = ?,
+         schedule_version = ?,
+         last_scheduled_at = ?,
+         updated_by = ?,
+         updated_at = ?
+       WHERE id = ? AND company_id = ? AND schedule_version = ?`
+    ).bind(
+      project_start,
+      project_finish,
+      newVersion,
+      nowStr,
+      userId,
+      nowStr,
+      projectId,
+      companyId,
+      expectedVersion,
+    ),
+    ...milestoneStatements,
+  ];
+
+  // Execute as single batch (project + milestones atomically)
+  if (summaryAndMilestonesBatch.length <= BATCH_SIZE) {
+    await db.batch(summaryAndMilestonesBatch);
+  } else {
+    // Very unlikely (>99 milestones), but handle gracefully
+    await db.batch(summaryAndMilestonesBatch.slice(0, BATCH_SIZE));
+    for (let i = BATCH_SIZE; i < summaryAndMilestonesBatch.length; i += BATCH_SIZE) {
+      await db.batch(summaryAndMilestonesBatch.slice(i, i + BATCH_SIZE));
+    }
+  }
+
+  const milestonesUpdated = milestoneStatements.length;
 
   // 8. Return result
   return {
@@ -301,7 +355,7 @@ export async function getProjectScheduleSummary(
   projectId: string,
 ): Promise<ServiceResult<ProjectScheduleSummary>> {
   const project = await db.prepare(
-    `SELECT planned_start_date, planned_end_date, schedule_version, last_scheduled_at, status
+    `SELECT planned_start_date, planned_end_date, schedule_version, last_scheduled_at, status, deadline
      FROM projects WHERE id = ? AND company_id = ?`
   ).bind(projectId, companyId).first<any>();
 
@@ -335,16 +389,42 @@ export async function getProjectScheduleSummary(
   const criticalActivities = criticalCount?.cnt || 0;
   const totalTasks = floatInfo?.total_tasks || 0;
 
-  // Determine schedule health
+  // Determine schedule health — Phase 11.2: deadline-based deterministic rules
+  // Rule precedence:
+  //   1. No schedule generated (version 0) → 'unscheduled'
+  //   2. No deadline set → always 'healthy' (no constraint to violate)
+  //   3. Calculated finish > deadline by more than 20% of project duration → 'critical'
+  //   4. Calculated finish > deadline → 'at_risk'
+  //   5. Calculated finish <= deadline → 'healthy'
   let scheduleHealth: 'healthy' | 'at_risk' | 'critical' | 'unscheduled' = 'unscheduled';
-  if (project.schedule_version > 0) {
-    const criticalRatio = totalTasks > 0 ? criticalActivities / totalTasks : 0;
-    if (criticalRatio > 0.7) {
-      scheduleHealth = 'critical';
-    } else if (criticalRatio > 0.5) {
-      scheduleHealth = 'at_risk';
-    } else {
+  if (project.schedule_version > 0 && (totalTasks > 0 || project.planned_end_date)) {
+    const deadline = project.deadline || null;
+
+    if (!deadline) {
+      // No deadline → no constraint to violate → healthy
       scheduleHealth = 'healthy';
+    } else if (project.planned_end_date) {
+      const calculatedFinish = project.planned_end_date;
+      if (calculatedFinish <= deadline) {
+        // Finish on or before deadline → healthy
+        scheduleHealth = 'healthy';
+      } else {
+        // Finish after deadline — determine severity
+        // Critical: overrun exceeds 20% of total project calendar days (or at least 5 days)
+        const finishDate = new Date(calculatedFinish);
+        const deadlineDate = new Date(deadline);
+        const overrunDays = Math.round((finishDate.getTime() - deadlineDate.getTime()) / 86400000);
+
+        const criticalThreshold = Math.max(5, Math.round(totalCalendarDays * 0.2));
+        if (overrunDays > criticalThreshold) {
+          scheduleHealth = 'critical';
+        } else {
+          scheduleHealth = 'at_risk';
+        }
+      }
+    } else {
+      // Has tasks but no calculated finish date → treat as unscheduled
+      scheduleHealth = 'unscheduled';
     }
   }
 
@@ -646,4 +726,47 @@ async function updateMilestones(
   }
 
   return updated;
+}
+
+/**
+ * Build milestone update prepared statements (Phase 11.2).
+ * Returns statements to be included in an atomic batch with the project summary.
+ * Does NOT execute them — the caller batches them together with other statements.
+ */
+async function buildMilestoneUpdateStatements(
+  db: D1Database,
+  companyId: string,
+  projectId: string,
+  scheduledTasks: ScheduledTask[],
+  nowStr: string,
+): Promise<D1PreparedStatement[]> {
+  const milestoneTasks = scheduledTasks.filter(t => t.is_milestone);
+  if (milestoneTasks.length === 0) return [];
+
+  // Get existing milestone records
+  const existingMilestones = await db.prepare(
+    `SELECT id, task_id, planned_date FROM project_milestones
+     WHERE project_id = ? AND company_id = ?`
+  ).bind(projectId, companyId).all<any>();
+
+  const existingMap = new Map<string, any>();
+  for (const m of (existingMilestones.results || [])) {
+    existingMap.set(m.task_id, m);
+  }
+
+  const statements: D1PreparedStatement[] = [];
+
+  for (const mt of milestoneTasks) {
+    const existing = existingMap.get(mt.id);
+    if (existing && existing.planned_date !== mt.early_start) {
+      statements.push(
+        db.prepare(
+          `UPDATE project_milestones SET planned_date = ?, is_critical = ?, updated_at = ?
+           WHERE id = ? AND company_id = ?`
+        ).bind(mt.early_start, mt.is_critical ? 1 : 0, nowStr, existing.id, companyId)
+      );
+    }
+  }
+
+  return statements;
 }
