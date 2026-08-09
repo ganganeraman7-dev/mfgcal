@@ -1,0 +1,1047 @@
+---
+export const prerender = true;
+import Layout from '../layouts/Layout.astro';
+import RelatedCalculators from '../components/RelatedCalculators.astro';
+import ManufacturingWorkflow from '../components/ManufacturingWorkflow.astro';
+import RfqResultCta from '../components/RfqResultCta.astro';
+import '../styles/global.css';
+
+const faqs = [
+  {
+    q: "What is a BOM Cost Calculator?",
+    a: "A BOM Cost Calculator is a tool that estimates the total material cost of a product by summing the cost of every component listed in its Bill of Materials. It accounts for quantities per assembly, unit prices, scrap allowances, and optional factors like labour, machine time, and overhead to produce a complete manufacturing cost estimate."
+  },
+  {
+    q: "What is BOM cost?",
+    a: "BOM cost is the total cost of all materials and components required to manufacture one unit of a product, as defined by its Bill of Materials. It includes raw materials, purchased parts, fasteners, and consumables — each multiplied by the quantity required per assembly and adjusted for waste or scrap."
+  },
+  {
+    q: "How do you calculate BOM cost?",
+    a: "To calculate BOM cost: (1) List every material and component in the assembly, (2) Record the quantity required per unit, (3) Determine the unit cost of each item, (4) Multiply quantity × unit cost for each line, (5) Add a scrap or yield allowance where applicable, (6) Sum all line costs. The result is the total BOM material cost per unit."
+  },
+  {
+    q: "What is the BOM cost formula?",
+    a: "The BOM cost formula is: BOM Cost = Σ (Quantity per Unit × Unit Cost × Scrap Factor) for all line items. The scrap factor is calculated as 1 ÷ (1 − Scrap Rate) or equivalently 1 ÷ Yield. For example, with 5% scrap the factor is 1 ÷ 0.95 = 1.0526, meaning you must purchase 5.26% more material than the net requirement."
+  },
+  {
+    q: "How do you calculate BOM cost per unit?",
+    a: "BOM cost per unit is the sum of all line item costs (quantity × unit price × scrap factor) for a single finished product. If you purchase materials in bulk, divide the bulk cost by the number of parts obtainable from that bulk quantity. For batch production, divide total batch material cost by the number of good units produced."
+  },
+  {
+    q: "What is included in BOM material cost?",
+    a: "BOM material cost typically includes raw materials (sheet, bar, castings), purchased components (bearings, motors, electronics), fasteners and hardware, consumables used in production (welding wire, adhesives), and packaging materials. It represents the direct material content of the finished product."
+  },
+  {
+    q: "How does scrap affect BOM cost?",
+    a: "Scrap increases BOM cost because you must start with more material than ends up in the finished product. If a process has 5% scrap, you need to purchase approximately 5.26% more material (1 ÷ 0.95). The scrap-adjusted cost per unit = base material cost × (1 ÷ (1 − scrap rate)). Higher scrap rates compound across multiple BOM levels."
+  },
+  {
+    q: "What is the difference between scrap and yield?",
+    a: "Scrap rate is the percentage of material lost or rejected during processing. Yield is the percentage of material that becomes good product. They are complementary: Yield = 1 − Scrap Rate. A 5% scrap rate means 95% yield. For cost calculations, the scrap factor = 1 ÷ Yield. Both express the same loss differently."
+  },
+  {
+    q: "How do you calculate manufacturing cost from a BOM?",
+    a: "Manufacturing cost extends BOM material cost by adding conversion costs: Manufacturing Cost = BOM Material Cost + Labour Cost + Machine Cost + Overhead. Labour cost = cycle time × labour rate. Machine cost = cycle time × machine rate. Overhead is often applied as a percentage of direct costs or as a rate per machine hour."
+  },
+  {
+    q: "Should labour be included in BOM cost?",
+    a: "Strictly, a BOM defines material content, so pure BOM cost covers only materials. However, manufacturing cost estimates built from a BOM routinely include labour as a separate line or column. This calculator lets you add labour cost per unit so you can see both the material-only BOM cost and the full manufacturing cost including labour."
+  },
+  {
+    q: "Should machine cost be included in BOM costing?",
+    a: "Machine cost (equipment depreciation, maintenance, energy) is a conversion cost, not a material cost. It is not part of a pure BOM cost but is essential for manufacturing cost. This calculator includes an optional machine cost field so you can build a complete product cost from the BOM upward without needing a separate costing tool."
+  },
+  {
+    q: "How should manufacturing overhead be allocated?",
+    a: "Common overhead allocation methods include: (1) Fixed amount per unit — a known overhead cost applied directly, (2) Percentage of material cost, (3) Percentage of labour cost, (4) Percentage of machine cost, (5) Percentage of total direct manufacturing cost (material + labour + machine). This calculator supports both a fixed overhead per unit and a percentage of a selectable cost base — material, labour, machine, or total direct manufacturing cost — so you can match your organisation's allocation method."
+  },
+  {
+    q: "What is the difference between BOM cost and manufacturing cost?",
+    a: "BOM cost covers only the materials and components in the product. Manufacturing cost includes BOM material cost plus all conversion costs — labour, machine time, tooling amortisation, and overhead. Manufacturing cost represents the total cost to produce the item, while BOM cost represents only what goes into the item physically."
+  },
+  {
+    q: "What is the difference between markup and gross margin?",
+    a: "Markup is a percentage added on top of cost: Selling Price = Cost × (1 + Markup%). Gross margin is the percentage of selling price that is profit: Margin% = (Price − Cost) ÷ Price × 100. A 50% markup gives a 33.3% margin. A 50% margin requires a 100% markup. They describe the same profit from different reference points."
+  },
+  {
+    q: "How do you calculate selling price from manufacturing cost?",
+    a: "Using markup: Selling Price = Manufacturing Cost × (1 + Markup ÷ 100). Using target margin: Selling Price = Manufacturing Cost ÷ (1 − Margin ÷ 100). Example: ₹100 manufacturing cost with 25% markup = ₹125. The same ₹100 with 25% margin = ₹100 ÷ 0.75 = ₹133.33. Choose the method that matches your pricing strategy."
+  },
+  {
+    q: "How do you calculate BOM cost for a production batch?",
+    a: "Batch BOM cost = Unit BOM Cost × Batch Quantity. However, batch costing may benefit from volume pricing on materials. This calculator lets you specify a batch size and optionally amortise one-time costs (tooling, setup) across the batch. Per-unit cost often decreases at higher volumes due to fixed cost spreading."
+  },
+  {
+    q: "How do you calculate BOM cost for a multi-level BOM?",
+    a: "A multi-level BOM has sub-assemblies that themselves have BOMs. Calculate bottom-up: first cost each sub-assembly BOM, then use those sub-assembly costs as line items in the parent BOM. Each level can have its own scrap rate and conversion costs. The top-level BOM cost rolls up all lower-level costs."
+  },
+  {
+    q: "What is the difference between estimated and actual BOM cost?",
+    a: "Estimated BOM cost uses quoted or catalogue prices and assumed scrap rates before production. Actual BOM cost uses real purchase prices and measured scrap from production runs. The variance between estimated and actual reveals pricing errors, unexpected waste, or process issues — and is critical for maintaining accurate quotations."
+  },
+  {
+    q: "Can I use different units in a BOM?",
+    a: "Yes — BOMs commonly mix units: kg for raw material, metres for extrusions, litres for fluids, and pieces for components. The key requirement is that unit cost matches the unit of measure for that line item. This calculator supports per-piece, per-kg, per-metre, and per-litre pricing to handle mixed-unit BOMs."
+  },
+  {
+    q: "How does tooling cost affect product cost?",
+    a: "Tooling (molds, dies, fixtures, jigs) is a one-time or periodic cost amortised over the expected production volume. Tooling cost per unit = Total Tooling Cost ÷ Expected Lifetime Units. At low volumes, tooling significantly increases per-unit cost. At high volumes, it becomes negligible. This calculator includes a tooling amortisation field for accurate product costing."
+  },
+  {
+    q: "Can BOM cost include outside processing?",
+    a: "Yes. Outside processing (plating, heat treatment, painting, testing by a subcontractor) is commonly added as a line item in the BOM or as a separate cost category. Include the per-unit cost charged by the subcontractor. This calculator allows you to add outside processing costs alongside material and conversion costs."
+  },
+  {
+    q: "What costs are not normally included in a basic BOM material cost?",
+    a: "A basic BOM material cost excludes: labour, machine time, overhead, tooling amortisation, shipping and logistics, quality inspection, engineering and design costs, sales commission, and profit margin. These are added in subsequent costing stages to build up the full product selling price from the base material cost."
+  },
+  {
+    q: "How can I reduce BOM cost?",
+    a: "Common strategies to reduce BOM cost: (1) Negotiate volume pricing with suppliers, (2) Substitute materials with lower-cost alternatives meeting specifications, (3) Reduce scrap through process improvement, (4) Consolidate parts to reduce component count, (5) Standardise components across products for bulk purchasing, (6) Design for manufacturing to reduce material waste."
+  },
+  {
+    q: "Can I export my BOM costing?",
+    a: "Yes. This calculator provides a copy-to-clipboard function that exports your complete BOM costing breakdown — including all line items, quantities, costs, scrap adjustments, conversion costs, overhead, and final pricing — in a structured text format suitable for pasting into spreadsheets, emails, or ERP systems."
+  }
+];
+
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebPage",
+      "name": "BOM Cost Calculator - Bill of Materials & Manufacturing Cost | MfgCal",
+      "url": "https://mfgcal.com/bom-cost-calculator/",
+      "description": "Free BOM cost calculator. Calculate bill of materials cost, scrap-adjusted material cost, labour, machine, overhead, tooling and selling price per unit.",
+      "isPartOf": { "@type": "WebSite", "url": "https://mfgcal.com" },
+      "about": { "@type": "Thing", "name": "Bill of Materials Cost Calculation" }
+    },
+    {
+      "@type": "WebApplication",
+      "name": "BOM Cost Calculator",
+      "url": "https://mfgcal.com/bom-cost-calculator/",
+      "applicationCategory": "Engineering",
+      "operatingSystem": "All",
+      "description": "Calculate bill of materials cost, manufacturing cost per unit, scrap and yield adjustments, labour, machine, overhead allocation, tooling amortisation, and selling price for manufactured products.",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "browserRequirements": "Requires JavaScript",
+      "featureList": "BOM material costing, Scrap and yield adjustment, Labour and machine cost, Overhead allocation, Markup and margin pricing, Batch costing, Tooling amortisation, Export to clipboard"
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://mfgcal.com" },
+        { "@type": "ListItem", "position": 2, "name": "BOM Cost Calculator", "item": "https://mfgcal.com/bom-cost-calculator/" }
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": faqs.map(f => ({
+        "@type": "Question",
+        "name": f.q,
+        "acceptedAnswer": { "@type": "Answer", "text": f.a }
+      }))
+    }
+  ]
+};
+---
+
+<Layout title="BOM Cost Calculator - Bill of Materials & Manufacturing Cost | MfgCal" description="Free BOM cost calculator. Calculate bill of materials cost, scrap-adjusted material cost, labour, machine, overhead, tooling and selling price per unit." breadcrumbs={[{label: 'Home', href: '/'}, {label: 'BOM Cost Calculator'}]}>
+  <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
+
+  <section class="max-w-6xl mx-auto px-4 py-8 sm:py-10">
+    <h1 class="heading-1 mb-1 sm:mb-2">BOM Cost Calculator</h1>
+    <p class="text-text-muted mb-6">Calculate bill of materials cost, manufacturing cost, scrap-adjusted material pricing, overhead allocation and selling price for manufactured products.</p>
+    <div id="app"></div>
+  </section>
+
+  <RfqResultCta />
+
+  <!-- Educational Content -->
+  <section class="max-w-4xl mx-auto px-4 py-12 space-y-10 border-t border-border">
+    <div>
+      <h2 class="heading-2 mb-4">What Is a BOM Cost Calculator?</h2>
+      <p class="text-text-muted leading-relaxed mb-4">A BOM Cost Calculator determines the total material and manufacturing cost of a product by calculating the cost of every component listed in its Bill of Materials. It answers fundamental questions for manufacturing engineers, costing engineers, procurement teams, and estimators: what does my product cost per unit, what is the total batch cost, and what selling price achieves my required margin?</p>
+      <p class="text-text-muted leading-relaxed mb-4">Unlike a simple material cost calculation, a BOM cost calculation accounts for multiple components with different quantities, units, and prices. It applies line-level scrap and yield adjustments to determine how much material you actually need to purchase. It then layers manufacturing costs — direct labour, machine time, outside processing, tooling amortization, and overhead — to build a complete product cost.</p>
+      <p class="text-text-muted leading-relaxed">This calculator is designed for first-pass costing exercises in sheet metal fabrication, machining, assembly, injection molding, electronics manufacturing, and general discrete manufacturing. For sheet-metal parts requiring bending, the <a href="/bend-allowance-calculator/" class="text-primary hover:text-primary-hover transition-colors">Bend Allowance Calculator</a> and <a href="/springback-calculator/" class="text-primary hover:text-primary-hover transition-colors">Springback Calculator</a> help determine accurate flat-pattern dimensions before costing. This calculator produces transparent, deterministic results — no AI predictions, no black-box estimates.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">How to Calculate BOM Cost</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Follow these steps to calculate BOM cost for any manufactured product:</p>
+      <div class="text-text-muted leading-relaxed space-y-2 mb-4">
+        <p><strong>Step 1:</strong> List every component, raw material, purchased part, and consumable in the assembly.</p>
+        <p><strong>Step 2:</strong> Record the quantity required per finished unit (e.g. 2.5 kg, 4 pcs, 0.10 L).</p>
+        <p><strong>Step 3:</strong> Select the correct unit of measure for each component.</p>
+        <p><strong>Step 4:</strong> Enter the actual unit cost from your purchase records or supplier quotation.</p>
+        <p><strong>Step 5:</strong> Apply expected scrap or yield percentage for each component where applicable.</p>
+        <p><strong>Step 6:</strong> Calculate the adjusted (scrap-compensated) line cost for each component.</p>
+        <p><strong>Step 7:</strong> Sum all line costs to get BOM Material Cost per unit.</p>
+        <p><strong>Step 8:</strong> Add manufacturing cost categories (labour, machine, overhead) if you need full product cost.</p>
+        <p><strong>Step 9:</strong> Calculate total cost per unit and scale to your production quantity.</p>
+        <p><strong>Step 10:</strong> Apply gross margin or markup only when you need to determine a selling price.</p>
+      </div>
+      <p class="text-text-muted leading-relaxed">The first 7 steps give you BOM material cost. Steps 8–9 give you total manufacturing cost. Step 10 converts cost to a selling price. You can stop at any step depending on your requirement.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">BOM Cost Formula</h2>
+      <p class="text-text-muted leading-relaxed mb-4">The formulas used in this calculator:</p>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-3 mb-4">
+        <p><strong>BOM Material Cost per Unit</strong> = Σ (Adjusted Line Cost) for all components</p>
+        <p><strong>Line Cost (no scrap)</strong> = Quantity per Unit × Unit Cost</p>
+        <p><strong>Adjusted Quantity</strong> = Required Good Quantity ÷ (1 − Scrap Rate)</p>
+        <p><strong>Adjusted Line Cost</strong> = Adjusted Quantity × Unit Cost</p>
+        <p><strong>Labour Cost / Unit</strong> = Labour Hours per Unit × Labour Rate per Hour</p>
+        <p><strong>Machine Cost / Unit</strong> = Machine Hours per Unit × Machine Rate per Hour</p>
+        <p><strong>Tooling Cost / Unit</strong> = Total Tooling Cost ÷ Amortization Quantity</p>
+        <p><strong>Total Manufacturing Cost / Unit</strong> = Material + Labour + Machine + Outside Processing + Tooling + Overhead + Additional</p>
+        <p><strong>Total Production Cost</strong> = Total Cost per Unit × Production Quantity</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-3">
+        <p><strong>Selling Price (Margin method)</strong> = Cost per Unit ÷ (1 − Gross Margin %)</p>
+        <p><strong>Selling Price (Markup method)</strong> = Cost per Unit × (1 + Markup %)</p>
+        <p><strong>Gross Profit / Unit</strong> = Selling Price − Cost per Unit</p>
+      </div>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">How Scrap and Yield Affect BOM Cost</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Scrap increases the amount of material you must purchase to produce a given quantity of good parts. This calculator uses the yield-based adjustment, which is the standard manufacturing approach:</p>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
+        <p><strong>Yield</strong> = 1 − Scrap Rate</p>
+        <p><strong>Adjusted Required Quantity</strong> = Required Good Quantity ÷ Yield</p>
+        <p><strong>Example:</strong> Required = 100 units, Scrap = 5%</p>
+        <p>Yield = 1 − 0.05 = 0.95</p>
+        <p>Adjusted Quantity = 100 ÷ 0.95 = <strong>105.26 units</strong></p>
+        <p>At ₹10/unit: Adjusted Line Cost = 105.26 × ₹10 = <strong>₹1,052.63</strong></p>
+      </div>
+      <p class="text-text-muted leading-relaxed mb-4">This is different from simply multiplying by (1 + Scrap%). The yield method correctly represents that if 5% of material is lost, you need to start with enough material so that 95% of the starting quantity equals your requirement.</p>
+      <p class="text-text-muted leading-relaxed"><strong>Important:</strong> Scrap rate is applied at the line level, not globally. Different components may have different scrap rates depending on the process. A complex stamped part may have 8% scrap while a purchased fastener has 0%. For stamping operations, use the <a href="/press-tonnage-calculator/" class="text-primary hover:text-primary-hover transition-colors">Press Tonnage Calculator</a> to determine press capacity and the <a href="/die-clearance-calculator/" class="text-primary hover:text-primary-hover transition-colors">Die Clearance Calculator</a> for punch and die dimensioning.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">How to Calculate Manufacturing Cost</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Manufacturing cost builds on BOM material cost by adding all conversion costs required to transform raw materials into finished products:</p>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
+        <p><strong>Total Manufacturing Cost = </strong></p>
+        <p class="pl-4">BOM Material Cost</p>
+        <p class="pl-4">+ Direct Labour (hours × rate)</p>
+        <p class="pl-4">+ Machine Cost (hours × rate)</p>
+        <p class="pl-4">+ Outside Processing (subcontract charges)</p>
+        <p class="pl-4">+ Tooling (amortized per unit)</p>
+        <p class="pl-4">+ Manufacturing Overhead</p>
+        <p class="pl-4">+ Additional Costs (freight, packaging, inspection)</p>
+      </div>
+      <p class="text-text-muted leading-relaxed">Not all categories apply to every product. If your product requires no outside processing or tooling, leave those fields empty. The calculator treats unused categories as zero cost without displaying them in results.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">What This Calculator Includes</h2>
+      <p class="text-text-muted leading-relaxed mb-4">A summary of costing capabilities supported in this BOM cost calculator:</p>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1">
+          <p><span class="text-green-500">✓</span> BOM Material Cost</p>
+          <p><span class="text-green-500">✓</span> Scrap / Yield Adjustment</p>
+          <p><span class="text-green-500">✓</span> Direct Labour</p>
+          <p><span class="text-green-500">✓</span> Machine Cost</p>
+          <p><span class="text-green-500">✓</span> Outside Processing</p>
+          <p><span class="text-green-500">✓</span> Tooling Amortisation</p>
+          <p><span class="text-green-500">✓</span> Overhead (fixed or % of selectable base)</p>
+          <p><span class="text-green-500">✓</span> Additional Costs</p>
+          <p><span class="text-green-500">✓</span> Markup Pricing</p>
+          <p><span class="text-green-500">✓</span> Gross Margin Pricing</p>
+          <p><span class="text-green-500">✓</span> Batch / Production Quantity</p>
+          <p><span class="text-green-500">✓</span> Cost Breakdown Chart</p>
+          <p><span class="text-text-muted">✗</span> Multi-Level BOM Rollup (single-level V1)</p>
+          <p><span class="text-text-muted">✗</span> Supplier Price Breaks</p>
+          <p><span class="text-text-muted">✗</span> ERP Integration</p>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Material, Labour, Machine and Overhead Costs</h2>
+
+      <h3 class="heading-3 mb-2">Material Cost</h3>
+      <p class="text-text-muted leading-relaxed mb-4">Direct material is typically the largest component of manufacturing cost. It includes every physical item that becomes part of the finished product or is consumed during production. Enter actual purchase prices from recent supplier quotations, not catalogue or historical prices. When you need to estimate raw material cost before entering it into the BOM, use the <a href="/material-cost-calculator/" class="text-primary hover:text-primary-hover transition-colors">Material Cost Calculator</a> to calculate cost per part from sheet or coil dimensions.</p>
+
+      <h3 class="heading-3 mb-2">Labour Cost</h3>
+      <p class="text-text-muted leading-relaxed mb-4">Direct labour represents the wages of workers directly involved in production. Calculate as: Labour Hours per Unit × Fully Loaded Labour Rate (including benefits and statutory contributions). For multi-operation products, sum the labour time across all manual operations.</p>
+
+      <h3 class="heading-3 mb-2">Machine Cost</h3>
+      <p class="text-text-muted leading-relaxed mb-4">Machine cost allocates equipment depreciation, maintenance, energy, and consumables to each unit. Calculate as: Machine Hours per Unit × Machine Hour Rate. Machine hour rates are typically established by dividing annual machine costs by annual available machine hours. When machine cost depends on production cycle time, use the <a href="/cycle-time-calculator/" class="text-primary hover:text-primary-hover transition-colors">Cycle Time Calculator</a> to establish the time per unit.</p>
+
+      <h3 class="heading-3 mb-2">Overhead Cost</h3>
+      <p class="text-text-muted leading-relaxed">Manufacturing overhead covers indirect costs that cannot be directly traced to a specific unit: factory rent, utilities, supervision, quality systems, material handling. This calculator supports allocation as a fixed amount per unit or as a percentage of a selectable cost base (material, labour, machine, or total direct manufacturing cost).</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">BOM Cost per Unit vs Total Production Cost</h2>
+      <p class="text-text-muted leading-relaxed mb-4">These are related but distinct metrics:</p>
+      <div class="text-text-muted leading-relaxed space-y-3 mb-4">
+        <p><strong>Cost per Unit</strong> is the total manufacturing cost to produce one finished product. It includes material, labour, machine, overhead, and all other applicable cost categories for a single unit.</p>
+        <p><strong>Total Production Cost</strong> is the cost to produce the entire batch: Cost per Unit × Production Quantity. It represents the total cash outflow required for a production run.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2">
+        <p><strong>Example:</strong></p>
+        <p>Cost per Unit: ₹250</p>
+        <p>Production Quantity: 500 pcs</p>
+        <p>Total Production Cost: ₹250 × 500 = <strong>₹1,25,000</strong></p>
+      </div>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Markup vs Gross Margin</h2>
+      <p class="text-text-muted leading-relaxed mb-4">These are the two most common methods for determining selling price from cost. They are <strong>not the same</strong> and produce different selling prices from the same cost:</p>
+
+      <h3 class="heading-3 mb-2">Markup</h3>
+      <p class="text-text-muted leading-relaxed mb-2">Markup is a percentage added <em>on top of cost</em>.</p>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
+        <p><strong>Selling Price = Cost × (1 + Markup%)</strong></p>
+        <p>Cost = ₹100, Markup = 25%</p>
+        <p>Selling Price = ₹100 × 1.25 = <strong>₹125</strong></p>
+      </div>
+
+      <h3 class="heading-3 mb-2">Gross Margin</h3>
+      <p class="text-text-muted leading-relaxed mb-2">Gross margin is the percentage of <em>selling price</em> that is profit.</p>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
+        <p><strong>Selling Price = Cost ÷ (1 − Margin%)</strong></p>
+        <p>Cost = ₹100, Gross Margin = 25%</p>
+        <p>Selling Price = ₹100 ÷ 0.75 = <strong>₹133.33</strong></p>
+      </div>
+
+      <p class="text-text-muted leading-relaxed"><strong>Key difference:</strong> A 25% markup on ₹100 gives ₹125 (profit of ₹25). A 25% gross margin on ₹100 gives ₹133.33 (profit of ₹33.33). The markup percentage is always higher than the equivalent margin percentage for the same absolute profit. Ensure your team is aligned on which method is being used when preparing quotations.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">BOM Cost Example</h2>
+      <p class="text-text-muted leading-relaxed mb-4">A complete worked example demonstrating BOM material costing with manufacturing costs and pricing:</p>
+
+      <h3 class="heading-3 mb-2">Given BOM</h3>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
+        <p><strong>Component A:</strong> 2.5 kg × ₹75/kg, 5% scrap</p>
+        <p><strong>Component B:</strong> 4 pcs × ₹3/pc, 0% scrap</p>
+        <p><strong>Component C:</strong> 0.10 kg × ₹300/kg, 2% scrap</p>
+        <p><strong>Production Quantity:</strong> 500 units</p>
+      </div>
+
+      <h3 class="heading-3 mb-2">Step 1 — Adjusted Quantities and Line Costs</h3>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
+        <p><strong>Component A:</strong> Adjusted Qty = 2.5 ÷ 0.95 = 2.6316 kg → Line Cost = 2.6316 × ₹75 = <strong>₹197.37</strong></p>
+        <p><strong>Component B:</strong> Adjusted Qty = 4 ÷ 1.00 = 4 pcs → Line Cost = 4 × ₹3 = <strong>₹12.00</strong></p>
+        <p><strong>Component C:</strong> Adjusted Qty = 0.10 ÷ 0.98 = 0.1020 kg → Line Cost = 0.1020 × ₹300 = <strong>₹30.61</strong></p>
+        <p><strong>BOM Material Cost / Unit = ₹197.37 + ₹12.00 + ₹30.61 = ₹239.98</strong></p>
+      </div>
+
+      <h3 class="heading-3 mb-2">Step 2 — Manufacturing Costs</h3>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
+        <p><strong>Labour:</strong> 0.5 hrs × ₹150/hr = ₹75.00/unit</p>
+        <p><strong>Machine:</strong> 0.25 hrs × ₹200/hr = ₹50.00/unit</p>
+        <p><strong>Direct Manufacturing Cost:</strong> ₹239.98 + ₹75.00 + ₹50.00 = ₹364.98</p>
+        <p><strong>Overhead (10% of direct manufacturing cost):</strong> ₹364.98 × 0.10 = ₹36.50</p>
+      </div>
+
+      <h3 class="heading-3 mb-2">Step 3 — Total Cost</h3>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
+        <p><strong>Total Cost / Unit:</strong> ₹364.98 + ₹36.50 = <strong>₹401.48</strong></p>
+        <p><strong>Total Production Cost (500 units):</strong> ₹401.48 × 500 = <strong>₹2,00,740</strong></p>
+      </div>
+
+      <h3 class="heading-3 mb-2">Step 4 — Pricing at 25% Gross Margin</h3>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2">
+        <p><strong>Selling Price / Unit:</strong> ₹401.48 ÷ 0.75 = <strong>₹535.31</strong></p>
+        <p><strong>Gross Profit / Unit:</strong> ₹535.31 − ₹401.48 = ₹133.83</p>
+        <p><strong>Total Sales Value:</strong> ₹535.31 × 500 = ₹2,67,655</p>
+        <p><strong>Total Gross Profit:</strong> ₹133.83 × 500 = ₹66,915</p>
+      </div>
+      <p class="text-text-muted leading-relaxed mt-4 text-sm italic">Example values are illustrative. Actual material prices, labour rates, and scrap percentages depend on your specific suppliers, processes, and production conditions.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">BOM Cost vs Manufacturing Cost</h2>
+      <p class="text-text-muted leading-relaxed mb-4">These terms represent different scopes of product costing:</p>
+      <div class="text-text-muted leading-relaxed space-y-3 mb-4">
+        <p><strong>BOM Material Cost</strong> — the cost of materials and components listed in the Bill of Materials. This is what you purchase to build the product. It is the narrowest cost definition.</p>
+        <p><strong>Manufacturing Cost (Total Product Cost)</strong> — BOM material cost plus all conversion costs: labour, machine time, outside processing, tooling, and overhead. This is what it costs to produce the finished product.</p>
+        <p><strong>Selling Price</strong> — manufacturing cost plus required commercial margin or markup. This is the price at which you offer the product to the customer.</p>
+      </div>
+      <p class="text-text-muted leading-relaxed">Not every organization defines these terms identically. Some include packaging in manufacturing cost; others treat it separately. This calculator lets you control which categories are included so you can match your organization's costing methodology.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Single-Level vs Multi-Level BOM</h2>
+      <p class="text-text-muted leading-relaxed mb-4">A <strong>single-level BOM</strong> lists only the direct components of one assembly. A <strong>multi-level BOM</strong> includes sub-assemblies that themselves have BOMs, creating a tree structure.</p>
+      <p class="text-text-muted leading-relaxed mb-4">For multi-level BOM costing, the standard approach is bottom-up calculation:</p>
+      <div class="text-text-muted leading-relaxed space-y-2 mb-4">
+        <p>1. Cost each lowest-level sub-assembly first.</p>
+        <p>2. Use the calculated sub-assembly cost as a line item in the parent BOM.</p>
+        <p>3. Repeat upward until the top-level assembly cost is calculated.</p>
+      </div>
+      <p class="text-text-muted leading-relaxed">This calculator handles single-level BOMs. For multi-level products, calculate each sub-assembly separately, then enter the sub-assembly cost as a purchased component in the parent BOM. This achieves the same result as a recursive multi-level calculation.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Common BOM Costing Mistakes</h2>
+      <div class="text-text-muted leading-relaxed space-y-2">
+        <p><strong>1. Using outdated material prices</strong> — Material prices change frequently. Use current supplier quotations, not last year's purchase records.</p>
+        <p><strong>2. Ignoring scrap and yield</strong> — Failing to account for process losses understates actual material requirements and cost.</p>
+        <p><strong>3. Applying one scrap rate to every component</strong> — Different materials and processes have different scrap rates. Apply scrap at the line level.</p>
+        <p><strong>4. Mixing units</strong> — Entering ₹/kg for a component quantity measured in pieces (or vice versa) produces incorrect costs.</p>
+        <p><strong>5. Forgetting purchased components</strong> — Fasteners, O-rings, labels, and packaging are easy to miss but add up.</p>
+        <p><strong>6. Omitting outside processing</strong> — Heat treatment, plating, and painting are real costs even though they happen externally.</p>
+        <p><strong>7. Double-counting overhead</strong> — If your machine rate already includes allocated overhead, do not add overhead again as a separate line.</p>
+        <p><strong>8. Confusing markup and margin</strong> — A 30% markup is not the same as 30% gross margin. This error directly impacts pricing.</p>
+        <p><strong>9. Ignoring production quantity</strong> — Fixed costs (tooling, setup) amortize differently at different volumes.</p>
+        <p><strong>10. Treating estimated cost as actual cost</strong> — Estimates are based on assumptions. Actual production may vary due to supplier pricing, actual scrap, and process variation.</p>
+        <p><strong>11. Ignoring tooling amortization</strong> — Tooling is a real product cost, especially at low volumes where per-unit tooling cost is significant.</p>
+        <p><strong>12. Using incorrect BOM quantities</strong> — Ensure quantities reflect actual material consumption per unit, not per batch or per sheet.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Applications and Workflow Sections -->
+  <section class="max-w-4xl mx-auto px-4 py-12 space-y-10 border-t border-border">
+    <div>
+      <h2 class="heading-2 mb-4">Common BOM Cost Calculator Applications</h2>
+      <div class="text-text-muted leading-relaxed space-y-2">
+        <p><strong>Product Costing</strong> — Determine the manufacturing cost of new and existing products.</p>
+        <p><strong>Manufacturing Quotation</strong> — Prepare accurate customer quotations with transparent cost breakdown.</p>
+        <p><strong>RFQ Costing</strong> — Respond to requests for quotation with defensible pricing backed by component-level detail. When BOM costing is complete and you are preparing a customer quotation, continue to the <a href="/rfq-tracker/" class="text-primary hover:text-primary-hover transition-colors">RFQ Tracker</a>.</p>
+        <p><strong>Material Cost Estimation</strong> — Estimate raw material requirements and costs for procurement planning. For steel components, use the <a href="/steel-weight-calculator/" class="text-primary hover:text-primary-hover transition-colors">Steel Weight Calculator</a> to determine material weight from dimensions.</p>
+        <p><strong>Batch Cost Estimation</strong> — Calculate total production cost for specific order quantities.</p>
+        <p><strong>Production Planning</strong> — Determine material requirements and costs before committing to production.</p>
+        <p><strong>Supplier Comparison</strong> — Compare total product cost with different supplier pricing scenarios.</p>
+        <p><strong>Make-or-Buy Analysis</strong> — Compare in-house manufacturing cost against subcontractor pricing.</p>
+        <p><strong>Cost Reduction Analysis</strong> — Identify which cost categories offer the largest reduction opportunities.</p>
+        <p><strong>Prototype Costing</strong> — Estimate costs for low-volume prototype or pilot runs.</p>
+        <p><strong>Job-Work Costing</strong> — Calculate per-unit cost for contract manufacturing jobs.</p>
+      </div>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">How to Reduce BOM Cost</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Practical strategies for reducing manufacturing cost, identified through the cost breakdown:</p>
+      <div class="text-text-muted leading-relaxed space-y-2">
+        <p><strong>Material selection</strong> — Evaluate alternative materials that meet functional requirements at lower cost.</p>
+        <p><strong>Quantity optimization</strong> — Leverage volume pricing by consolidating orders or negotiating annual contracts.</p>
+        <p><strong>Supplier pricing</strong> — Obtain competitive quotes from multiple suppliers; negotiate based on total volume.</p>
+        <p><strong>Scrap reduction</strong> — Invest in process capability to reduce rejection rates and material waste.</p>
+        <p><strong>Design simplification</strong> — Reduce part count, eliminate unnecessary features, and design for manufacturing.</p>
+        <p><strong>Standard components</strong> — Use standard off-the-shelf parts instead of custom-manufactured components.</p>
+        <p><strong>Process selection</strong> — Choose manufacturing processes that minimize cost for the required quality and volume.</p>
+        <p><strong>Batch size</strong> — Optimize batch sizes to balance setup cost amortization against inventory carrying cost.</p>
+        <p><strong>Labour efficiency</strong> — Improve work methods, fixtures, and training to reduce labour time per unit.</p>
+        <p><strong>Machine utilization</strong> — Maximize machine uptime and minimize cycle time through process optimization.</p>
+        <p><strong>Outside-process negotiation</strong> — Negotiate subcontractor rates based on committed volumes and lead times.</p>
+      </div>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Estimated vs Actual Cost</h2>
+      <p class="text-text-muted leading-relaxed mb-4">This calculator produces a cost estimate based on user-entered assumptions. It is suitable for quotation preparation, planning, and what-if analysis. Actual production cost may differ due to:</p>
+      <div class="text-text-muted leading-relaxed space-y-1 mb-4">
+        <p>• Actual purchase price vs quoted price</p>
+        <p>• Supplier variation and delivery charges</p>
+        <p>• Actual scrap and rejection rates vs expected</p>
+        <p>• Actual labour time vs estimated</p>
+        <p>• Actual machine time vs estimated</p>
+        <p>• Production volume changes</p>
+        <p>• Setup time and changeover losses</p>
+        <p>• Freight and logistics costs</p>
+        <p>• Tooling wear and replacement</p>
+        <p>• Overhead allocation method changes</p>
+      </div>
+      <p class="text-text-muted leading-relaxed">Track variance between estimated and actual cost after production to improve future estimates. This calculator does not predict actual profitability — it provides a transparent, formula-based estimate.</p>
+    </div>
+  </section>
+
+  <ManufacturingWorkflow calculatorType="bom-cost" />
+  <RelatedCalculators currentPath="/bom-cost-calculator" />
+
+  <!-- FAQ Section -->
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="heading-2 mb-6">Frequently Asked Questions</h2>
+    <div class="space-y-4">
+      {faqs.map(faq => (
+        <details class="group border border-border rounded-lg">
+          <summary class="flex items-center justify-between px-5 py-4 cursor-pointer font-medium hover:text-primary transition-colors">
+            <span>{faq.q}</span>
+            <svg class="w-5 h-5 shrink-0 ml-2 transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+          </summary>
+          <p class="px-5 pb-4 text-text-muted leading-relaxed">{faq.a}</p>
+        </details>
+      ))}
+    </div>
+  </section>
+
+
+  <script>
+    import {
+      validateBOMCostInput, calculateBOMCost,
+      formatCost, formatQuantity, formatPercent,
+      SUPPORTED_UOMS,
+      type BOMComponent, type BOMCostInput, type ScrapYieldMode,
+      type OverheadMethod, type OverheadBase, type PricingMethod, type UOM
+    } from '../lib/bom-cost';
+    import { renderActionButtons, bindActionButtons, showRfqCta } from '../lib/result-actions';
+    import type { ResultActionsConfig } from '../lib/result-actions';
+
+    const app = document.getElementById('app')!;
+    let lastConfig: ResultActionsConfig | null = null;
+
+    // State
+    let productionQty = 100;
+    let components: BOMComponent[] = [
+      { name: '', partNumber: '', description: '', quantityPerUnit: 0, uom: 'pcs' as UOM, unitCost: 0, scrapYieldMode: 'scrap', scrapYieldPercent: 0 }
+    ];
+    let showMfgCosts = false;
+    let showOverhead = false;
+    let showAdditional = false;
+    let showPricing = false;
+    let outsideProcesses: { name: string; costPerUnit: number }[] = [];
+    let additionalCosts: { name: string; costPerUnit: number }[] = [];
+
+    const SYM = '₹';
+
+    function renderProductionQty(): string {
+      const presets = [1, 10, 100, 1000, 10000];
+      return `<div class="bg-surface-card border border-border rounded-xl p-4 sm:p-5">
+        <h2 class="text-sm font-semibold mb-3">Production Quantity</h2>
+        <div class="flex flex-wrap gap-2 mb-3">
+          ${presets.map(q => `<button type="button" data-qty="${q}" class="qty-btn px-3 py-1.5 text-sm rounded-lg border transition-colors ${productionQty === q ? 'bg-primary/10 border-primary text-primary' : 'border-border hover:border-primary hover:text-primary'}">${q.toLocaleString()}</button>`).join('')}
+        </div>
+        <div class="flex items-center gap-2">
+          <input id="prodQty" type="number" min="1" step="1" value="${productionQty}" class="w-32 bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" aria-label="Production quantity" />
+          <span class="text-sm text-text-muted">pcs</span>
+        </div>
+      </div>`;
+    }
+
+    function renderBOMRow(idx: number, comp: BOMComponent): string {
+      const uomOpts = SUPPORTED_UOMS.map(u => `<option value="${u}" ${comp.uom === u ? 'selected' : ''}>${u}</option>`).join('');
+      const modeOpts = `<option value="scrap" ${comp.scrapYieldMode === 'scrap' ? 'selected' : ''}>Scrap %</option><option value="yield" ${comp.scrapYieldMode === 'yield' ? 'selected' : ''}>Yield %</option>`;
+      return `<div class="bom-row bg-surface border border-border rounded-xl p-4 space-y-3" data-idx="${idx}">
+        <div class="flex flex-col xs:flex-row gap-2">
+          <div class="flex-1 min-w-0">
+            <label class="block text-xs text-text-muted mb-1">Component *</label>
+            <input type="text" data-field="name" value="${comp.name}" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" placeholder="e.g. Sheet Metal" aria-label="Component name" />
+          </div>
+          <div class="w-full xs:w-32 min-w-0">
+            <label class="block text-xs text-text-muted mb-1">Part No.</label>
+            <input type="text" data-field="partNumber" value="${comp.partNumber || ''}" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" placeholder="Optional" aria-label="Part number" />
+          </div>
+        </div>
+        <div class="flex flex-col xs:flex-row gap-2">
+          <div class="flex-1 min-w-0">
+            <label class="block text-xs text-text-muted mb-1">Qty / Unit *</label>
+            <input type="number" step="any" min="0" data-field="quantityPerUnit" value="${comp.quantityPerUnit || ''}" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" placeholder="e.g. 2.5" aria-label="Quantity per unit" />
+          </div>
+          <div class="w-full xs:w-24 min-w-0">
+            <label class="block text-xs text-text-muted mb-1">UOM *</label>
+            <select data-field="uom" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" aria-label="Unit of measure">${uomOpts}</select>
+          </div>
+          <div class="flex-1 min-w-0">
+            <label class="block text-xs text-text-muted mb-1">Unit Cost (${SYM}) *</label>
+            <input type="number" step="any" min="0" data-field="unitCost" value="${comp.unitCost || ''}" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" placeholder="e.g. 75" aria-label="Unit cost" />
+          </div>
+        </div>
+        <div class="flex flex-col xs:flex-row gap-2 items-end">
+          <div class="w-full xs:w-28 min-w-0">
+            <label class="block text-xs text-text-muted mb-1">Adjustment</label>
+            <select data-field="scrapYieldMode" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" aria-label="Scrap or yield mode">${modeOpts}</select>
+          </div>
+          <div class="w-full xs:w-24 min-w-0">
+            <label class="block text-xs text-text-muted mb-1">%</label>
+            <input type="number" step="any" min="0" max="99.99" data-field="scrapYieldPercent" value="${comp.scrapYieldPercent || ''}" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" placeholder="0" aria-label="Scrap or yield percent" />
+          </div>
+          <button type="button" data-remove="${idx}" class="text-sm text-danger hover:text-danger/80 transition-colors px-2 py-2 shrink-0" aria-label="Remove component" ${components.length <= 1 ? 'disabled style="opacity:0.3;cursor:not-allowed"' : ''}>✕ Remove</button>
+        </div>
+      </div>`;
+    }
+
+    function renderBOMSection(): string {
+      return `<div class="bg-surface-card border border-border rounded-xl p-4 sm:p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold">BOM Components</h2>
+          <button type="button" id="addCompBtn" class="text-sm text-primary hover:text-primary-hover transition-colors font-medium">+ Add Component</button>
+        </div>
+        <p class="text-xs text-text-muted">Enter expected process/material loss per component. The calculator adjusts required input quantity to produce the required good quantity.</p>
+        <div id="bomRows" class="space-y-3">
+          ${components.map((c, i) => renderBOMRow(i, c)).join('')}
+        </div>
+      </div>`;
+    }
+
+    function renderMfgCosts(): string {
+      if (!showMfgCosts) {
+        return `<button type="button" id="toggleMfg" class="w-full py-3 text-sm font-medium border border-border rounded-xl hover:border-primary hover:text-primary transition-colors">+ Manufacturing Costs (Labour, Machine, Outside Processing, Tooling)</button>`;
+      }
+      const opRows = outsideProcesses.map((p, i) => `<div class="flex flex-col xs:flex-row gap-2 items-end" data-op-idx="${i}">
+        <div class="flex-1 min-w-0"><label class="block text-xs text-text-muted mb-1">Process</label><input type="text" data-op-field="name" value="${p.name}" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" placeholder="e.g. Plating" aria-label="Process name" /></div>
+        <div class="w-full xs:w-32 min-w-0"><label class="block text-xs text-text-muted mb-1">Cost/Unit (${SYM})</label><input type="number" step="any" min="0" data-op-field="costPerUnit" value="${p.costPerUnit || ''}" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" placeholder="0" aria-label="Cost per unit" /></div>
+        <button type="button" data-remove-op="${i}" class="text-sm text-danger hover:text-danger/80 px-2 py-2 shrink-0" aria-label="Remove process">✕</button>
+      </div>`).join('');
+
+      return `<div class="bg-surface-card border border-border rounded-xl p-4 sm:p-5 space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold">Manufacturing Costs</h2>
+          <button type="button" id="toggleMfg" class="text-xs text-text-muted hover:text-primary transition-colors">− Collapse</button>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="space-y-2">
+            <p class="text-xs font-medium text-text-muted uppercase tracking-wide">Direct Labour</p>
+            <div class="flex gap-2">
+              <div class="flex-1"><label class="block text-xs text-text-muted mb-1">Hours/Unit</label><input id="labourHours" type="number" step="any" min="0" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" placeholder="0" aria-label="Labour hours per unit" /></div>
+              <div class="flex-1"><label class="block text-xs text-text-muted mb-1">Rate/Hr (${SYM})</label><input id="labourRate" type="number" step="any" min="0" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" placeholder="0" aria-label="Labour rate per hour" /></div>
+            </div>
+          </div>
+          <div class="space-y-2">
+            <p class="text-xs font-medium text-text-muted uppercase tracking-wide">Machine Cost</p>
+            <div class="flex gap-2">
+              <div class="flex-1"><label class="block text-xs text-text-muted mb-1">Hours/Unit</label><input id="machineHours" type="number" step="any" min="0" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" placeholder="0" aria-label="Machine hours per unit" /></div>
+              <div class="flex-1"><label class="block text-xs text-text-muted mb-1">Rate/Hr (${SYM})</label><input id="machineRate" type="number" step="any" min="0" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" placeholder="0" aria-label="Machine rate per hour" /></div>
+            </div>
+          </div>
+        </div>
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <p class="text-xs font-medium text-text-muted uppercase tracking-wide">Outside Processing</p>
+            <button type="button" id="addOpBtn" class="text-xs text-primary hover:text-primary-hover font-medium">+ Add Process</button>
+          </div>
+          <div id="opRows" class="space-y-2">${opRows}</div>
+        </div>
+        <div class="space-y-2">
+          <p class="text-xs font-medium text-text-muted uppercase tracking-wide">Tooling / Consumables</p>
+          <div class="flex flex-col xs:flex-row gap-2">
+            <div class="flex-1"><label class="block text-xs text-text-muted mb-1">Tooling Cost (${SYM})</label><input id="toolingCost" type="number" step="any" min="0" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" placeholder="e.g. 50000" aria-label="Tooling cost" /></div>
+            <div class="flex-1"><label class="block text-xs text-text-muted mb-1">Amortization Qty</label><input id="toolingQty" type="number" step="1" min="1" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" placeholder="e.g. 10000" aria-label="Tooling amortization quantity" /></div>
+          </div>
+        </div>
+      </div>`;
+    }
+
+    function renderOverhead(): string {
+      if (!showOverhead) {
+        return `<button type="button" id="toggleOverhead" class="w-full py-3 text-sm font-medium border border-border rounded-xl hover:border-primary hover:text-primary transition-colors">+ Overhead</button>`;
+      }
+      return `<div class="bg-surface-card border border-border rounded-xl p-4 sm:p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold">Manufacturing Overhead</h2>
+          <button type="button" id="toggleOverhead" class="text-xs text-text-muted hover:text-primary transition-colors">− Collapse</button>
+        </div>
+        <div class="flex flex-col xs:flex-row gap-2">
+          <div class="w-full xs:w-36"><label class="block text-xs text-text-muted mb-1">Method</label><select id="ohMethod" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" aria-label="Overhead method"><option value="per-unit">Per Unit (${SYM})</option><option value="percentage">Percentage (%)</option></select></div>
+          <div class="flex-1"><label class="block text-xs text-text-muted mb-1">Value</label><input id="ohValue" type="number" step="any" min="0" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" placeholder="0" aria-label="Overhead value" /></div>
+          <div class="w-full xs:w-44" id="ohBaseWrap"><label class="block text-xs text-text-muted mb-1">Base (for %)</label><select id="ohBase" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" aria-label="Overhead base"><option value="material">Material Cost</option><option value="labour">Labour Cost</option><option value="machine">Machine Cost</option><option value="direct-manufacturing">Direct Mfg Cost</option></select></div>
+        </div>
+        <p class="text-xs text-text-muted">For percentage method, overhead is calculated as a % of the selected cost base.</p>
+      </div>`;
+    }
+
+    function renderAdditionalCosts(): string {
+      if (!showAdditional) {
+        return `<button type="button" id="toggleAdditional" class="w-full py-3 text-sm font-medium border border-border rounded-xl hover:border-primary hover:text-primary transition-colors">+ Additional Costs (Freight, Packaging, Inspection)</button>`;
+      }
+      const rows = additionalCosts.map((c, i) => `<div class="flex flex-col xs:flex-row gap-2 items-end" data-ac-idx="${i}">
+        <div class="flex-1 min-w-0"><label class="block text-xs text-text-muted mb-1">Name</label><input type="text" data-ac-field="name" value="${c.name}" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" placeholder="e.g. Freight" aria-label="Cost name" /></div>
+        <div class="w-full xs:w-32 min-w-0"><label class="block text-xs text-text-muted mb-1">Cost/Unit (${SYM})</label><input type="number" step="any" min="0" data-ac-field="costPerUnit" value="${c.costPerUnit || ''}" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" placeholder="0" aria-label="Cost per unit" /></div>
+        <button type="button" data-remove-ac="${i}" class="text-sm text-danger hover:text-danger/80 px-2 py-2 shrink-0" aria-label="Remove cost">✕</button>
+      </div>`).join('');
+      return `<div class="bg-surface-card border border-border rounded-xl p-4 sm:p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold">Additional Costs</h2>
+          <button type="button" id="addAcBtn" class="text-xs text-primary hover:text-primary-hover font-medium">+ Add Cost</button>
+        </div>
+        <div id="acRows" class="space-y-2">${rows}</div>
+        <button type="button" id="toggleAdditional" class="text-xs text-text-muted hover:text-primary transition-colors">− Collapse</button>
+      </div>`;
+    }
+
+    function renderPricing(): string {
+      if (!showPricing) {
+        return `<button type="button" id="togglePricing" class="w-full py-3 text-sm font-medium border border-border rounded-xl hover:border-primary hover:text-primary transition-colors">+ Pricing & Margin</button>`;
+      }
+      return `<div class="bg-surface-card border border-border rounded-xl p-4 sm:p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold">Pricing & Margin</h2>
+          <button type="button" id="togglePricing" class="text-xs text-text-muted hover:text-primary transition-colors">− Collapse</button>
+        </div>
+        <div class="flex flex-col xs:flex-row gap-2">
+          <div class="w-full xs:w-40"><label class="block text-xs text-text-muted mb-1">Method</label><select id="pricingMethod" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" aria-label="Pricing method"><option value="margin">Gross Margin %</option><option value="markup">Markup %</option></select></div>
+          <div class="flex-1"><label class="block text-xs text-text-muted mb-1">Percentage (%)</label><input id="pricingPercent" type="number" step="any" min="0" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary" placeholder="e.g. 25" aria-label="Pricing percentage" /></div>
+        </div>
+        <p class="text-xs text-text-muted">Gross Margin: Selling Price = Cost ÷ (1 − Margin%). Markup: Selling Price = Cost × (1 + Markup%).</p>
+      </div>`;
+    }
+
+
+    // ─── Main Render ───
+    function render() {
+      app.innerHTML = `<div class="max-w-2xl space-y-4">
+        ${renderProductionQty()}
+        ${renderBOMSection()}
+        ${renderMfgCosts()}
+        ${renderOverhead()}
+        ${renderAdditionalCosts()}
+        ${renderPricing()}
+        <button id="calcBtn" type="button" class="w-full py-3 btn-text bg-primary hover:bg-primary-hover text-white rounded-lg transition-colors">Calculate BOM Cost</button>
+        <div id="errorMsg" class="text-sm text-danger hidden"></div>
+        <div id="resultCard" class="hidden"></div>
+      </div>`;
+      bindEvents();
+    }
+
+    // ─── Read State from DOM ───
+    function readComponents(): void {
+      const rows = app.querySelectorAll('.bom-row');
+      components = Array.from(rows).map(row => ({
+        name: (row.querySelector('[data-field="name"]') as HTMLInputElement)?.value || '',
+        partNumber: (row.querySelector('[data-field="partNumber"]') as HTMLInputElement)?.value || '',
+        description: '',
+        quantityPerUnit: parseFloat((row.querySelector('[data-field="quantityPerUnit"]') as HTMLInputElement)?.value) || 0,
+        uom: ((row.querySelector('[data-field="uom"]') as HTMLSelectElement)?.value || 'pcs') as UOM,
+        unitCost: parseFloat((row.querySelector('[data-field="unitCost"]') as HTMLInputElement)?.value) || 0,
+        scrapYieldMode: ((row.querySelector('[data-field="scrapYieldMode"]') as HTMLSelectElement)?.value || 'scrap') as ScrapYieldMode,
+        scrapYieldPercent: parseFloat((row.querySelector('[data-field="scrapYieldPercent"]') as HTMLInputElement)?.value) || 0,
+      }));
+    }
+
+    function readOutsideProcesses(): void {
+      const rows = app.querySelectorAll('[data-op-idx]');
+      outsideProcesses = Array.from(rows).map(row => ({
+        name: (row.querySelector('[data-op-field="name"]') as HTMLInputElement)?.value || '',
+        costPerUnit: parseFloat((row.querySelector('[data-op-field="costPerUnit"]') as HTMLInputElement)?.value) || 0,
+      }));
+    }
+
+    function readAdditionalCosts(): void {
+      const rows = app.querySelectorAll('[data-ac-idx]');
+      additionalCosts = Array.from(rows).map(row => ({
+        name: (row.querySelector('[data-ac-field="name"]') as HTMLInputElement)?.value || '',
+        costPerUnit: parseFloat((row.querySelector('[data-ac-field="costPerUnit"]') as HTMLInputElement)?.value) || 0,
+      }));
+    }
+
+    function getVal(id: string): number { return parseFloat((document.getElementById(id) as HTMLInputElement)?.value) || 0; }
+    function getStr(id: string): string { return (document.getElementById(id) as HTMLSelectElement)?.value || ''; }
+
+    // ─── Calculate ───
+    function calculate() {
+      readComponents();
+      readOutsideProcesses();
+      readAdditionalCosts();
+
+      const input: BOMCostInput = {
+        productionQuantity: productionQty,
+        components: components,
+      };
+
+      // Labour
+      const lh = getVal('labourHours'), lr = getVal('labourRate');
+      if (lh > 0 && lr > 0) input.labour = { hoursPerUnit: lh, ratePerHour: lr };
+
+      // Machine
+      const mh = getVal('machineHours'), mr = getVal('machineRate');
+      if (mh > 0 && mr > 0) input.machine = { hoursPerUnit: mh, ratePerHour: mr };
+
+      // Outside processes
+      const validOps = outsideProcesses.filter(p => p.name && p.costPerUnit > 0);
+      if (validOps.length > 0) input.outsideProcesses = validOps;
+
+      // Tooling
+      const tc = getVal('toolingCost'), tq = getVal('toolingQty');
+      if (tc > 0 && tq > 0) input.tooling = { toolingCost: tc, amortizationQuantity: tq };
+
+      // Overhead
+      if (showOverhead) {
+        const ohVal = getVal('ohValue');
+        if (ohVal > 0) {
+          const method = getStr('ohMethod') as OverheadMethod;
+          const base = getStr('ohBase') as OverheadBase;
+          input.overhead = { method, value: ohVal, base: method === 'percentage' ? base : undefined };
+        }
+      }
+
+      // Additional costs
+      const validAc = additionalCosts.filter(c => c.name && c.costPerUnit > 0);
+      if (validAc.length > 0) input.additionalCosts = validAc;
+
+      // Pricing
+      if (showPricing) {
+        const pp = getVal('pricingPercent');
+        if (pp > 0) {
+          input.pricing = { method: getStr('pricingMethod') as PricingMethod, percent: pp };
+        }
+      }
+
+      // Validate
+      const err = validateBOMCostInput(input);
+      const errEl = document.getElementById('errorMsg')!;
+      if (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove('hidden');
+        document.getElementById('resultCard')!.classList.add('hidden');
+        return;
+      }
+      errEl.classList.add('hidden');
+
+      // Calculate
+      const result = calculateBOMCost(input);
+      showRfqCta();
+      renderResults(result);
+    }
+
+    // ─── Results ───
+    function resultRow(label: string, value: string, highlight = false): string {
+      return `<div class="flex justify-between items-baseline gap-3 py-2 ${highlight ? 'border-b border-border' : ''}">
+        <span class="text-sm text-text-muted min-w-0 overflow-wrap-anywhere">${label}</span>
+        <span class="text-sm font-semibold shrink-0 ${highlight ? 'text-primary text-base' : 'text-text'}">${value}</span>
+      </div>`;
+    }
+
+    function renderResults(result: ReturnType<typeof calculateBOMCost>) {
+      const card = document.getElementById('resultCard')!;
+      let html = `<div class="bg-surface-card border border-border rounded-xl p-5 sm:p-6 result-fade-in space-y-4">
+        <h2 class="text-sm font-semibold">Results</h2>`;
+
+      // Primary results
+      html += `<div class="text-center py-3 border-b border-border">
+        <p class="text-xs text-text-muted uppercase tracking-wide mb-1">Total Cost per Unit</p>
+        <p class="text-xl font-bold text-primary">${SYM}${formatCost(result.totalCostPerUnit)}</p>
+      </div>`;
+
+      html += resultRow('Material Cost / Unit', `${SYM}${formatCost(result.materialCostPerUnit)}`);
+      html += resultRow('Total Material Cost', `${SYM}${formatCost(result.totalMaterialCost)}`);
+      if (result.labourCostPerUnit > 0) html += resultRow('Labour Cost / Unit', `${SYM}${formatCost(result.labourCostPerUnit)}`);
+      if (result.machineCostPerUnit > 0) html += resultRow('Machine Cost / Unit', `${SYM}${formatCost(result.machineCostPerUnit)}`);
+      if (result.outsideProcessingCostPerUnit > 0) html += resultRow('Outside Processing / Unit', `${SYM}${formatCost(result.outsideProcessingCostPerUnit)}`);
+      if (result.toolingCostPerUnit > 0) html += resultRow('Tooling Cost / Unit', `${SYM}${formatCost(result.toolingCostPerUnit)}`);
+      if (result.overheadCostPerUnit > 0) html += resultRow('Overhead / Unit', `${SYM}${formatCost(result.overheadCostPerUnit)}`);
+      if (result.additionalCostPerUnit > 0) html += resultRow('Additional Costs / Unit', `${SYM}${formatCost(result.additionalCostPerUnit)}`);
+      html += resultRow('Total Cost / Unit', `${SYM}${formatCost(result.totalCostPerUnit)}`, true);
+      html += resultRow('Production Quantity', `${result.productionQuantity.toLocaleString('en-IN')} pcs`);
+      html += resultRow('Total Production Cost', `${SYM}${formatCost(result.totalProductionCost)}`, true);
+
+      // Cost Breakdown
+      if (result.breakdown.length > 1) {
+        html += `<div class="pt-3 border-t border-border">
+          <p class="text-xs font-medium text-text-muted uppercase tracking-wide mb-2">Cost Breakdown</p>
+          <div class="space-y-2">`;
+        for (const item of result.breakdown) {
+          html += `<div>
+            <div class="flex justify-between text-xs mb-0.5">
+              <span class="text-text-muted">${item.category}</span>
+              <span class="text-text">${SYM}${formatCost(item.amount)} <span class="text-text-muted">(${formatPercent(item.percentage)})</span></span>
+            </div>
+            <div class="w-full bg-border/50 rounded-full h-1.5"><div class="bg-primary rounded-full h-1.5" style="width:${Math.min(item.percentage, 100)}%"></div></div>
+          </div>`;
+        }
+        html += `</div></div>`;
+      }
+
+      // Pricing
+      if (result.pricing) {
+        const p = result.pricing;
+        html += `<div class="pt-3 border-t border-border">
+          <p class="text-xs font-medium text-text-muted uppercase tracking-wide mb-2">Pricing (${p.method === 'margin' ? 'Gross Margin' : 'Markup'} ${formatPercent(p.percent)})</p>`;
+        html += resultRow('Selling Price / Unit', `${SYM}${formatCost(p.sellingPricePerUnit)}`, true);
+        html += resultRow('Total Sales Value', `${SYM}${formatCost(p.totalSalesValue)}`);
+        html += resultRow('Gross Profit / Unit', `${SYM}${formatCost(p.grossProfitPerUnit)}`);
+        html += resultRow('Total Gross Profit', `${SYM}${formatCost(p.totalGrossProfit)}`);
+        html += `</div>`;
+      }
+
+      // BOM Line Details
+      if (result.lineResults.length > 0) {
+        html += `<div class="pt-3 border-t border-border">
+          <p class="text-xs font-medium text-text-muted uppercase tracking-wide mb-2">BOM Line Details</p>
+          <div class="space-y-1 text-xs">`;
+        for (const lr of result.lineResults) {
+          const scrapNote = lr.effectiveScrapPercent > 0 ? ` (${formatPercent(lr.effectiveScrapPercent)} scrap → ${formatQuantity(lr.adjustedQuantity)} ${lr.uom})` : '';
+          html += `<div class="flex justify-between py-1 border-b border-border/50">
+            <span class="text-text-muted overflow-wrap-anywhere">${lr.name}${scrapNote}</span>
+            <span class="text-text font-medium shrink-0 ml-2">${SYM}${formatCost(lr.lineCost)}</span>
+          </div>`;
+        }
+        html += `</div></div>`;
+      }
+
+      // Action buttons
+      html += renderActionButtons();
+
+      // CSV Export button
+      html += `<button id="csvExportBtn" type="button" class="w-full py-2.5 text-sm font-medium border border-border rounded-lg hover:border-primary hover:text-primary transition-colors flex items-center justify-center gap-1.5 mt-2">
+        <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+        <span id="csvExportText">Export CSV</span>
+      </button>`;
+
+      html += `</div>`;
+      card.innerHTML = html;
+      card.classList.remove('hidden');
+
+      // Build config for action buttons
+      const inputs: { label: string; value: string }[] = [
+        { label: 'Production Quantity', value: `${result.productionQuantity.toLocaleString('en-IN')} pcs` },
+      ];
+      for (const lr of result.lineResults) {
+        inputs.push({ label: `${lr.name}`, value: `${formatQuantity(lr.quantityPerUnit)} ${lr.uom} × ${SYM}${formatCost(lr.unitCost)}/${lr.uom}${lr.effectiveScrapPercent > 0 ? ` (${formatPercent(lr.effectiveScrapPercent)} scrap)` : ''}` });
+      }
+      const results: { label: string; value: string }[] = [
+        { label: 'Material Cost / Unit', value: `${SYM}${formatCost(result.materialCostPerUnit)}` },
+        { label: 'Total Cost / Unit', value: `${SYM}${formatCost(result.totalCostPerUnit)}` },
+        { label: 'Total Production Cost', value: `${SYM}${formatCost(result.totalProductionCost)}` },
+      ];
+      if (result.pricing) {
+        results.push({ label: 'Selling Price / Unit', value: `${SYM}${formatCost(result.pricing.sellingPricePerUnit)}` });
+      }
+      lastConfig = { calculatorName: 'BOM Cost Calculator', calculatorSlug: 'bom-cost-calculator', inputs, results, formula: 'BOM Cost = Σ(Adjusted Qty × Unit Cost) + Labour + Machine + Overhead' };
+      bindActionButtons(() => lastConfig);
+
+      // CSV export
+      document.getElementById('csvExportBtn')?.addEventListener('click', () => exportCSV(result));
+    }
+
+    function exportCSV(result: ReturnType<typeof calculateBOMCost>) {
+      const headers = ['Component', 'Part Number', 'Description', 'Quantity', 'UOM', 'Unit Cost', 'Scrap %', 'Adjusted Quantity', 'Line Cost'];
+      const rows = result.lineResults.map(lr => [
+        lr.name, lr.partNumber || '', lr.description || '',
+        lr.quantityPerUnit.toString(), lr.uom, lr.unitCost.toString(),
+        lr.effectiveScrapPercent.toString(), lr.adjustedQuantity.toFixed(4), lr.lineCost.toFixed(2)
+      ]);
+      const csv = [headers.join(','), ...rows.map(r => r.map(c => `"${c}"`).join(','))].join('\n');
+      const blob = new Blob([csv], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'bom-cost-export.csv'; a.click();
+      URL.revokeObjectURL(url);
+      const txt = document.getElementById('csvExportText');
+      if (txt) { txt.textContent = '✓ Downloaded'; setTimeout(() => txt.textContent = 'Export CSV', 2000); }
+    }
+
+
+    // ─── Event Binding ───
+    function bindEvents() {
+      // Production quantity presets
+      app.querySelectorAll('.qty-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          productionQty = parseInt((btn as HTMLElement).dataset.qty || '100');
+          render();
+        });
+      });
+      // Custom qty input
+      document.getElementById('prodQty')?.addEventListener('change', (e) => {
+        const v = parseInt((e.target as HTMLInputElement).value);
+        if (v > 0) productionQty = v;
+      });
+
+      // Add component
+      document.getElementById('addCompBtn')?.addEventListener('click', () => {
+        readComponents();
+        components.push({ name: '', partNumber: '', description: '', quantityPerUnit: 0, uom: 'pcs' as UOM, unitCost: 0, scrapYieldMode: 'scrap', scrapYieldPercent: 0 });
+        render();
+      });
+
+      // Remove component
+      app.querySelectorAll('[data-remove]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          if (components.length <= 1) return;
+          readComponents();
+          const idx = parseInt((btn as HTMLElement).dataset.remove || '0');
+          components.splice(idx, 1);
+          render();
+        });
+      });
+
+      // Toggle manufacturing costs
+      document.getElementById('toggleMfg')?.addEventListener('click', () => {
+        if (showMfgCosts) { readOutsideProcesses(); }
+        showMfgCosts = !showMfgCosts;
+        readComponents();
+        render();
+      });
+
+      // Add outside process
+      document.getElementById('addOpBtn')?.addEventListener('click', () => {
+        readOutsideProcesses();
+        outsideProcesses.push({ name: '', costPerUnit: 0 });
+        readComponents();
+        render();
+      });
+
+      // Remove outside process
+      app.querySelectorAll('[data-remove-op]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          readOutsideProcesses();
+          const idx = parseInt((btn as HTMLElement).dataset.removeOp || '0');
+          outsideProcesses.splice(idx, 1);
+          readComponents();
+          render();
+        });
+      });
+
+      // Toggle overhead
+      document.getElementById('toggleOverhead')?.addEventListener('click', () => {
+        showOverhead = !showOverhead;
+        readComponents();
+        if (showMfgCosts) readOutsideProcesses();
+        render();
+      });
+
+      // Toggle additional costs
+      document.getElementById('toggleAdditional')?.addEventListener('click', () => {
+        if (showAdditional) { readAdditionalCosts(); }
+        showAdditional = !showAdditional;
+        readComponents();
+        if (showMfgCosts) readOutsideProcesses();
+        render();
+      });
+
+      // Add additional cost
+      document.getElementById('addAcBtn')?.addEventListener('click', () => {
+        readAdditionalCosts();
+        additionalCosts.push({ name: '', costPerUnit: 0 });
+        readComponents();
+        if (showMfgCosts) readOutsideProcesses();
+        render();
+      });
+
+      // Remove additional cost
+      app.querySelectorAll('[data-remove-ac]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          readAdditionalCosts();
+          const idx = parseInt((btn as HTMLElement).dataset.removeAc || '0');
+          additionalCosts.splice(idx, 1);
+          readComponents();
+          if (showMfgCosts) readOutsideProcesses();
+          render();
+        });
+      });
+
+      // Toggle pricing
+      document.getElementById('togglePricing')?.addEventListener('click', () => {
+        showPricing = !showPricing;
+        readComponents();
+        if (showMfgCosts) readOutsideProcesses();
+        if (showAdditional) readAdditionalCosts();
+        render();
+      });
+
+      // Overhead method change (show/hide base)
+      document.getElementById('ohMethod')?.addEventListener('change', () => {
+        const wrap = document.getElementById('ohBaseWrap');
+        const method = getStr('ohMethod');
+        if (wrap) wrap.style.display = method === 'percentage' ? '' : 'none';
+      });
+      // Initialize base visibility
+      const ohBaseWrap = document.getElementById('ohBaseWrap');
+      if (ohBaseWrap && getStr('ohMethod') === 'per-unit') ohBaseWrap.style.display = 'none';
+
+      // Calculate button
+      document.getElementById('calcBtn')?.addEventListener('click', calculate);
+    }
+
+    // Initial render
+    render();
+  </script>
+</Layout>
