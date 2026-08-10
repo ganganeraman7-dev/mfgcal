@@ -75,6 +75,7 @@ export interface ListActivitiesOptions {
 
 /** Sortable fields for activities grid */
 export type ActivitySortField =
+  | 'sort_order'
   | 'sequence_no'
   | 'task_name'
   | 'status'
@@ -156,10 +157,11 @@ export interface ActivityValidationError {
 /** Valid status transitions: key = current status, value = allowed next statuses */
 const STATUS_TRANSITIONS: Record<TaskStatus, TaskStatus[]> = {
   not_started: ['in_progress', 'skipped', 'blocked'],
-  in_progress: ['completed', 'blocked', 'not_started'],
-  completed: ['in_progress'], // Allow re-opening
-  skipped: ['not_started'],
-  blocked: ['not_started', 'in_progress'],
+  in_progress: ['completed', 'submitted', 'blocked', 'not_started'],
+  submitted:   ['completed', 'in_progress'],  // completed (after approval), in_progress (rejection/rework)
+  completed:   ['in_progress'], // Allow re-opening
+  skipped:     ['not_started'],
+  blocked:     ['not_started', 'in_progress'],
 };
 
 /** Activity list defaults */
@@ -175,6 +177,14 @@ export interface DependencyBlockedError {
   code: 'DEPENDENCY_BLOCKED';
   error: string;
   blocking_predecessors: BlockingPredecessorInfo[];
+}
+
+/** Structured error for evidence-incomplete submission (Phase 9.2) */
+export interface EvidenceIncompleteError {
+  success: false;
+  code: 'EVIDENCE_INCOMPLETE';
+  error: string;
+  missing: { id: string; label: string; category: string }[];
 }
 
 export interface BlockingPredecessorInfo {
@@ -214,8 +224,8 @@ async function enforceDependencyConstraints(
   taskId: string,
   newStatus: TaskStatus,
 ): Promise<DependencyBlockedError | null> {
-  // Only enforce for start (in_progress) and complete (completed) transitions
-  if (newStatus !== 'in_progress' && newStatus !== 'completed') {
+  // Only enforce for start (in_progress) and complete (completed/submitted) transitions
+  if (newStatus !== 'in_progress' && newStatus !== 'completed' && newStatus !== 'submitted') {
     return null;
   }
 
@@ -237,7 +247,7 @@ async function enforceDependencyConstraints(
     const depType = pred.dependency_type as string;
     const predStatus = pred.status as TaskStatus;
     const isFinished = predStatus === 'completed' || predStatus === 'skipped';
-    const isStarted = predStatus === 'in_progress' || isFinished;
+    const isStarted = predStatus === 'in_progress' || predStatus === 'submitted' || isFinished;
 
     let blocked = false;
     let reason = '';
@@ -261,21 +271,22 @@ async function enforceDependencyConstraints(
           break;
         // SF and FF do not constrain starting the successor
       }
-    } else if (newStatus === 'completed') {
-      // Completing the successor — check finish constraints
+    } else if (newStatus === 'completed' || newStatus === 'submitted') {
+      // Completing/submitting the successor — check finish constraints
+      // submitted is treated as declaring work done (same finish constraints apply)
       switch (depType) {
         case 'FF':
           // Finish-to-Finish: predecessor must be finished before successor finishes
           if (!isFinished) {
             blocked = true;
-            reason = `Predecessor must be completed before this activity can complete (FF dependency)`;
+            reason = `Predecessor must be completed before this activity can ${newStatus === 'submitted' ? 'be submitted' : 'complete'} (FF dependency)`;
           }
           break;
         case 'SF':
           // Start-to-Finish: predecessor must be started before successor finishes
           if (!isStarted) {
             blocked = true;
-            reason = `Predecessor must be started before this activity can complete (SF dependency)`;
+            reason = `Predecessor must be started before this activity can ${newStatus === 'submitted' ? 'be submitted' : 'complete'} (SF dependency)`;
           }
           break;
         // FS: already checked at start time, not re-checked at completion
@@ -305,7 +316,7 @@ async function enforceDependencyConstraints(
   if (blockingPreds.length === 0) return null;
 
   const names = blockingPreds.map(p => p.task_name).join(', ');
-  const actionWord = newStatus === 'in_progress' ? 'start' : 'complete';
+  const actionWord = newStatus === 'in_progress' ? 'start' : newStatus === 'submitted' ? 'submit' : 'complete';
 
   return {
     success: false,
@@ -426,6 +437,7 @@ export async function listActivities(
 
   // Sorting
   const validSortFields: Record<ActivitySortField, string> = {
+    sort_order: 'pt.sort_order',
     sequence_no: 'pt.sequence_no',
     task_name: 'pt.task_name',
     status: 'pt.status',
@@ -442,7 +454,7 @@ export async function listActivities(
 
   const sortBy = options.sort_by && validSortFields[options.sort_by]
     ? validSortFields[options.sort_by]
-    : 'pt.sequence_no';
+    : 'pt.sort_order';
   const sortDir = options.sort_dir === 'desc' ? 'DESC' : 'ASC';
 
   // Count total
@@ -450,7 +462,7 @@ export async function listActivities(
   const countResult = await db.prepare(countSql).bind(...params).first<{ total: number }>();
   const total = countResult?.total || 0;
 
-  // Fetch page
+  // Fetch page — secondary sort by sequence_no ensures deterministic ordering for ties
   const dataSql = `SELECT pt.*, u.name as assigned_user_name FROM project_tasks pt LEFT JOIN users u ON u.id = pt.assigned_user_id WHERE ${whereClause} ORDER BY ${sortBy} ${sortDir}, pt.sequence_no ASC LIMIT ? OFFSET ?`;
   const dataResult = await db.prepare(dataSql).bind(...params, perPage, offset).all<ActivityTask>();
   const items = dataResult.results || [];
@@ -573,7 +585,7 @@ export async function getActivityDetail(
     const depType = pred.dependency_type as string;
     const predStatus = pred.status as TaskStatus;
     const isFinished = predStatus === 'completed' || predStatus === 'skipped';
-    const isStarted = predStatus === 'in_progress' || isFinished;
+    const isStarted = predStatus === 'in_progress' || predStatus === 'submitted' || isFinished;
 
     let blocked = false;
     let reason = '';
@@ -614,7 +626,7 @@ export async function getActivityDetail(
     const depType = pred.dependency_type as string;
     const predStatus = pred.status as TaskStatus;
     const isFinished = predStatus === 'completed' || predStatus === 'skipped';
-    const isStarted = predStatus === 'in_progress' || isFinished;
+    const isStarted = predStatus === 'in_progress' || predStatus === 'submitted' || isFinished;
 
     let blocked = false;
     let reason = '';
@@ -728,6 +740,22 @@ export async function updateActivityStatus(
     return depBlock;
   }
 
+  // ── EVIDENCE VALIDATION GATE (Phase 9.2) ────────────────────────────────────
+  // When transitioning to 'submitted', validate that all required evidence is satisfied.
+  // Activities with NO evidence requirements pass automatically (backward compatible).
+  if (input.new_status === 'submitted') {
+    const { validateEvidenceCompletion } = await import('./activity-evidence-service');
+    const evidenceResult = await validateEvidenceCompletion(db, companyId, input.task_id);
+    if (!evidenceResult.is_complete) {
+      return {
+        success: false,
+        error: `Cannot submit: ${evidenceResult.missing.length} required evidence item(s) missing`,
+        code: 'EVIDENCE_INCOMPLETE',
+        missing: evidenceResult.missing,
+      } as any;
+    }
+  }
+
   const now = new Date().toISOString();
   const today = now.slice(0, 10);
 
@@ -759,6 +787,11 @@ export async function updateActivityStatus(
     progressPercentage = task.progress_percentage < 100 ? task.progress_percentage : 90;
   }
 
+  if (task.status === 'submitted' && input.new_status === 'in_progress') {
+    // REJECTION/REWORK: Keep actual_start intact, keep progress as-is.
+    // Rationale: The activity was submitted and rejected — work continues from where it was.
+  }
+
   if (input.new_status === 'not_started') {
     // Full reset (from blocked→not_started or in_progress→not_started)
     actualStart = null;
@@ -781,9 +814,9 @@ export async function updateActivityStatus(
   // ── TIMELINE EVENT ──────────────────────────────────────────────────────────
   // Resolve user display name for timeline
   const userRow = await db.prepare(
-    `SELECT full_name FROM team_members WHERE id = ? AND company_id = ?`
-  ).bind(userId, companyId).first<{ full_name: string }>();
-  const userName = userRow?.full_name || userId;
+    `SELECT name FROM users WHERE id = ? AND company_id = ?`
+  ).bind(userId, companyId).first<{ name: string }>();
+  const userName = userRow?.name || userId;
 
   await recordTaskStatusEvent(db, companyId, task.project_id, input.task_id, userId, userName, {
     task_name: task.task_name,
@@ -824,13 +857,43 @@ export async function updateActivityStatus(
   // ── SCHEDULE RECALCULATION (conditional) ────────────────────────────────────
   // Recalculate schedule only when execution changes affect forecast dates:
   //   - Activity completed: successor FS/FF dates may need to shift to actuals
-  //   - Activity reopened: previously forecasted successors revert to planned
-  //   - NOT on simple start/block/skip — those don't change successor forecasts
-  const scheduleRecalcTriggers: TaskStatus[] = ['completed'];
+  //   - Activity skipped: treated as satisfied for dependency purposes (Phase 10.8),
+  //     so successor dates may shift forward (duration effectively becomes 0)
+  //   - Activity reopened from completed: previously forecasted successors revert to planned
+  //   - Activity restored from skipped: duration reverts from 0 to original,
+  //     so successor dates must shift back to their scheduled positions
+  const scheduleRecalcTriggers: TaskStatus[] = ['completed', 'skipped'];
   const wasCompleted = task.status === 'completed' && input.new_status !== 'completed';
+  const wasSkipped = task.status === 'skipped' && input.new_status !== 'skipped';
 
-  if (scheduleRecalcTriggers.includes(input.new_status) || wasCompleted) {
+  if (scheduleRecalcTriggers.includes(input.new_status) || wasCompleted || wasSkipped) {
     await recalculateProjectSchedule(db, companyId, task.project_id, userId);
+  }
+
+  // ── DEPENDENCY-READY NOTIFICATIONS (Phase 10.8) ─────────────────────────────
+  // When an activity completes (or is skipped), evaluate successor eligibility
+  // and notify assigned users whose activities are now ready to start.
+  // Notification failure NEVER blocks the completion operation.
+  // Phase 11.2: Use waitUntil() to run notifications in background without blocking
+  // the response. This saves ~2-4 seconds of user-visible latency.
+  if (input.new_status === 'completed' || input.new_status === 'skipped') {
+    try {
+      const { waitUntil } = await import('cloudflare:workers');
+      const notificationPromise = (async () => {
+        try {
+          const { notifyEligibleSuccessors } = await import('./dependency-ready-notification-service');
+          await notifyEligibleSuccessors(db, companyId, input.task_id, task.project_id);
+        } catch (notifErr: any) {
+          console.error(`[ActivityExecution] Dependency-ready notification failed: ${notifErr.message}`);
+        }
+      })();
+      waitUntil(notificationPromise);
+    } catch {
+      // Fallback: if waitUntil is not available (test environment), fire-and-forget
+      import('./dependency-ready-notification-service').then(
+        ({ notifyEligibleSuccessors }) => notifyEligibleSuccessors(db, companyId, input.task_id, task.project_id)
+      ).catch((e: any) => console.error(`[ActivityExecution] Dependency-ready notification failed: ${e.message}`));
+    }
   }
 
   // Return updated task
@@ -926,9 +989,9 @@ export async function updateActivityProgress(
 
   // ── TIMELINE EVENT ──────────────────────────────────────────────────────────
   const userRow = await db.prepare(
-    `SELECT full_name FROM team_members WHERE id = ? AND company_id = ?`
-  ).bind(userId, companyId).first<{ full_name: string }>();
-  const userName = userRow?.full_name || userId;
+    `SELECT name FROM users WHERE id = ? AND company_id = ?`
+  ).bind(userId, companyId).first<{ name: string }>();
+  const userName = userRow?.name || userId;
 
   await recordTimelineEvent(db, companyId, {
     project_id: task.project_id,
@@ -982,7 +1045,7 @@ export async function updateActivityProgress(
  *
  * This function adds:
  *   - Skipped activity guard
- *   - User validation (team_members + users table)
+ *   - User validation (users table)
  *   - Same-user no-op detection (skip if no meaningful change)
  *   - Department-only change passthrough
  *
@@ -1016,7 +1079,7 @@ export async function updateActivityAssignment(
   // Validate assigned_user_id exists in company if provided (same as reassignActivity)
   if (input.assigned_user_id !== undefined && input.assigned_user_id !== null) {
     const userExists = await db.prepare(
-      `SELECT id FROM team_members WHERE id = ? AND company_id = ?`
+      `SELECT id FROM users WHERE id = ? AND company_id = ?`
     ).bind(input.assigned_user_id, companyId).first();
     if (!userExists) {
       return { success: false, error: 'Assigned user not found in this workspace' };
@@ -1249,7 +1312,7 @@ export function validateActivityOperation(
     case 'status':
       if (!input.new_status) {
         errors.push({ code: 'missing_status', field: 'new_status', message: 'New status is required' });
-      } else if (!['not_started', 'in_progress', 'completed', 'skipped', 'blocked'].includes(input.new_status)) {
+      } else if (!['not_started', 'in_progress', 'submitted', 'completed', 'skipped', 'blocked'].includes(input.new_status)) {
         errors.push({ code: 'invalid_status', field: 'new_status', message: 'Invalid status value' });
       }
       break;
@@ -1306,6 +1369,7 @@ export async function getActivitiesSummary(
        COUNT(*) as total,
        SUM(CASE WHEN status = 'not_started' THEN 1 ELSE 0 END) as not_started,
        SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END) as in_progress,
+       SUM(CASE WHEN status = 'submitted' THEN 1 ELSE 0 END) as submitted,
        SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) as completed,
        SUM(CASE WHEN status = 'skipped' THEN 1 ELSE 0 END) as skipped,
        SUM(CASE WHEN status = 'blocked' THEN 1 ELSE 0 END) as blocked,
@@ -1331,6 +1395,7 @@ export async function getActivitiesSummary(
       by_status: {
         not_started: result.not_started || 0,
         in_progress: result.in_progress || 0,
+        submitted: result.submitted || 0,
         completed: result.completed || 0,
         skipped: result.skipped || 0,
         blocked: result.blocked || 0,

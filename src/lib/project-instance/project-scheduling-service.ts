@@ -34,7 +34,30 @@ import type {
   ServiceResult,
 } from '../scheduling/types';
 
+import type {
+  ConstrainedScheduleTaskInput,
+  ConstrainedCPMResult,
+  ConstraintConflictUpdate,
+  ConstraintType,
+  ScheduleMode,
+} from '../scheduling/constraint-types';
+
 import { generateSchedule, calculateCriticalPath } from '../scheduling/scheduling-engine';
+import {
+  calculateConstrainedCriticalPath,
+  requiresConstrainedEngine,
+  getConstraintSnapDirection,
+} from '../scheduling/scheduling-constraints-engine';
+
+import {
+  resolveWorkingWeek,
+  resolveExceptions,
+  getNextWorkingDayWithContext,
+  getPreviousWorkingDayWithContext,
+  addWorkingDaysWithContext,
+  countWorkingDaysWithContext,
+} from '../calendar/calendar-calculation-engine';
+import type { WorkingWeekMap, ResolvedException } from '../calendar/types';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -145,8 +168,14 @@ export async function recalculateProjectSchedule(
   // Phase 11.2 fix: Include status so skipped activities can be treated as duration=0.
   // A skipped predecessor is satisfied for dependency purposes (Phase 10.8) and its
   // effective scheduling duration becomes 0, allowing successors to shift forward.
+  // Phase 11.3A: Include constraint columns in the same bulk query (no N+1).
+  // Phase 11.3C-4: Include constraint_conflict_status for notification transition detection.
   const taskRows = await db.prepare(
-    `SELECT id, task_name, estimated_duration_days, is_milestone, status
+    `SELECT id, task_name, estimated_duration_days, is_milestone, status,
+            constraint_type, constraint_date, schedule_mode,
+            planned_start, planned_finish,
+            early_start_offset, early_finish_offset,
+            constraint_conflict_status
      FROM project_tasks WHERE project_id = ? AND company_id = ?
      ORDER BY sequence_no ASC`
   ).bind(projectId, companyId).all<any>();
@@ -161,6 +190,94 @@ export async function recalculateProjectSchedule(
     duration: row.status === 'skipped' ? 0 : (row.estimated_duration_days || 0),
     is_milestone: row.is_milestone === 1,
   }));
+
+  // Phase 11.3C-4: Capture previous conflict statuses BEFORE recalculation for transition detection.
+  // This uses data already loaded in the bulk query — no additional DB call.
+  const previousConflictStatuses = new Map<string, string>();
+  for (const row of taskRows.results) {
+    previousConflictStatuses.set(row.id, row.constraint_conflict_status || 'none');
+  }
+
+  // Phase 11.3A: Build constrained task inputs from the same bulk-loaded data
+  const constrainedTasks: ConstrainedScheduleTaskInput[] = taskRows.results.map((row: any) => ({
+    id: row.id,
+    name: row.task_name,
+    duration: row.status === 'skipped' ? 0 : (row.estimated_duration_days || 0),
+    is_milestone: row.is_milestone === 1,
+    constraint_type: (row.constraint_type || 'none') as ConstraintType,
+    constraint_date_offset: undefined, // Resolved below using project calendar
+    schedule_mode: (row.schedule_mode || 'auto') as ScheduleMode,
+    manual_start_offset: row.schedule_mode === 'manual' ? (row.early_start_offset ?? 0) : undefined,
+    manual_finish_offset: row.schedule_mode === 'manual' ? (row.early_finish_offset ?? 0) : undefined,
+  }));
+
+  // Determine if constrained engine is needed (Phase 11.3A)
+  const useConstrainedEngine = requiresConstrainedEngine(constrainedTasks);
+
+  // Phase 11.3A Hardening: Load calendar context ONCE for constraint date→offset conversion
+  // and for converting constrained offsets to calendar dates when useConstrainedEngine=true.
+  // This reuses the same calendar data that generateSchedule loads internally — no extra queries
+  // beyond what's already needed (weekMap + exceptions are loaded once).
+  let calendarWeekMap: WorkingWeekMap | null = null;
+  let calendarExceptions: Map<string, ResolvedException> | null = null;
+
+  if (useConstrainedEngine) {
+    calendarWeekMap = await resolveWorkingWeek(db, calendarId);
+    if (calendarWeekMap.size === 0) {
+      return { success: false, error: 'Calendar has no working days configured.' };
+    }
+
+    // Estimate date range for exceptions (generous: 3x max possible offset + buffer)
+    const maxDuration = taskRows.results.reduce((max: number, r: any) => {
+      const d = r.status === 'skipped' ? 0 : (r.estimated_duration_days || 0);
+      return d > max ? d : max;
+    }, 0);
+    const taskCount = taskRows.results.length;
+    const estimatedMaxOffset = maxDuration * taskCount + 365; // generous upper bound
+    const rangeEnd = new Date(startDate);
+    rangeEnd.setDate(rangeEnd.getDate() + estimatedMaxOffset * 3);
+    const rangeEndStr = rangeEnd.toISOString().slice(0, 10);
+    calendarExceptions = await resolveExceptions(db, calendarId, startDate, rangeEndStr);
+
+    // Phase 11.3A Hardening: Convert constraint_date → working-day offset for each constrained task
+    // This is the CANONICAL location for date→offset conversion (not in API endpoints).
+    // Recalculated on every recalculation so calendar changes are always respected.
+    const effectiveStartResult = getNextWorkingDayWithContext(calendarWeekMap, calendarExceptions, startDate);
+    const effectiveProjectStart = effectiveStartResult.success ? effectiveStartResult.data! : startDate;
+
+    for (let i = 0; i < constrainedTasks.length; i++) {
+      const ct = constrainedTasks[i];
+      const row = taskRows.results[i];
+
+      if (ct.constraint_type !== 'none' && row.constraint_date) {
+        // Snap constraint_date to a valid working day based on constraint direction
+        const snapDir = getConstraintSnapDirection(ct.constraint_type);
+        let effectiveConstraintDate: string;
+
+        if (snapDir === 'forward') {
+          const snapResult = getNextWorkingDayWithContext(calendarWeekMap, calendarExceptions, row.constraint_date);
+          effectiveConstraintDate = snapResult.success ? snapResult.data! : row.constraint_date;
+        } else {
+          const snapResult = getPreviousWorkingDayWithContext(calendarWeekMap, calendarExceptions, row.constraint_date);
+          effectiveConstraintDate = snapResult.success ? snapResult.data! : row.constraint_date;
+        }
+
+        // Convert snapped date to working-day offset from project start
+        if (effectiveConstraintDate >= effectiveProjectStart) {
+          const countResult = countWorkingDaysWithContext(
+            calendarWeekMap, calendarExceptions, effectiveProjectStart, effectiveConstraintDate
+          );
+          // countWorkingDays counts inclusive, so offset = count - 1 (0-based)
+          ct.constraint_date_offset = countResult.success && countResult.data
+            ? Math.max(0, countResult.data.working_days - 1)
+            : 0;
+        } else {
+          // Constraint date is before project start — offset 0 (cannot go negative)
+          ct.constraint_date_offset = 0;
+        }
+      }
+    }
+  }
 
   // 3. Load all active dependencies
   const depRows = await db.prepare(
@@ -178,6 +295,56 @@ export async function recalculateProjectSchedule(
   }));
 
   // 4. Invoke scheduling engine
+  // Phase 11.3A Hardening: The constrained engine is the canonical mathematical source
+  // when constraints or manual mode are present. Its offsets are used for date persistence.
+  // generateSchedule (Phase 11.1) still provides calendar date conversion infrastructure.
+  let constraintConflictUpdates: ConstraintConflictUpdate[] = [];
+  let constrainedResult: ConstrainedCPMResult | null = null;
+
+  // Pre-build exclude set for manual tasks (they must not have dates overwritten)
+  const manualTaskIds = new Set<string>();
+  if (useConstrainedEngine) {
+    for (const row of taskRows.results) {
+      if (row.schedule_mode === 'manual') {
+        manualTaskIds.add(row.id);
+      }
+    }
+  }
+
+  if (useConstrainedEngine) {
+    // Run constrained CPM — this is the canonical schedule for offset computation
+    constrainedResult = calculateConstrainedCriticalPath(constrainedTasks, dependencies);
+
+    if (constrainedResult.success) {
+      // Build conflict update list for persistence using a Map for O(1) lookup
+      const conflictMap = new Map<string, { calculated_date_offset: number; violation_days: number }>();
+      for (const c of constrainedResult.conflicts) {
+        conflictMap.set(c.task_id, { calculated_date_offset: c.calculated_date_offset, violation_days: c.violation_days });
+      }
+
+      constraintConflictUpdates = constrainedResult.tasks.map(t => {
+        const conflict = conflictMap.get(t.id);
+        return {
+          task_id: t.id,
+          constraint_conflict_status: t.constraint_conflict_status,
+          constraint_conflict_details: t.constraint_conflict_status !== 'none'
+            ? JSON.stringify({
+                constraint_date_offset: t.constraint_date_offset ?? 0,
+                calculated_date_offset: conflict?.calculated_date_offset ?? 0,
+                violation_days: conflict?.violation_days ?? 0,
+                description: buildConflictDescription(t.constraint_type, t.constraint_conflict_status,
+                  conflict?.violation_days ?? 0),
+                evaluated_at: new Date().toISOString(),
+              })
+            : null,
+        };
+      });
+    }
+  }
+
+  // Phase 11.3A Hardening: Always run generateSchedule for calendar date infrastructure.
+  // When useConstrainedEngine=true, we then OVERRIDE the offsets for affected tasks
+  // using the constrained engine's results before persisting.
   const scheduleResult = await generateSchedule(db, {
     template_id: projectId,
     company_id: companyId,
@@ -192,7 +359,114 @@ export async function recalculateProjectSchedule(
     return { success: false, error: scheduleResult.error || 'Schedule generation failed.' };
   }
 
-  const schedule = scheduleResult.data;
+  let schedule = scheduleResult.data;
+
+  // Phase 11.3A Hardening: When constrained engine is active, override scheduled task data
+  // with constraint-aware offsets and re-derive calendar dates. This ensures successors of
+  // manual/constrained tasks get correct dates derived from the constrained schedule.
+  if (useConstrainedEngine && constrainedResult && constrainedResult.success && calendarWeekMap && calendarExceptions) {
+    // Build a lookup of constrained offsets by task ID
+    const constrainedOffsetMap = new Map<string, {
+      es: number; ef: number; ls: number; lf: number;
+      tf: number; ff: number; is_critical: boolean;
+    }>();
+    for (const ct of constrainedResult.tasks) {
+      constrainedOffsetMap.set(ct.id, {
+        es: ct.early_start,
+        ef: ct.early_finish,
+        ls: ct.late_start,
+        lf: ct.late_finish,
+        tf: ct.total_float,
+        ff: ct.free_float,
+        is_critical: ct.is_critical,
+      });
+    }
+
+    // Determine effective project start (snapped to working day) for date conversion
+    const effStartResult = getNextWorkingDayWithContext(calendarWeekMap, calendarExceptions, startDate);
+    const effectiveStart = effStartResult.success ? effStartResult.data! : startDate;
+
+    // Date cache for offset→date conversion (avoid redundant calendar calculations)
+    const dateCache = new Map<number, string>();
+    dateCache.set(0, effectiveStart);
+
+    // Override scheduled tasks with constrained engine offsets + convert to calendar dates
+    const overriddenTasks: ScheduledTask[] = [];
+    for (const st of schedule.tasks) {
+      const co = constrainedOffsetMap.get(st.id);
+      if (!co) {
+        // Task not in constrained result (shouldn't happen) — keep original
+        overriddenTasks.push(st);
+        continue;
+      }
+
+      // Check if offsets differ from Phase 11.1 result (optimization: skip if identical)
+      if (co.es === st.early_start_offset && co.ef === st.early_finish_offset &&
+          co.ls === st.late_start_offset && co.lf === st.late_finish_offset) {
+        // Offsets are identical — Phase 11.1 and constrained engine agree.
+        // Use Phase 11.1 dates directly (already computed with calendar), but update float/critical
+        overriddenTasks.push({
+          ...st,
+          total_float: co.tf,
+          free_float: co.ff,
+          is_critical: co.is_critical,
+        });
+        continue;
+      }
+
+      // Offsets differ — must re-derive calendar dates from constrained offsets
+      const esDate = resolveOffsetToDate(calendarWeekMap, calendarExceptions, effectiveStart, co.es, dateCache);
+      if (!esDate) { overriddenTasks.push(st); continue; }
+
+      let efDate: string;
+      const taskInput = constrainedTasks.find(t => t.id === st.id);
+      const duration = taskInput?.duration ?? st.duration;
+      const isMilestone = taskInput?.is_milestone ?? st.is_milestone;
+
+      if (isMilestone || duration === 0) {
+        efDate = esDate;
+      } else {
+        const efResult = addWorkingDaysWithContext(calendarWeekMap, calendarExceptions, esDate, duration);
+        efDate = (efResult.success && efResult.data) ? efResult.data.end_date : esDate;
+      }
+
+      const lsDate = resolveOffsetToDate(calendarWeekMap, calendarExceptions, effectiveStart, co.ls, dateCache);
+      let lfDate: string;
+      if (isMilestone || duration === 0) {
+        lfDate = lsDate || efDate;
+      } else if (lsDate) {
+        const lfResult = addWorkingDaysWithContext(calendarWeekMap, calendarExceptions, lsDate, duration);
+        lfDate = (lfResult.success && lfResult.data) ? lfResult.data.end_date : (lsDate || efDate);
+      } else {
+        lfDate = efDate;
+      }
+
+      overriddenTasks.push({
+        id: st.id,
+        name: st.name,
+        duration: duration,
+        is_milestone: isMilestone,
+        early_start: esDate,
+        early_finish: efDate,
+        late_start: lsDate || esDate,
+        late_finish: lfDate,
+        total_float: co.tf,
+        free_float: co.ff,
+        early_start_offset: co.es,
+        early_finish_offset: co.ef,
+        late_start_offset: co.ls,
+        late_finish_offset: co.lf,
+        is_critical: co.is_critical,
+      });
+    }
+
+    // Replace schedule tasks with overridden versions
+    schedule = {
+      ...schedule,
+      tasks: overriddenTasks,
+      critical_path: constrainedResult.critical_path,
+    };
+  }
 
   // 5. Persist calculated dates to project_tasks (batch update)
   // Phase 11.2: Stale-result protection via optimistic concurrency.
@@ -230,6 +504,11 @@ export async function recalculateProjectSchedule(
 
   const batchStatements: D1PreparedStatement[] = [];
   const excludeSet = new Set(options.exclude_task_ids || []);
+
+  // Phase 11.3A: Manual tasks must NOT have dates overwritten by the engine
+  for (const id of manualTaskIds) {
+    excludeSet.add(id);
+  }
 
   for (const scheduledTask of schedule.tasks) {
     // Skip tasks that were just manually edited — preserve user's dates
@@ -274,6 +553,53 @@ export async function recalculateProjectSchedule(
     const batch = batchStatements.slice(i, i + BATCH_SIZE);
     await db.batch(batch);
   }
+
+  // Phase 11.3A: Persist constraint conflict status (batch update)
+  if (constraintConflictUpdates.length > 0) {
+    const conflictStatements: D1PreparedStatement[] = [];
+    for (const update of constraintConflictUpdates) {
+      conflictStatements.push(
+        db.prepare(
+          `UPDATE project_tasks SET
+             constraint_conflict_status = ?,
+             constraint_conflict_details = ?,
+             updated_at = ?
+           WHERE id = ? AND project_id = ? AND company_id = ?`
+        ).bind(
+          update.constraint_conflict_status,
+          update.constraint_conflict_details,
+          nowStr,
+          update.task_id,
+          projectId,
+          companyId,
+        )
+      );
+    }
+    for (let i = 0; i < conflictStatements.length; i += BATCH_SIZE) {
+      const batch = conflictStatements.slice(i, i + BATCH_SIZE);
+      await db.batch(batch);
+    }
+  } else if (!useConstrainedEngine) {
+    // Phase 11.3A Hardening (Fix 3): Clear stale conflict status when no constraints are active.
+    // This handles the case where the last constraint was removed — requiresConstrainedEngine()
+    // returns false so the constrained engine doesn't run, but individual tasks may retain
+    // stale constraint_conflict_status from a previous run.
+    await db.prepare(
+      `UPDATE project_tasks SET
+         constraint_conflict_status = 'none',
+         constraint_conflict_details = NULL,
+         updated_at = ?
+       WHERE project_id = ? AND company_id = ? AND constraint_conflict_status != 'none'`
+    ).bind(nowStr, projectId, companyId).run();
+  }
+
+  // Phase 11.3A: Update project-level constraint conflict count
+  const conflictCount = constraintConflictUpdates.filter(
+    u => u.constraint_conflict_status === 'conflict'
+  ).length;
+  await db.prepare(
+    `UPDATE projects SET constraint_conflicts_count = ? WHERE id = ? AND company_id = ?`
+  ).bind(conflictCount, projectId, companyId).run();
 
   // 6. Update project-level summary + milestones atomically (with version guard)
   // Phase 11.2: Combine project summary update and milestone updates into a single
@@ -321,6 +647,41 @@ export async function recalculateProjectSchedule(
   }
 
   const milestonesUpdated = milestoneStatements.length;
+
+  // ── Phase 11.3C-4: Constraint Conflict Notifications (non-blocking) ─────────
+  // Fire notifications for NEW constraint conflicts detected during this recalculation.
+  // Uses waitUntil() to avoid blocking the scheduling API response.
+  // Notification failure NEVER blocks or rolls back the schedule recalculation.
+  if (constraintConflictUpdates.length > 0) {
+    try {
+      const { waitUntil } = await import('cloudflare:workers');
+      const notificationPromise = (async () => {
+        try {
+          const { processConstraintConflictNotifications } = await import('./constraint-conflict-notification-service');
+          await processConstraintConflictNotifications(db, {
+            company_id: companyId,
+            project_id: projectId,
+            conflict_updates: constraintConflictUpdates,
+            previous_conflict_statuses: previousConflictStatuses,
+          });
+        } catch (notifErr: any) {
+          console.error(`[ProjectScheduling] Constraint conflict notification failed: ${notifErr.message}`);
+        }
+      })();
+      waitUntil(notificationPromise);
+    } catch {
+      // Fallback: if waitUntil is not available (test environment), fire-and-forget
+      import('./constraint-conflict-notification-service').then(
+        ({ processConstraintConflictNotifications }) =>
+          processConstraintConflictNotifications(db, {
+            company_id: companyId,
+            project_id: projectId,
+            conflict_updates: constraintConflictUpdates,
+            previous_conflict_statuses: previousConflictStatuses,
+          })
+      ).catch((e: any) => console.error(`[ProjectScheduling] Constraint conflict notification failed: ${e.message}`));
+    }
+  }
 
   // 8. Return result
   return {
@@ -530,10 +891,12 @@ export async function getProjectTimelineData(
     `SELECT id, task_code, task_name, estimated_duration_days, is_milestone,
             planned_start, planned_finish, actual_start, actual_finish,
             status, is_critical, total_float, free_float,
-            progress_percentage, category, sequence_no
+            progress_percentage, category, sequence_no,
+            constraint_type, constraint_date, schedule_mode,
+            constraint_conflict_status, constraint_conflict_details
      FROM project_tasks
      WHERE project_id = ? AND company_id = ?
-     ORDER BY sequence_no ASC`
+     ORDER BY sort_order ASC, sequence_no ASC`
   ).bind(projectId, companyId).all<any>();
 
   // Load dependencies
@@ -551,24 +914,39 @@ export async function getProjectTimelineData(
      ORDER BY planned_date ASC`
   ).bind(projectId, companyId).all<any>();
 
-  const tasks: TimelineTask[] = (taskRows.results || []).map((row: any) => ({
-    id: row.id,
-    task_code: row.task_code,
-    task_name: row.task_name,
-    duration: row.estimated_duration_days,
-    is_milestone: row.is_milestone === 1,
-    planned_start: row.planned_start,
-    planned_finish: row.planned_finish,
-    actual_start: row.actual_start,
-    actual_finish: row.actual_finish,
-    status: row.status,
-    is_critical: row.is_critical === 1,
-    total_float: row.total_float,
-    free_float: row.free_float,
-    progress_percentage: row.progress_percentage || 0,
-    category: row.category,
-    sequence_no: row.sequence_no,
-  }));
+  const tasks: TimelineTask[] = (taskRows.results || []).map((row: any) => {
+    let constraintConflictDetails: any | null = null;
+    if (row.constraint_conflict_details) {
+      try {
+        constraintConflictDetails = JSON.parse(row.constraint_conflict_details);
+      } catch {
+        constraintConflictDetails = null;
+      }
+    }
+    return {
+      id: row.id,
+      task_code: row.task_code,
+      task_name: row.task_name,
+      duration: row.estimated_duration_days,
+      is_milestone: row.is_milestone === 1,
+      planned_start: row.planned_start,
+      planned_finish: row.planned_finish,
+      actual_start: row.actual_start,
+      actual_finish: row.actual_finish,
+      status: row.status,
+      is_critical: row.is_critical === 1,
+      total_float: row.total_float,
+      free_float: row.free_float,
+      progress_percentage: row.progress_percentage || 0,
+      category: row.category,
+      sequence_no: row.sequence_no,
+      constraint_type: row.constraint_type || 'none',
+      constraint_date: row.constraint_date || null,
+      schedule_mode: row.schedule_mode || 'auto',
+      constraint_conflict_status: row.constraint_conflict_status || 'none',
+      constraint_conflict_details: constraintConflictDetails,
+    };
+  });
 
   const dependencies: TimelineDependency[] = (depRows.results || []).map((row: any) => ({
     id: row.id,
@@ -641,6 +1019,11 @@ export interface TimelineTask {
   progress_percentage: number;
   category: string | null;
   sequence_no: number;
+  constraint_type: string;
+  constraint_date: string | null;
+  schedule_mode: string;
+  constraint_conflict_status: string;
+  constraint_conflict_details: any | null;
 }
 
 export interface TimelineDependency {
@@ -769,4 +1152,70 @@ async function buildMilestoneUpdateStatements(
   }
 
   return statements;
+}
+
+
+// ─── Phase 11.3A: Constraint Conflict Helpers ─────────────────────────────────
+
+/**
+ * Convert a working-day offset from project start into a calendar date.
+ * Uses pre-loaded calendar context and a cache to avoid redundant computations.
+ * This is the service-layer equivalent of scheduling-engine.ts's resolveOffsetDateCached.
+ *
+ * @param weekMap - Pre-loaded working week pattern
+ * @param exceptions - Pre-loaded calendar exceptions
+ * @param effectiveStart - Project start date (already snapped to working day)
+ * @param offset - Working-day offset from project start (0 = first day)
+ * @param cache - Mutable cache of already-resolved offsets
+ * @returns Calendar date string (YYYY-MM-DD) or null on failure
+ */
+function resolveOffsetToDate(
+  weekMap: WorkingWeekMap,
+  exceptions: Map<string, ResolvedException>,
+  effectiveStart: string,
+  offset: number,
+  cache: Map<number, string>,
+): string | null {
+  if (cache.has(offset)) {
+    return cache.get(offset)!;
+  }
+
+  if (offset === 0) {
+    cache.set(0, effectiveStart);
+    return effectiveStart;
+  }
+
+  if (offset > 0) {
+    const result = addWorkingDaysWithContext(weekMap, exceptions, effectiveStart, offset);
+    if (!result.success || !result.data) return null;
+    cache.set(offset, result.data.end_date);
+    return result.data.end_date;
+  } else {
+    // Negative offset (FNLT can produce negative LS) — shouldn't normally happen
+    // but handle gracefully to avoid crashes
+    cache.set(offset, effectiveStart);
+    return effectiveStart;
+  }
+}
+
+/**
+ * Build a human-readable conflict description for storage in constraint_conflict_details.
+ */
+function buildConflictDescription(
+  constraintType: string,
+  status: string,
+  violationDays: number,
+): string {
+  if (status === 'none') return '';
+
+  switch (constraintType) {
+    case 'MSO':
+      return `Must Start On constraint violated by ${violationDays} working day${violationDays !== 1 ? 's' : ''}. Dependencies require a later start.`;
+    case 'MFO':
+      return `Must Finish On constraint violated by ${violationDays} working day${violationDays !== 1 ? 's' : ''}. Dependencies force a later finish.`;
+    case 'FNLT':
+      return `Finish No Later Than constraint violated by ${violationDays} working day${violationDays !== 1 ? 's' : ''}. Schedule requires finishing after the constraint date.`;
+    default:
+      return `Constraint ${constraintType} has a ${status}: ${violationDays} working day violation.`;
+  }
 }
