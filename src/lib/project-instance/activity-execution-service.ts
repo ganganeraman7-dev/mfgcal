@@ -896,6 +896,29 @@ export async function updateActivityStatus(
     }
   }
 
+  // ── MILESTONE READINESS INTEGRATION (Phase 11E) ─────────────────────────────
+  // When activity state changes (completion, reopening, skipping, etc.),
+  // evaluate readiness for milestones that depend on this activity.
+  // Notification/audit failure NEVER blocks the status change.
+  // Uses the same waitUntil pattern as dependency-ready notifications.
+  try {
+    const { waitUntil: waitUntilReadiness } = await import('cloudflare:workers');
+    const readinessPromise = (async () => {
+      try {
+        const { evaluateReadinessAfterMutation } = await import('./milestone-readiness-integration-service');
+        await evaluateReadinessAfterMutation(db, companyId, task.project_id, userId, userName);
+      } catch (readinessErr: any) {
+        console.error(`[ActivityExecution] Readiness integration failed: ${readinessErr.message}`);
+      }
+    })();
+    waitUntilReadiness(readinessPromise);
+  } catch {
+    // Fallback: if waitUntil is not available (test environment), fire-and-forget
+    import('./milestone-readiness-integration-service').then(
+      ({ evaluateReadinessAfterMutation }) => evaluateReadinessAfterMutation(db, companyId, task.project_id, userId, userName)
+    ).catch((e: any) => console.error(`[ActivityExecution] Readiness integration failed: ${e.message}`));
+  }
+
   // Return updated task
   const updated = await db.prepare(
     `SELECT * FROM project_tasks WHERE id = ? AND company_id = ?`
