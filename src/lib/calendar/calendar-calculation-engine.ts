@@ -514,3 +514,293 @@ export async function countWorkingDays(
     },
   };
 }
+
+
+
+// ─── Per-Request Cached Variants (No DB Access) ───────────────────────────────
+
+/**
+ * Pre-loaded calendar context for use with cached calculation functions.
+ * Allows multiple calculations in the same request without redundant DB queries.
+ */
+export interface CalendarContext {
+  weekMap: WorkingWeekMap;
+  exceptions: Map<string, ResolvedException>;
+}
+
+/**
+ * Synchronous variant of getNextWorkingDay — uses pre-loaded calendar context.
+ * Finds the next working day on or after the given date.
+ */
+export function getNextWorkingDayWithContext(
+  weekMap: WorkingWeekMap,
+  exceptions: Map<string, ResolvedException>,
+  date: string,
+): ServiceResult<string> {
+  const parsedDate = parseDate(date);
+  if (!parsedDate) {
+    return { success: false, error: 'Invalid date format. Use YYYY-MM-DD.' };
+  }
+
+  let current = parsedDate;
+  for (let i = 0; i < 365; i++) {
+    const currentStr = formatDate(current);
+    const exception = exceptions.get(currentStr);
+
+    if (exception) {
+      if (exception.exception_type === 'working_day' || exception.exception_type === 'half_day') {
+        return { success: true, data: currentStr };
+      }
+    } else {
+      const weekday = getWeekday(current);
+      if (weekMap.get(weekday)) {
+        return { success: true, data: currentStr };
+      }
+    }
+
+    current = addCalendarDays(current, 1);
+  }
+
+  return { success: false, error: 'No working day found within 365 days. Calendar may be misconfigured.' };
+}
+
+/**
+ * Synchronous variant of getPreviousWorkingDay — uses pre-loaded calendar context.
+ * Finds the previous working day on or before the given date.
+ */
+export function getPreviousWorkingDayWithContext(
+  weekMap: WorkingWeekMap,
+  exceptions: Map<string, ResolvedException>,
+  date: string,
+): ServiceResult<string> {
+  const parsedDate = parseDate(date);
+  if (!parsedDate) {
+    return { success: false, error: 'Invalid date format. Use YYYY-MM-DD.' };
+  }
+
+  let current = parsedDate;
+  for (let i = 0; i < 365; i++) {
+    const currentStr = formatDate(current);
+    const exception = exceptions.get(currentStr);
+
+    if (exception) {
+      if (exception.exception_type === 'working_day' || exception.exception_type === 'half_day') {
+        return { success: true, data: currentStr };
+      }
+    } else {
+      const weekday = getWeekday(current);
+      if (weekMap.get(weekday)) {
+        return { success: true, data: currentStr };
+      }
+    }
+
+    current = addCalendarDays(current, -1);
+  }
+
+  return { success: false, error: 'No working day found within 365 days backward. Calendar may be misconfigured.' };
+}
+
+/**
+ * Synchronous variant of addWorkingDays — uses pre-loaded calendar context.
+ * Same algorithm but does not query the database.
+ * If iteration goes beyond the pre-loaded exceptions range, it works using just the weekMap.
+ */
+export function addWorkingDaysWithContext(
+  weekMap: WorkingWeekMap,
+  exceptions: Map<string, ResolvedException>,
+  startDate: string,
+  days: number,
+): ServiceResult<WorkingDayCalculationResult> {
+  const parsedStart = parseDate(startDate);
+  if (!parsedStart) {
+    return { success: false, error: 'Invalid start date format. Use YYYY-MM-DD.' };
+  }
+
+  if (!Number.isInteger(days) || days < 0) {
+    return { success: false, error: 'Days must be a non-negative integer.' };
+  }
+
+  if (days === 0) {
+    const nextResult = getNextWorkingDayWithContext(weekMap, exceptions, startDate);
+    if (!nextResult.success) return { success: false, error: nextResult.error };
+    const endDate = nextResult.data!;
+    const endParsed = parseDate(endDate)!;
+    return {
+      success: true,
+      data: {
+        start_date: startDate,
+        end_date: endDate,
+        working_days_added: 0,
+        calendar_days_spanned: Math.round((endParsed.getTime() - parsedStart.getTime()) / (1000 * 60 * 60 * 24)),
+      },
+    };
+  }
+
+  let current = parsedStart;
+  let workingDaysCounted = 0;
+  let calendarDaysAdvanced = 0;
+  const maxIterations = days * 7 + 365;
+
+  while (workingDaysCounted < days && calendarDaysAdvanced < maxIterations) {
+    current = addCalendarDays(current, 1);
+    calendarDaysAdvanced++;
+    const currentStr = formatDate(current);
+
+    const exception = exceptions.get(currentStr);
+    if (exception) {
+      if (exception.exception_type === 'working_day' || exception.exception_type === 'half_day') {
+        workingDaysCounted++;
+      }
+    } else {
+      const weekday = getWeekday(current);
+      if (weekMap.get(weekday)) {
+        workingDaysCounted++;
+      }
+    }
+  }
+
+  if (workingDaysCounted < days) {
+    return { success: false, error: `Could not find ${days} working days within safety limit. Calendar may be misconfigured.` };
+  }
+
+  return {
+    success: true,
+    data: {
+      start_date: startDate,
+      end_date: formatDate(current),
+      working_days_added: days,
+      calendar_days_spanned: calendarDaysAdvanced,
+    },
+  };
+}
+
+/**
+ * Synchronous variant of subtractWorkingDays — uses pre-loaded calendar context.
+ * Same algorithm but does not query the database.
+ */
+export function subtractWorkingDaysWithContext(
+  weekMap: WorkingWeekMap,
+  exceptions: Map<string, ResolvedException>,
+  startDate: string,
+  days: number,
+): ServiceResult<WorkingDayCalculationResult> {
+  const parsedStart = parseDate(startDate);
+  if (!parsedStart) {
+    return { success: false, error: 'Invalid start date format. Use YYYY-MM-DD.' };
+  }
+
+  if (!Number.isInteger(days) || days < 0) {
+    return { success: false, error: 'Days must be a non-negative integer.' };
+  }
+
+  if (days === 0) {
+    const prevResult = getPreviousWorkingDayWithContext(weekMap, exceptions, startDate);
+    if (!prevResult.success) return { success: false, error: prevResult.error };
+    const endDate = prevResult.data!;
+    const endParsed = parseDate(endDate)!;
+    return {
+      success: true,
+      data: {
+        start_date: startDate,
+        end_date: endDate,
+        working_days_added: 0,
+        calendar_days_spanned: Math.round((parsedStart.getTime() - endParsed.getTime()) / (1000 * 60 * 60 * 24)),
+      },
+    };
+  }
+
+  let current = parsedStart;
+  let workingDaysCounted = 0;
+  let calendarDaysReversed = 0;
+  const maxIterations = days * 7 + 365;
+
+  while (workingDaysCounted < days && calendarDaysReversed < maxIterations) {
+    current = addCalendarDays(current, -1);
+    calendarDaysReversed++;
+    const currentStr = formatDate(current);
+
+    const exception = exceptions.get(currentStr);
+    if (exception) {
+      if (exception.exception_type === 'working_day' || exception.exception_type === 'half_day') {
+        workingDaysCounted++;
+      }
+    } else {
+      const weekday = getWeekday(current);
+      if (weekMap.get(weekday)) {
+        workingDaysCounted++;
+      }
+    }
+  }
+
+  if (workingDaysCounted < days) {
+    return { success: false, error: `Could not find ${days} working days within safety limit. Calendar may be misconfigured.` };
+  }
+
+  return {
+    success: true,
+    data: {
+      start_date: startDate,
+      end_date: formatDate(current),
+      working_days_added: -days,
+      calendar_days_spanned: calendarDaysReversed,
+    },
+  };
+}
+
+/**
+ * Synchronous variant of countWorkingDays — uses pre-loaded calendar context.
+ * Same algorithm but does not query the database.
+ */
+export function countWorkingDaysWithContext(
+  weekMap: WorkingWeekMap,
+  exceptions: Map<string, ResolvedException>,
+  startDate: string,
+  endDate: string,
+): ServiceResult<WorkingDayCountResult> {
+  const parsedStart = parseDate(startDate);
+  if (!parsedStart) {
+    return { success: false, error: 'Invalid start date format. Use YYYY-MM-DD.' };
+  }
+
+  const parsedEnd = parseDate(endDate);
+  if (!parsedEnd) {
+    return { success: false, error: 'Invalid end date format. Use YYYY-MM-DD.' };
+  }
+
+  if (startDate > endDate) {
+    return { success: false, error: 'Start date must be on or before end date.' };
+  }
+
+  let workingDays = 0;
+  let current = parsedStart;
+  const calendarDays = Math.round((parsedEnd.getTime() - parsedStart.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+
+  for (let i = 0; i < calendarDays; i++) {
+    const currentStr = formatDate(current);
+    const exception = exceptions.get(currentStr);
+
+    if (exception) {
+      if (exception.exception_type === 'working_day' || exception.exception_type === 'half_day') {
+        workingDays++;
+      }
+    } else {
+      const weekday = getWeekday(current);
+      if (weekMap.get(weekday)) {
+        workingDays++;
+      }
+    }
+
+    current = addCalendarDays(current, 1);
+  }
+
+  return {
+    success: true,
+    data: {
+      start_date: startDate,
+      end_date: endDate,
+      working_days: workingDays,
+      calendar_days: calendarDays,
+      non_working_days: calendarDays - workingDays,
+    },
+  };
+}

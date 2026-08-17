@@ -50,6 +50,7 @@ import {
   listComments,
   getProjectCommentCount,
 } from '../../../lib/project-instance/comments-service';
+import { authorizeActivityExecution } from '../../../lib/project-instance/activity-authorization';
 
 const json = (data: any, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -162,10 +163,6 @@ export const POST: APIRoute = async ({ locals, request }) => {
 
     // Handle multipart upload
     if (contentType.includes('multipart/form-data')) {
-      if (!can('projects', 'edit')) {
-        return json({ error: 'Forbidden. Upload requires edit permission.' }, 403);
-      }
-
       const form = await request.formData();
       const file = form.get('file') as File;
       if (!file) return json({ error: 'File required' }, 400);
@@ -173,6 +170,19 @@ export const POST: APIRoute = async ({ locals, request }) => {
       const projectId = form.get('project_id') as string;
       const activityId = form.get('activity_id') as string;
       if (!projectId) return json({ error: 'project_id required' }, 400);
+
+      // Authorization: activity-level for activity uploads, project-level for project uploads
+      if (activityId) {
+        // Activity-specific upload — authorize via activity assignment
+        const authResult = await authorizeActivityExecution(db, user, activityId);
+        if (authResult === null) return json({ error: 'Activity not found' }, 404);
+        if (!authResult.authorized) return json({ error: authResult.reason }, 403);
+      } else {
+        // Project-level upload — requires project edit permission
+        if (!can('projects', 'edit')) {
+          return json({ error: 'Forbidden. Upload requires edit permission.' }, 403);
+        }
+      }
 
       const result = await uploadDocument(db, storage, file, {
         project_id: projectId,

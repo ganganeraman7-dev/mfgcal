@@ -53,6 +53,8 @@ export interface EditScheduleResult {
   case_applied: ScheduleEditCase;
   propagation_triggered: boolean;
   tasks_affected: number;
+  /** When the engine adjusts dates to enforce dependency constraints, explains why */
+  schedule_adjustment?: string;
 }
 
 export interface CreateActivityInput {
@@ -164,7 +166,7 @@ export async function editActivitySchedule(
   // 1. Load task and project
   const task = await db.prepare(
     `SELECT id, task_name, planned_start, planned_finish, estimated_duration_days,
-            actual_start, actual_finish, status, project_id
+            actual_start, actual_finish, status, project_id, schedule_mode
      FROM project_tasks WHERE id = ? AND project_id = ? AND company_id = ?`
   ).bind(task_id, projectId, companyId).first<any>();
 
@@ -319,24 +321,73 @@ export async function editActivitySchedule(
   });
 
   // 6. Trigger schedule propagation (recalculate dependent activities)
+  // SCHEDULING INTEGRITY FIX: For auto-mode tasks, the engine is authoritative.
+  // Do NOT exclude auto-mode tasks from recalculation — the engine must enforce
+  // dependency constraints. Only manual-mode tasks retain user-entered dates
+  // (manual mode is already excluded via manualTaskIds in project-scheduling-service).
+  const isManualMode = (task.schedule_mode || 'auto') === 'manual';
+  const recalcOptions = isManualMode ? { exclude_task_ids: [task_id] } : {};
+
   let tasksAffected = 0;
   let propagationTriggered = false;
-  const recalcResult = await recalculateProjectSchedule(db, companyId, projectId, userId, { exclude_task_ids: [task_id] });
+  let scheduleAdjustment: string | undefined;
+  const recalcResult = await recalculateProjectSchedule(db, companyId, projectId, userId, recalcOptions);
   if (recalcResult.success && recalcResult.data) {
     propagationTriggered = true;
     tasksAffected = recalcResult.data.tasks_updated;
+  }
+
+  // 7. For auto-mode tasks: read back persisted dates to detect dependency adjustments.
+  // If the engine moved dates to enforce a dependency constraint, report to user.
+  let finalStart = newStart;
+  let finalFinish = newFinish;
+  if (!isManualMode) {
+    const updatedTask = await db.prepare(
+      `SELECT planned_start, planned_finish FROM project_tasks
+       WHERE id = ? AND project_id = ? AND company_id = ?`
+    ).bind(task_id, projectId, companyId).first<any>();
+
+    if (updatedTask) {
+      finalStart = updatedTask.planned_start;
+      finalFinish = updatedTask.planned_finish;
+
+      // Check if the engine adjusted the dates due to dependency constraints
+      if (finalStart !== newStart || finalFinish !== newFinish) {
+        // Determine which predecessor is the blocking constraint
+        const predecessorInfo = await db.prepare(
+          `SELECT d.dependency_type, d.lag_days,
+                  p.task_name as pred_name, p.planned_finish as pred_finish, p.planned_start as pred_start
+           FROM project_task_dependencies d
+           JOIN project_tasks p ON p.id = d.predecessor_task_id
+           WHERE d.successor_task_id = ? AND d.project_id = ? AND d.company_id = ? AND d.is_active = 1
+           ORDER BY p.planned_finish DESC
+           LIMIT 1`
+        ).bind(task_id, projectId, companyId).first<any>();
+
+        if (predecessorInfo) {
+          const blockingDate = predecessorInfo.dependency_type === 'FS' || predecessorInfo.dependency_type === 'SF'
+            ? predecessorInfo.pred_finish
+            : predecessorInfo.pred_start;
+
+          scheduleAdjustment = `Schedule adjusted: ${task.task_name} cannot start before ${predecessorInfo.pred_name} finishes on ${blockingDate}. Moved to ${finalStart}.`;
+        } else {
+          scheduleAdjustment = `Schedule adjusted: ${task.task_name} dates were moved to ${finalStart} → ${finalFinish} to respect dependency constraints.`;
+        }
+      }
+    }
   }
 
   return {
     success: true,
     data: {
       task_id,
-      planned_start: newStart,
-      planned_finish: newFinish,
+      planned_start: finalStart,
+      planned_finish: finalFinish,
       estimated_duration_days: newDuration,
       case_applied: caseApplied,
       propagation_triggered: propagationTriggered,
       tasks_affected: tasksAffected,
+      schedule_adjustment: scheduleAdjustment,
     },
   };
 }
@@ -587,11 +638,45 @@ export async function createManualActivity(
     performed_by: userId,
   });
 
-  // 12. Trigger schedule recalculation if dates or dependencies set
+  // 12. Trigger schedule recalculation
+  // Always recalculate when a new activity is added with any scheduling-relevant input:
+  //   - Has duration > 0 (needs scheduled dates from the engine)
+  //   - Has planned_start or planned_finish (user-specified dates)
+  //   - Has a dependency (affects successor scheduling)
+  // This ensures the new activity and all downstream tasks get correct dates.
+  //
+  // SCHEDULING INTEGRITY FIX: When the task has a dependency, the engine is authoritative
+  // for auto-mode tasks. Do NOT exclude from recalculation even if user provided dates.
+  // The engine enforces the dependency constraint — user dates that violate dependencies
+  // will be corrected. Only exclude when user provided dates AND no dependency exists
+  // (the task has no constraint from predecessors, so user dates are safe to preserve).
+  //
+  // Manual-mode tasks are already permanently excluded via manualTaskIds in
+  // project-scheduling-service.ts, so this exclusion logic only affects auto-mode tasks.
   let scheduleRecalculated = false;
-  if (input.planned_start || dependencyCreated) {
-    const recalcResult = await recalculateProjectSchedule(db, companyId, projectId, userId);
+  const hasSchedulingRelevance = duration > 0 || input.planned_start || input.planned_finish || dependencyCreated || input.is_milestone;
+  if (hasSchedulingRelevance) {
+    const userProvidedDates = !!(input.planned_start || input.planned_finish);
+    // Only exclude from recalc if: user provided dates AND no dependency was created.
+    // With a dependency, the engine must enforce the constraint on the new task's dates.
+    const shouldExclude = userProvidedDates && !dependencyCreated;
+    const recalcOptions = shouldExclude ? { exclude_task_ids: [taskId] } : {};
+    const recalcResult = await recalculateProjectSchedule(db, companyId, projectId, userId, recalcOptions);
     scheduleRecalculated = recalcResult.success === true;
+  }
+
+  // Read back final dates after recalculation (engine may have adjusted them)
+  let finalPlannedStart = input.planned_start || null;
+  let finalPlannedFinish = input.planned_finish || null;
+  if (scheduleRecalculated && dependencyCreated) {
+    const updatedTask = await db.prepare(
+      `SELECT planned_start, planned_finish FROM project_tasks
+       WHERE id = ? AND project_id = ? AND company_id = ?`
+    ).bind(taskId, projectId, companyId).first<any>();
+    if (updatedTask) {
+      finalPlannedStart = updatedTask.planned_start;
+      finalPlannedFinish = updatedTask.planned_finish;
+    }
   }
 
   return {
@@ -604,8 +689,8 @@ export async function createManualActivity(
         parent_task_id: parent_task_id || null,
         activity_source: 'manual',
         sort_order: newSortOrder,
-        planned_start: input.planned_start || null,
-        planned_finish: input.planned_finish || null,
+        planned_start: finalPlannedStart,
+        planned_finish: finalPlannedFinish,
         estimated_duration_days: duration,
       },
       dependency_created: dependencyCreated,
@@ -744,37 +829,78 @@ export async function reorderActivity(
   const subtreeIds = await getDescendantSubtree(db, companyId, projectId, task_id);
   const subtreeCount = subtreeIds.length;
 
-  // 4. Calculate how much gap to create for the moving block (parent + descendants flattened)
-  // We need space for the parent plus all its descendants in the flat sort_order sequence
-  const blockSize = (subtreeCount + 1) * 10;
-
-  // 5. Reorder siblings: shift sort_order for items at or after new position
   const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 19);
 
-  // Exclude the dragged task AND its entire subtree from the shift
-  const excludeIds = [task_id, ...subtreeIds];
-  const excludePlaceholders = excludeIds.map(() => '?').join(',');
+  // 4. RENORMALIZATION STRATEGY (deterministic, works for upward and downward moves):
+  //    a. Load all siblings in current sort_order
+  //    b. Remove the dragged task from the list
+  //    c. Insert it at the desired position (new_sort_order / 10 - 1 = target index)
+  //    d. Renumber all siblings sequentially (10, 20, 30, ...)
+  //
+  // This approach is idempotent and eliminates drift from repeated moves.
 
-  // Shift existing items to make room for the entire block
+  // Load all siblings at the target level (excluding the dragged task)
+  let siblings: Array<{ id: string; sort_order: number }>;
   if (newParentId !== null) {
-    await db.prepare(
-      `UPDATE project_tasks SET sort_order = sort_order + ${blockSize}, updated_at = ?
-       WHERE project_id = ? AND company_id = ? AND parent_task_id = ? AND sort_order >= ? AND id NOT IN (${excludePlaceholders})`
-    ).bind(nowStr, projectId, companyId, newParentId, new_sort_order, ...excludeIds).run();
+    const result = await db.prepare(
+      `SELECT id, sort_order FROM project_tasks
+       WHERE project_id = ? AND company_id = ? AND parent_task_id = ? AND id != ?
+       ORDER BY sort_order ASC, sequence_no ASC`
+    ).bind(projectId, companyId, newParentId, task_id).all<any>();
+    siblings = result.results || [];
   } else {
-    await db.prepare(
-      `UPDATE project_tasks SET sort_order = sort_order + ${blockSize}, updated_at = ?
-       WHERE project_id = ? AND company_id = ? AND parent_task_id IS NULL AND sort_order >= ? AND id NOT IN (${excludePlaceholders})`
-    ).bind(nowStr, projectId, companyId, new_sort_order, ...excludeIds).run();
+    const result = await db.prepare(
+      `SELECT id, sort_order FROM project_tasks
+       WHERE project_id = ? AND company_id = ? AND parent_task_id IS NULL AND id != ?
+       ORDER BY sort_order ASC, sequence_no ASC`
+    ).bind(projectId, companyId, task_id).all<any>();
+    siblings = result.results || [];
   }
 
-  // 6. Update the dragged task's sort_order (and parent_task_id if changing hierarchy)
-  await db.prepare(
-    `UPDATE project_tasks SET sort_order = ?, parent_task_id = ?, updated_by = ?, updated_at = ?
-     WHERE id = ? AND project_id = ? AND company_id = ?`
-  ).bind(new_sort_order, newParentId, userId, nowStr, task_id, projectId, companyId).run();
+  // Determine target index: frontend sends (index+1)*10, so target index = new_sort_order/10 - 1
+  // Clamp to valid range [0, siblings.length]
+  const targetIndex = Math.max(0, Math.min(siblings.length, Math.round(new_sort_order / 10) - 1));
 
-  // 7. Re-sequence descendant subtree sort_orders to ensure correct ordering after move
+  // Build the new ordered list with the dragged task inserted at targetIndex
+  const newOrder: string[] = [];
+  for (let i = 0; i < siblings.length; i++) {
+    if (i === targetIndex) newOrder.push(task_id);
+    newOrder.push(siblings[i].id);
+  }
+  // If targetIndex equals siblings.length, append at end
+  if (targetIndex >= siblings.length) {
+    newOrder.push(task_id);
+  }
+
+  // 5. Batch update all siblings with new sequential sort_order values (10, 20, 30, ...)
+  const statements: any[] = [];
+  for (let i = 0; i < newOrder.length; i++) {
+    const newSortVal = (i + 1) * 10;
+    statements.push(
+      db.prepare(
+        `UPDATE project_tasks SET sort_order = ?, updated_at = ?
+         WHERE id = ? AND project_id = ? AND company_id = ?`
+      ).bind(newSortVal, nowStr, newOrder[i], projectId, companyId)
+    );
+  }
+
+  // Also update parent_task_id if hierarchy changed
+  if (newParentId !== oldParentId) {
+    statements.push(
+      db.prepare(
+        `UPDATE project_tasks SET parent_task_id = ?, updated_by = ?, updated_at = ?
+         WHERE id = ? AND project_id = ? AND company_id = ?`
+      ).bind(newParentId, userId, nowStr, task_id, projectId, companyId)
+    );
+  }
+
+  // Execute batch (D1 limit: 100 per batch)
+  const BATCH_SIZE = 100;
+  for (let i = 0; i < statements.length; i += BATCH_SIZE) {
+    await db.batch(statements.slice(i, i + BATCH_SIZE));
+  }
+
+  // 6. Re-sequence descendant subtree sort_orders to ensure correct ordering after move
   // Descendants keep their parent_task_id unchanged — only sort_order is normalized
   if (subtreeCount > 0) {
     await resequenceDescendants(db, companyId, projectId, task_id, nowStr);

@@ -30,6 +30,11 @@ import type {
   MilestoneStatus,
   ServiceResult,
 } from './types';
+import type { RiskLevel } from './risk-types';
+import type { ProjectRiskSummary } from './risk-types';
+import type { ProjectReadinessSummary } from './milestone-readiness-integration-service';
+import { getProjectRiskSummary as getProjectRiskSummaryInternal } from './risk-engine';
+import { getMilestoneReadinessSummary as getMilestoneReadinessSummaryInternal } from './milestone-readiness-integration-service';
 
 // ─── Type Definitions ─────────────────────────────────────────────────────────
 
@@ -62,6 +67,10 @@ export interface ProjectKpiSummary {
   critical_path_tasks: number;
   /** Days until deadline (negative = overdue) or null */
   days_to_deadline: number | null;
+  /** Phase 12E: Risk level from risk engine (canonical source: risk-engine.ts) */
+  risk_level?: RiskLevel;
+  /** Phase 12E: Total active risks from risk engine */
+  active_risk_count?: number;
 }
 
 /** Schedule variance summary */
@@ -161,6 +170,10 @@ export interface ProjectDetailData {
   progress: ProjectProgressSummary;
   /** Milestone overview */
   milestones: MilestoneOverview;
+  /** Phase 12E: Project risk summary from canonical risk engine (risk-engine.ts) */
+  risk_summary?: ProjectRiskSummary | null;
+  /** Phase 12E: Milestone readiness summary from canonical readiness engine (Phase 11) */
+  readiness_summary?: ProjectReadinessSummary | null;
 }
 
 /** Summary of an RFQ linked to this project */
@@ -265,13 +278,18 @@ export async function calculateProjectKpis(
 /**
  * Determine project health from multiple signals.
  * No hardcoded thresholds per industry — uses proportional logic.
+ *
+ * Phase 12E: Incorporates risk_level from canonical risk engine when available.
+ * If the risk engine reports 'high' or 'critical' risk but the heuristic says 'on_track',
+ * the risk engine's assessment takes precedence (escalation only — never downgrades).
  */
 function calculateHealth(
   project: Project,
   overdueTasks: number,
   totalTasks: number,
   daysToDeadline: number | null,
-  onTimePercentage: number
+  onTimePercentage: number,
+  riskLevel?: RiskLevel
 ): ProjectHealth {
   // Completed or on-hold projects have explicit health states
   if (project.status === 'completed' || project.status === 'archived') return 'completed';
@@ -283,15 +301,31 @@ function calculateHealth(
 
   const overdueRatio = overdueTasks / totalTasks;
 
+  // Heuristic-based health (existing logic preserved)
+  let health: ProjectHealth = 'on_track';
+
   // Delayed: > 20% tasks overdue OR on-time < 50%
-  if (overdueRatio > 0.2 || onTimePercentage < 50) return 'delayed';
-
+  if (overdueRatio > 0.2 || onTimePercentage < 50) {
+    health = 'delayed';
+  }
   // At risk: any overdue tasks OR deadline within 3 days with work remaining OR on-time < 75%
-  if (overdueTasks > 0) return 'at_risk';
-  if (daysToDeadline !== null && daysToDeadline <= 3 && project.progress_percentage < 100) return 'at_risk';
-  if (onTimePercentage < 75) return 'at_risk';
+  else if (overdueTasks > 0) {
+    health = 'at_risk';
+  } else if (daysToDeadline !== null && daysToDeadline <= 3 && project.progress_percentage < 100) {
+    health = 'at_risk';
+  } else if (onTimePercentage < 75) {
+    health = 'at_risk';
+  }
 
-  return 'on_track';
+  // Phase 12E: Risk engine escalation (never downgrades, only escalates)
+  // If risk engine says high/critical and heuristic says on_track → escalate to at_risk
+  // If risk engine says high/critical and heuristic says at_risk → escalate to delayed
+  if (riskLevel && (riskLevel === 'high' || riskLevel === 'critical')) {
+    if (health === 'on_track') health = 'at_risk';
+    else if (health === 'at_risk' && riskLevel === 'critical') health = 'delayed';
+  }
+
+  return health;
 }
 
 // ─── Schedule Variance ────────────────────────────────────────────────────────
@@ -732,6 +766,38 @@ export async function getProjectDetailOptimized(
   const progress = calculateProgressSummaryFromTasks(tasks, deptRows);
   const milestones = computeMilestoneOverview(milestoneRows);
 
+  // ─── STEP 5: Phase 12E — Load risk + readiness from canonical sources ─────
+  // These are independent read-only queries that consume existing persisted data.
+  // They do NOT recalculate — they read from the risk_assessments table and readiness tables.
+  let riskSummary: ProjectRiskSummary | null = null;
+  let readinessSummary: ProjectReadinessSummary | null = null;
+
+  try {
+    const [riskResult, readinessResult] = await Promise.all([
+      getProjectRiskSummaryInternal(db, companyId, projectId),
+      getMilestoneReadinessSummaryInternal(db, companyId, projectId),
+    ]);
+
+    if (riskResult.success && riskResult.data) {
+      riskSummary = riskResult.data;
+      // Inject risk context into KPI (Phase 12E: risk-informed health)
+      kpi.risk_level = riskSummary.overall_risk_level;
+      kpi.active_risk_count = riskSummary.total_active_risks;
+      // Re-evaluate health with risk context (escalation only)
+      kpi.health = calculateHealth(
+        project, kpi.overdue_tasks, kpi.total_tasks, kpi.days_to_deadline, kpi.on_time_percentage,
+        riskSummary.overall_risk_level
+      );
+    }
+
+    if (readinessResult.success && readinessResult.data) {
+      readinessSummary = readinessResult.data;
+    }
+  } catch {
+    // Risk/readiness load failure should NEVER break the detail view.
+    // Log silently and return partial data.
+  }
+
   return {
     success: true,
     data: {
@@ -744,6 +810,8 @@ export async function getProjectDetailOptimized(
       schedule_variance: scheduleVariance,
       progress,
       milestones,
+      risk_summary: riskSummary,
+      readiness_summary: readinessSummary,
     },
   };
 }

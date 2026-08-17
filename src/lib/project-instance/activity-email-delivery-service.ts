@@ -396,7 +396,7 @@ export async function recoverMissingEmailQueueItems(
 
       // 3. Look up the recipient user's email
       const user = await db.prepare(
-        `SELECT id, email, first_name || ' ' || last_name AS name, company_id
+        `SELECT id, email, name, company_id
          FROM users WHERE id = ? AND is_active = 1`
       ).bind(row.recipient_user_id).first<{ id: string; email: string; name: string; company_id: string }>();
 
@@ -506,7 +506,7 @@ export async function buildActivityEmailHtml(
 
   // 2. Fetch recipient user details
   const user = await db.prepare(
-    `SELECT id, first_name || ' ' || last_name AS name, email, company_id
+    `SELECT id, name, email, company_id
      FROM users WHERE id = ? AND is_active = 1`
   ).bind(recipientUserId).first<{ id: string; name: string; email: string; company_id: string }>();
 

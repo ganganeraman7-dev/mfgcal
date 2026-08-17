@@ -223,6 +223,11 @@ export async function createProjectFromTemplate(
         early_finish_offset: 0,
         late_start_offset: 0,
         late_finish_offset: 0,
+        constraint_type: 'none',
+        constraint_date: null,
+        schedule_mode: 'auto',
+        constraint_conflict_status: 'none',
+        constraint_conflict_details: null,
         created_by: userId,
         updated_by: userId,
         created_at: now,
@@ -232,16 +237,36 @@ export async function createProjectFromTemplate(
       projectTasks.push(task);
 
       await db.prepare(`
-        INSERT INTO project_tasks (id, company_id, project_id, source_milestone_id, task_code, task_name, description, sequence_no, sort_order, category, is_required, is_milestone, estimated_duration_days, status, is_critical, total_float, free_float, early_start_offset, early_finish_offset, late_start_offset, late_finish_offset, notify_assignee, reminder_before_due_days, escalation_after_due_days, created_by, updated_by, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_started', 0, 0, 0, 0, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO project_tasks (id, company_id, project_id, source_milestone_id, task_code, task_name, description, sequence_no, sort_order, category, is_required, is_milestone, estimated_duration_days, status, is_critical, total_float, free_float, early_start_offset, early_finish_offset, late_start_offset, late_finish_offset, notify_assignee, reminder_before_due_days, escalation_after_due_days, requires_approval, approval_department_id, created_by, updated_by, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_started', 0, 0, 0, 0, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).bind(
         task.id, companyId, projectId, task.source_milestone_id,
         task.task_code, task.task_name, task.description,
         task.sequence_no, task.sort_order, task.category,
         task.is_required, task.is_milestone, task.estimated_duration_days,
         milestone.notify_assignee, milestone.reminder_before_due_days ?? null, milestone.escalation_after_due_days ?? null,
+        milestone.requires_approval ?? 0, milestone.approval_department_id ?? null,
         userId, userId, now, now
       ).run();
+    }
+
+    // Step 6b: Instantiate evidence requirements from template evidence_config
+    const { parseEvidenceConfig, createEvidenceRequirements } = await import('./activity-evidence-service');
+    let evidenceRequirementsCreated = 0;
+
+    for (const milestone of templateMilestones) {
+      if (milestone.evidence_config) {
+        const config = parseEvidenceConfig(milestone.evidence_config);
+        if (config.length > 0) {
+          const taskId = taskIdMap.get(milestone.id);
+          if (taskId) {
+            const result = await createEvidenceRequirements(db, companyId, taskId, projectId, config);
+            if (result.success && result.data) {
+              evidenceRequirementsCreated += result.data.created;
+            }
+          }
+        }
+      }
     }
 
     // Step 7: Copy dependencies

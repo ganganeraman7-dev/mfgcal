@@ -1893,7 +1893,7 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
           <div class="bg-surface-card border border-border rounded-xl">
           {/* STATE: Always show the unified form — loaded dynamically via JS */}
           <div>
-            <div class="p-4 border-b border-border flex items-center justify-between">
+            <div class="px-4 py-3 border-b border-border flex items-center justify-between">
               <h2 class="heading-2-workspace flex items-center gap-2">
                 📋 Commercial & Quotation
                 {rfq.quoted_price
@@ -1903,76 +1903,10 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
               </h2>
             </div>
             <div id="commercial-quotation-form" class="p-4" data-rfq-id={rfqId} data-quantity-unit={rfq.quantity_unit || 'pieces'}>
-              <form method="POST" class="space-y-5">
-                <input type="hidden" name="action" value="update_commercial" />
-
-                {/* Quoted Price Per Unit */}
-                <div class="max-w-xs">
-                  <label class="block text-xs font-medium text-text-muted mb-1">Quoted Price Per Unit <span class="text-danger">*</span></label>
-                  <div class="flex items-center gap-2">
-                    <div class="relative flex-1">
-                      <span class="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted text-sm">₹</span>
-                      <input type="number" step="0.01" min="0" name="quoted_price" id="cq-quoted-price" value={rfq.quoted_price || ''} placeholder="e.g. 450.00" required class="w-full pl-7 pr-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
-                    </div>
-                    <span class="text-xs text-text-muted whitespace-nowrap">/ {rfq.quantity_unit === 'kg' ? 'Kg' : rfq.quantity_unit === 'tons' ? 'Ton' : rfq.quantity_unit === 'meters' ? 'Mtr' : 'Pc'}</span>
-                  </div>
-                </div>
-
-                {/* Total Program Volume (read-only, calculated from Yearly Volume Planning) */}
-                <div class="p-3 bg-surface-elevated rounded-lg border border-border/50">
-                  <div class="flex items-center justify-between">
-                    <div>
-                      <dt class="text-xs text-text-muted">Total Program Volume</dt>
-                      <dd class="text-lg font-semibold mt-0.5" id="cq-total-volume">—</dd>
-                    </div>
-                    <span class="text-[10px] text-text-muted bg-surface-card px-2 py-0.5 rounded">Calculated from Yearly Volume Planning</span>
-                  </div>
-                </div>
-
-                {/* Additional Quote Components */}
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-2">Additional Quote Components</label>
-                  <div id="cq-components-list" class="space-y-2">
-                    {/* Dynamic rows inserted by JS */}
-                  </div>
-                  <button type="button" id="cq-add-component" class="mt-2 px-3 py-1.5 text-xs text-primary border border-primary/30 rounded-lg hover:bg-primary/5 transition-colors">+ Add Component</button>
-                </div>
-
-                {/* Calculated Totals (read-only) */}
-                <div class="p-3 bg-surface-elevated rounded-lg border border-border/50 space-y-2">
-                  <div class="flex items-center justify-between text-sm">
-                    <span class="text-text-muted">Additional Components Total</span>
-                    <span class="font-medium" id="cq-components-total">₹0</span>
-                  </div>
-                  <div class="border-t border-border/50 pt-2 flex items-center justify-between text-sm">
-                    <span class="text-text-muted">Estimated Program Revenue</span>
-                    <span class="font-semibold" id="cq-program-revenue">₹0</span>
-                  </div>
-                  <div class="flex items-center justify-between text-sm">
-                    <span class="text-text-muted font-medium">Estimated Total Program Value</span>
-                    <span class="font-bold text-primary" id="cq-total-program-value">₹0</span>
-                  </div>
-                </div>
-
-                {/* Win Probability */}
-                <div class="max-w-xs">
-                  <label class="block text-xs font-medium text-text-muted mb-1">Win Probability (%)</label>
-                  <input type="number" min="0" max="100" name="win_probability" value={rfq.win_probability || ''} placeholder="0-100" class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors" />
-                </div>
-
-                {/* Commercial Remarks */}
-                <div>
-                  <label class="block text-xs font-medium text-text-muted mb-1">Commercial Remarks</label>
-                  <textarea name="commercial_remarks" rows="2" placeholder="Any notes for the quotation..." class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary transition-colors resize-none">{rfq.commercial_remarks || ''}</textarea>
-                </div>
-
-                {/* Save Draft Button */}
-                <div class="flex items-center gap-3 pt-2">
-                  <button type="submit" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Save Draft</button>
-                  <span class="text-xs text-text-muted">Save first, then submit the quote.</span>
-                  <span id="cq-save-status" class="text-[10px] text-text-muted ml-auto"></span>
-                </div>
-              </form>
+              <div class="flex items-center justify-center py-4">
+                <svg class="w-4 h-4 animate-spin text-text-muted" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
+                <span class="ml-2 text-xs text-text-muted">Loading...</span>
+              </div>
             </div>
           </div>
         </div>

@@ -292,6 +292,9 @@ export const POST: APIRoute = async ({ locals, url, request }) => {
     if (!project.source_template_id) {
       return json({ success: false, error: 'Project must have a template assigned to start execution' }, 422);
     }
+    if (!project.calendar_id) {
+      return json({ success: false, error: 'Project must have a working calendar assigned. Go to Project Settings to assign one.' }, 422);
+    }
 
     // Verify a Won RFQ exists for this project
     const wonRfq = await db.prepare(
@@ -302,32 +305,36 @@ export const POST: APIRoute = async ({ locals, url, request }) => {
       return json({ success: false, error: 'No Won RFQ found. A linked RFQ must reach Won status before execution can begin.' }, 422);
     }
 
-    // ─── Pre-Execution Ownership Validation ─────────────────────────────────
-    // Validate all milestones have responsible departments, team mappings, and primary owners.
-    // Block execution if configuration is incomplete (prevents silently creating unassigned activities).
-    const ownershipValidation = await validatePreExecutionOwnership(db, companyId, project_id, project.source_template_id);
-
-    if (!ownershipValidation.valid) {
-      return json({
-        success: false,
-        error: 'Ownership configuration incomplete. All milestones must have a responsible department with a configured team member before execution can start.',
-        validation: ownershipValidation,
-      }, 422);
+    // ─── Pre-Execution Ownership Validation (Advisory) ─────────────────────
+    // Check ownership completeness. If incomplete, execution still proceeds —
+    // activities without an owner are created as "unassigned" and can be
+    // manually assigned later from the Activities tab.
+    let ownershipValidation;
+    try {
+      ownershipValidation = await validatePreExecutionOwnership(db, companyId, project_id, project.source_template_id);
+    } catch (e: any) {
+      // Non-fatal: log but proceed — ownership will be resolved post-execution
+      ownershipValidation = { valid: false, issues: [], total_milestones: 0, milestones_with_department: 0, milestones_with_mapping: 0, milestones_with_owner: 0 };
     }
 
     // Use the start_date and deadline provided by the client (from the Start Execution dialog)
     const startDate = start_date;
 
     // Create from template — this generates activities, dependencies, milestones, and calculates schedule
-    const result = await createProjectFromTemplate(db, companyId, userId, userEmail, {
-      template_id: project.source_template_id,
-      project_name: '__EXECUTION_START__', // Marker: the service will update existing project
-      description: null,
-      customer_id: project.customer_id || null,
-      calendar_id: project.calendar_id,
-      start_date: startDate,
-      deadline: deadline || null,
-    });
+    let result;
+    try {
+      result = await createProjectFromTemplate(db, companyId, userId, userEmail, {
+        template_id: project.source_template_id,
+        project_name: '__EXECUTION_START__', // Marker: the service will update existing project
+        description: null,
+        customer_id: project.customer_id || null,
+        calendar_id: project.calendar_id,
+        start_date: startDate,
+        deadline: deadline || null,
+      });
+    } catch (e: any) {
+      return json({ success: false, error: `Execution generation failed: ${e.message || 'Unknown error'}` }, 500);
+    }
 
     if (!result.success) {
       return json({ success: false, error: result.error || 'Failed to generate execution data', errors: result.errors }, 422);
@@ -355,7 +362,14 @@ export const POST: APIRoute = async ({ locals, url, request }) => {
       ).bind(project_id, tempProjectId, companyId).run();
 
       // Auto-assign activities based on responsible_department → project team matching
-      const assignResult = await autoAssignActivities(db, companyId, project_id, userId);
+      // Non-fatal: if auto-assignment fails, execution proceeds with unassigned activities
+      let assignResult = { assigned: 0, unassigned: 0, skipped: 0 };
+      try {
+        assignResult = await autoAssignActivities(db, companyId, project_id, userId);
+      } catch (assignErr: any) {
+        // Log but continue — activities can be manually assigned later
+        console.error('[start_execution] autoAssignActivities failed (non-fatal):', assignErr?.message);
+      }
 
       // Update existing project: status → active, copy schedule dates, set deadline, increment task counts
       await db.prepare(
@@ -372,11 +386,11 @@ export const POST: APIRoute = async ({ locals, url, request }) => {
            updated_at = datetime('now')
          WHERE id = ? AND company_id = ?`
       ).bind(
-        tempProject.planned_start_date,
-        tempProject.planned_end_date,
+        tempProject.planned_start_date || null,
+        tempProject.planned_end_date || null,
         deadline || null,
         new Date().toISOString().slice(0, 10),
-        tempProject.total_tasks,
+        tempProject.total_tasks || 0,
         userId,
         project_id, companyId
       ).run();
@@ -399,7 +413,10 @@ export const POST: APIRoute = async ({ locals, url, request }) => {
 
       return json({ success: true, data: { project_id, status: 'active', tasks_generated: tempProject.total_tasks, assignment: { assigned: assignResult.assigned, unassigned: assignResult.unassigned, skipped: assignResult.skipped } } });
     } catch (e: any) {
-      // Cleanup: delete temp project on failure
+      // Cleanup: rollback moved data AND delete temp project on failure
+      try { await db.prepare(`DELETE FROM project_tasks WHERE project_id = ? AND company_id = ?`).bind(project_id, companyId).run(); } catch {}
+      try { await db.prepare(`DELETE FROM project_task_dependencies WHERE project_id = ? AND company_id = ?`).bind(project_id, companyId).run(); } catch {}
+      try { await db.prepare(`DELETE FROM project_milestones WHERE project_id = ? AND company_id = ?`).bind(project_id, companyId).run(); } catch {}
       try { await db.prepare(`DELETE FROM projects WHERE id = ?`).bind(tempProjectId).run(); } catch {}
       return json({ success: false, error: `Execution start failed: ${e.message || 'Unknown error'}` }, 500);
     }

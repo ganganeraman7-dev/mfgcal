@@ -46,6 +46,7 @@ export interface AssignmentNotificationInput {
   planned_finish: string | null;
   priority: string | null;
   status: string | null;
+  project_deadline: string | null;
   performed_by: string;
   performed_by_name: string | null;
 }
@@ -224,7 +225,7 @@ export async function createAssignmentNotification(
       user_id: input.new_user_id,
       title: 'Activity Assigned',
       message: `You are now responsible for ${input.task_name} in ${input.project_name}.`,
-      link: `/workspace/projects/${input.project_id}#activities`,
+      link: `/workspace/projects/${input.project_id}/activities/${input.task_id}/`,
       type: 'project_activity_assigned',
     });
 
@@ -369,7 +370,7 @@ export async function createReassignmentNotification(
       user_id: input.new_user_id,
       title: 'Activity Reassigned to You',
       message: `You are now responsible for ${input.task_name} in ${input.project_name}.`,
-      link: `/workspace/projects/${input.project_id}#activities`,
+      link: `/workspace/projects/${input.project_id}/activities/${input.task_id}/`,
       type: 'project_activity_reassigned',
     });
 
@@ -392,7 +393,7 @@ export async function createReassignmentNotification(
         user_id: input.old_user_id,
         title: 'Activity Reassigned',
         message: `${input.task_name} has been reassigned from you to ${newUser.name}.`,
-        link: `/workspace/projects/${input.project_id}#activities`,
+        link: `/workspace/projects/${input.project_id}/activities/${input.task_id}/`,
         type: 'project_activity_reassigned_from',
       });
 
@@ -516,7 +517,7 @@ export async function createUnassignmentNotification(
       user_id: input.old_user_id,
       title: 'Activity Unassigned',
       message: `${input.task_name} is no longer assigned to you.`,
-      link: `/workspace/projects/${input.project_id}#activities`,
+      link: `/workspace/projects/${input.project_id}/activities/${input.task_id}/`,
       type: 'project_activity_unassigned',
     });
 
@@ -614,6 +615,12 @@ export async function createBulkAssignmentNotifications(
   // Skip if no assignments
   if (entries.length === 0) return result;
 
+  // Load project deadline for notification content
+  const projDeadlineRow = await db.prepare(
+    `SELECT deadline FROM projects WHERE id = ? AND company_id = ?`
+  ).bind(project_id, company_id).first<{ deadline: string | null }>();
+  const projectDeadline = projDeadlineRow?.deadline || null;
+
   // Batch-load task details for planned dates/priority/status
   const taskIds = entries.map(a => a.task_id);
   const taskDetailsMap = await batchLoadTaskDetails(db, company_id, taskIds);
@@ -641,6 +648,7 @@ export async function createBulkAssignmentNotifications(
       planned_finish: taskDetail?.planned_finish || null,
       priority: taskDetail?.priority || null,
       status: taskDetail?.status || null,
+      project_deadline: projectDeadline,
       performed_by,
       performed_by_name: null,
       new_user_id: entry.assigned_user_id,
@@ -704,10 +712,15 @@ export async function dispatchAssignmentNotification(
   let performedByName: string | null = null;
   if (input.performed_by && input.performed_by !== 'system') {
     const performer = await db.prepare(
-      `SELECT first_name || ' ' || last_name AS name FROM users WHERE id = ?`
+      `SELECT name FROM users WHERE id = ?`
     ).bind(input.performed_by).first<{ name: string }>();
     performedByName = performer?.name || null;
   }
+
+  // Resolve project deadline for notification context
+  const projectRow = await db.prepare(
+    `SELECT deadline FROM projects WHERE id = ? AND company_id = ?`
+  ).bind(input.project_id, input.company_id).first<{ deadline: string | null }>();
 
   const baseInput: AssignmentNotificationInput = {
     company_id: input.company_id,
@@ -722,6 +735,7 @@ export async function dispatchAssignmentNotification(
     planned_finish: taskDetail?.planned_finish || null,
     priority: taskDetail?.priority || null,
     status: taskDetail?.status || null,
+    project_deadline: projectRow?.deadline || null,
     performed_by: input.performed_by,
     performed_by_name: performedByName,
   };
@@ -796,12 +810,12 @@ async function loadAndValidateUser(
   companyId: string,
 ): Promise<RecipientUser | null> {
   const user = await db.prepare(
-    `SELECT id, email, first_name || ' ' || last_name AS name, company_id, is_active
+    `SELECT id, email, name, company_id, status
      FROM users WHERE id = ?`
   ).bind(userId).first<RecipientUser>();
 
   if (!user) return null;
-  if (!user.is_active) return null;
+  if (user.status && user.status !== 'active') return null;
   if (user.company_id !== companyId) {
     console.error(`[AssignmentNotification] Cross-company recipient blocked: user=${userId} userCompany=${user.company_id} expected=${companyId}`);
     return null;
@@ -862,7 +876,7 @@ async function createInAppNotification(
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
     ).bind(
       notifId, input.company_id, input.user_id, input.project_id,
-      input.type, input.title, input.message, input.link, nowISO(),
+      input.type, input.title, input.message, input.link || null, nowISO(),
     ).run();
     return true;
   } catch (err: any) {
@@ -966,7 +980,7 @@ function buildReassignmentMessage(input: ReassignmentInput): string {
  * Uses MfgCal branding consistent with Phase 8.4 templates.
  */
 export function buildAssignmentEmailHtml(input: InitialAssignmentInput, recipientName: string): string {
-  const activityLink = `${BASE_URL}/workspace/projects/${input.project_id}#activities`;
+  const activityLink = `${BASE_URL}/workspace/projects/${input.project_id}/activities/${input.task_id}/`;
 
   const deptRow = input.department_name
     ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10px 0;color:#71717a;width:40%">Department</td><td style="padding:10px 0">${escHtml(input.department_name)}</td></tr>`
@@ -976,6 +990,9 @@ export function buildAssignmentEmailHtml(input: InitialAssignmentInput, recipien
     : '';
   const finishRow = input.planned_finish
     ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10px 0;color:#71717a;width:40%">Planned Finish</td><td style="padding:10px 0">${formatDisplayDate(input.planned_finish)}</td></tr>`
+    : '';
+  const deadlineRow = input.project_deadline
+    ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10px 0;color:#71717a;width:40%">Project Deadline</td><td style="padding:10px 0;color:#dc2626;font-weight:500">${formatDisplayDate(input.project_deadline)}</td></tr>`
     : '';
   const priorityRow = input.priority
     ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10px 0;color:#71717a;width:40%">Priority</td><td style="padding:10px 0">${escHtml(formatStatus(input.priority))}</td></tr>`
@@ -994,7 +1011,7 @@ export function buildAssignmentEmailHtml(input: InitialAssignmentInput, recipien
     <table style="width:100%;border-collapse:collapse;font-size:14px;margin-bottom:24px">
       <tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10px 0;color:#71717a;width:40%">Project</td><td style="padding:10px 0;font-weight:500">${escHtml(input.project_name)} (${escHtml(input.project_number)})</td></tr>
       <tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10px 0;color:#71717a">Activity</td><td style="padding:10px 0">${escHtml(input.task_name)}</td></tr>
-      ${deptRow}${startRow}${finishRow}${priorityRow}${statusRow}
+      ${deptRow}${startRow}${finishRow}${deadlineRow}${priorityRow}${statusRow}
     </table>
     <a href="${activityLink}" style="display:inline-block;padding:12px 24px;background:#6366f1;color:#fff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:500">View Activity</a>
   </div>
@@ -1007,7 +1024,7 @@ export function buildAssignmentEmailHtml(input: InitialAssignmentInput, recipien
  * Sent only to the NEW assignee.
  */
 export function buildReassignmentEmailHtml(input: ReassignmentInput, recipientName: string): string {
-  const activityLink = `${BASE_URL}/workspace/projects/${input.project_id}#activities`;
+  const activityLink = `${BASE_URL}/workspace/projects/${input.project_id}/activities/${input.task_id}/`;
 
   const deptRow = input.department_name
     ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10px 0;color:#71717a;width:40%">Department</td><td style="padding:10px 0">${escHtml(input.department_name)}</td></tr>`
@@ -1017,6 +1034,9 @@ export function buildReassignmentEmailHtml(input: ReassignmentInput, recipientNa
     : '';
   const finishRow = input.planned_finish
     ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10px 0;color:#71717a;width:40%">Planned Finish</td><td style="padding:10px 0">${formatDisplayDate(input.planned_finish)}</td></tr>`
+    : '';
+  const deadlineRow = input.project_deadline
+    ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10px 0;color:#71717a;width:40%">Project Deadline</td><td style="padding:10px 0;color:#dc2626;font-weight:500">${formatDisplayDate(input.project_deadline)}</td></tr>`
     : '';
   const priorityRow = input.priority
     ? `<tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10px 0;color:#71717a;width:40%">Priority</td><td style="padding:10px 0">${escHtml(formatStatus(input.priority))}</td></tr>`
@@ -1038,7 +1058,7 @@ export function buildReassignmentEmailHtml(input: ReassignmentInput, recipientNa
     <table style="width:100%;border-collapse:collapse;font-size:14px;margin-bottom:24px">
       <tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10px 0;color:#71717a;width:40%">Project</td><td style="padding:10px 0;font-weight:500">${escHtml(input.project_name)} (${escHtml(input.project_number)})</td></tr>
       <tr style="border-bottom:1px solid #e4e4e7"><td style="padding:10px 0;color:#71717a">Activity</td><td style="padding:10px 0">${escHtml(input.task_name)}</td></tr>
-      ${deptRow}${startRow}${finishRow}${priorityRow}${statusRow}${performerRow}
+      ${deptRow}${startRow}${finishRow}${deadlineRow}${priorityRow}${statusRow}${performerRow}
     </table>
     <a href="${activityLink}" style="display:inline-block;padding:12px 24px;background:#6366f1;color:#fff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:500">View Activity</a>
   </div>

@@ -1,0 +1,558 @@
+---
+export const prerender = true;
+import Layout from '../layouts/Layout.astro';
+import RelatedCalculators from '../components/RelatedCalculators.astro';
+import ManufacturingWorkflow from '../components/ManufacturingWorkflow.astro';
+import RfqResultCta from '../components/RfqResultCta.astro';
+import '../styles/global.css';
+
+const faqs = [
+  {
+    q: "What is cycle time?",
+    a: "Cycle time in manufacturing is the total elapsed time to complete one production cycle — from the start of one unit to the start of the next. It includes machine processing time and any automated handling within the cycle. Cycle time is a fundamental metric for calculating production capacity, determining staffing levels, planning shift output, and preparing manufacturing cost estimates."
+  },
+  {
+    q: "What is the cycle time formula?",
+    a: "The basic cycle time formula is: Cycle Time = Total Production Time ÷ Number of Cycles. When multiple parts are produced per cycle, Part Cycle Time = Machine Cycle Time ÷ Parts per Cycle. For example, a 30-second machine cycle producing 4 parts gives a part cycle time of 7.5 seconds per part."
+  },
+  {
+    q: "How do you calculate cycle time?",
+    a: "To calculate cycle time: (1) Measure total production run time, (2) Count total parts produced, (3) Determine parts per cycle, (4) Calculate total cycles = total parts ÷ parts per cycle, (5) Machine Cycle Time = total time ÷ total cycles. This calculator automates the process and also computes production rate, shift output, and capacity analysis."
+  },
+  {
+    q: "What is the difference between machine cycle time and part cycle time?",
+    a: "Machine cycle time is the time for one complete machine or process cycle. Part cycle time is the effective time per individual part. They differ when multiple parts are produced per cycle. Example: a 30-second cycle producing 4 parts has a machine cycle time of 30 seconds but a part cycle time of 7.5 seconds. Production rate calculations must use part cycle time."
+  },
+  {
+    q: "How do you calculate parts per hour from cycle time?",
+    a: "Parts per hour = 3600 ÷ Part Cycle Time (in seconds). If multiple parts are produced per cycle: Parts per Hour = (3600 ÷ Machine Cycle Time) × Parts per Cycle. Example: 12-second cycle, 2 parts per cycle = (3600 ÷ 12) × 2 = 600 parts/hour theoretical output."
+  },
+  {
+    q: "What is the difference between cycle time and takt time?",
+    a: "Cycle time is how fast you CAN produce — the actual time to complete one production cycle. Takt time is how fast you MUST produce — the required pace to meet customer demand. Takt Time = Available Production Time ÷ Customer Demand. If cycle time exceeds takt time, production cannot meet demand without additional capacity."
+  },
+  {
+    q: "How does efficiency affect production output?",
+    a: "Efficiency accounts for real-world losses including unplanned downtime, setup time, speed losses, and minor stoppages. At 85% efficiency, a machine theoretically capable of 100 parts/hour actually produces approximately 85 parts/hour. Efficiency is applied after theoretical capacity to determine effective production rate."
+  },
+  {
+    q: "How does scrap rate affect good output?",
+    a: "Scrap rate reduces good output from effective production. Good Parts/Hour = Effective Parts/Hour × (1 - Scrap Rate/100). At 3% scrap with 85 effective parts/hour: good output = 85 × 0.97 = 82.45 good parts/hour. Both efficiency and scrap must be considered to determine actual saleable production."
+  },
+  {
+    q: "How do parts per cycle affect production rate?",
+    a: "Parts per cycle multiply the output of each machine cycle. A press with 4-cavity tooling producing a 30-second cycle delivers 4 parts every 30 seconds = 480 parts/hour, versus 120 parts/hour with single-cavity tooling. Multi-cavity molds, progressive dies, and multi-up fixtures all increase parts per cycle."
+  },
+  {
+    q: "How is cycle time used in manufacturing costing?",
+    a: "Cycle time directly determines machine hour allocation per part. Cost per part = (Machine Hour Rate × Part Cycle Time) ÷ 3600. Faster cycle times reduce per-part cost. Costing engineers use cycle time alongside material cost, tooling amortization, and overhead rates to build accurate quotations for RFQ responses."
+  },
+  {
+    q: "What is a good cycle time?",
+    a: "There is no universal good cycle time — it depends on the process, part complexity, material, and equipment. What matters is whether your cycle time meets takt time (customer demand pace) with acceptable efficiency and scrap. Use Mode C of this calculator to compare your actual cycle time against required takt time and determine if capacity is sufficient."
+  }
+];
+
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebPage",
+      "name": "Cycle Time Calculator - Calculate Production Rate & Output | MfgCal",
+      "url": "https://mfgcal.com/cycle-time-calculator/",
+      "description": "Calculate manufacturing cycle time, parts per hour, production output, capacity and takt time with MfgCal's Cycle Time Calculator.",
+      "isPartOf": { "@type": "WebSite", "url": "https://mfgcal.com" },
+      "about": { "@type": "Thing", "name": "Manufacturing Cycle Time Calculation" }
+    },
+    {
+      "@type": "WebApplication",
+      "name": "Cycle Time Calculator",
+      "url": "https://mfgcal.com/cycle-time-calculator/",
+      "applicationCategory": "Engineering",
+      "operatingSystem": "All",
+      "description": "Calculate manufacturing cycle time, parts per hour, production output, good capacity and takt time for manufacturing processes.",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "browserRequirements": "Requires JavaScript",
+      "featureList": "Cycle time calculation, Production rate, Parts per hour, Shift output, Takt time comparison, Capacity analysis, Efficiency and scrap adjustment"
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://mfgcal.com" },
+        { "@type": "ListItem", "position": 2, "name": "Cycle Time Calculator", "item": "https://mfgcal.com/cycle-time-calculator/" }
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": faqs.map(f => ({
+        "@type": "Question",
+        "name": f.q,
+        "acceptedAnswer": { "@type": "Answer", "text": f.a }
+      }))
+    }
+  ]
+};
+---
+
+<Layout title="Cycle Time Calculator - Calculate Production Rate & Output | MfgCal" description="Calculate manufacturing cycle time, parts per hour, production output, capacity and takt time with MfgCal's Cycle Time Calculator." breadcrumbs={[{label: 'Home', href: '/'}, {label: 'Cycle Time Calculator'}]}>
+  <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
+
+  <section class="max-w-6xl mx-auto px-4 py-8 sm:py-10">
+    <h1 class="heading-1 mb-1 sm:mb-2">Cycle Time Calculator</h1>
+    <p class="text-text-muted mb-6">Calculate machine cycle time, production rate, parts per hour, good output, shift capacity and takt time for manufacturing processes.</p>
+    <div id="app"></div>
+  </section>
+
+  <RfqResultCta />
+
+  <!-- Educational Content -->
+  <section class="max-w-4xl mx-auto px-4 py-12 space-y-10 border-t border-border">
+    <div>
+      <h2 class="heading-2 mb-4">How to Calculate Cycle Time</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Cycle time calculation starts with two measurements: <strong>total production run time</strong> and <strong>total parts produced</strong>. If your process produces multiple parts per machine cycle (multi-cavity molds, progressive dies, multi-up fixtures), you also need the <strong>parts per cycle</strong> count.</p>
+      <div class="text-text-muted leading-relaxed space-y-2 mb-4">
+        <p><strong>Step 1:</strong> Measure the total production run time (excluding setup and planned breaks).</p>
+        <p><strong>Step 2:</strong> Count the total parts produced during that run.</p>
+        <p><strong>Step 3:</strong> Determine parts per cycle — how many parts each machine cycle produces.</p>
+        <p><strong>Step 4:</strong> Calculate total machine cycles = Total Parts ÷ Parts per Cycle.</p>
+        <p><strong>Step 5:</strong> Machine Cycle Time = Total Production Time ÷ Total Machine Cycles.</p>
+        <p><strong>Step 6:</strong> Part Cycle Time = Machine Cycle Time ÷ Parts per Cycle.</p>
+      </div>
+      <p class="text-text-muted leading-relaxed">Once you know part cycle time, you can calculate production rate (parts per hour), plan shift output, and compare against takt time to determine whether your process can meet customer demand.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Cycle Time Formula</h2>
+      <p class="text-text-muted leading-relaxed mb-4">The fundamental formulas used in manufacturing cycle time calculation:</p>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-3 mb-4">
+        <p><strong>Machine Cycle Time</strong> = Total Production Time ÷ (Total Parts Produced ÷ Parts per Cycle)</p>
+        <p><strong>Part Cycle Time</strong> = Machine Cycle Time ÷ Parts per Cycle</p>
+        <p><strong>Parts per Hour</strong> = 3600 ÷ Part Cycle Time (seconds)</p>
+        <p><strong>Good Parts per Hour</strong> = Parts per Hour × (Efficiency ÷ 100) × (1 − Scrap Rate ÷ 100)</p>
+        <p><strong>Takt Time</strong> = Available Production Time ÷ Customer Demand</p>
+      </div>
+      <p class="text-text-muted leading-relaxed">Each formula builds on the previous. Machine cycle time determines theoretical throughput. Efficiency reduces it to effective throughput. Scrap rate further reduces it to good (saleable) output. Comparing good output against takt time tells you whether production meets demand.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Machine Cycle Time vs Part Cycle Time</h2>
+      <p class="text-text-muted leading-relaxed mb-4">These two terms are often confused but represent different measurements:</p>
+      <div class="text-text-muted leading-relaxed space-y-3 mb-4">
+        <p><strong>Machine Cycle Time</strong> is the total time for one complete machine or process cycle — from cycle start to cycle start. It includes all operations within that cycle regardless of how many parts are produced.</p>
+        <p><strong>Part Cycle Time</strong> is the effective time allocated to each individual part. When a machine produces multiple parts per cycle, part cycle time is shorter than machine cycle time.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
+        <p><strong>Example:</strong> Injection molding with 4-cavity mold</p>
+        <p>Machine Cycle Time = 30 seconds</p>
+        <p>Parts per Cycle = 4</p>
+        <p>Part Cycle Time = 30 ÷ 4 = <strong>7.5 seconds/part</strong></p>
+        <p>Parts per Hour = 3600 ÷ 7.5 = <strong>480 parts/hour</strong></p>
+      </div>
+      <p class="text-text-muted leading-relaxed">Always use part cycle time (not machine cycle time) when calculating production rate, costing per piece, or comparing against takt time. Using machine cycle time when parts per cycle &gt; 1 will significantly understate actual production capacity.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Calculate Parts per Hour from Cycle Time</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Converting cycle time to parts per hour is one of the most common manufacturing calculations:</p>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
+        <p><strong>Parts per Hour</strong> = 3600 ÷ Part Cycle Time (in seconds)</p>
+        <p>Or equivalently: Parts per Hour = (3600 ÷ Machine Cycle Time) × Parts per Cycle</p>
+      </div>
+      <div class="text-text-muted leading-relaxed space-y-2 mb-4">
+        <p><strong>Example 1:</strong> Single-part stamping, 12-second cycle → 3600 ÷ 12 = 300 parts/hour</p>
+        <p><strong>Example 2:</strong> 4-cavity mold, 30-second cycle → (3600 ÷ 30) × 4 = 480 parts/hour</p>
+        <p><strong>Example 3:</strong> Progressive die, 8-second cycle, 2 parts/stroke → (3600 ÷ 8) × 2 = 900 parts/hour</p>
+      </div>
+      <p class="text-text-muted leading-relaxed">These are theoretical rates at 100% efficiency and 0% scrap. Multiply by efficiency and (1 − scrap rate) to get actual good output per hour.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Cycle Time vs Takt Time</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Cycle time and takt time answer different questions and must not be confused:</p>
+      <div class="text-text-muted leading-relaxed space-y-3 mb-4">
+        <p><strong>Cycle Time</strong> answers: "How fast can I produce?" — it is measured from the actual process.</p>
+        <p><strong>Takt Time</strong> answers: "How fast must I produce?" — it is calculated from customer demand.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
+        <p><strong>Takt Time</strong> = Available Production Time ÷ Customer Demand</p>
+        <p>Example: 8 hours available, 3,200 parts demanded → Takt = 28,800 ÷ 3,200 = <strong>9 seconds/part</strong></p>
+      </div>
+      <p class="text-text-muted leading-relaxed mb-4">The comparison determines capacity status:</p>
+      <div class="text-text-muted leading-relaxed space-y-2">
+        <p>• Good Parts/Hour &gt; Required Parts/Hour → <strong>Capacity available</strong> — production can meet demand</p>
+        <p>• Good Parts/Hour &lt; Required Parts/Hour → <strong>Capacity gap</strong> — production cannot meet demand without changes</p>
+      </div>
+      <p class="text-text-muted leading-relaxed mt-4"><strong>Important:</strong> Comparing nominal part cycle time against takt time is a useful quick check, but it is not sufficient to determine actual capacity. A process can have a faster nominal cycle time than takt time yet still fail to meet demand because efficiency losses and scrap reduce good output below the required rate. Always use good parts per hour (after efficiency and scrap) for capacity decisions.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">How Efficiency and Scrap Affect Production Output</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Theoretical capacity is rarely achieved in practice. Two factors reduce actual good output:</p>
+      <div class="text-text-muted leading-relaxed space-y-3 mb-4">
+        <p><strong>Production Efficiency</strong> represents the percentage of theoretical production capacity achieved during the planned production period. It accounts for unplanned downtime, setup time, speed losses, and minor stoppages. An 85% efficiency means the machine produces at 85% of its theoretical rate over the production period.</p>
+        <p><strong>Scrap Rate</strong> accounts for defective parts that cannot be shipped. At 3% scrap, 3 out of every 100 parts produced are rejected.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
+        <p><strong>Example:</strong> 12-second cycle, 1 part/cycle, 85% efficiency, 3% scrap</p>
+        <p>Theoretical: 3600 ÷ 12 = 300 parts/hour</p>
+        <p>Effective: 300 × 0.85 = 255 parts/hour</p>
+        <p>Good output: 255 × 0.97 = <strong>247 good parts/hour</strong></p>
+      </div>
+      <p class="text-text-muted leading-relaxed">The combined effect: 300 theoretical → 247 good = 17.7% capacity loss. Production planning and RFQ costing must use good output figures, not theoretical capacity, to avoid under-quoting delivery timelines or over-promising volumes.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Calculate Production Capacity from Cycle Time</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Production capacity planning connects cycle time to shift output and demand fulfillment:</p>
+      <div class="text-text-muted leading-relaxed space-y-2 mb-4">
+        <p><strong>1. Theoretical Capacity</strong> = (Production Hours × 3600) ÷ Machine Cycle Time × Parts per Cycle</p>
+        <p><strong>2. Effective Capacity</strong> = Theoretical Capacity × (Efficiency ÷ 100)</p>
+        <p><strong>3. Good Capacity</strong> = Effective Capacity × (1 − Scrap Rate ÷ 100)</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
+        <p><strong>Example:</strong> 8-hour shift, 15-second cycle, 2 parts/cycle, 90% efficiency, 2% scrap</p>
+        <p>Theoretical: (8 × 3600 ÷ 15) × 2 = 3,840 parts/shift</p>
+        <p>Effective: 3,840 × 0.90 = 3,456 parts/shift</p>
+        <p>Good: 3,456 × 0.98 = <strong>3,387 good parts/shift</strong></p>
+      </div>
+      <p class="text-text-muted leading-relaxed">Compare good shift capacity against customer demand to determine if existing equipment can fulfill orders, or if additional shifts, machines, or process improvements are needed.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Cycle Time Calculation Examples</h2>
+
+      <h3 class="heading-3 mb-2">Example 1 — Single-Part Stamping</h3>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
+        <p><strong>Given:</strong> Machine cycle time = 12 seconds, Parts per cycle = 1</p>
+        <p><strong>Part Cycle Time:</strong> 12 ÷ 1 = 12 seconds/part</p>
+        <p><strong>Parts per Hour:</strong> 3600 ÷ 12 = <strong>300 parts/hour</strong></p>
+        <p><strong>8-Hour Shift (85% eff, 2% scrap):</strong> 300 × 8 × 0.85 × 0.98 = <strong>1,999 good parts</strong></p>
+      </div>
+
+      <h3 class="heading-3 mb-2">Example 2 — Multi-Cavity Injection Molding</h3>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
+        <p><strong>Given:</strong> Machine cycle time = 30 seconds, Cavities (parts per cycle) = 4</p>
+        <p><strong>Part Cycle Time:</strong> 30 ÷ 4 = 7.5 seconds/part</p>
+        <p><strong>Theoretical Parts/Hour:</strong> 3600 ÷ 7.5 = <strong>480 parts/hour</strong></p>
+        <p><strong>With 80% efficiency, 5% scrap:</strong> 480 × 0.80 × 0.95 = <strong>365 good parts/hour</strong></p>
+      </div>
+
+      <h3 class="heading-3 mb-2">Example 3 — Capacity vs Takt Time Comparison</h3>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-6">
+        <p><strong>Given:</strong> Customer demand = 3,200 parts/day, Available time = 8 hours/day</p>
+        <p><strong>Required Takt Time:</strong> 28,800 ÷ 3,200 = 9 seconds/part</p>
+        <p><strong>Your process:</strong> 12-sec cycle, 2 parts/cycle, 85% eff, 3% scrap</p>
+        <p><strong>Part Cycle Time:</strong> 12 ÷ 2 = 6 seconds/part</p>
+        <p><strong>Good Parts/Hour:</strong> (3600 ÷ 6) × 0.85 × 0.97 = 495 good parts/hour</p>
+        <p><strong>Good Parts/Day:</strong> 495 × 8 = 3,958 parts/day</p>
+        <p><strong>Status:</strong> 3,958 &gt; 3,200 → <strong>Capacity Available</strong> (surplus: 758 parts/day)</p>
+      </div>
+    </div>
+  </section>
+
+  <ManufacturingWorkflow calculatorType="cycle-time" />
+  <RelatedCalculators currentPath="/cycle-time-calculator" />
+
+  <!-- FAQ Section -->
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="heading-2 mb-6">Frequently Asked Questions</h2>
+    <div class="space-y-4">
+      {faqs.map(faq => (
+        <details class="group border border-border rounded-lg">
+          <summary class="flex items-center justify-between px-5 py-4 cursor-pointer font-medium hover:text-primary transition-colors">
+            <span>{faq.q}</span>
+            <svg class="w-5 h-5 shrink-0 ml-2 transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+          </summary>
+          <p class="px-5 pb-4 text-text-muted leading-relaxed">{faq.a}</p>
+        </details>
+      ))}
+    </div>
+  </section>
+
+  <script>
+    import { toSeconds, fromSeconds, validateModeA, validateModeB, validateModeC, calculateModeA, calculateModeB, calculateModeC, formatNumber, formatTime } from '../lib/cycle-time';
+    import { renderActionButtons, bindActionButtons, showRfqCta } from '../lib/result-actions';
+    import type { ResultActionsConfig } from '../lib/result-actions';
+    import type { TimeUnit } from '../lib/cycle-time';
+
+    type Mode = 'A' | 'B' | 'C';
+    let currentMode: Mode = 'A';
+    let lastConfig: ResultActionsConfig | null = null;
+
+    const app = document.getElementById('app')!;
+
+    function timeUnitSelect(id: string): string {
+      return `<select id="${id}" class="w-full xs:w-auto bg-surface border border-border rounded-lg px-2 py-2 text-sm text-text focus:outline-none focus:border-primary" aria-label="Time unit">
+        <option value="seconds" selected>sec</option>
+        <option value="minutes">min</option>
+        <option value="hours">hours</option>
+      </select>`;
+    }
+
+    function inputField(id: string, label: string, placeholder: string, hint?: string, extra?: string): string {
+      // When there is a unit selector (extra), stack vertically at ≤360px, side-by-side at sm+
+      // When there is no unit selector, always show a simple full-width input
+      const wrapClass = extra
+        ? 'flex flex-col xs:flex-row gap-2'
+        : 'flex gap-2';
+      return `<div>
+        <label for="${id}" class="block text-sm text-text-muted mb-1">${label}</label>
+        ${hint ? `<p class="text-xs text-text-muted mb-1.5 opacity-80">${hint}</p>` : ''}
+        <div class="${wrapClass}">
+          <input id="${id}" type="number" step="any" min="0" class="w-full xs:flex-1 bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="${placeholder}" />
+          ${extra || ''}
+        </div>
+      </div>`;
+    }
+
+    function renderModeA(): string {
+      return `<div class="space-y-4">
+        ${inputField('totalProductionTime', 'Total Production Run Time', 'e.g. 3600', 'Actual time the process was running and producing parts (not total shift length).', timeUnitSelect('timeUnitA'))}
+        ${inputField('totalPartsProduced', 'Total Parts Produced', 'e.g. 1200', 'Total number of parts produced during the run.')}
+        ${inputField('partsPerCycleA', 'Parts per Cycle', 'e.g. 1', 'Number of finished parts produced in one complete machine cycle.')}
+      </div>`;
+    }
+
+    function renderModeB(): string {
+      return `<div class="space-y-4">
+        ${inputField('machineCycleTimeB', 'Machine Cycle Time', 'e.g. 12', 'Time for one complete machine/process cycle.', timeUnitSelect('timeUnitB'))}
+        ${inputField('partsPerCycleB', 'Parts per Cycle', 'e.g. 1', 'Parts produced per machine cycle (multi-cavity, progressive die, etc.).')}
+        ${inputField('efficiencyB', 'Production Efficiency (%)', 'e.g. 85', 'Percentage of theoretical capacity achieved after operational losses.')}
+        ${inputField('productionTimeB', 'Planned Production Time', 'e.g. 8', 'Total planned run time for the production period.', timeUnitSelect('prodTimeUnitB'))}
+        ${inputField('scrapRateB', 'Scrap Rate (%)', 'e.g. 2', 'Percentage of produced parts rejected or scrapped.')}
+      </div>`;
+    }
+
+    function renderModeC(): string {
+      return `<div class="space-y-4">
+        ${inputField('customerDemand', 'Customer Demand (parts)', 'e.g. 3200', 'Total good parts required within the available production time.')}
+        ${inputField('availableTimeC', 'Available Production Time', 'e.g. 8', 'Production time available to meet the demand (e.g. one shift).', timeUnitSelect('availTimeUnitC'))}
+        ${inputField('machineCycleTimeC', 'Machine Cycle Time', 'e.g. 12', 'Time for one complete machine/process cycle.', timeUnitSelect('timeUnitC'))}
+        ${inputField('partsPerCycleC', 'Parts per Cycle', 'e.g. 1', 'Parts produced per machine cycle.')}
+        ${inputField('efficiencyC', 'Production Efficiency (%)', 'e.g. 85', 'Percentage of theoretical capacity achieved after operational losses.')}
+        ${inputField('scrapRateC', 'Scrap Rate (%)', 'e.g. 2', 'Percentage of produced parts rejected or scrapped.')}
+      </div>`;
+    }
+
+    function render() {
+      const modes: { key: Mode; label: string; desc: string }[] = [
+        { key: 'A', label: 'Calculate Cycle Time', desc: 'From production run data' },
+        { key: 'B', label: 'Production Output', desc: 'Parts/hour, shift capacity' },
+        { key: 'C', label: 'Capacity & Takt', desc: 'Can you meet demand?' },
+      ];
+      app.innerHTML = `
+        <div class="max-w-2xl space-y-6">
+          <!-- Mode Selector -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            ${modes.map(m => `<button data-mode="${m.key}" class="py-3 px-3 text-left sm:text-center rounded-lg border transition-colors ${currentMode === m.key ? 'bg-primary/10 border-primary text-primary' : 'border-border hover:border-border-hover hover:bg-surface-elevated'}" type="button">
+              <span class="block text-sm font-medium">${m.label}</span>
+              <span class="block text-xs ${currentMode === m.key ? 'text-primary/70' : 'text-text-muted'} mt-0.5">${m.desc}</span>
+            </button>`).join('')}
+          </div>
+
+          <!-- Input Card -->
+          <div class="bg-surface-card border border-border rounded-xl p-5 sm:p-6">
+            <h2 class="heading-2-workspace mb-4">${modes.find(m => m.key === currentMode)!.label}</h2>
+            ${currentMode === 'A' ? renderModeA() : currentMode === 'B' ? renderModeB() : renderModeC()}
+            <button id="calcBtn" type="button" class="w-full mt-5 py-3 btn-text bg-primary hover:bg-primary-hover text-white rounded-lg transition-colors">Calculate</button>
+            <div id="errorMsg" class="mt-3 text-sm text-danger hidden"></div>
+          </div>
+
+          <!-- Result Card -->
+          <div id="resultCard" class="hidden">
+            <div class="bg-surface-card border border-border rounded-xl p-5 sm:p-6 result-fade-in">
+              <h2 class="heading-2-workspace mb-4">Results</h2>
+              <div id="resultContent"></div>
+              ${renderActionButtons()}
+            </div>
+          </div>
+        </div>
+      `;
+
+      // Bind mode tabs
+      app.querySelectorAll('[data-mode]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          currentMode = (btn as HTMLElement).dataset.mode as Mode;
+          render();
+        });
+      });
+
+      // Bind calculate button
+      document.getElementById('calcBtn')?.addEventListener('click', calculate);
+
+      // Bind action buttons
+      bindActionButtons(() => lastConfig);
+    }
+
+    function resultRow(label: string, value: string, highlight?: boolean): string {
+      return `<div class="flex justify-between items-baseline gap-3 py-2 ${highlight ? 'border-b border-border' : ''}">
+        <span class="text-sm text-text-muted min-w-0 overflow-wrap-anywhere">${label}</span>
+        <span class="text-sm font-semibold shrink-0 ${highlight ? 'text-primary text-base' : 'text-text'}">${value}</span>
+      </div>`;
+    }
+
+    function statusBadge(status: 'available' | 'gap'): string {
+      if (status === 'available') {
+        return `<div class="mt-4 px-4 py-3 rounded-lg bg-success/10 border border-success/30 text-success text-sm font-semibold flex items-center gap-2">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+          Capacity Available
+        </div>`;
+      }
+      return `<div class="mt-4 px-4 py-3 rounded-lg bg-danger/10 border border-danger/30 text-danger text-sm font-semibold flex items-center gap-2">
+        <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+        Capacity Gap
+      </div>`;
+    }
+
+    function getVal(id: string): number { return parseFloat((document.getElementById(id) as HTMLInputElement)?.value) || 0; }
+    function getUnit(id: string): TimeUnit { return ((document.getElementById(id) as HTMLSelectElement)?.value || 'seconds') as TimeUnit; }
+
+    function showError(msg: string) {
+      const el = document.getElementById('errorMsg')!;
+      el.textContent = msg;
+      el.classList.remove('hidden');
+    }
+
+    function hideError() {
+      document.getElementById('errorMsg')!.classList.add('hidden');
+    }
+
+    function calculate() {
+      hideError();
+      const resultCard = document.getElementById('resultCard')!;
+      const resultContent = document.getElementById('resultContent')!;
+
+      if (currentMode === 'A') {
+        const totalTime = getVal('totalProductionTime');
+        const timeUnit = getUnit('timeUnitA');
+        const totalParts = getVal('totalPartsProduced');
+        const partsPerCycle = getVal('partsPerCycleA') || 1;
+
+        const err = validateModeA({ totalProductionTime: totalTime, totalPartsProduced: totalParts, partsPerCycle });
+        if (err) { showError(err.message); return; }
+
+        const totalTime_s = toSeconds(totalTime, timeUnit);
+        const r = calculateModeA({ totalProductionTime_s: totalTime_s, totalPartsProduced: totalParts, partsPerCycle });
+
+        resultContent.innerHTML =
+          resultRow('Machine Cycle Time', formatTime(r.machineCycleTime_s), true) +
+          resultRow('Part Cycle Time', `${formatNumber(r.partCycleTime_s)} sec/part`, true) +
+          resultRow('Parts per Minute', formatNumber(r.partsPerMinute)) +
+          resultRow('Parts per Hour', formatNumber(r.partsPerHour));
+
+        lastConfig = {
+          calculatorName: 'Cycle Time Calculator',
+          calculatorSlug: 'cycle-time-calculator',
+          inputs: [
+            { label: 'Total Production Time', value: `${totalTime} ${timeUnit}` },
+            { label: 'Total Parts Produced', value: String(totalParts) },
+            { label: 'Parts per Cycle', value: String(partsPerCycle) },
+          ],
+          results: [
+            { label: 'Machine Cycle Time', value: formatTime(r.machineCycleTime_s) },
+            { label: 'Part Cycle Time', value: `${formatNumber(r.partCycleTime_s)} sec/part` },
+            { label: 'Parts per Minute', value: formatNumber(r.partsPerMinute) },
+            { label: 'Parts per Hour', value: formatNumber(r.partsPerHour) },
+          ],
+          formula: 'Machine Cycle Time = Total Production Time ÷ (Total Parts ÷ Parts per Cycle)',
+        };
+
+      } else if (currentMode === 'B') {
+        const ct = getVal('machineCycleTimeB');
+        const ctUnit = getUnit('timeUnitB');
+        const ppc = getVal('partsPerCycleB') || 1;
+        const eff = getVal('efficiencyB');
+        const prodTime = getVal('productionTimeB');
+        const prodUnit = getUnit('prodTimeUnitB');
+        const scrap = getVal('scrapRateB');
+
+        const err = validateModeB({ machineCycleTime: ct, partsPerCycle: ppc, efficiency: eff, plannedProductionTime: prodTime, scrapRate: scrap });
+        if (err) { showError(err.message); return; }
+
+        const ct_s = toSeconds(ct, ctUnit);
+        const prodTime_h = toSeconds(prodTime, prodUnit) / 3600;
+        const r = calculateModeB({ machineCycleTime_s: ct_s, partsPerCycle: ppc, efficiency: eff, plannedProductionTime_h: prodTime_h, scrapRate: scrap });
+
+        resultContent.innerHTML =
+          `<p class="text-xs text-text-muted uppercase tracking-wide mb-1">Theoretical</p>` +
+          resultRow('Cycles per Hour', formatNumber(r.cyclesPerHour)) +
+          resultRow('Gross Parts/Hour', formatNumber(r.grossPartsPerHour)) +
+          `<p class="text-xs text-text-muted uppercase tracking-wide mt-3 mb-1">After Efficiency</p>` +
+          resultRow('Effective Parts/Hour', formatNumber(r.effectivePartsPerHour)) +
+          `<p class="text-xs text-text-muted uppercase tracking-wide mt-3 mb-1">Good Output (after efficiency + scrap)</p>` +
+          resultRow('Good Parts/Hour', formatNumber(r.goodPartsPerHour), true) +
+          resultRow('Good Shift Output', formatNumber(r.goodShiftOutput), true);
+
+        lastConfig = {
+          calculatorName: 'Cycle Time Calculator',
+          calculatorSlug: 'cycle-time-calculator',
+          inputs: [
+            { label: 'Machine Cycle Time', value: `${ct} ${ctUnit}` },
+            { label: 'Parts per Cycle', value: String(ppc) },
+            { label: 'Efficiency', value: `${eff}%` },
+            { label: 'Production Time', value: `${prodTime} ${prodUnit}` },
+            { label: 'Scrap Rate', value: `${scrap}%` },
+          ],
+          results: [
+            { label: 'Cycles/Hour', value: formatNumber(r.cyclesPerHour) },
+            { label: 'Gross Parts/Hour', value: formatNumber(r.grossPartsPerHour) },
+            { label: 'Effective Parts/Hour', value: formatNumber(r.effectivePartsPerHour) },
+            { label: 'Good Parts/Hour', value: formatNumber(r.goodPartsPerHour) },
+            { label: 'Good Shift Output', value: formatNumber(r.goodShiftOutput) },
+          ],
+        };
+
+      } else {
+        const demand = getVal('customerDemand');
+        const availTime = getVal('availableTimeC');
+        const availUnit = getUnit('availTimeUnitC');
+        const ct = getVal('machineCycleTimeC');
+        const ctUnit = getUnit('timeUnitC');
+        const ppc = getVal('partsPerCycleC') || 1;
+        const eff = getVal('efficiencyC');
+        const scrap = getVal('scrapRateC');
+
+        const err = validateModeC({ customerDemand: demand, availableProductionTime: availTime, machineCycleTime: ct, partsPerCycle: ppc, efficiency: eff, scrapRate: scrap });
+        if (err) { showError(err.message); return; }
+
+        const availTime_h = toSeconds(availTime, availUnit) / 3600;
+        const ct_s = toSeconds(ct, ctUnit);
+        const r = calculateModeC({ customerDemand: demand, availableProductionTime_h: availTime_h, machineCycleTime_s: ct_s, partsPerCycle: ppc, efficiency: eff, scrapRate: scrap });
+
+        resultContent.innerHTML =
+          resultRow('Takt Time', `${formatNumber(r.taktTime_s)} sec/part`, true) +
+          resultRow('Required Parts/Hour', formatNumber(r.requiredPartsPerHour)) +
+          resultRow('Current Good Parts/Hour', formatNumber(r.goodPartsPerHour), true) +
+          resultRow('Capacity Delta', `${r.capacityDelta >= 0 ? '+' : ''}${formatNumber(r.capacityDelta)} parts/hour`) +
+          resultRow('Capacity Utilization', `${formatNumber(r.capacityUtilization)}%`) +
+          statusBadge(r.status);
+
+        lastConfig = {
+          calculatorName: 'Cycle Time Calculator',
+          calculatorSlug: 'cycle-time-calculator',
+          inputs: [
+            { label: 'Customer Demand', value: `${demand} parts` },
+            { label: 'Available Time', value: `${availTime} ${availUnit}` },
+            { label: 'Machine Cycle Time', value: `${ct} ${ctUnit}` },
+            { label: 'Parts per Cycle', value: String(ppc) },
+            { label: 'Efficiency', value: `${eff}%` },
+            { label: 'Scrap Rate', value: `${scrap}%` },
+          ],
+          results: [
+            { label: 'Takt Time', value: `${formatNumber(r.taktTime_s)} sec/part` },
+            { label: 'Required Parts/Hour', value: formatNumber(r.requiredPartsPerHour) },
+            { label: 'Good Parts/Hour', value: formatNumber(r.goodPartsPerHour) },
+            { label: 'Capacity Delta', value: `${r.capacityDelta >= 0 ? '+' : ''}${formatNumber(r.capacityDelta)} parts/hr` },
+            { label: 'Status', value: r.status === 'available' ? 'Capacity Available' : 'Capacity Gap' },
+          ],
+        };
+      }
+
+      resultCard.classList.remove('hidden');
+      showRfqCta();
+    }
+
+    render();
+  </script>
+
+</Layout>

@@ -2,6 +2,11 @@
 import { SQL, DATE_NOW_IST, todayIST } from '../lib/rfq-filters';
 import WorkQueue from './WorkQueue.astro';
 import PersonalNotifications from './PersonalNotifications.astro';
+import MyWorkWidget from './MyWorkWidget.astro';
+import { WorkQueueEngine } from '../lib/work-queue/work-queue-engine';
+import { rfqProvider } from '../lib/work-queue/providers/rfq-provider';
+import { projectProvider } from '../lib/work-queue/providers/project-provider';
+import { resolveAccessType } from '../lib/rbac';
 import { loadWorkQueue } from '../lib/work-queue';
 
 interface Props { user: any; db: any; deptType: string; }
@@ -52,6 +57,22 @@ function timeAgo(date: string) {
   if (hrs < 24) return `${hrs}h ago`;
   return `${Math.floor(hrs / 24)}d ago`;
 }
+
+// My Work Widget — Phase 10.5 integration (consumes engine, NOT direct DB queries)
+let myWorkItems: any[] = [];
+let myWorkSummary: any = null;
+try {
+  const engine = new WorkQueueEngine();
+  engine.registerProvider(rfqProvider);
+  engine.registerProvider(projectProvider);
+  const accessType = resolveAccessType(user);
+  const result = await engine.execute(
+    { scope: 'user', company_id: user.company_id, user_id: user.id, department_id: user.department || undefined, access_type: accessType, db },
+    { per_page: 5, sort: 'urgency' }
+  );
+  myWorkItems = result.items;
+  myWorkSummary = result.summary;
+} catch (e) { /* graceful degradation — widget shows empty state */ }
 ---
 
 <div class="space-y-6">
@@ -76,6 +97,8 @@ function timeAgo(date: string) {
   </div>
 
   <!-- Work Queue -->
+  <!-- My Work Widget — Phase 10.5 -->
+  <MyWorkWidget items={myWorkItems} summary={myWorkSummary} />
   <WorkQueue items={queueItems} role={deptType} today={today} />
 
   <!-- Recent Activity -->

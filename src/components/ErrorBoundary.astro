@@ -2,6 +2,9 @@
 /**
  * ErrorBoundary.astro - Catches unhandled runtime errors and shows a fallback UI.
  * Wrap any content in this component's <slot /> to protect it.
+ * 
+ * The fallback content is injected via JS only when an error occurs,
+ * so crawlers never see "Something went wrong" in the indexable HTML.
  */
 ---
 
@@ -9,36 +12,39 @@
   <div class="error-boundary__content">
     <slot />
   </div>
-  <div class="error-boundary__fallback hidden flex flex-col items-center justify-center px-4 py-16 text-center">
-    <div class="mb-6 text-danger">
-      <svg class="w-16 h-16 mx-auto" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-        <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
-      </svg>
-    </div>
-    <h2 class="text-xl font-semibold mb-2">Something went wrong</h2>
-    <p class="text-text-muted mb-6 max-w-md">An unexpected error occurred. Please try refreshing the page.</p>
-    <div class="flex gap-4">
-      <button onclick="location.reload()" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white font-medium rounded-lg transition-colors cursor-pointer">Refresh Page</button>
-      <a href="/" class="px-5 py-2.5 border border-border hover:border-border-hover rounded-lg font-medium transition-colors">Go Home</a>
-    </div>
-  </div>
+  <div class="error-boundary__fallback hidden"></div>
 </div>
 
 <script is:inline>
 (function() {
-  document.querySelectorAll('[data-error-boundary]').forEach(function(boundary) {
+  function buildFallbackHTML() {
+    return '<div class="flex flex-col items-center justify-center px-4 py-16 text-center">' +
+      '<div class="mb-6 text-danger">' +
+      '<svg class="w-16 h-16 mx-auto" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" /></svg>' +
+      '</div>' +
+      '<h2 class="text-xl font-semibold mb-2">Something went wrong</h2>' +
+      '<p class="text-text-muted mb-6 max-w-md">An unexpected error occurred. Please try refreshing the page.</p>' +
+      '<div class="flex gap-4">' +
+      '<button onclick="location.reload()" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white font-medium rounded-lg transition-colors cursor-pointer">Refresh Page</button>' +
+      '<a href="/" class="px-5 py-2.5 border border-border hover:border-border-hover rounded-lg font-medium transition-colors">Go Home</a>' +
+      '</div></div>';
+  }
+
+  function showFallback(boundary) {
     var content = boundary.querySelector('.error-boundary__content');
     var fallback = boundary.querySelector('.error-boundary__fallback');
-
-    function showFallback() {
-      if (content) content.classList.add('hidden');
-      if (fallback) fallback.classList.remove('hidden');
+    if (content) content.classList.add('hidden');
+    if (fallback) {
+      fallback.innerHTML = buildFallbackHTML();
+      fallback.classList.remove('hidden');
     }
+  }
 
+  document.querySelectorAll('[data-error-boundary]').forEach(function(boundary) {
     // Catch errors from scripts within this boundary (ignore resource load errors)
     boundary.addEventListener('error', function(e) {
       if (e.target && (e.target.tagName === 'IMG' || e.target.tagName === 'LINK' || e.target.tagName === 'SCRIPT')) return;
-      showFallback();
+      showFallback(boundary);
     }, true);
   });
 
@@ -46,25 +52,13 @@
   window.addEventListener('error', function(e) {
     if (e.target && e.target !== window && (e.target.tagName === 'IMG' || e.target.tagName === 'LINK' || e.target.tagName === 'SCRIPT')) return;
     var boundaries = document.querySelectorAll('[data-error-boundary]');
-    if (boundaries.length > 0) {
-      var last = boundaries[boundaries.length - 1];
-      var content = last.querySelector('.error-boundary__content');
-      var fallback = last.querySelector('.error-boundary__fallback');
-      if (content) content.classList.add('hidden');
-      if (fallback) fallback.classList.remove('hidden');
-    }
+    if (boundaries.length > 0) showFallback(boundaries[boundaries.length - 1]);
   });
 
   // Catch unhandled promise rejections
   window.addEventListener('unhandledrejection', function() {
     var boundaries = document.querySelectorAll('[data-error-boundary]');
-    if (boundaries.length > 0) {
-      var last = boundaries[boundaries.length - 1];
-      var content = last.querySelector('.error-boundary__content');
-      var fallback = last.querySelector('.error-boundary__fallback');
-      if (content) content.classList.add('hidden');
-      if (fallback) fallback.classList.remove('hidden');
-    }
+    if (boundaries.length > 0) showFallback(boundaries[boundaries.length - 1]);
   });
 })();
 </script>

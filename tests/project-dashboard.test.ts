@@ -1,134 +1,89 @@
 /**
- * Phase 7.5 — Dashboard & Reporting Tests
+ * Project Analytics Tests — Progress Trend & Velocity
  *
- * Comprehensive test suite covering:
- *   - Dashboard service aggregation
- *   - KPI calculations reuse verification
- *   - Department metrics (grouped SQL)
- *   - Attention items (overdue, blocked, unassigned, critical)
+ * Tests the project analytics service (formerly dashboard service) and
+ * the Overview tab's integrated execution analytics.
+ *
+ * Architecture: Dashboard tab was merged into Overview. Progress Trend and
+ * Velocity metrics are now server-rendered in the Overview tab. The separate
+ * Dashboard API endpoint and client-rendered dashboard were removed.
+ *
+ * Coverage:
  *   - Progress trend (cumulative from timeline events)
  *   - Velocity metrics (7/14/30 day windows, weekly average, ETA)
- *   - Planning project behavior
- *   - Active project behavior
- *   - Zero-activity project
- *   - Completed project
- *   - Dashboard API endpoint
- *   - Live refresh integration
+ *   - Overview integration (Health, Progress Trend chart, Schedule Variance chart)
  *   - No N+1 queries
- *   - Permission enforcement
+ *   - Dashboard tab removed
+ *   - #dashboard → #overview redirect
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
-import { readFileSync } from 'fs';
+import { describe, it, expect } from 'vitest';
+import { readFileSync, existsSync } from 'fs';
 import { resolve } from 'path';
 
 // ─── Source Code Analysis Tests ───────────────────────────────────────────────
-// These tests verify architecture compliance by inspecting the source code.
 
-const dashboardServicePath = resolve(__dirname, '../src/lib/project-instance/project-dashboard-service.ts');
-const dashboardApiPath = resolve(__dirname, '../src/pages/workspace/api/project-dashboard.ts');
+const analyticsServicePath = resolve(__dirname, '../src/lib/project-instance/project-dashboard-service.ts');
 const projectDetailPath = resolve(__dirname, '../src/pages/workspace/projects/[id]/index.astro');
+const dashboardApiPath = resolve(__dirname, '../src/pages/workspace/api/project-dashboard.ts');
 
-const dashboardServiceSource = readFileSync(dashboardServicePath, 'utf8');
-const dashboardApiSource = readFileSync(dashboardApiPath, 'utf8');
+const analyticsServiceSource = readFileSync(analyticsServicePath, 'utf8');
 const projectDetailSource = readFileSync(projectDetailPath, 'utf8');
 
-describe('Phase 7.5 — Dashboard & Reporting', () => {
+describe('Project Analytics — Overview Integration', () => {
 
   // ═══════════════════════════════════════════════════════════════════════════
   // SERVICE LAYER TESTS
   // ═══════════════════════════════════════════════════════════════════════════
 
-  describe('Dashboard Service — Architecture Compliance', () => {
-
-    it('imports calculateProjectKpis from project-execution-service (no duplication)', () => {
-      expect(dashboardServiceSource).toContain("import");
-      expect(dashboardServiceSource).toContain("calculateProjectKpis");
-      expect(dashboardServiceSource).toContain("project-execution-service");
-    });
-
-    it('imports calculateScheduleVariance from project-execution-service', () => {
-      expect(dashboardServiceSource).toContain("calculateScheduleVariance");
-    });
-
-    it('imports calculateProgressSummary from project-execution-service', () => {
-      expect(dashboardServiceSource).toContain("calculateProgressSummary");
-    });
-
-    it('imports getMilestoneOverview from project-execution-service', () => {
-      expect(dashboardServiceSource).toContain("getMilestoneOverview");
-    });
-
-    it('imports getActivitiesSummary from activity-execution-service', () => {
-      expect(dashboardServiceSource).toContain("getActivitiesSummary");
-      expect(dashboardServiceSource).toContain("activity-execution-service");
-    });
-
-    it('does NOT duplicate KPI calculation logic', () => {
-      // Should not have its own health calculation
-      const healthCalcMatches = dashboardServiceSource.match(/function calculateHealth/g);
-      expect(healthCalcMatches).toBeNull();
-      // Should not have its own on-time calculation
-      expect(dashboardServiceSource).not.toContain('on_time_percentage');
-    });
-
-    it('does NOT duplicate scheduling engine logic', () => {
-      expect(dashboardServiceSource).not.toContain('forwardSchedule');
-      expect(dashboardServiceSource).not.toContain('backwardSchedule');
-      expect(dashboardServiceSource).not.toContain('topologicalSort');
-    });
-
-    it('exports getProjectDashboard function', () => {
-      expect(dashboardServiceSource).toContain('export async function getProjectDashboard');
-    });
-
-    it('exports getDepartmentMetrics function', () => {
-      expect(dashboardServiceSource).toContain('export async function getDepartmentMetrics');
-    });
-
-    it('exports getAttentionItems function', () => {
-      expect(dashboardServiceSource).toContain('export async function getAttentionItems');
-    });
+  describe('Analytics Service — Architecture Compliance', () => {
 
     it('exports getProgressTrend function', () => {
-      expect(dashboardServiceSource).toContain('export async function getProgressTrend');
+      expect(analyticsServiceSource).toContain('export async function getProgressTrend');
     });
 
     it('exports getVelocityMetrics function', () => {
-      expect(dashboardServiceSource).toContain('export async function getVelocityMetrics');
+      expect(analyticsServiceSource).toContain('export async function getVelocityMetrics');
+    });
+
+    it('does NOT export getProjectDashboard (removed)', () => {
+      expect(analyticsServiceSource).not.toContain('export async function getProjectDashboard');
+    });
+
+    it('does NOT export getDepartmentMetrics (removed — Overview uses calculateProgressSummary)', () => {
+      expect(analyticsServiceSource).not.toContain('export async function getDepartmentMetrics');
+    });
+
+    it('does NOT export getAttentionItems (removed)', () => {
+      expect(analyticsServiceSource).not.toContain('export async function getAttentionItems');
+    });
+
+    it('does NOT import from project-execution-service (no longer needed)', () => {
+      expect(analyticsServiceSource).not.toContain('calculateProjectKpis');
+      expect(analyticsServiceSource).not.toContain('calculateScheduleVariance');
     });
 
     it('all operations are scoped by company_id', () => {
-      // Every SQL query should reference company_id
-      const sqlQueries = dashboardServiceSource.match(/FROM project_tasks|FROM project_timeline_events/g);
-      expect(sqlQueries).not.toBeNull();
-      expect(sqlQueries!.length).toBeGreaterThan(0);
-      // Verify company_id is in WHERE clauses
-      expect(dashboardServiceSource).toContain("company_id = ?");
+      expect(analyticsServiceSource).toContain("company_id = ?");
     });
 
     it('uses ServiceResult<T> return type pattern', () => {
-      expect(dashboardServiceSource).toContain('ServiceResult<ProjectDashboardData>');
-      expect(dashboardServiceSource).toContain('ServiceResult<DepartmentMetric[]>');
-      expect(dashboardServiceSource).toContain('ServiceResult<AttentionItem[]>');
-      expect(dashboardServiceSource).toContain('ServiceResult<ProgressTrendPoint[]>');
-      expect(dashboardServiceSource).toContain('ServiceResult<VelocityMetrics>');
+      expect(analyticsServiceSource).toContain('ServiceResult<ProgressTrendPoint[]>');
+      expect(analyticsServiceSource).toContain('ServiceResult<VelocityMetrics>');
     });
 
     it('uses read-only operations (no INSERT/UPDATE/DELETE)', () => {
-      expect(dashboardServiceSource).not.toContain('INSERT INTO');
-      expect(dashboardServiceSource).not.toContain('UPDATE ');
-      expect(dashboardServiceSource).not.toContain('DELETE FROM');
+      expect(analyticsServiceSource).not.toContain('INSERT INTO');
+      expect(analyticsServiceSource).not.toContain('UPDATE ');
+      expect(analyticsServiceSource).not.toContain('DELETE FROM');
     });
 
     it('has JSDoc documentation on all exported functions', () => {
-      // Check that each exported function has a JSDoc comment above it
-      const exportedFunctions = ['getProjectDashboard', 'getDepartmentMetrics', 'getAttentionItems', 'getProgressTrend', 'getVelocityMetrics'];
+      const exportedFunctions = ['getProgressTrend', 'getVelocityMetrics'];
       for (const fn of exportedFunctions) {
-        const fnIndex = dashboardServiceSource.indexOf(`export async function ${fn}`);
+        const fnIndex = analyticsServiceSource.indexOf(`export async function ${fn}`);
         expect(fnIndex).toBeGreaterThan(0);
-        // Check for preceding JSDoc (/** ... */)
-        const preceding = dashboardServiceSource.slice(Math.max(0, fnIndex - 500), fnIndex);
+        const preceding = analyticsServiceSource.slice(Math.max(0, fnIndex - 500), fnIndex);
         expect(preceding).toContain('/**');
         expect(preceding).toContain('*/');
       }
@@ -136,123 +91,42 @@ describe('Phase 7.5 — Dashboard & Reporting', () => {
   });
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // DEPARTMENT METRICS TESTS
-  // ═══════════════════════════════════════════════════════════════════════════
-
-  describe('Department Metrics (P7-05-05)', () => {
-
-    it('uses aggregate SQL query (GROUP BY department)', () => {
-      expect(dashboardServiceSource).toContain('GROUP BY');
-      expect(dashboardServiceSource).toContain('assigned_department_id');
-    });
-
-    it('calculates completion_percentage per department', () => {
-      expect(dashboardServiceSource).toContain('completion_percentage');
-    });
-
-    it('uses assigned_department_id (not user profile department)', () => {
-      expect(dashboardServiceSource).toContain('t.assigned_department_id');
-      expect(dashboardServiceSource).toContain('t.assigned_department');
-    });
-
-    it('counts overdue activities per department', () => {
-      expect(dashboardServiceSource).toContain("planned_finish < ?");
-      expect(dashboardServiceSource).toContain("NOT IN ('completed','skipped')");
-    });
-
-    it('handles unassigned department gracefully', () => {
-      expect(dashboardServiceSource).toContain("'__unassigned__'");
-      expect(dashboardServiceSource).toContain("'Unassigned'");
-    });
-
-    it('DepartmentMetric interface has required fields', () => {
-      expect(dashboardServiceSource).toContain('department_id: string');
-      expect(dashboardServiceSource).toContain('department_name: string');
-      expect(dashboardServiceSource).toContain('total_activities: number');
-      expect(dashboardServiceSource).toContain('completed: number');
-      expect(dashboardServiceSource).toContain('in_progress: number');
-      expect(dashboardServiceSource).toContain('blocked: number');
-      expect(dashboardServiceSource).toContain('overdue: number');
-    });
-  });
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // ATTENTION ITEMS TESTS
-  // ═══════════════════════════════════════════════════════════════════════════
-
-  describe('Attention Items', () => {
-
-    it('identifies overdue tasks', () => {
-      expect(dashboardServiceSource).toContain("'overdue' AS attention_type");
-    });
-
-    it('identifies blocked tasks', () => {
-      expect(dashboardServiceSource).toContain("'blocked' AS attention_type");
-    });
-
-    it('identifies unassigned tasks', () => {
-      expect(dashboardServiceSource).toContain("'unassigned' AS attention_type");
-    });
-
-    it('identifies critical-path tasks at risk', () => {
-      expect(dashboardServiceSource).toContain("'critical_at_risk' AS attention_type");
-    });
-
-    it('limits results to 20 items', () => {
-      expect(dashboardServiceSource).toContain('LIMIT 20');
-    });
-
-    it('orders by severity (high first)', () => {
-      expect(dashboardServiceSource).toContain('severity_order ASC');
-    });
-
-    it('deduplicates by task_id + attention_type', () => {
-      expect(dashboardServiceSource).toContain('task_id}:${row.attention_type');
-    });
-
-    it('uses UNION ALL for efficiency (single round-trip)', () => {
-      expect(dashboardServiceSource).toContain('UNION ALL');
-    });
-
-    it('AttentionItem interface has required fields', () => {
-      expect(dashboardServiceSource).toContain('task_id: string');
-      expect(dashboardServiceSource).toContain('task_name: string');
-      expect(dashboardServiceSource).toContain('task_code: string');
-      expect(dashboardServiceSource).toContain('attention_type: AttentionType');
-      expect(dashboardServiceSource).toContain('severity: AttentionSeverity');
-      expect(dashboardServiceSource).toContain('days_overdue: number | null');
-    });
-  });
-
-  // ═══════════════════════════════════════════════════════════════════════════
   // PROGRESS TREND TESTS
   // ═══════════════════════════════════════════════════════════════════════════
 
-  describe('Progress Trend (P7-05-03)', () => {
+  describe('Progress Trend', () => {
 
     it('queries timeline events for task_completed events', () => {
-      expect(dashboardServiceSource).toContain("event_type = 'task_completed'");
+      expect(analyticsServiceSource).toContain("event_type = 'task_completed'");
     });
 
     it('groups completions by date', () => {
-      expect(dashboardServiceSource).toContain('DATE(performed_at)');
-      expect(dashboardServiceSource).toContain('GROUP BY DATE(performed_at)');
+      expect(analyticsServiceSource).toContain('DATE(performed_at)');
+      expect(analyticsServiceSource).toContain('GROUP BY DATE(performed_at)');
     });
 
     it('builds cumulative running total', () => {
-      expect(dashboardServiceSource).toContain('cumulativeCount +=');
+      expect(analyticsServiceSource).toContain('cumulativeCount +=');
     });
 
     it('does NOT fabricate historical data', () => {
-      // Should not insert or generate fake dates
-      expect(dashboardServiceSource).not.toContain('generateFakeData');
-      expect(dashboardServiceSource).not.toContain('mockHistory');
+      expect(analyticsServiceSource).not.toContain('generateFakeData');
+      expect(analyticsServiceSource).not.toContain('mockHistory');
     });
 
     it('ProgressTrendPoint has date, completed_count, total_tasks', () => {
-      expect(dashboardServiceSource).toContain('date: string');
-      expect(dashboardServiceSource).toContain('completed_count: number');
-      expect(dashboardServiceSource).toContain('total_tasks: number');
+      expect(analyticsServiceSource).toContain('date: string');
+      expect(analyticsServiceSource).toContain('completed_count: number');
+      expect(analyticsServiceSource).toContain('total_tasks: number');
+    });
+
+    it('uses efficient query count (2 queries: total count + daily completions)', () => {
+      const trendSection = analyticsServiceSource.slice(
+        analyticsServiceSource.indexOf('async function getProgressTrend'),
+        analyticsServiceSource.indexOf('async function getVelocityMetrics')
+      );
+      const prepareCount = (trendSection.match(/db\.prepare/g) || []).length;
+      expect(prepareCount).toBeLessThanOrEqual(2);
     });
   });
 
@@ -260,342 +134,225 @@ describe('Phase 7.5 — Dashboard & Reporting', () => {
   // VELOCITY METRICS TESTS
   // ═══════════════════════════════════════════════════════════════════════════
 
-  describe('Velocity Metrics (P7-05-03)', () => {
+  describe('Velocity Metrics', () => {
 
     it('calculates completed in last 7, 14, and 30 days', () => {
-      expect(dashboardServiceSource).toContain('completed_last_7_days');
-      expect(dashboardServiceSource).toContain('completed_last_14_days');
-      expect(dashboardServiceSource).toContain('completed_last_30_days');
+      expect(analyticsServiceSource).toContain('completed_last_7_days');
+      expect(analyticsServiceSource).toContain('completed_last_14_days');
+      expect(analyticsServiceSource).toContain('completed_last_30_days');
     });
 
     it('calculates average completions per week', () => {
-      expect(dashboardServiceSource).toContain('average_per_week');
-      expect(dashboardServiceSource).toContain('totalCompleted / weeksElapsed');
+      expect(analyticsServiceSource).toContain('average_per_week');
+      expect(analyticsServiceSource).toContain('totalCompleted / weeksElapsed');
     });
 
     it('calculates estimated weeks remaining', () => {
-      expect(dashboardServiceSource).toContain('estimated_weeks_remaining');
-      expect(dashboardServiceSource).toContain('tasksRemaining / averagePerWeek');
+      expect(analyticsServiceSource).toContain('estimated_weeks_remaining');
+      expect(analyticsServiceSource).toContain('tasksRemaining / averagePerWeek');
     });
 
     it('handles zero velocity (null estimated_weeks_remaining)', () => {
-      expect(dashboardServiceSource).toContain('null');
+      expect(analyticsServiceSource).toContain('null');
     });
 
-    it('uses timeline events as source (not just task state)', () => {
-      expect(dashboardServiceSource).toContain('project_timeline_events');
-    });
-  });
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // API ENDPOINT TESTS
-  // ═══════════════════════════════════════════════════════════════════════════
-
-  describe('Dashboard API (P7-05-07)', () => {
-
-    it('supports full dashboard endpoint', () => {
-      expect(dashboardApiSource).toContain('getProjectDashboard');
+    it('uses timeline events as source', () => {
+      expect(analyticsServiceSource).toContain('project_timeline_events');
     });
 
-    it('supports department_metrics section', () => {
-      expect(dashboardApiSource).toContain("section === 'department_metrics'");
-    });
-
-    it('supports attention section', () => {
-      expect(dashboardApiSource).toContain("section === 'attention'");
-    });
-
-    it('supports progress_trend section', () => {
-      expect(dashboardApiSource).toContain("section === 'progress_trend'");
-    });
-
-    it('supports velocity section', () => {
-      expect(dashboardApiSource).toContain("section === 'velocity'");
-    });
-
-    it('requires projects view permission', () => {
-      expect(dashboardApiSource).toContain("can('projects', 'view')");
-    });
-
-    it('requires project id parameter', () => {
-      expect(dashboardApiSource).toContain("url.searchParams.get('id')");
-      expect(dashboardApiSource).toContain("Missing required parameter: id");
-    });
-
-    it('handles unauthorized (401)', () => {
-      expect(dashboardApiSource).toContain("'Unauthorized'");
-      expect(dashboardApiSource).toContain('401');
-    });
-
-    it('handles forbidden (403)', () => {
-      expect(dashboardApiSource).toContain("'Forbidden'");
-      expect(dashboardApiSource).toContain('403');
+    it('uses efficient query count (2 queries max)', () => {
+      const velocitySection = analyticsServiceSource.slice(
+        analyticsServiceSource.indexOf('async function getVelocityMetrics')
+      );
+      const prepareCount = (velocitySection.match(/db\.prepare/g) || []).length;
+      expect(prepareCount).toBeLessThanOrEqual(2);
     });
   });
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // DASHBOARD UI TESTS
+  // DASHBOARD TAB REMOVAL
   // ═══════════════════════════════════════════════════════════════════════════
 
-  describe('Dashboard UI (P7-05-01)', () => {
+  describe('Dashboard Tab Removal', () => {
 
-    it('has dashboard tab panel', () => {
-      expect(projectDetailSource).toContain('id="tab-panel-dashboard"');
+    it('Dashboard API endpoint file is deleted', () => {
+      expect(existsSync(dashboardApiPath)).toBe(false);
     });
 
-    it('has loading state', () => {
-      expect(projectDetailSource).toContain('id="dashboard-loading"');
+    it('no dashboard tab button in navigation', () => {
+      expect(projectDetailSource).not.toContain('id="tab-dashboard"');
     });
 
-    it('has error state with retry button', () => {
-      expect(projectDetailSource).toContain('id="dashboard-error"');
-      expect(projectDetailSource).toContain('id="dashboard-retry-btn"');
+    it('no dashboard tab panel in HTML', () => {
+      expect(projectDetailSource).not.toContain('id="tab-panel-dashboard"');
     });
 
-    it('has KPI grid container', () => {
-      expect(projectDetailSource).toContain('id="kpi-grid"');
+    it('validTabs array does NOT include dashboard', () => {
+      // Look for the validTabs definition
+      const validTabsMatch = projectDetailSource.match(/const validTabs = \[(.*?)\]/);
+      expect(validTabsMatch).not.toBeNull();
+      expect(validTabsMatch![1]).not.toContain('dashboard');
     });
 
-    it('has progress chart canvas', () => {
-      expect(projectDetailSource).toContain('id="progress-chart"');
+    it('#dashboard hash redirects to #overview', () => {
+      expect(projectDetailSource).toContain("tabName === 'dashboard'");
+      expect(projectDetailSource).toContain("tabName = 'overview'");
     });
 
-    it('has variance chart canvas', () => {
-      expect(projectDetailSource).toContain('id="variance-chart"');
+    it('no dashboardLoaded variable', () => {
+      expect(projectDetailSource).not.toContain('dashboardLoaded');
     });
 
-    it('has status chart container', () => {
-      expect(projectDetailSource).toContain('id="status-chart-container"');
+    it('no loadDashboard function', () => {
+      expect(projectDetailSource).not.toContain('function loadDashboard');
     });
 
-    it('has department metrics container', () => {
-      expect(projectDetailSource).toContain('id="department-metrics-container"');
+    it('no renderDashboard function', () => {
+      expect(projectDetailSource).not.toContain('function renderDashboard');
     });
 
-    it('has attention items container', () => {
-      expect(projectDetailSource).toContain('id="attention-items-container"');
+    it('no dashboardDirty variable', () => {
+      expect(projectDetailSource).not.toContain('dashboardDirty');
     });
 
-    it('has refresh button', () => {
-      expect(projectDetailSource).toContain('id="dashboard-refresh-btn"');
-    });
-
-    it('has last refresh timestamp', () => {
-      expect(projectDetailSource).toContain('id="dashboard-last-refresh"');
+    it('no refreshDashboard function', () => {
+      expect(projectDetailSource).not.toContain('function refreshDashboard');
     });
   });
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // PLANNING PROJECT BEHAVIOR
+  // OVERVIEW — MERGED CAPABILITIES
   // ═══════════════════════════════════════════════════════════════════════════
 
-  describe('Planning Project Behavior', () => {
+  describe('Overview — Merged Capabilities', () => {
 
-    it('shows placeholder message for planning projects', () => {
-      expect(projectDetailSource).toContain('Start project execution to access this section.');
+    it('imports getProgressTrend from analytics service', () => {
+      expect(projectDetailSource).toContain('getProgressTrend');
+      expect(projectDetailSource).toContain('project-dashboard-service');
     });
 
-    it('conditionally renders dashboard based on isPlanning', () => {
-      // The dashboard tab uses the same {!isPlanning ? (...) : (...)} pattern
-      expect(projectDetailSource).toContain('{!isPlanning ?');
+    it('imports getVelocityMetrics from analytics service', () => {
+      expect(projectDetailSource).toContain('getVelocityMetrics');
     });
 
-    it('does NOT load dashboard data for planning projects', () => {
-      expect(projectDetailSource).toContain('!isPlanning');
-    });
-  });
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // LIVE REFRESH MECHANISM
-  // ═══════════════════════════════════════════════════════════════════════════
-
-  describe('Live Refresh', () => {
-
-    it('dashboard uses lazy loading pattern', () => {
-      expect(projectDetailSource).toContain('dashboardLoaded');
-      expect(projectDetailSource).toContain('loadDashboard');
+    it('imports ProgressTrendPoint type', () => {
+      expect(projectDetailSource).toContain('ProgressTrendPoint');
     });
 
-    it('tracks dirty state for activity mutations', () => {
-      expect(projectDetailSource).toContain('dashboardDirty');
-      expect(projectDetailSource).toContain('markDashboardDirty');
+    it('imports VelocityMetrics type', () => {
+      expect(projectDetailSource).toContain('VelocityMetrics');
     });
 
-    it('listens for activity-mutated events', () => {
-      expect(projectDetailSource).toContain("'activity-mutated'");
+    it('renders Project Health KPI card', () => {
+      expect(projectDetailSource).toContain('Project Health');
+      expect(projectDetailSource).toContain('healthLabel(kpi.health)');
     });
 
-    it('refreshes dashboard when tab becomes active with dirty state', () => {
-      expect(projectDetailSource).toContain('refreshDashboard');
+    it('renders Progress Trend chart (server-rendered canvas)', () => {
+      expect(projectDetailSource).toContain('id="overview-progress-chart"');
     });
 
-    it('detects activity mutations via fetch interception', () => {
-      expect(projectDetailSource).toContain('project-activities');
-      expect(projectDetailSource).toContain("method === 'POST'");
+    it('renders Schedule Variance chart (server-rendered canvas)', () => {
+      expect(projectDetailSource).toContain('id="overview-variance-chart"');
     });
 
-    it('manual refresh button triggers reload', () => {
-      expect(projectDetailSource).toContain("dashboard-refresh-btn");
-      expect(projectDetailSource).toContain("refreshDashboard");
+    it('shows empty state for Progress Trend when no data', () => {
+      expect(projectDetailSource).toContain('Progress trend will appear as activities are completed.');
     });
 
-    it('does NOT aggressively poll the server', () => {
-      // Should not have setInterval for polling
-      expect(projectDetailSource).not.toMatch(/setInterval\([^)]*dashboard/i);
+    it('shows empty state for Schedule Variance when no data', () => {
+      expect(projectDetailSource).toContain('Schedule variance will appear when actual execution dates are recorded.');
     });
-  });
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // CHARTS TESTS (P7-05-06)
-  // ═══════════════════════════════════════════════════════════════════════════
+    it('KPI row has 7 columns on desktop (includes Health)', () => {
+      expect(projectDetailSource).toContain('lg:grid-cols-7');
+    });
 
-  describe('Charts (P7-05-06)', () => {
-
-    it('uses native Canvas API (no external chart library)', () => {
+    it('uses native Canvas API for charts', () => {
       expect(projectDetailSource).toContain('getContext');
       expect(projectDetailSource).toContain("'2d'");
-    });
-
-    it('renders progress trend chart', () => {
-      expect(projectDetailSource).toContain('renderProgressChart');
-    });
-
-    it('renders variance chart', () => {
-      expect(projectDetailSource).toContain('renderVarianceChart');
-    });
-
-    it('renders status bars', () => {
-      expect(projectDetailSource).toContain('renderStatusBars');
-    });
-
-    it('renders department metrics', () => {
-      expect(projectDetailSource).toContain('renderDepartmentMetrics');
     });
 
     it('handles high DPI displays (devicePixelRatio)', () => {
       expect(projectDetailSource).toContain('devicePixelRatio');
     });
 
-    it('handles empty data gracefully (shows message)', () => {
-      expect(projectDetailSource).toContain('No completion data yet');
-      expect(projectDetailSource).toContain('No completed tasks with schedule data');
+    it('velocity badge shows average per week', () => {
+      expect(projectDetailSource).toContain('velocity.average_per_week');
+      expect(projectDetailSource).toContain('/wk avg');
+    });
+
+    it('charts re-render on window resize', () => {
+      expect(projectDetailSource).toContain("'resize'");
+      expect(projectDetailSource).toContain('renderOverviewProgressChart');
+      expect(projectDetailSource).toContain('renderOverviewVarianceChart');
     });
   });
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // KPI WIDGETS TESTS (P7-05-02)
+  // PERFORMANCE — NO REGRESSIONS
   // ═══════════════════════════════════════════════════════════════════════════
 
-  describe('KPI Widgets (P7-05-02)', () => {
+  describe('Performance — No Regressions', () => {
 
-    it('renders Overall Progress widget', () => {
-      expect(projectDetailSource).toContain('Overall Progress');
+    it('uses Promise.all for parallel data loading', () => {
+      expect(projectDetailSource).toContain('Promise.all');
     });
 
-    it('renders Project Health widget', () => {
-      expect(projectDetailSource).toContain('Project Health');
+    it('does NOT call getDepartmentMetrics (uses calculateProgressSummary instead)', () => {
+      expect(projectDetailSource).not.toContain('getDepartmentMetrics');
     });
 
-    it('renders On-Time widget', () => {
-      expect(projectDetailSource).toContain('On-Time');
+    it('does NOT call getAttentionItems', () => {
+      expect(projectDetailSource).not.toContain('getAttentionItems');
     });
 
-    it('renders Overdue widget', () => {
-      expect(projectDetailSource).toContain('Overdue');
+    it('does NOT call getProjectDashboard', () => {
+      expect(projectDetailSource).not.toContain('getProjectDashboard');
     });
 
-    it('renders Critical Path widget', () => {
-      expect(projectDetailSource).toContain('Critical Path');
+    it('skips analytics queries when project is in planning state', () => {
+      expect(projectDetailSource).toContain('!isPlanning ? getProgressTrend');
+      expect(projectDetailSource).toContain('!isPlanning ? getVelocityMetrics');
     });
 
-    it('renders Schedule widget with deadline/ETA', () => {
-      expect(projectDetailSource).toContain('Schedule');
-      expect(projectDetailSource).toContain('estimated_weeks_remaining');
-    });
-
-    it('health widget shows explainable health states', () => {
-      expect(projectDetailSource).toContain("'On Track'");
-      expect(projectDetailSource).toContain("'At Risk'");
-      expect(projectDetailSource).toContain("'Delayed'");
+    it('does NOT fetch /workspace/api/project-dashboard', () => {
+      expect(projectDetailSource).not.toContain('/workspace/api/project-dashboard');
     });
   });
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // PERFORMANCE TESTS
+  // FINAL NAVIGATION
   // ═══════════════════════════════════════════════════════════════════════════
 
-  describe('Performance', () => {
+  describe('Final Project Navigation', () => {
 
-    it('main dashboard uses Promise.all for parallel fetches', () => {
-      expect(dashboardServiceSource).toContain('Promise.all');
+    it('has Overview tab', () => {
+      expect(projectDetailSource).toContain('data-tab="overview"');
     });
 
-    it('department metrics uses single aggregate query (no N+1)', () => {
-      // Should only have ONE SELECT for department metrics
-      const deptMetricsSection = dashboardServiceSource.slice(
-        dashboardServiceSource.indexOf('async function getDepartmentMetrics'),
-        dashboardServiceSource.indexOf('async function getAttentionItems')
-      );
-      const selectCount = (deptMetricsSection.match(/SELECT/g) || []).length;
-      expect(selectCount).toBeLessThanOrEqual(1); // Only 1 aggregate query
+    it('has RFQs tab', () => {
+      expect(projectDetailSource).toContain('data-tab="rfqs"');
     });
 
-    it('attention items uses single UNION ALL query (no N+1)', () => {
-      const attentionSection = dashboardServiceSource.slice(
-        dashboardServiceSource.indexOf('async function getAttentionItems'),
-        dashboardServiceSource.indexOf('async function getProgressTrend')
-      );
-      // Should have UNION ALL, not multiple separate queries
-      expect(attentionSection).toContain('UNION ALL');
-      const bindCalls = (attentionSection.match(/\.all</g) || []).length;
-      expect(bindCalls).toBeLessThanOrEqual(1); // Only 1 main query call
+    it('has Activities tab', () => {
+      expect(projectDetailSource).toContain('data-tab="activities"');
     });
 
-    it('velocity uses efficient aggregate queries (2 queries max)', () => {
-      const velocitySection = dashboardServiceSource.slice(
-        dashboardServiceSource.indexOf('async function getVelocityMetrics')
-      );
-      const selectCount = (velocitySection.match(/db\.prepare/g) || []).length;
-      expect(selectCount).toBeLessThanOrEqual(2);
-    });
-  });
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // RESPONSIVE LAYOUT TESTS
-  // ═══════════════════════════════════════════════════════════════════════════
-
-  describe('Responsive Layout', () => {
-
-    it('KPI grid uses responsive columns (2 → 3 → 6)', () => {
-      expect(projectDetailSource).toContain('grid-cols-2 sm:grid-cols-3 lg:grid-cols-6');
+    it('has Timeline tab', () => {
+      expect(projectDetailSource).toContain('data-tab="timeline"');
     });
 
-    it('chart row uses responsive grid (1 → 2 columns)', () => {
-      expect(projectDetailSource).toContain('grid-cols-1 lg:grid-cols-2');
+    it('has Documents tab', () => {
+      expect(projectDetailSource).toContain('data-tab="documents"');
     });
 
-    it('department metrics has max-height with scroll', () => {
-      expect(projectDetailSource).toContain('max-h-64 overflow-y-auto');
-    });
-  });
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // ATTENTION REQUIRED — NAVIGATION
-  // ═══════════════════════════════════════════════════════════════════════════
-
-  describe('Attention Required — Navigation', () => {
-
-    it('attention items are clickable', () => {
-      expect(projectDetailSource).toContain('cursor-pointer');
-      expect(projectDetailSource).toContain("data-task-id");
+    it('has Team tab', () => {
+      expect(projectDetailSource).toContain('data-tab="team"');
     });
 
-    it('clicking attention item opens activity drawer', () => {
-      expect(projectDetailSource).toContain('openActivityDrawer');
-    });
-
-    it('falls back to Activities tab if drawer not available', () => {
-      expect(projectDetailSource).toContain("hash = 'activities'");
+    it('does NOT have Dashboard tab', () => {
+      expect(projectDetailSource).not.toContain('data-tab="dashboard"');
     });
   });
 
@@ -605,20 +362,20 @@ describe('Phase 7.5 — Dashboard & Reporting', () => {
 
   describe('Data Source Rule', () => {
 
-    it('dashboard queries project_tasks (runtime table)', () => {
-      expect(dashboardServiceSource).toContain('FROM project_tasks');
+    it('analytics queries project_tasks (runtime table)', () => {
+      expect(analyticsServiceSource).toContain('FROM project_tasks');
     });
 
     it('progress trend queries project_timeline_events (runtime table)', () => {
-      expect(dashboardServiceSource).toContain('FROM project_timeline_events');
+      expect(analyticsServiceSource).toContain('FROM project_timeline_events');
     });
 
     it('does NOT query project_template_milestones', () => {
-      expect(dashboardServiceSource).not.toContain('project_template_milestones');
+      expect(analyticsServiceSource).not.toContain('project_template_milestones');
     });
 
     it('does NOT query project_templates for runtime KPIs', () => {
-      expect(dashboardServiceSource).not.toContain('FROM project_templates');
+      expect(analyticsServiceSource).not.toContain('FROM project_templates');
     });
   });
 
@@ -629,17 +386,17 @@ describe('Phase 7.5 — Dashboard & Reporting', () => {
   describe('No Hardcoded Business Logic', () => {
 
     it('no hardcoded milestone names', () => {
-      expect(dashboardServiceSource).not.toMatch(/milestone\.name === '.*'/);
-      expect(dashboardServiceSource).not.toMatch(/Laser|Welding|CNC|Bending|Painting/i);
+      expect(analyticsServiceSource).not.toMatch(/milestone\.name === '.*'/);
+      expect(analyticsServiceSource).not.toMatch(/Laser|Welding|CNC|Bending|Painting/i);
     });
 
     it('no hardcoded department names', () => {
-      expect(dashboardServiceSource).not.toMatch(/department === '.*'/);
-      expect(dashboardServiceSource).not.toMatch(/manufacturing_engineering|quality_control|design/i);
+      expect(analyticsServiceSource).not.toMatch(/department === '.*'/);
+      expect(analyticsServiceSource).not.toMatch(/manufacturing_engineering|quality_control|design/i);
     });
 
     it('no hardcoded industry terms', () => {
-      expect(dashboardServiceSource).not.toMatch(/sheet metal|fabrication|machining/i);
+      expect(analyticsServiceSource).not.toMatch(/sheet metal|fabrication|machining/i);
     });
   });
 });

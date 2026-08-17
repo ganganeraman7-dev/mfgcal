@@ -380,7 +380,7 @@ export async function processProjectActivityReminders(
       if (!currentUser) {
         // User not in batch cache — load individually (reassignment happened after batch)
         const freshUserRow = await db.prepare(
-          `SELECT id, email, first_name || ' ' || last_name AS name, company_id
+          `SELECT id, email, name, company_id
            FROM users WHERE id = ? AND is_active = 1`
         ).bind(currentAssignedUserId).first<RecipientUser>();
 
@@ -609,7 +609,7 @@ async function batchLoadUsers(db: D1Database, userIds: string[]): Promise<Map<st
     const placeholders = batch.map(() => '?').join(',');
 
     const rows = await db.prepare(
-      `SELECT id, email, first_name || ' ' || last_name AS name, company_id
+      `SELECT id, email, name, company_id
        FROM users WHERE id IN (${placeholders}) AND is_active = 1`
     ).bind(...batch).all<RecipientUser>();
 
@@ -648,7 +648,7 @@ async function createInAppNotification(
 
     await db.prepare(
       `INSERT INTO notifications (id, company_id, user_id, project_id, type, title, message, link, is_read, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
+       Values (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
     ).bind(
       notifId,
       companyId,

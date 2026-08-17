@@ -160,7 +160,7 @@ export async function getWinLossAnalysis(db: D1Database, f: AnalyticsFilters): P
     db.prepare(`SELECT c.customer_name as name, SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won, SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost ${base} GROUP BY c.id ORDER BY won DESC LIMIT 10`).bind(f.company_id, String(yr)).all<any>(),
     db.prepare(`SELECT r.industry as name, SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won, SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost ${base} GROUP BY r.industry ORDER BY won DESC LIMIT 25`).bind(f.company_id, String(yr)).all<any>(),
     db.prepare(`SELECT r.product_type as name, SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won, SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost ${base} GROUP BY r.product_type ORDER BY won DESC LIMIT 25`).bind(f.company_id, String(yr)).all<any>(),
-    db.prepare(`SELECT u.first_name || ' ' || u.last_name as name, SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won, SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost ${base} GROUP BY u.id ORDER BY won DESC LIMIT 25`).bind(f.company_id, String(yr)).all<any>(),
+    db.prepare(`SELECT u.name, SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won, SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost ${base} GROUP BY u.id ORDER BY won DESC LIMIT 25`).bind(f.company_id, String(yr)).all<any>(),
     db.prepare(`SELECT o.loss_reason as reason, COUNT(*) as cnt FROM rfq_outcomes o WHERE o.company_id = ? AND o.outcome = 'lost' AND strftime('%Y', o.outcome_date) = ? AND o.loss_reason IS NOT NULL GROUP BY o.loss_reason ORDER BY cnt DESC LIMIT 25`).bind(f.company_id, String(yr)).all<any>(),
   ]);
 
@@ -341,7 +341,7 @@ export async function getPricingAnalytics(db: D1Database, f: AnalyticsFilters): 
 
 export async function getUserPerformance(db: D1Database, f: AnalyticsFilters): Promise<UserPerformance[]> {
   const rows = await db.prepare(`
-    SELECT u.id as user_id, u.first_name || ' ' || u.last_name as user_name, d.department_name as department,
+    SELECT u.id as user_id, u.name as user_name, d.department_name as department,
       COUNT(dt.id) as assigned_rfqs,
       SUM(CASE WHEN dt.status = 'completed' THEN 1 ELSE 0 END) as completed_rfqs,
       SUM(CASE WHEN dt.status = 'overdue' THEN 1 ELSE 0 END) as overdue_rfqs,
@@ -368,7 +368,7 @@ export async function getUserPerformance(db: D1Database, f: AnalyticsFilters): P
 
 export async function getWorkload(db: D1Database, f: AnalyticsFilters): Promise<WorkloadItem[]> {
   const rows = await db.prepare(`
-    SELECT u.id, u.first_name || ' ' || u.last_name as name, d.department_name as department,
+    SELECT u.id, u.name, d.department_name as department,
       SUM(CASE WHEN dt.status IN ('assigned','in_progress') THEN 1 ELSE 0 END) as open_tasks,
       SUM(CASE WHEN dt.status = 'assigned' THEN 1 ELSE 0 END) as pending_tasks,
       SUM(CASE WHEN dt.status = 'overdue' THEN 1 ELSE 0 END) as overdue_tasks

@@ -505,8 +505,15 @@ class D1Mock {
       return { id: 'hist-mock-1' };
     }
 
-    // ── SELECT from users (for notification service)
+    // ── SELECT from users (for user existence validation and notification service)
     if (s.includes('from users') && mode === 'first') {
+      // User existence check: SELECT id FROM users WHERE id = ? AND company_id = ?
+      if (params.length >= 2) {
+        const userId = params[0];
+        const compId = params[1];
+        const found = this.teamMembers.find((m: any) => m.id === userId && m.company_id === compId);
+        return found ? { id: found.id } : null;
+      }
       return null;
     }
 

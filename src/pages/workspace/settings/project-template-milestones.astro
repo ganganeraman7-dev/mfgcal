@@ -66,6 +66,9 @@ if (Astro.request.method === 'POST') {
     const seqStr = form.get('sequence_no')?.toString();
     const reminderStr = form.get('reminder_before_due_days')?.toString();
     const escalationStr = form.get('escalation_after_due_days')?.toString();
+    const requiresApproval = form.get('requires_approval') === '1';
+    const approvalDeptId = form.get('approval_department_id')?.toString() || null;
+    const evidenceConfigRaw = form.get('evidence_config')?.toString() || null;
     const result = await createMilestone(db, companyId, templateId, {
       milestone_code: form.get('milestone_code')?.toString().trim() || '',
       milestone_name: form.get('milestone_name')?.toString().trim() || '',
@@ -80,6 +83,9 @@ if (Astro.request.method === 'POST') {
       notify_assignee: form.get('notify_assignee') === '1',
       reminder_before_due_days: reminderStr ? parseInt(reminderStr) : null,
       escalation_after_due_days: escalationStr ? parseInt(escalationStr) : null,
+      requires_approval: requiresApproval,
+      approval_department_id: requiresApproval ? approvalDeptId : null,
+      evidence_config: evidenceConfigRaw || null,
     }, user.id, user.email, ip);
 
     if (result.success) {
@@ -124,6 +130,19 @@ if (Astro.request.method === 'POST') {
       else if (reminder === '') input.reminder_before_due_days = null;
       if (escalation !== undefined && escalation !== '') input.escalation_after_due_days = parseInt(escalation);
       else if (escalation === '') input.escalation_after_due_days = null;
+      // Phase 9.4: Approval & Evidence fields
+      const reqApproval = form.get('requires_approval');
+      if (reqApproval !== null) {
+        input.requires_approval = reqApproval === '1';
+      }
+      const approvalDeptId = form.get('approval_department_id');
+      if (approvalDeptId !== null) {
+        input.approval_department_id = input.requires_approval ? (approvalDeptId?.toString() || null) : null;
+      }
+      const evidenceConfigVal = form.get('evidence_config');
+      if (evidenceConfigVal !== null) {
+        input.evidence_config = evidenceConfigVal?.toString() || null;
+      }
 
       const result = await updateMilestone(db, companyId, milestoneId, input, user.id, user.email, ip);
       if (result.success) success = 'Milestone updated.';
@@ -211,7 +230,10 @@ if (Astro.request.method === 'POST') {
   // PRG redirect for POST
   if (success || error) {
     const params = new URLSearchParams(Astro.url.searchParams);
-    if (success) params.set('msg', success);
+    if (success) {
+      params.set('msg', success);
+      params.delete('edit'); // Close the edit form after successful save
+    }
     if (error) params.set('err', error);
     params.set('template_id', templateId);
     return Astro.redirect(`/workspace/settings/project-template-milestones/?${params.toString()}`);
@@ -544,6 +566,37 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
             </div>
           </div>
 
+          <!-- Phase 9.4: Approval Configuration -->
+          <div class="border-t border-border pt-4 mt-4">
+            <h3 class="text-sm font-semibold mb-3 text-text">Approval</h3>
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input type="hidden" name="requires_approval" value="0" />
+              <input type="checkbox" name="requires_approval" value="1" checked={editMilestone.requires_approval === 1} class="rounded border-border text-primary focus:ring-primary edit-requires-approval-checkbox" />
+              <span class="text-sm">Requires Approval</span>
+            </label>
+            <div class="mt-3 edit-approval-dept-row" style={editMilestone.requires_approval === 1 ? '' : 'display:none'}>
+              <label class="block text-sm font-medium mb-1">Approval Department *</label>
+              <select name="approval_department_id" class={inputClass}>
+                <option value="">— Select Approval Department —</option>
+                {departments.map(d => (
+                  <option value={d.id} selected={editMilestone.approval_department_id === d.id}>{d.department_name}</option>
+                ))}
+              </select>
+              <p class="text-xs text-text-muted mt-1">Which department approves completed work for this activity</p>
+            </div>
+          </div>
+
+          <!-- Phase 9.4: Evidence Requirements Configuration -->
+          <div class="border-t border-border pt-4 mt-4">
+            <h3 class="text-sm font-semibold mb-3 text-text">Evidence Requirements</h3>
+            <p class="text-xs text-text-muted mb-3">Define documents that must be uploaded before this activity can be submitted.</p>
+            <input type="hidden" name="evidence_config" id="edit-evidence-config-input" value={editMilestone.evidence_config || ''} />
+            <div id="edit-evidence-list" class="space-y-2 mb-3">
+              <!-- Evidence rows injected by JS -->
+            </div>
+            <button type="button" id="edit-add-evidence-btn" class="px-3 py-1.5 text-xs border border-primary/30 text-primary rounded hover:bg-primary/10 transition-colors">+ Add Evidence Requirement</button>
+          </div>
+
           <div class="flex gap-3">
             <button type="submit" class="px-5 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Save Changes</button>
             <a href={`/workspace/settings/project-template-milestones/?template_id=${templateId}&status=${filterActive}${search ? '&q=' + encodeURIComponent(search) : ''}`}
@@ -660,6 +713,37 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
               </div>
             </div>
 
+            <!-- Phase 9.4: Approval Configuration -->
+            <div class="border-t border-border pt-4 mt-4">
+              <h3 class="text-sm font-semibold mb-3 text-text">Approval</h3>
+              <label class="flex items-center gap-2 cursor-pointer">
+                <input type="hidden" name="requires_approval" value="0" />
+                <input type="checkbox" name="requires_approval" value="1" class="rounded border-border text-primary focus:ring-primary create-requires-approval-checkbox" />
+                <span class="text-sm">Requires Approval</span>
+              </label>
+              <div class="mt-3 create-approval-dept-row" style="display:none">
+                <label class="block text-sm font-medium mb-1">Approval Department *</label>
+                <select name="approval_department_id" class={inputClass}>
+                  <option value="">— Select Approval Department —</option>
+                  {departments.map(d => (
+                    <option value={d.id}>{d.department_name}</option>
+                  ))}
+                </select>
+                <p class="text-xs text-text-muted mt-1">Which department approves completed work for this activity</p>
+              </div>
+            </div>
+
+            <!-- Phase 9.4: Evidence Requirements Configuration -->
+            <div class="border-t border-border pt-4 mt-4">
+              <h3 class="text-sm font-semibold mb-3 text-text">Evidence Requirements</h3>
+              <p class="text-xs text-text-muted mb-3">Define documents that must be uploaded before this activity can be submitted.</p>
+              <input type="hidden" name="evidence_config" id="create-evidence-config-input" value="" />
+              <div id="create-evidence-list" class="space-y-2 mb-3">
+                <!-- Evidence rows injected by JS -->
+              </div>
+              <button type="button" id="create-add-evidence-btn" class="px-3 py-1.5 text-xs border border-primary/30 text-primary rounded hover:bg-primary/10 transition-colors">+ Add Evidence Requirement</button>
+            </div>
+
             <button type="submit" class="px-6 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Add Milestone</button>
           </form>
         </div>
@@ -679,6 +763,8 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
         <li><strong>Responsible Department</strong> — Owner department. Activities auto-assign to team member from this department</li>
         <li><strong>Auto Assign</strong> — When enabled, activity is automatically assigned to the department's team member at execution start</li>
         <li><strong>Reminder / Escalation</strong> — Future notification settings (days before/after due date)</li>
+        <li><strong>Requires Approval</strong> — When enabled, activity must be approved by the specified department before completion</li>
+        <li><strong>Evidence Requirements</strong> — Documents that must be uploaded before the activity can be submitted (Label, Category, Required)</li>
         <li><strong>Archive</strong> — Soft-deletes a milestone (can be restored later)</li>
       </ul>
     </div>
@@ -716,5 +802,159 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
     getCheckboxes().forEach(c => {
       c.addEventListener('change', updateBulkBar);
     });
+
+    // ─── Phase 9.4: Approval Checkbox Toggle ────────────────────────────────────
+
+    function setupApprovalToggle(checkboxSelector: string, deptRowSelector: string) {
+      const checkbox = document.querySelector(checkboxSelector) as HTMLInputElement | null;
+      const deptRow = document.querySelector(deptRowSelector) as HTMLElement | null;
+      if (checkbox && deptRow) {
+        checkbox.addEventListener('change', () => {
+          deptRow.style.display = checkbox.checked ? '' : 'none';
+        });
+      }
+    }
+
+    setupApprovalToggle('.edit-requires-approval-checkbox', '.edit-approval-dept-row');
+    setupApprovalToggle('.create-requires-approval-checkbox', '.create-approval-dept-row');
+
+    // ─── Phase 9.4: Evidence Requirements Dynamic List ──────────────────────────
+
+    interface EvidenceItem {
+      label: string;
+      category: string;
+      required: boolean;
+    }
+
+    const inputClasses = "w-full px-2 py-1.5 bg-surface-elevated border border-border rounded text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary";
+
+    function createEvidenceRow(container: HTMLElement, item: EvidenceItem, index: number, prefix: string): HTMLElement {
+      const row = document.createElement('div');
+      row.className = 'flex items-center gap-2 p-2 bg-surface border border-border rounded-lg evidence-row';
+      row.dataset.index = String(index);
+      row.innerHTML = `
+        <span class="text-xs text-text-muted font-mono w-5 shrink-0 evidence-seq">${index + 1}.</span>
+        <input type="text" placeholder="Label *" value="${escapeHtml(item.label)}" class="${inputClasses} flex-1 evidence-label" maxlength="200" />
+        <input type="text" placeholder="Category *" value="${escapeHtml(item.category)}" class="${inputClasses} w-32 evidence-category" maxlength="100" />
+        <label class="flex items-center gap-1 shrink-0 cursor-pointer">
+          <input type="checkbox" ${item.required ? 'checked' : ''} class="rounded border-border text-primary focus:ring-primary evidence-required" />
+          <span class="text-xs">Req</span>
+        </label>
+        <button type="button" class="evidence-move-up px-1 py-0.5 text-xs text-text-muted hover:text-primary" title="Move up">↑</button>
+        <button type="button" class="evidence-move-down px-1 py-0.5 text-xs text-text-muted hover:text-primary" title="Move down">↓</button>
+        <button type="button" class="evidence-delete px-1.5 py-0.5 text-xs text-danger hover:bg-danger/10 rounded" title="Remove">✕</button>
+      `;
+      return row;
+    }
+
+    function escapeHtml(str: string): string {
+      return str.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function syncEvidenceConfig(container: HTMLElement, hiddenInput: HTMLInputElement) {
+      const rows = container.querySelectorAll('.evidence-row');
+      const requirements: EvidenceItem[] = [];
+      rows.forEach((row) => {
+        const label = (row.querySelector('.evidence-label') as HTMLInputElement).value.trim();
+        const category = (row.querySelector('.evidence-category') as HTMLInputElement).value.trim();
+        const required = (row.querySelector('.evidence-required') as HTMLInputElement).checked;
+        if (label || category) {
+          requirements.push({ label, category, required });
+        }
+      });
+      if (requirements.length === 0) {
+        hiddenInput.value = '';
+      } else {
+        hiddenInput.value = JSON.stringify({ version: 1, requirements });
+      }
+    }
+
+    function renumberRows(container: HTMLElement) {
+      const rows = container.querySelectorAll('.evidence-row');
+      rows.forEach((row, i) => {
+        row.dataset.index = String(i);
+        const seq = row.querySelector('.evidence-seq');
+        if (seq) seq.textContent = `${i + 1}.`;
+      });
+    }
+
+    function setupEvidenceList(containerId: string, hiddenInputId: string, addBtnId: string) {
+      const container = document.getElementById(containerId);
+      const hiddenInput = document.getElementById(hiddenInputId) as HTMLInputElement | null;
+      const addBtn = document.getElementById(addBtnId);
+      if (!container || !hiddenInput || !addBtn) return;
+
+      // Parse existing config (for edit mode)
+      let existingItems: EvidenceItem[] = [];
+      if (hiddenInput.value) {
+        try {
+          const parsed = JSON.parse(hiddenInput.value);
+          if (Array.isArray(parsed)) {
+            existingItems = parsed;
+          } else if (parsed && parsed.requirements) {
+            existingItems = parsed.requirements;
+          }
+        } catch {}
+      }
+
+      // Render initial items
+      existingItems.forEach((item, i) => {
+        container.appendChild(createEvidenceRow(container, item, i, containerId));
+      });
+
+      // Add button
+      addBtn.addEventListener('click', () => {
+        const rows = container.querySelectorAll('.evidence-row');
+        if (rows.length >= 20) {
+          alert('Maximum 20 evidence requirements allowed.');
+          return;
+        }
+        const idx = rows.length;
+        container.appendChild(createEvidenceRow(container, { label: '', category: '', required: true }, idx, containerId));
+        syncEvidenceConfig(container, hiddenInput);
+        // Focus the new label input
+        const newRow = container.lastElementChild;
+        if (newRow) (newRow.querySelector('.evidence-label') as HTMLInputElement)?.focus();
+      });
+
+      // Delegate events for delete, move, and input changes
+      container.addEventListener('click', (e) => {
+        const target = e.target as HTMLElement;
+        const row = target.closest('.evidence-row') as HTMLElement | null;
+        if (!row) return;
+
+        if (target.classList.contains('evidence-delete')) {
+          row.remove();
+          renumberRows(container);
+          syncEvidenceConfig(container, hiddenInput);
+        }
+        if (target.classList.contains('evidence-move-up')) {
+          const prev = row.previousElementSibling;
+          if (prev) {
+            container.insertBefore(row, prev);
+            renumberRows(container);
+            syncEvidenceConfig(container, hiddenInput);
+          }
+        }
+        if (target.classList.contains('evidence-move-down')) {
+          const next = row.nextElementSibling;
+          if (next) {
+            container.insertBefore(next, row);
+            renumberRows(container);
+            syncEvidenceConfig(container, hiddenInput);
+          }
+        }
+      });
+
+      container.addEventListener('input', () => {
+        syncEvidenceConfig(container, hiddenInput);
+      });
+      container.addEventListener('change', () => {
+        syncEvidenceConfig(container, hiddenInput);
+      });
+    }
+
+    setupEvidenceList('edit-evidence-list', 'edit-evidence-config-input', 'edit-add-evidence-btn');
+    setupEvidenceList('create-evidence-list', 'create-evidence-config-input', 'create-add-evidence-btn');
   </script>
 </WorkspaceLayout>

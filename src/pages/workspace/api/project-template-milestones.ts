@@ -209,6 +209,9 @@ export const POST: APIRoute = async ({ locals, request }) => {
     estimated_duration_days: body.estimated_duration_days,
     sequence_no: body.sequence_no,
     sort_order: body.sort_order,
+    requires_approval: body.requires_approval,
+    approval_department_id: body.approval_department_id,
+    evidence_config: body.evidence_config,
   }, user.id, user.email, ip);
 
   return json(result, result.success ? 201 : 400);
@@ -248,6 +251,9 @@ export const PUT: APIRoute = async ({ locals, request }) => {
     estimated_duration_days: body.estimated_duration_days,
     sequence_no: body.sequence_no,
     sort_order: body.sort_order,
+    requires_approval: body.requires_approval,
+    approval_department_id: body.approval_department_id,
+    evidence_config: body.evidence_config,
   }, user.id, user.email, ip);
 
   return json(result, result.success ? 200 : 400);
@@ -287,6 +293,9 @@ export const PATCH: APIRoute = async ({ locals, request }) => {
   if (body.estimated_duration_days !== undefined) input.estimated_duration_days = body.estimated_duration_days;
   if (body.sequence_no !== undefined) input.sequence_no = body.sequence_no;
   if (body.sort_order !== undefined) input.sort_order = body.sort_order;
+  if (body.requires_approval !== undefined) input.requires_approval = body.requires_approval;
+  if (body.approval_department_id !== undefined) input.approval_department_id = body.approval_department_id;
+  if (body.evidence_config !== undefined) input.evidence_config = body.evidence_config;
 
   const result = await updateMilestone(db, companyId, milestoneId, input, user.id, user.email, ip);
   return json(result, result.success ? 200 : 400);

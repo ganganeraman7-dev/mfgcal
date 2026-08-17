@@ -100,13 +100,21 @@
   }
 
   // --- Validation Checklist ---
-  function updateValidation() {
+  async function updateValidation() {
     if (!checklistContainer || !submitBtnContainer) return;
 
-    // Read form values
-    const quotedPrice = parseFloat(document.querySelector('[name="quoted_price"]')?.value || '0');
-    const totalQuoteValue = parseFloat(document.querySelector('[name="total_quote_value"]')?.value || '0');
-    const hasQuoteFields = quotedPrice > 0 && totalQuoteValue > 0;
+    // Check quote info from the commercial-quotation API (data is persisted, not from form input)
+    let hasQuoteFields = false;
+    try {
+      const cqRes = await fetch(`/workspace/rfqs/${rfqId}/documents/commercial-quotation`);
+      if (cqRes.ok) {
+        const cqData = await cqRes.json();
+        hasQuoteFields = cqData.quoted_price != null && parseFloat(cqData.quoted_price) > 0;
+      }
+    } catch (e) {
+      // Fallback: check if there's a visible quoted price in the summary
+      hasQuoteFields = !!document.querySelector('#commercial-quotation-form .font-semibold');
+    }
 
     // Check documents
     const docCount = docData?.documents?.length || 0;
@@ -115,7 +123,7 @@
 
     // Render checklist
     let html = '<div class="space-y-2">';
-    html += renderCheck(hasQuoteFields, 'Quote information completed', 'Quoted Price and Total Quote Value are required.');
+    html += renderCheck(hasQuoteFields, 'Quote information completed', 'Quoted Price Per Unit is required. Save the draft first.');
     html += renderCheck(hasDocuments, 'At least one Customer Pricing document uploaded', `${docCount} document${docCount !== 1 ? 's' : ''} uploaded.`);
     html += '</div>';
 
@@ -371,7 +379,7 @@
 
   // --- Form Field Watchers (update validation on field changes) ---
   function attachFieldWatchers() {
-    const fields = ['quoted_price', 'total_quote_value'];
+    const fields = ['quoted_price'];
     for (const name of fields) {
       const el = document.querySelector(`[name="${name}"]`);
       if (el) {

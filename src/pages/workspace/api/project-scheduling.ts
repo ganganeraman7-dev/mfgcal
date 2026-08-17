@@ -2,8 +2,10 @@
  * Project Scheduling & Timeline — REST API Endpoint
  *
  * Phase 7.4: Timeline, Scheduling, Dependencies, Milestones, and Critical Path
+ * Phase 11.3B: Scheduling Constraints & Schedule Mode API
+ * Phase 11.3C-3: Project Schedule Baseline API
  *
- * Unified endpoint for all Phase 7.4 operations:
+ * Unified endpoint for all scheduling operations:
  *
  * GET Endpoints:
  *   ?project_id=<id>&schedule_summary=true    — Schedule summary (for dashboard)
@@ -13,17 +15,27 @@
  *   ?project_id=<id>&dependencies=true        — List all dependencies
  *   ?task_id=<id>&task_dependencies=true      — Dependencies for a specific task
  *   ?task_id=<id>&activity_timeline=true      — Activity-level timeline events
+ *   ?task_id=<id>&constraint=true             — Get task constraint state (Phase 11.3B)
  *   ?project_id=<id>&event_counts=true        — Event type counts
+ *   ?project_id=<id>&baseline_status=true     — Baseline status (Phase 11.3C-3)
+ *   ?project_id=<id>&baseline_variance=true   — Baseline variance per task (Phase 11.3C-3)
  *
  * POST Endpoints (action-based):
  *   { action: "recalculate", project_id, new_start_date? }
  *   { action: "add_dependency", project_id, predecessor_task_id, successor_task_id, dependency_type, lag_days? }
  *   { action: "update_dependency", project_id, dependency_id, dependency_type?, lag_days? }
  *   { action: "remove_dependency", project_id, dependency_id }
+ *   { action: "set_constraint", project_id, task_id, constraint_type, constraint_date }     (Phase 11.3B)
+ *   { action: "remove_constraint", project_id, task_id }                                     (Phase 11.3B)
+ *   { action: "set_schedule_mode", project_id, task_id, schedule_mode }                      (Phase 11.3B)
+ *   { action: "set_baseline", project_id }                                                   (Phase 11.3C-3)
+ *   { action: "clear_baseline", project_id }                                                 (Phase 11.3C-3)
  *
  * All operations scoped by company_id.
  * GET requires 'projects' view permission.
- * POST requires 'projects' edit permission.
+ * POST requires 'projects' edit permission (base check).
+ * Constraint/mode mutations additionally require scheduling authority (Phase 11.3B).
+ * Baseline set requires Admin/PE/PM; baseline clear requires Admin only (Phase 11.3C-3).
  */
 import { env } from 'cloudflare:workers';
 export const prerender = false;
@@ -49,6 +61,22 @@ import {
   recordDependencyEvent,
 } from '../../../lib/project-instance/project-timeline-service';
 import type { ListTimelineOptions, TimelineEventType } from '../../../lib/project-instance/project-timeline-service';
+import {
+  setConstraint,
+  removeConstraint,
+  getConstraint,
+  setScheduleMode,
+} from '../../../lib/project-instance/scheduling-constraint-service';
+import {
+  authorizeScheduleModification,
+} from '../../../lib/project-instance/scheduling-authorization';
+import {
+  setBaseline,
+  clearBaseline,
+  getBaselineStatus,
+  getProjectBaselineVariance,
+} from '../../../lib/project-instance/schedule-baseline-service';
+import { isOwnerOrAdmin } from '../../../lib/rbac';
 
 const json = (data: any, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -100,7 +128,14 @@ export const GET: APIRoute = async ({ locals, url }) => {
       return json({ success: true, data: result.data });
     }
 
-    return json({ success: false, error: 'Invalid task query. Use task_dependencies=true or activity_timeline=true' }, 400);
+    // Phase 11.3B: Get task constraint state
+    if (url.searchParams.get('constraint') === 'true') {
+      const result = await getConstraint(db, companyId, taskId, resolvedProjectId);
+      if (!result.success) return json({ success: false, error: result.error }, 404);
+      return json({ success: true, data: result.data });
+    }
+
+    return json({ success: false, error: 'Invalid task query. Use task_dependencies=true, activity_timeline=true, or constraint=true' }, 400);
   }
 
   // ─── Project-level endpoints ─────────────────────────────────────────────
@@ -185,7 +220,21 @@ export const GET: APIRoute = async ({ locals, url }) => {
     return json({ success: true, data: result.data });
   }
 
-  return json({ success: false, error: 'Invalid query. Use: schedule_summary, critical_path, timeline_data, timeline_events, dependencies, or event_counts' }, 400);
+  // Phase 11.3C-3: Baseline status
+  if (url.searchParams.get('baseline_status') === 'true') {
+    const result = await getBaselineStatus(db, companyId, projectId);
+    if (!result.success) return json({ success: false, error: result.error }, 500);
+    return json({ success: true, data: result.data });
+  }
+
+  // Phase 11.3C-3: Baseline variance
+  if (url.searchParams.get('baseline_variance') === 'true') {
+    const result = await getProjectBaselineVariance(db, companyId, projectId);
+    if (!result.success) return json({ success: false, error: result.error }, 500);
+    return json({ success: true, data: result.data });
+  }
+
+  return json({ success: false, error: 'Invalid query. Use: schedule_summary, critical_path, timeline_data, timeline_events, dependencies, event_counts, baseline_status, or baseline_variance' }, 400);
 };
 
 // ─── POST: Mutation operations ────────────────────────────────────────────────
@@ -230,6 +279,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
     return json({ success: false, error: 'Project not found' }, 404);
   }
 
+  try {
   switch (action) {
     // ─── Recalculate Schedule ────────────────────────────────────────────
     case 'recalculate': {
@@ -347,6 +397,44 @@ export const POST: APIRoute = async ({ locals, request }) => {
       return json({ success: true });
     }
 
+    // ─── Update Project Deadline (Phase 11.2 — triggers schedule recalculation) ─────
+    case 'update_deadline': {
+      const { deadline } = body;
+
+      // deadline can be null (remove deadline) or a valid YYYY-MM-DD string
+      if (deadline !== null && deadline !== undefined) {
+        if (typeof deadline !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(deadline)) {
+          return json({ success: false, error: 'Deadline must be a valid date (YYYY-MM-DD) or null.' }, 400);
+        }
+        if (isNaN(new Date(deadline).getTime())) {
+          return json({ success: false, error: 'Invalid deadline date value.' }, 400);
+        }
+      }
+
+      // Update the project deadline (the engine NEVER moves the deadline — it's a user constraint)
+      const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 19);
+      await db.prepare(
+        `UPDATE projects SET deadline = ?, updated_by = ?, updated_at = ?
+         WHERE id = ? AND company_id = ?`
+      ).bind(deadline || null, userId, nowStr, project_id, companyId).run();
+
+      // Trigger schedule recalculation (backward pass uses deadline for late dates)
+      const result = await recalculateProjectSchedule(db, companyId, project_id, userId);
+
+      if (!result.success) {
+        return json({ success: false, error: result.error }, 400);
+      }
+
+      // Record timeline event
+      await recordScheduleEvent(db, companyId, project_id, userId, userName, {
+        version: result.data!.schedule_version,
+        tasks_updated: result.data!.tasks_updated,
+        trigger: `deadline_change (${deadline || 'removed'})`,
+      });
+
+      return json({ success: true, data: result.data });
+    }
+
     // ─── Update Activity Duration (triggers auto-recalculation) ─────────
     case 'update_duration': {
       const { task_id, duration } = body;
@@ -394,7 +482,174 @@ export const POST: APIRoute = async ({ locals, request }) => {
       return json({ success: true, data: result.data });
     }
 
+    // ─── Phase 11.3B: Set/Update Constraint ─────────────────────────────
+    case 'set_constraint': {
+      const { task_id, constraint_type, constraint_date } = body;
+
+      if (!task_id) {
+        return json({ success: false, error: 'Missing field: task_id' }, 400);
+      }
+      if (!constraint_type) {
+        return json({ success: false, error: 'Missing field: constraint_type' }, 400);
+      }
+      if (!constraint_date) {
+        return json({ success: false, error: 'Missing field: constraint_date' }, 400);
+      }
+
+      // Scheduling authorization (separate from project edit permission)
+      const authResult = await authorizeScheduleModification(db, user, task_id, project_id);
+      if (authResult === null) {
+        return json({ success: false, error: 'Task not found in this project.' }, 404);
+      }
+      if (!authResult.authorized) {
+        return json({ success: false, error: authResult.reason }, 403);
+      }
+
+      const result = await setConstraint(db, companyId, userId, userName, {
+        task_id,
+        project_id,
+        constraint_type,
+        constraint_date,
+      });
+
+      if (!result.success) {
+        // Distinguish validation errors (400) from state conflicts (409)
+        const errorMsg = result.error || 'Failed to set constraint.';
+        const statusCode = errorMsg.includes('Cannot set constraint on') ? 409 : 400;
+        return json({ success: false, error: errorMsg }, statusCode);
+      }
+
+      return json({ success: true, data: result.data });
+    }
+
+    // ─── Phase 11.3B: Remove Constraint ─────────────────────────────────
+    case 'remove_constraint': {
+      const { task_id } = body;
+
+      if (!task_id) {
+        return json({ success: false, error: 'Missing field: task_id' }, 400);
+      }
+
+      // Scheduling authorization
+      const authResult = await authorizeScheduleModification(db, user, task_id, project_id);
+      if (authResult === null) {
+        return json({ success: false, error: 'Task not found in this project.' }, 404);
+      }
+      if (!authResult.authorized) {
+        return json({ success: false, error: authResult.reason }, 403);
+      }
+
+      const result = await removeConstraint(db, companyId, userId, userName, {
+        task_id,
+        project_id,
+      });
+
+      if (!result.success) {
+        return json({ success: false, error: result.error || 'Failed to remove constraint.' }, 400);
+      }
+
+      return json({ success: true, data: result.data });
+    }
+
+    // ─── Phase 11.3B: Set Schedule Mode ─────────────────────────────────
+    case 'set_schedule_mode': {
+      const { task_id, schedule_mode } = body;
+
+      if (!task_id) {
+        return json({ success: false, error: 'Missing field: task_id' }, 400);
+      }
+      if (!schedule_mode) {
+        return json({ success: false, error: 'Missing field: schedule_mode' }, 400);
+      }
+
+      // Scheduling authorization
+      const authResult = await authorizeScheduleModification(db, user, task_id, project_id);
+      if (authResult === null) {
+        return json({ success: false, error: 'Task not found in this project.' }, 404);
+      }
+      if (!authResult.authorized) {
+        return json({ success: false, error: authResult.reason }, 403);
+      }
+
+      const result = await setScheduleMode(db, companyId, userId, userName, {
+        task_id,
+        project_id,
+        schedule_mode,
+      });
+
+      if (!result.success) {
+        const errorMsg = result.error || 'Failed to set schedule mode.';
+        const statusCode = errorMsg.includes('Cannot') ? 409 : 400;
+        return json({ success: false, error: errorMsg }, statusCode);
+      }
+
+      return json({ success: true, data: result.data });
+    }
+
+    // ─── Phase 11.3C-3: Set Baseline ──────────────────────────────────────
+    case 'set_baseline': {
+      // Authorization: Admin, BD, Product Development, Project owner (PM)
+      // Uses scheduling authorization (same as set_constraint but project-level)
+      const accessType = user.access_type || user.role;
+
+      // We need to verify the user has project scheduling authority.
+      // For project-level operations, check directly rather than per-task auth.
+      const projectForAuth = await db.prepare(
+        `SELECT id, created_by FROM projects WHERE id = ? AND company_id = ?`
+      ).bind(project_id, companyId).first<any>();
+
+      if (!projectForAuth) {
+        return json({ success: false, error: 'Project not found.' }, 404);
+      }
+
+      // Admin / Owner / BD → ALLOW
+      const isAdminOrBd = isOwnerOrAdmin(accessType);
+      // Product Development (Project Engineer) → ALLOW
+      const isPE = accessType === 'product_development';
+      // Project owner (PM who created the project) → ALLOW
+      const isPM = projectForAuth.created_by === userId;
+
+      if (!isAdminOrBd && !isPE && !isPM) {
+        return json({ success: false, error: 'Only Admin, Project Engineer, or Project Manager may set the project baseline.' }, 403);
+      }
+
+      const result = await setBaseline(db, companyId, project_id, userId, userName);
+
+      if (!result.success) {
+        const errorMsg = result.error || 'Failed to set baseline.';
+        // Distinguish between validation errors and conflict (already baselined)
+        const statusCode = errorMsg.includes('already has a baseline') ? 409 : 400;
+        return json({ success: false, error: errorMsg }, statusCode);
+      }
+
+      return json({ success: true, data: result.data });
+    }
+
+    // ─── Phase 11.3C-3: Clear Baseline ────────────────────────────────────
+    case 'clear_baseline': {
+      // Authorization: Admin ONLY (destructive operation)
+      const clearAccessType = user.access_type || user.role;
+
+      // Only admin/owner can clear baseline (not PE, not PM)
+      if (!isOwnerOrAdmin(clearAccessType)) {
+        return json({ success: false, error: 'Only Admin may clear the project baseline.' }, 403);
+      }
+
+      const result = await clearBaseline(db, companyId, project_id, userId, userName);
+
+      if (!result.success) {
+        return json({ success: false, error: result.error || 'Failed to clear baseline.' }, 400);
+      }
+
+      return json({ success: true, data: result.data });
+    }
+
     default:
-      return json({ success: false, error: `Unknown action: ${action}. Supported: recalculate, add_dependency, update_dependency, remove_dependency, update_duration` }, 400);
+      return json({ success: false, error: `Unknown action: ${action}. Supported: recalculate, add_dependency, update_dependency, remove_dependency, update_deadline, update_duration, set_constraint, remove_constraint, set_schedule_mode, set_baseline, clear_baseline` }, 400);
+  }
+  } catch (err: any) {
+    const errMsg = err?.message || String(err);
+    console.error(`[project-scheduling] action=${action} error:`, errMsg);
+    return json({ success: false, error: `Server error: ${errMsg}` }, 500);
   }
 };

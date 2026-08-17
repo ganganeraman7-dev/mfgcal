@@ -143,6 +143,16 @@ export interface ScheduledTask {
   /** Free float: days task can be delayed without delaying any successor */
   free_float: number;
 
+  // ─── Working-Day Offsets (Phase 11.2) ─────────
+  /** Early Start as working-day offset from project start (0 = first day) */
+  early_start_offset: number;
+  /** Early Finish as working-day offset from project start */
+  early_finish_offset: number;
+  /** Late Start as working-day offset from project start */
+  late_start_offset: number;
+  /** Late Finish as working-day offset from project start */
+  late_finish_offset: number;
+
   // ─── Critical Path ────────────────────────────
   /** Whether this task is on the critical path (total_float === 0) */
   is_critical: boolean;

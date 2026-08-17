@@ -27,6 +27,7 @@ export function getUserTier(role: Role): UserTier {
 
 const NAV_ADMIN: NavItem[] = [
   { label: 'Dashboard', href: '/workspace/', icon: 'dashboard' },
+  { label: 'My Work', href: '/workspace/my-work/', icon: 'my-work' },
   { label: 'Projects', href: '/workspace/projects/', icon: 'projects' },
   { label: 'RFQs', href: '/workspace/rfqs/', icon: 'rfqs' },
   { label: 'Customers', href: '/workspace/customers/', icon: 'customers' },
@@ -39,6 +40,7 @@ const NAV_ADMIN: NavItem[] = [
 
 const NAV_MANAGEMENT: NavItem[] = [
   { label: 'Dashboard', href: '/workspace/', icon: 'dashboard' },
+  { label: 'My Work', href: '/workspace/my-work/', icon: 'my-work' },
   { label: 'Projects', href: '/workspace/projects/', icon: 'projects' },
   { label: 'RFQs', href: '/workspace/rfqs/', icon: 'rfqs' },
   { label: 'Customers', href: '/workspace/customers/', icon: 'customers' },
@@ -50,8 +52,8 @@ const NAV_MANAGEMENT: NavItem[] = [
 
 const NAV_DEPARTMENT: NavItem[] = [
   { label: 'Dashboard', href: '/workspace/', icon: 'dashboard' },
+  { label: 'My Work', href: '/workspace/my-work/', icon: 'my-work' },
   { label: 'Projects', href: '/workspace/projects/', icon: 'projects' },
-  { label: 'My Queue', href: '/workspace/queue/', icon: 'rfqs' },
   { label: 'Completed Work', href: '/workspace/tasks/?status=completed', icon: 'calculations' },
   { label: 'Search', href: '/workspace/search/', icon: 'search' },
   { label: 'Settings', href: '/workspace/settings/', icon: 'settings' },

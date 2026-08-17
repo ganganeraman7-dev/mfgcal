@@ -439,7 +439,7 @@ async function processEscalations(db: D1Database, env: Env): Promise<number> {
 async function processRfqOverdue(db: D1Database, env: Env): Promise<void> {
   const overdueRfqs = await db.prepare(`
     SELECT r.id, r.company_id, r.internal_rfq_number, r.rfq_owner_id, r.quote_due_date,
-           u.email, u.first_name || ' ' || u.last_name as name, c.customer_name
+           u.email, u.name, c.customer_name
     FROM rfqs r JOIN users u ON r.rfq_owner_id = u.id LEFT JOIN customers c ON r.customer_id = c.id
     WHERE r.quote_due_date = date('now','+5 hours','+30 minutes', '-1 day')
     AND r.status NOT IN ('won','lost','cancelled','quote_submitted')

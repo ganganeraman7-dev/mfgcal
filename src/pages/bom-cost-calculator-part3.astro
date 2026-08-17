@@ -1,0 +1,711 @@
+  <!-- Common Applications -->
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="heading-2 mb-4">Common BOM Cost Calculator Applications</h2>
+    <ul class="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 text-text-muted leading-relaxed list-disc list-inside">
+      <li>Product costing for new and existing products</li>
+      <li>Manufacturing quotation preparation</li>
+      <li>RFQ costing and bid estimation</li>
+      <li>Material cost estimation for procurement</li>
+      <li>Batch cost estimation for production orders</li>
+      <li>Production planning and budgeting</li>
+      <li>Supplier comparison and evaluation</li>
+      <li>Make-or-buy analysis</li>
+      <li>Cost reduction analysis and VA/VE studies</li>
+      <li>Prototype costing for R&amp;D projects</li>
+      <li>Job-work costing for contract manufacturing</li>
+    </ul>
+  </section>
+
+  <!-- How to Reduce BOM Cost -->
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="heading-2 mb-4">How to Reduce BOM Cost</h2>
+    <div class="text-text-muted leading-relaxed space-y-3">
+      <p><strong>Material Selection:</strong> Evaluate alternative materials that meet functional requirements at lower cost. A grade downgrade (e.g., SS304 → SS430 where corrosion resistance is not critical) can reduce material cost by 30–50%.</p>
+      <p><strong>Quantity Optimization:</strong> Consolidate orders across products sharing common components to unlock volume pricing tiers. Standardize fasteners, hardware, and sub-assemblies across product lines.</p>
+      <p><strong>Supplier Pricing:</strong> Negotiate based on annual volume commitments rather than per-order quantities. Request tiered pricing and compare landed cost (including freight, duties, lead time costs) across suppliers.</p>
+      <p><strong>Scrap Reduction:</strong> Improve nesting layouts, optimize blank sizes, reduce setup scrap, and implement SPC to lower reject rates. Every 1% reduction in scrap directly reduces material cost.</p>
+      <p><strong>Design Simplification:</strong> Reduce part count through integration, eliminate unnecessary features, relax tolerances where function allows, and design for manufacturing (DFM).</p>
+      <p><strong>Standard Components:</strong> Replace custom parts with off-the-shelf standard components wherever possible. Standard parts have lower unit costs, shorter lead times, and multiple source options.</p>
+      <p><strong>Process Selection:</strong> Choose the most cost-effective manufacturing process for your volume. Casting may beat machining at high volumes; laser cutting may beat stamping at low volumes.</p>
+      <p><strong>Batch Size:</strong> Increase batch sizes to amortize fixed costs (setup, tooling, programming) over more units. Balance against inventory carrying costs.</p>
+      <p><strong>Labour Efficiency:</strong> Invest in jigs, fixtures, and work instructions to reduce labour hours per unit. Cross-train operators to minimize idle time.</p>
+      <p><strong>Machine Utilization:</strong> Schedule production to maximize machine uptime. Reduce changeover times through SMED principles. Higher utilization reduces per-unit machine cost allocation.</p>
+      <p><strong>Outside-Process Negotiation:</strong> Consolidate heat treatment, plating, and painting volumes across parts. Negotiate annual rate contracts with outside processors rather than spot pricing.</p>
+    </div>
+  </section>
+
+  <!-- Estimated vs Actual Cost Note -->
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <div class="bg-surface-card border border-border rounded-lg p-5">
+      <h3 class="font-semibold text-text mb-2">📋 Estimated vs Actual Cost</h3>
+      <p class="text-text-muted leading-relaxed text-sm">This calculator produces <strong>estimated costs</strong> based on your input assumptions — material rates, scrap percentages, labour hours, machine rates, and overhead allocations. Actual production costs may vary due to market price fluctuations, unexpected scrap, rework, process deviations, and real-time efficiency variations. Use these estimates for planning, quotation, and comparison purposes. Track actuals against estimates to refine your assumptions over time.</p>
+    </div>
+  </section>
+
+  <ManufacturingWorkflow calculatorType="bom-cost" />
+  <RelatedCalculators currentPath="/bom-cost-calculator" />
+
+  <!-- FAQ Section -->
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="heading-2 mb-6">Frequently Asked Questions</h2>
+    <div class="space-y-4">
+      {faqs.map(faq => (
+        <details class="group border border-border rounded-lg">
+          <summary class="flex items-center justify-between px-5 py-4 cursor-pointer font-medium hover:text-primary transition-colors">
+            <span>{faq.q}</span>
+            <svg class="w-5 h-5 shrink-0 ml-2 transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+          </summary>
+          <p class="px-5 pb-4 text-text-muted leading-relaxed">{faq.a}</p>
+        </details>
+      ))}
+    </div>
+  </section>
+
+
+
+  <script>
+    import {
+      calculateBOMCost,
+      calculateLineCost,
+      validateBOMCostInput,
+      formatCost,
+      formatQuantity,
+      formatPercent,
+      SUPPORTED_UOMS
+    } from '../lib/bom-cost';
+    import type {
+      BOMCostInput,
+      BOMComponent,
+      LabourInput,
+      MachineInput,
+      OutsideProcess,
+      ToolingInput,
+      OverheadInput,
+      OverheadMethod,
+      OverheadBase,
+      AdditionalCost,
+      PricingInput,
+      PricingMethod,
+      ScrapYieldMode,
+      UOM,
+      BOMCostResult
+    } from '../lib/bom-cost';
+    import { renderActionButtons, bindActionButtons, showRfqCta } from '../lib/result-actions';
+    import type { ResultActionsConfig } from '../lib/result-actions';
+
+    const app = document.getElementById('app')!;
+    let lastConfig: ResultActionsConfig | null = null;
+    let productionQty = 100;
+    let bomRows: BOMComponent[] = [
+      { name: '', partNumber: '', description: '', quantityPerUnit: 1, uom: 'pcs' as UOM, unitCost: 0, scrapYieldMode: 'scrap' as ScrapYieldMode, scrapYieldPercent: 0 }
+    ];
+    let outsideProcesses: OutsideProcess[] = [];
+    let additionalCosts: AdditionalCost[] = [];
+
+    // Collapsible section state
+    let expandMfg = false;
+    let expandOverhead = false;
+    let expandAdditional = false;
+    let expandPricing = false;
+
+    const inputCls = 'w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary';
+    const selectCls = 'w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary';
+    const addBtnCls = 'text-sm text-primary hover:text-primary-hover transition-colors font-medium';
+    const removeBtnCls = 'text-sm text-danger hover:text-danger/80 transition-colors';
+
+    function getVal(id: string): number { return parseFloat((document.getElementById(id) as HTMLInputElement)?.value) || 0; }
+    function getStr(id: string): string { return (document.getElementById(id) as HTMLInputElement)?.value || ''; }
+    function getSel(id: string): string { return (document.getElementById(id) as HTMLSelectElement)?.value || ''; }
+
+    function uomOptions(selected: UOM): string {
+      return SUPPORTED_UOMS.map(u => `<option value="${u}" ${u === selected ? 'selected' : ''}>${u}</option>`).join('');
+    }
+
+    function collapsibleHeader(title: string, expanded: boolean, toggleId: string): string {
+      return `<button type="button" id="${toggleId}" class="w-full flex items-center justify-between px-4 py-3 bg-surface-card border border-border rounded-lg hover:border-border-hover transition-colors">
+        <span class="font-medium text-sm">${title}</span>
+        <svg class="w-4 h-4 transition-transform ${expanded ? 'rotate-180' : ''}" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+      </button>`;
+    }
+
+    function qtyButtons(): string {
+      const presets = [1, 10, 100, 1000, 10000];
+      return `<div class="flex flex-wrap gap-2 mt-2">
+        ${presets.map(q => `<button type="button" data-qty="${q}" class="px-3 py-1.5 text-xs font-medium rounded-md border transition-colors ${productionQty === q ? 'bg-primary/10 border-primary text-primary' : 'border-border hover:border-primary hover:text-primary'}">${q.toLocaleString('en-IN')}</button>`).join('')}
+        <button type="button" data-qty="custom" class="px-3 py-1.5 text-xs font-medium rounded-md border transition-colors ${!presets.includes(productionQty) ? 'bg-primary/10 border-primary text-primary' : 'border-border hover:border-primary hover:text-primary'}">Custom</button>
+      </div>`;
+    }
+
+    function renderBomRowDesktop(comp: BOMComponent, idx: number): string {
+      return `<tr class="border-b border-border hidden sm:table-row" data-bom-row="${idx}">
+        <td class="py-2 px-1"><input type="text" data-field="name" data-idx="${idx}" value="${comp.name}" placeholder="Component name" class="${inputCls} text-sm" /></td>
+        <td class="py-2 px-1"><input type="text" data-field="partNumber" data-idx="${idx}" value="${comp.partNumber || ''}" placeholder="Part #" class="${inputCls} text-sm" /></td>
+        <td class="py-2 px-1"><input type="number" step="any" min="0" data-field="quantity" data-idx="${idx}" value="${comp.quantityPerUnit || ''}" placeholder="Qty" class="${inputCls} text-sm w-20" /></td>
+        <td class="py-2 px-1"><select data-field="uom" data-idx="${idx}" class="${selectCls} text-sm w-20">${uomOptions(comp.uom)}</select></td>
+        <td class="py-2 px-1"><input type="number" step="any" min="0" data-field="unitCost" data-idx="${idx}" value="${comp.unitCost || ''}" placeholder="₹" class="${inputCls} text-sm w-24" /></td>
+        <td class="py-2 px-1">
+          <div class="flex gap-1 items-center">
+            <select data-field="scrapMode" data-idx="${idx}" class="${selectCls} text-sm w-[70px]"><option value="scrap" ${comp.scrapYieldMode === 'scrap' ? 'selected' : ''}>Scrap</option><option value="yield" ${comp.scrapYieldMode === 'yield' ? 'selected' : ''}>Yield</option></select>
+            <input type="number" step="any" min="0" max="99.99" data-field="scrapPercent" data-idx="${idx}" value="${comp.scrapYieldPercent || ''}" placeholder="%" class="${inputCls} text-sm w-16" />
+          </div>
+        </td>
+        <td class="py-2 px-1 text-center"><button type="button" data-remove-bom="${idx}" class="${removeBtnCls}">✕</button></td>
+      </tr>`;
+    }
+
+    function renderBomRowMobile(comp: BOMComponent, idx: number): string {
+      return `<div class="sm:hidden bg-surface-card border border-border rounded-lg p-3 space-y-2" data-bom-card="${idx}">
+        <div class="flex items-center justify-between">
+          <span class="text-xs text-text-muted font-medium">Component ${idx + 1}</span>
+          <button type="button" data-remove-bom="${idx}" class="${removeBtnCls}">Remove</button>
+        </div>
+        <input type="text" data-field="name" data-idx="${idx}" value="${comp.name}" placeholder="Component name" class="${inputCls} text-sm" />
+        <input type="text" data-field="partNumber" data-idx="${idx}" value="${comp.partNumber || ''}" placeholder="Part number" class="${inputCls} text-sm" />
+        <div class="flex flex-col xs:flex-row gap-2">
+          <input type="number" step="any" min="0" data-field="quantity" data-idx="${idx}" value="${comp.quantityPerUnit || ''}" placeholder="Qty" class="${inputCls} text-sm flex-1" />
+          <select data-field="uom" data-idx="${idx}" class="${selectCls} text-sm flex-1">${uomOptions(comp.uom)}</select>
+        </div>
+        <input type="number" step="any" min="0" data-field="unitCost" data-idx="${idx}" value="${comp.unitCost || ''}" placeholder="Unit cost (₹)" class="${inputCls} text-sm" />
+        <div class="flex flex-col xs:flex-row gap-2">
+          <select data-field="scrapMode" data-idx="${idx}" class="${selectCls} text-sm flex-1"><option value="scrap" ${comp.scrapYieldMode === 'scrap' ? 'selected' : ''}>Scrap %</option><option value="yield" ${comp.scrapYieldMode === 'yield' ? 'selected' : ''}>Yield %</option></select>
+          <input type="number" step="any" min="0" max="99.99" data-field="scrapPercent" data-idx="${idx}" value="${comp.scrapYieldPercent || ''}" placeholder="%" class="${inputCls} text-sm flex-1" />
+        </div>
+      </div>`;
+    }
+
+
+
+    function render() {
+      const overheadMethodOpts = `<option value="per-unit">₹ Per Unit</option><option value="percentage">% of Base</option>`;
+      const overheadBaseOpts = `<option value="material">Material Cost</option><option value="labour">Labour Cost</option><option value="machine">Machine Cost</option><option value="direct-manufacturing">Total Direct Mfg Cost</option>`;
+      const pricingMethodOpts = `<option value="margin">Gross Margin %</option><option value="markup">Markup %</option>`;
+
+      app.innerHTML = `
+        <div class="max-w-4xl space-y-6">
+          <!-- Production Quantity -->
+          <div class="bg-surface-card border border-border rounded-xl p-5 sm:p-6">
+            <h2 class="heading-2-workspace mb-3">Production Quantity</h2>
+            <input id="prodQty" type="number" step="1" min="1" value="${productionQty}" placeholder="Enter production quantity" class="${inputCls}" />
+            ${qtyButtons()}
+          </div>
+
+          <!-- BOM Components -->
+          <div class="bg-surface-card border border-border rounded-xl p-5 sm:p-6">
+            <div class="flex items-center justify-between mb-3">
+              <h2 class="heading-2-workspace">BOM Components</h2>
+              <button type="button" id="addBomBtn" class="${addBtnCls}">+ Add Component</button>
+            </div>
+            <!-- Desktop Table -->
+            <div class="hidden sm:block overflow-x-auto">
+              <table class="w-full text-sm">
+                <thead>
+                  <tr class="border-b border-border text-text-muted text-xs uppercase">
+                    <th class="py-2 px-1 text-left font-medium">Name</th>
+                    <th class="py-2 px-1 text-left font-medium">Part #</th>
+                    <th class="py-2 px-1 text-left font-medium">Qty</th>
+                    <th class="py-2 px-1 text-left font-medium">UOM</th>
+                    <th class="py-2 px-1 text-left font-medium">Unit Cost</th>
+                    <th class="py-2 px-1 text-left font-medium">Scrap/Yield</th>
+                    <th class="py-2 px-1 text-center font-medium w-10"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${bomRows.map((r, i) => renderBomRowDesktop(r, i)).join('')}
+                </tbody>
+              </table>
+            </div>
+            <!-- Mobile Cards -->
+            <div class="sm:hidden space-y-3">
+              ${bomRows.map((r, i) => renderBomRowMobile(r, i)).join('')}
+              <button type="button" id="addBomBtnMobile" class="${addBtnCls} block w-full text-center py-2 border border-dashed border-border rounded-lg">+ Add Component</button>
+            </div>
+          </div>
+
+          <!-- Manufacturing Costs (collapsible) -->
+          <div>
+            ${collapsibleHeader('Manufacturing Costs', expandMfg, 'toggleMfg')}
+            <div class="${expandMfg ? '' : 'hidden'} mt-3 space-y-4 pl-1">
+              <!-- Labour -->
+              <div class="bg-surface border border-border rounded-lg p-4 space-y-3">
+                <h3 class="text-sm font-medium text-text">Labour</h3>
+                <div class="grid grid-cols-1 xs:grid-cols-2 gap-3">
+                  <div>
+                    <label class="block text-xs text-text-muted mb-1">Hours per Unit</label>
+                    <input id="labourHours" type="number" step="any" min="0" placeholder="e.g. 0.5" class="${inputCls} text-sm" />
+                  </div>
+                  <div>
+                    <label class="block text-xs text-text-muted mb-1">Rate per Hour (₹)</label>
+                    <input id="labourRate" type="number" step="any" min="0" placeholder="e.g. 250" class="${inputCls} text-sm" />
+                  </div>
+                </div>
+              </div>
+              <!-- Machine -->
+              <div class="bg-surface border border-border rounded-lg p-4 space-y-3">
+                <h3 class="text-sm font-medium text-text">Machine</h3>
+                <div class="grid grid-cols-1 xs:grid-cols-2 gap-3">
+                  <div>
+                    <label class="block text-xs text-text-muted mb-1">Hours per Unit</label>
+                    <input id="machineHours" type="number" step="any" min="0" placeholder="e.g. 0.25" class="${inputCls} text-sm" />
+                  </div>
+                  <div>
+                    <label class="block text-xs text-text-muted mb-1">Rate per Hour (₹)</label>
+                    <input id="machineRate" type="number" step="any" min="0" placeholder="e.g. 500" class="${inputCls} text-sm" />
+                  </div>
+                </div>
+              </div>
+              <!-- Outside Processing -->
+              <div class="bg-surface border border-border rounded-lg p-4 space-y-3">
+                <div class="flex items-center justify-between">
+                  <h3 class="text-sm font-medium text-text">Outside Processing</h3>
+                  <button type="button" id="addOutsideBtn" class="${addBtnCls}">+ Add</button>
+                </div>
+                <div id="outsideRows" class="space-y-2">
+                  ${outsideProcesses.map((p, i) => `<div class="flex flex-col xs:flex-row gap-2 items-start xs:items-center" data-outside="${i}">
+                    <input type="text" data-field="outsideName" data-idx="${i}" value="${p.name}" placeholder="Process name" class="${inputCls} text-sm flex-1" />
+                    <input type="number" step="any" min="0" data-field="outsideCost" data-idx="${i}" value="${p.costPerUnit || ''}" placeholder="₹/unit" class="${inputCls} text-sm w-full xs:w-28" />
+                    <button type="button" data-remove-outside="${i}" class="${removeBtnCls}">✕</button>
+                  </div>`).join('')}
+                </div>
+              </div>
+              <!-- Tooling -->
+              <div class="bg-surface border border-border rounded-lg p-4 space-y-3">
+                <h3 class="text-sm font-medium text-text">Tooling / Consumables</h3>
+                <div class="grid grid-cols-1 xs:grid-cols-2 gap-3">
+                  <div>
+                    <label class="block text-xs text-text-muted mb-1">Total Tooling Cost (₹)</label>
+                    <input id="toolingCost" type="number" step="any" min="0" placeholder="e.g. 50000" class="${inputCls} text-sm" />
+                  </div>
+                  <div>
+                    <label class="block text-xs text-text-muted mb-1">Amortization Qty</label>
+                    <input id="toolingAmortQty" type="number" step="1" min="1" placeholder="e.g. 10000" class="${inputCls} text-sm" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Overhead (collapsible) -->
+          <div>
+            ${collapsibleHeader('Overhead', expandOverhead, 'toggleOverhead')}
+            <div class="${expandOverhead ? '' : 'hidden'} mt-3 bg-surface border border-border rounded-lg p-4 space-y-3">
+              <div class="grid grid-cols-1 xs:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs text-text-muted mb-1">Method</label>
+                  <select id="overheadMethod" class="${selectCls} text-sm">${overheadMethodOpts}</select>
+                </div>
+                <div>
+                  <label class="block text-xs text-text-muted mb-1">Value</label>
+                  <input id="overheadValue" type="number" step="any" min="0" placeholder="₹/unit or %" class="${inputCls} text-sm" />
+                </div>
+              </div>
+              <div id="overheadBaseWrap">
+                <label class="block text-xs text-text-muted mb-1">Percentage Base</label>
+                <select id="overheadBase" class="${selectCls} text-sm">${overheadBaseOpts}</select>
+              </div>
+            </div>
+          </div>
+
+          <!-- Additional Costs (collapsible) -->
+          <div>
+            ${collapsibleHeader('Additional Costs', expandAdditional, 'toggleAdditional')}
+            <div class="${expandAdditional ? '' : 'hidden'} mt-3 bg-surface border border-border rounded-lg p-4 space-y-3">
+              <div id="additionalRows" class="space-y-2">
+                ${additionalCosts.map((c, i) => `<div class="flex flex-col xs:flex-row gap-2 items-start xs:items-center" data-additional="${i}">
+                  <input type="text" data-field="additionalName" data-idx="${i}" value="${c.name}" placeholder="Cost name" class="${inputCls} text-sm flex-1" />
+                  <input type="number" step="any" min="0" data-field="additionalCost" data-idx="${i}" value="${c.costPerUnit || ''}" placeholder="₹/unit" class="${inputCls} text-sm w-full xs:w-28" />
+                  <button type="button" data-remove-additional="${i}" class="${removeBtnCls}">✕</button>
+                </div>`).join('')}
+              </div>
+              <button type="button" id="addAdditionalBtn" class="${addBtnCls}">+ Add Cost</button>
+            </div>
+          </div>
+
+          <!-- Pricing (collapsible) -->
+          <div>
+            ${collapsibleHeader('Pricing', expandPricing, 'togglePricing')}
+            <div class="${expandPricing ? '' : 'hidden'} mt-3 bg-surface border border-border rounded-lg p-4 space-y-3">
+              <div class="grid grid-cols-1 xs:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs text-text-muted mb-1">Method</label>
+                  <select id="pricingMethod" class="${selectCls} text-sm">${pricingMethodOpts}</select>
+                </div>
+                <div>
+                  <label class="block text-xs text-text-muted mb-1">Percentage (%)</label>
+                  <input id="pricingPercent" type="number" step="any" min="0" max="99.99" placeholder="e.g. 20" class="${inputCls} text-sm" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Calculate Button -->
+          <button id="calcBtn" type="button" class="w-full mt-5 py-3 btn-text bg-primary hover:bg-primary-hover text-white rounded-lg transition-colors">Calculate BOM Cost</button>
+          <div id="errorMsg" class="mt-3 text-sm text-danger hidden"></div>
+
+          <!-- Result Card -->
+          <div id="resultCard" class="hidden">
+            <div class="bg-surface-card border border-border rounded-xl p-5 sm:p-6 result-fade-in">
+              <h2 class="heading-2-workspace mb-4">Results</h2>
+              <div id="resultContent"></div>
+              ${renderActionButtons()}
+            </div>
+          </div>
+        </div>
+      `;
+
+      bindEvents();
+      bindActionButtons(() => lastConfig);
+    }
+
+
+
+    function bindEvents() {
+      // Production quantity presets
+      app.querySelectorAll('[data-qty]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const val = (btn as HTMLElement).dataset.qty!;
+          if (val === 'custom') {
+            (document.getElementById('prodQty') as HTMLInputElement).focus();
+          } else {
+            productionQty = parseInt(val);
+            (document.getElementById('prodQty') as HTMLInputElement).value = String(productionQty);
+          }
+          // Update button highlights
+          app.querySelectorAll('[data-qty]').forEach(b => {
+            const bVal = (b as HTMLElement).dataset.qty!;
+            const isActive = bVal === String(productionQty) || (bVal === 'custom' && ![1,10,100,1000,10000].includes(productionQty));
+            b.className = `px-3 py-1.5 text-xs font-medium rounded-md border transition-colors ${isActive ? 'bg-primary/10 border-primary text-primary' : 'border-border hover:border-primary hover:text-primary'}`;
+          });
+        });
+      });
+
+      // Production qty input change
+      document.getElementById('prodQty')?.addEventListener('input', (e) => {
+        productionQty = parseInt((e.target as HTMLInputElement).value) || 0;
+      });
+
+      // Add BOM row
+      const addBom = () => {
+        saveBomState();
+        bomRows.push({ name: '', partNumber: '', description: '', quantityPerUnit: 1, uom: 'pcs', unitCost: 0, scrapYieldMode: 'scrap', scrapYieldPercent: 0 });
+        render();
+      };
+      document.getElementById('addBomBtn')?.addEventListener('click', addBom);
+      document.getElementById('addBomBtnMobile')?.addEventListener('click', addBom);
+
+      // Remove BOM row
+      app.querySelectorAll('[data-remove-bom]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const idx = parseInt((btn as HTMLElement).dataset.removeBom!);
+          if (bomRows.length > 1) {
+            saveBomState();
+            bomRows.splice(idx, 1);
+            render();
+          }
+        });
+      });
+
+      // Add/Remove outside processes
+      document.getElementById('addOutsideBtn')?.addEventListener('click', () => {
+        saveAllState();
+        outsideProcesses.push({ name: '', costPerUnit: 0 });
+        render();
+      });
+      app.querySelectorAll('[data-remove-outside]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const idx = parseInt((btn as HTMLElement).dataset.removeOutside!);
+          saveAllState();
+          outsideProcesses.splice(idx, 1);
+          render();
+        });
+      });
+
+      // Add/Remove additional costs
+      document.getElementById('addAdditionalBtn')?.addEventListener('click', () => {
+        saveAllState();
+        additionalCosts.push({ name: '', costPerUnit: 0 });
+        render();
+      });
+      app.querySelectorAll('[data-remove-additional]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const idx = parseInt((btn as HTMLElement).dataset.removeAdditional!);
+          saveAllState();
+          additionalCosts.splice(idx, 1);
+          render();
+        });
+      });
+
+      // Collapsible toggles
+      document.getElementById('toggleMfg')?.addEventListener('click', () => { saveAllState(); expandMfg = !expandMfg; render(); });
+      document.getElementById('toggleOverhead')?.addEventListener('click', () => { saveAllState(); expandOverhead = !expandOverhead; render(); });
+      document.getElementById('toggleAdditional')?.addEventListener('click', () => { saveAllState(); expandAdditional = !expandAdditional; render(); });
+      document.getElementById('togglePricing')?.addEventListener('click', () => { saveAllState(); expandPricing = !expandPricing; render(); });
+
+      // Overhead method toggle base visibility
+      document.getElementById('overheadMethod')?.addEventListener('change', () => {
+        const method = getSel('overheadMethod');
+        const baseWrap = document.getElementById('overheadBaseWrap');
+        if (baseWrap) baseWrap.style.display = method === 'percentage' ? '' : 'none';
+      });
+      // Initialize base visibility
+      const baseWrap = document.getElementById('overheadBaseWrap');
+      if (baseWrap) baseWrap.style.display = getSel('overheadMethod') === 'percentage' ? '' : 'none';
+
+      // Calculate button
+      document.getElementById('calcBtn')?.addEventListener('click', calculate);
+    }
+
+    function saveBomState() {
+      bomRows = bomRows.map((row, i) => {
+        const getName = (field: string) => {
+          const el = app.querySelector(`[data-field="${field}"][data-idx="${i}"]`) as HTMLInputElement | HTMLSelectElement | null;
+          return el?.value || '';
+        };
+        return {
+          name: getName('name') || row.name,
+          partNumber: getName('partNumber') || row.partNumber,
+          description: row.description || '',
+          quantityPerUnit: parseFloat(getName('quantity')) || row.quantityPerUnit,
+          uom: (getName('uom') || row.uom) as UOM,
+          unitCost: parseFloat(getName('unitCost')) || row.unitCost,
+          scrapYieldMode: (getName('scrapMode') || row.scrapYieldMode) as ScrapYieldMode,
+          scrapYieldPercent: parseFloat(getName('scrapPercent')) || row.scrapYieldPercent,
+        };
+      });
+    }
+
+    function saveAllState() {
+      saveBomState();
+      productionQty = getVal('prodQty') || productionQty;
+
+      // Save outside processes
+      outsideProcesses = outsideProcesses.map((p, i) => {
+        const nameEl = app.querySelector(`[data-field="outsideName"][data-idx="${i}"]`) as HTMLInputElement | null;
+        const costEl = app.querySelector(`[data-field="outsideCost"][data-idx="${i}"]`) as HTMLInputElement | null;
+        return {
+          name: nameEl?.value || p.name,
+          costPerUnit: parseFloat(costEl?.value || '') || p.costPerUnit,
+        };
+      });
+
+      // Save additional costs
+      additionalCosts = additionalCosts.map((c, i) => {
+        const nameEl = app.querySelector(`[data-field="additionalName"][data-idx="${i}"]`) as HTMLInputElement | null;
+        const costEl = app.querySelector(`[data-field="additionalCost"][data-idx="${i}"]`) as HTMLInputElement | null;
+        return {
+          name: nameEl?.value || c.name,
+          costPerUnit: parseFloat(costEl?.value || '') || c.costPerUnit,
+        };
+      });
+    }
+
+
+
+    function showError(msg: string) {
+      const el = document.getElementById('errorMsg')!;
+      el.textContent = msg;
+      el.classList.remove('hidden');
+    }
+
+    function hideError() {
+      document.getElementById('errorMsg')!.classList.add('hidden');
+    }
+
+    function resultRow(label: string, value: string, highlight?: boolean): string {
+      return `<div class="flex justify-between items-baseline gap-3 py-2 ${highlight ? 'border-b border-border' : ''}">
+        <span class="text-sm text-text-muted">${label}</span>
+        <span class="${highlight ? 'text-primary text-xl font-bold' : 'text-sm font-semibold text-text'}">${value}</span>
+      </div>`;
+    }
+
+    function breakdownBar(category: string, amount: number, pct: number): string {
+      return `<div class="py-1.5">
+        <div class="flex justify-between text-xs mb-1">
+          <span class="text-text-muted">${category}</span>
+          <span class="text-text font-medium">₹${formatCost(amount)} (${formatPercent(pct)})</span>
+        </div>
+        <div class="w-full h-2 bg-surface rounded-full overflow-hidden">
+          <div class="h-full bg-primary/70 rounded-full transition-all" style="width: ${Math.min(pct, 100)}%"></div>
+        </div>
+      </div>`;
+    }
+
+    function exportCsv(result: BOMCostResult) {
+      const headers = ['Component', 'Part Number', 'Description', 'Quantity', 'UOM', 'Unit Cost', 'Scrap %', 'Adjusted Quantity', 'Line Cost'];
+      const rows = result.lineResults.map(lr => [
+        lr.name,
+        lr.partNumber || '',
+        lr.description || '',
+        lr.quantityPerUnit,
+        lr.uom,
+        lr.unitCost,
+        lr.effectiveScrapPercent.toFixed(2),
+        lr.adjustedQuantity.toFixed(4),
+        lr.lineCost.toFixed(2),
+      ]);
+      const csv = [headers.join(','), ...rows.map(r => r.map(v => `"${v}"`).join(','))].join('\n');
+      const blob = new Blob([csv], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `bom-cost-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function calculate() {
+      hideError();
+      saveAllState();
+
+      // Build input
+      const input: BOMCostInput = {
+        productionQuantity: productionQty,
+        components: bomRows,
+      };
+
+      // Labour
+      const labourHours = getVal('labourHours');
+      const labourRate = getVal('labourRate');
+      if (labourHours > 0 && labourRate > 0) {
+        input.labour = { hoursPerUnit: labourHours, ratePerHour: labourRate };
+      }
+
+      // Machine
+      const machineHours = getVal('machineHours');
+      const machineRate = getVal('machineRate');
+      if (machineHours > 0 && machineRate > 0) {
+        input.machine = { hoursPerUnit: machineHours, ratePerHour: machineRate };
+      }
+
+      // Outside processes
+      if (outsideProcesses.length > 0) {
+        const validOp = outsideProcesses.filter(p => p.name.trim() !== '' && p.costPerUnit > 0);
+        if (validOp.length > 0) input.outsideProcesses = validOp;
+      }
+
+      // Tooling
+      const toolingCost = getVal('toolingCost');
+      const toolingAmortQty = getVal('toolingAmortQty');
+      if (toolingCost > 0 && toolingAmortQty > 0) {
+        input.tooling = { toolingCost, amortizationQuantity: toolingAmortQty };
+      }
+
+      // Overhead
+      const overheadValue = getVal('overheadValue');
+      if (overheadValue > 0) {
+        const method = getSel('overheadMethod') as OverheadMethod || 'per-unit';
+        const overhead: OverheadInput = { method, value: overheadValue };
+        if (method === 'percentage') {
+          overhead.base = (getSel('overheadBase') as OverheadBase) || 'material';
+        }
+        input.overhead = overhead;
+      }
+
+      // Additional costs
+      if (additionalCosts.length > 0) {
+        const validAc = additionalCosts.filter(c => c.name.trim() !== '' && c.costPerUnit > 0);
+        if (validAc.length > 0) input.additionalCosts = validAc;
+      }
+
+      // Pricing
+      const pricingPercent = getVal('pricingPercent');
+      if (pricingPercent > 0) {
+        const method = (getSel('pricingMethod') as PricingMethod) || 'margin';
+        input.pricing = { method, percent: pricingPercent };
+      }
+
+      // Validate
+      const err = validateBOMCostInput(input);
+      if (err) { showError(err.message); return; }
+
+      // Calculate
+      const result = calculateBOMCost(input);
+
+      // Display results
+      const resultCard = document.getElementById('resultCard')!;
+      const resultContent = document.getElementById('resultContent')!;
+
+      let html = '';
+
+      // Primary result
+      html += resultRow('Cost per Unit', `₹${formatCost(result.totalCostPerUnit)}`, true);
+      html += resultRow('Total Production Cost', `₹${formatCost(result.totalProductionCost)}`, false);
+      html += resultRow('Production Quantity', formatQuantity(result.productionQuantity), false);
+
+      // Material breakdown
+      html += `<div class="mt-4 pt-3 border-t border-border">
+        <p class="text-xs text-text-muted uppercase tracking-wide mb-2">Cost per Unit Breakdown</p>`;
+      html += resultRow('Material', `₹${formatCost(result.materialCostPerUnit)}`, false);
+      if (result.labourCostPerUnit > 0) html += resultRow('Labour', `₹${formatCost(result.labourCostPerUnit)}`, false);
+      if (result.machineCostPerUnit > 0) html += resultRow('Machine', `₹${formatCost(result.machineCostPerUnit)}`, false);
+      if (result.outsideProcessingCostPerUnit > 0) html += resultRow('Outside Processing', `₹${formatCost(result.outsideProcessingCostPerUnit)}`, false);
+      if (result.toolingCostPerUnit > 0) html += resultRow('Tooling', `₹${formatCost(result.toolingCostPerUnit)}`, false);
+      if (result.overheadCostPerUnit > 0) html += resultRow('Overhead', `₹${formatCost(result.overheadCostPerUnit)}`, false);
+      if (result.additionalCostPerUnit > 0) html += resultRow('Additional Costs', `₹${formatCost(result.additionalCostPerUnit)}`, false);
+      html += `</div>`;
+
+      // Percentage breakdown bars
+      if (result.breakdown.length > 0) {
+        html += `<div class="mt-4 pt-3 border-t border-border">
+          <p class="text-xs text-text-muted uppercase tracking-wide mb-2">Cost Distribution</p>`;
+        result.breakdown.forEach(b => { html += breakdownBar(b.category, b.amount, b.percentage); });
+        html += `</div>`;
+      }
+
+      // Pricing
+      if (result.pricing) {
+        html += `<div class="mt-4 pt-3 border-t border-border">
+          <p class="text-xs text-text-muted uppercase tracking-wide mb-2">Pricing (${result.pricing.method === 'margin' ? 'Gross Margin' : 'Markup'} ${formatPercent(result.pricing.percent)})</p>`;
+        html += resultRow('Selling Price / Unit', `₹${formatCost(result.pricing.sellingPricePerUnit)}`, true);
+        html += resultRow('Total Sales Value', `₹${formatCost(result.pricing.totalSalesValue)}`, false);
+        html += resultRow('Gross Profit / Unit', `₹${formatCost(result.pricing.grossProfitPerUnit)}`, false);
+        html += resultRow('Total Gross Profit', `₹${formatCost(result.pricing.totalGrossProfit)}`, false);
+        html += `</div>`;
+      }
+
+      // CSV Export button
+      html += `<div class="mt-4 pt-3 border-t border-border">
+        <button type="button" id="exportCsvBtn" class="text-sm font-medium text-primary hover:text-primary-hover transition-colors flex items-center gap-1.5">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Export BOM as CSV
+        </button>
+      </div>`;
+
+      resultContent.innerHTML = html;
+      resultCard.classList.remove('hidden');
+
+      // Bind CSV export
+      document.getElementById('exportCsvBtn')?.addEventListener('click', () => exportCsv(result));
+
+      // Build config for action buttons
+      const inputsSummary = [
+        { label: 'Production Quantity', value: formatQuantity(result.productionQuantity) },
+        { label: 'BOM Components', value: `${result.lineResults.length} items` },
+        { label: 'Material Cost/Unit', value: `₹${formatCost(result.materialCostPerUnit)}` },
+      ];
+      if (result.labourCostPerUnit > 0) inputsSummary.push({ label: 'Labour Cost/Unit', value: `₹${formatCost(result.labourCostPerUnit)}` });
+      if (result.machineCostPerUnit > 0) inputsSummary.push({ label: 'Machine Cost/Unit', value: `₹${formatCost(result.machineCostPerUnit)}` });
+
+      const resultsSummary = [
+        { label: 'Cost per Unit', value: `₹${formatCost(result.totalCostPerUnit)}` },
+        { label: 'Total Production Cost', value: `₹${formatCost(result.totalProductionCost)}` },
+      ];
+      if (result.pricing) {
+        resultsSummary.push({ label: 'Selling Price/Unit', value: `₹${formatCost(result.pricing.sellingPricePerUnit)}` });
+        resultsSummary.push({ label: 'Gross Profit/Unit', value: `₹${formatCost(result.pricing.grossProfitPerUnit)}` });
+      }
+
+      lastConfig = {
+        calculatorName: 'BOM Cost Calculator',
+        calculatorSlug: 'bom-cost-calculator',
+        inputs: inputsSummary,
+        results: resultsSummary,
+        formula: 'Total Cost = Material + Labour + Machine + Outside Processing + Tooling + Overhead + Additional Costs',
+      };
+
+      showRfqCta();
+    }
+
+    render();
+  </script>
+
+</Layout>

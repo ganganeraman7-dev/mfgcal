@@ -1,0 +1,27 @@
+globalThis.process??={},globalThis.process.env??={};var e=60,t=e,n=document.getElementById(`refresh-timer`);function r(e){return e.includes(`Start Product Development`)||e.includes(`Start`)&&e.includes(`Review`)?`Start Review`:e.includes(`Manage Reviews`)?`Manage Reviews`:e.includes(`Consolidation`)?`Consolidate Reviews`:e.includes(`Prepare Pricing`)?`Prepare Pricing`:e.includes(`Management Approval`)?`Approve`:e.includes(`Generate Quotation`)?`Generate Quote`:e.includes(`Record Customer`)?`Record Decision`:e.includes(`Review`)?`Continue Review`:e.length>20?e.slice(0,18)+`…`:e}function i(e){return e===null?{text:`—`,cls:`text-text-muted`}:e<-1?{text:`🔴 ${Math.abs(e)}d Overdue`,cls:`text-red-400`}:e===-1?{text:`🔴 1d Overdue`,cls:`text-red-400`}:e===0?{text:`🟡 Due Today`,cls:`text-yellow-400`}:e===1?{text:`🟢 1d Left`,cls:`text-green-400`}:{text:`🟢 ${e}d Left`,cls:`text-green-400`}}function a(e){let t=r(e.action_required);return t.includes(`Start`)?`▶ Start`:t.includes(`Continue`)?`▶ Continue`:t.includes(`Review`)||t.includes(`Manage`)?`Review`:t.includes(`Approve`)?`Approve`:t.includes(`Consolidate`)?`Consolidate`:`▶ Continue`}var o={critical:`bg-red-500/20 text-red-300`,high:`bg-orange-500/15 text-orange-400`,medium:`bg-blue-500/15 text-blue-400`,low:`bg-gray-500/15 text-gray-400`};async function s(){try{let e=await fetch(`/workspace/api/queue`);if(!e.ok)return;let t=await e.json(),s=document.querySelector(`h1 + p`);s&&t.deptLabel&&(s.textContent=`${t.deptLabel} · ${t.totalCount} actionable item${t.totalCount===1?``:`s`}`);let c=document.querySelector(`.flex.items-center.gap-3.text-xs`);if(c){let e=c.querySelector(`.bg-red-500\\/15`);if(t.overdueCount>0)if(e)e.textContent=`${t.overdueCount} Overdue`;else{let e=document.createElement(`span`);e.className=`px-2.5 py-1 bg-red-500/15 text-red-400 rounded-full font-medium`,e.textContent=`${t.overdueCount} Overdue`,c.insertBefore(e,n)}else e&&e.remove()}let l=document.querySelector(`[data-paginated-table="queue"]`);if(l&&t.items.length>0)l.innerHTML=t.items.map((e,t)=>{let n=i(e.remaining_days),s=a(e),c=o[e.priority]||o.medium;return`<tr data-paginated-row class="hover:bg-surface/60 transition-colors ${t>0?`border-t border-border/50`:``}" style="height: 58px;">
+              <td class="px-4 py-3"><span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase leading-none ${c}">${e.priority}</span></td>
+              <td class="px-4 py-3"><a href="/workspace/rfqs/${e.id}/" class="font-medium text-primary hover:underline text-sm leading-tight block">${e.rfq_number}</a><span class="text-xs text-text-muted leading-tight block mt-0.5">${e.part_name||`—`}</span></td>
+              <td class="px-4 py-3 text-text-muted text-sm">${e.customer_name||`—`}</td>
+              <td class="px-4 py-3"><span class="text-sm font-medium text-text">${r(e.action_required)}</span></td>
+              <td class="px-4 py-3 text-right"><span class="text-sm font-medium text-text">${e.days_in_department}<span class="text-text-muted font-normal ml-0.5">d</span></span></td>
+              <td class="px-4 py-3"><span class="text-sm font-medium whitespace-nowrap ${n.cls}">${n.text}</span></td>
+              <td class="px-4 py-3 text-center"><a href="/workspace/rfqs/${e.id}/" class="inline-flex items-center px-3 py-1.5 bg-primary/10 text-primary hover:bg-primary/20 rounded-md text-xs font-medium transition-colors">${s}</a></td>
+            </tr>`}).join(``),window.dispatchEvent(new CustomEvent(`queue-data-updated`));else if(l&&t.items.length===0){let e=l.closest(`.bg-surface-card`);e&&(e.outerHTML=`<div class="bg-surface-card border border-border rounded-xl p-12 text-center"><p class="text-lg font-medium text-text">🎉 All caught up!</p><p class="text-sm text-text-muted mt-2">No RFQs require action right now.</p></div>`)}let u=document.querySelector(`.lg\\:hidden.space-y-2`);u&&t.items.length>0&&(u.innerHTML=t.items.map(e=>{let t=i(e.remaining_days),n=a(e),s=o[e.priority]||o.medium;return`<a href="/workspace/rfqs/${e.id}/" class="block bg-surface-card border border-border rounded-xl p-4 hover:border-primary/30 transition-colors">
+              <div class="flex items-start justify-between gap-3">
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center gap-2">
+                    <span class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${s}">${e.priority}</span>
+                    <span class="text-sm font-medium text-primary">${e.rfq_number}</span>
+                  </div>
+                  <p class="text-xs text-text-muted mt-1">${e.part_name||`—`} · ${e.customer_name||`—`}</p>
+                </div>
+                <span class="text-xs font-medium whitespace-nowrap shrink-0 ${t.cls}">${t.text}</span>
+              </div>
+              <div class="flex items-center justify-between mt-3 pt-2 border-t border-border/50">
+                <span class="text-xs font-medium text-text">${r(e.action_required)}</span>
+                <div class="flex items-center gap-3 text-xs text-text-muted">
+                  <span>${e.days_in_department}d in dept</span>
+                  <span class="px-2.5 py-1 bg-primary/10 text-primary rounded-md text-[11px] font-medium">${n}</span>
+                </div>
+              </div>
+            </a>`}).join(``))}catch{}}setInterval(()=>{t--,n&&(n.textContent=`Auto-refresh in ${t}s`),t<=0&&(t=e,s())},1e3);

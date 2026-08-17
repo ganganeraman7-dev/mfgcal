@@ -122,6 +122,10 @@ export interface ProjectTemplateMilestone {
   notify_assignee: number; // 0 or 1
   reminder_before_due_days: number | null;
   escalation_after_due_days: number | null;
+  // Phase 9.1: Approval & Evidence config (frozen at template level)
+  requires_approval: number; // 0 or 1
+  approval_department_id: string | null;
+  evidence_config: string | null; // JSON string — parsed by activity-evidence-service
   created_by: string;
   updated_by: string;
   created_at: string;
@@ -144,6 +148,10 @@ export interface CreateMilestoneInput {
   notify_assignee?: boolean;
   reminder_before_due_days?: number | null;
   escalation_after_due_days?: number | null;
+  // Phase 9.4: Approval & Evidence configuration
+  requires_approval?: boolean;
+  approval_department_id?: string | null;
+  evidence_config?: string | null; // JSON string: { version: 1, requirements: [...] }
 }
 
 /** Input for updating an existing milestone template */
@@ -162,6 +170,10 @@ export interface UpdateMilestoneInput {
   notify_assignee?: boolean;
   reminder_before_due_days?: number | null;
   escalation_after_due_days?: number | null;
+  // Phase 9.4: Approval & Evidence configuration
+  requires_approval?: boolean;
+  approval_department_id?: string | null;
+  evidence_config?: string | null; // JSON string: { version: 1, requirements: [...] }
 }
 
 /** Filter and pagination options for listing milestones */

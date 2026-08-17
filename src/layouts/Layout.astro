@@ -85,13 +85,42 @@ const navLinks = [
         document.head.appendChild(s);
       });
     </script>
+    <!-- Google AdSense – deferred to avoid competing with critical CSS/font downloads -->
+    <script is:inline>
+      window.addEventListener('load', function() {
+        var a = document.createElement('script');
+        a.async = true;
+        a.src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6936003825146240';
+        a.crossOrigin = 'anonymous';
+        a.onload = function() {
+          try {
+            var ads = document.querySelectorAll('ins.adsbygoogle');
+            for (var i = 0; i < ads.length; i++) {
+              (window.adsbygoogle = window.adsbygoogle || []).push({});
+            }
+          } catch(e) {}
+          // Collapse unfilled ad containers after 5s to avoid empty space
+          setTimeout(function() {
+            var containers = document.querySelectorAll('.adsbygoogle-container');
+            for (var i = 0; i < containers.length; i++) {
+              var ins = containers[i].querySelector('ins.adsbygoogle');
+              if (ins && (!ins.dataset.adStatus || ins.dataset.adStatus === 'unfilled')) {
+                containers[i].style.minHeight = '0';
+                containers[i].style.transition = 'min-height 0.3s ease';
+              }
+            }
+          }, 5000);
+        };
+        document.head.appendChild(a);
+      });
+    </script>
   </head>
   <body class="bg-surface text-text font-sans antialiased min-h-screen flex flex-col">
     <header class="border-b border-border sticky top-0 z-50 bg-surface/80 backdrop-blur-md">
       <nav class="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between">
         <a href="/" class="flex items-center gap-2 hover:opacity-80 transition-opacity">
-          <img src="/MfgCal-logo2.svg" alt="MfgCal" class="h-10 w-auto logo-dark" />
-          <img src="/MfgCal-logo1.svg" alt="MfgCal" class="h-10 w-auto logo-light hidden" />
+          <img src="/MfgCal-logo2.svg" alt="MfgCal" class="h-10 w-auto logo-dark" width="195" height="40" />
+          <img src="/MfgCal-logo1.svg" alt="MfgCal" class="h-10 w-auto logo-light hidden" width="195" height="40" />
         </a>
         <div class="flex items-center gap-6">
           <ul class="hidden sm:flex items-center gap-4 text-sm">
@@ -117,6 +146,16 @@ const navLinks = [
       </div>
     </header>
 
+    <!-- Ad space reservation: prevents CLS from AdSense Auto Ads injecting content post-render -->
+    <div class="adsbygoogle-container max-w-6xl mx-auto px-4 mt-2" style="min-height:90px;overflow:hidden;">
+      <ins class="adsbygoogle"
+        style="display:block;min-height:90px"
+        data-ad-client="ca-pub-6936003825146240"
+        data-ad-slot="auto"
+        data-ad-format="auto"
+        data-full-width-responsive="true"></ins>
+    </div>
+
     {breadcrumbs && breadcrumbs.length > 0 && (
       <nav aria-label="Breadcrumb" class="max-w-6xl mx-auto px-4 py-3 breadcrumb-text">
         <ol class="flex items-center gap-1">
@@ -135,6 +174,16 @@ const navLinks = [
         <slot />
       </ErrorBoundary>
     </main>
+
+    <!-- Ad space reservation: prevents CLS from AdSense Auto Ads injecting before footer -->
+    <div class="adsbygoogle-container max-w-6xl mx-auto px-4 mb-2" style="min-height:250px;overflow:hidden;">
+      <ins class="adsbygoogle"
+        style="display:block;min-height:250px"
+        data-ad-client="ca-pub-6936003825146240"
+        data-ad-slot="auto"
+        data-ad-format="rectangle"
+        data-full-width-responsive="true"></ins>
+    </div>
 
     <footer class="border-t border-border py-10">
       <div class="max-w-6xl mx-auto px-4 grid sm:grid-cols-2 lg:grid-cols-4 gap-8 text-sm">

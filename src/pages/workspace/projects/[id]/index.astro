@@ -10,6 +10,11 @@ import { getProjectDocumentCount, getActivityDocumentCounts } from '../../../../
 import { getProjectCommentCount } from '../../../../lib/project-instance/comments-service';
 import { getProgressTrend, getVelocityMetrics } from '../../../../lib/project-instance/project-dashboard-service';
 import type { ProgressTrendPoint, VelocityMetrics } from '../../../../lib/project-instance/project-dashboard-service';
+import { getEvidenceStatusBatch } from '../../../../lib/project-instance/activity-evidence-service';
+import type { EvidenceStatus } from '../../../../lib/project-instance/activity-evidence-service';
+import { getApprovalStatusBatch } from '../../../../lib/project-instance/activity-approval-service';
+import type { ApprovalStatusInfo } from '../../../../lib/project-instance/activity-approval-service';
+import { isOwnerOrAdmin } from '../../../../lib/rbac';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
@@ -18,43 +23,73 @@ if (!can('projects', 'view')) return Astro.redirect('/workspace/403/');
 const db = env.DB;
 const projectId = Astro.params.id!;
 
-// Load project detail with all KPI/progress/milestone data
+// ═══════════════════════════════════════════════════════════════════════════════
+// PHASE 10.6 OPTIMIZED DATA LOADING
+// Strategy: Load project detail first (needed for planning detection),
+// then execute ALL remaining operations in a SINGLE parallel batch.
+// Before: 7 sequential stages (~24 queries)
+// After: 2 stages (~8-10 unique queries), most batched/parallel
+// ═══════════════════════════════════════════════════════════════════════════════
+
+// ─── STAGE 1: Project detail (optimized: 1 project query + 1 batch of 7) ─────
 const result = await getProjectDetail(db, user.company_id, projectId);
 if (!result.success || !result.data) return Astro.redirect('/workspace/projects/');
 
 const detail: ProjectDetailData = result.data;
-const { project, kpi, schedule_variance, progress, milestones, template_name, calendar_name, customer, rfqs } = detail;
+const { project, kpi, schedule_variance, progress, milestones, template_name, calendar_name, customer, rfqs, risk_summary, readiness_summary } = detail;
 
 // ─── Planning Workspace Detection ─────────────────────────────────────────────
 const isPlanning = project.status === 'planning';
 const hasWonRfq = rfqs.some(r => r.status === 'won');
 const canStartExecution = isPlanning && hasWonRfq && project.source_template_id;
 
-// ─── Load Activities for Grid ─────────────────────────────────────────────────
-const activitiesResult = await listActivities(db, user.company_id, { project_id: projectId, per_page: 50 });
+// ─── STAGE 2: ALL remaining data in PARALLEL (no sequential waterfall) ────────
+// These operations are ALL independent of each other.
+const [
+  activitiesResult,
+  summaryResult,
+  projectDocCount,
+  projectCommentCount,
+  progressTrendResult,
+  velocityResult,
+  depsResult,
+] = await Promise.all([
+  // Activities grid
+  listActivities(db, user.company_id, { project_id: projectId, per_page: 50 }),
+  // Activity summary counts
+  getActivitiesSummary(db, user.company_id, projectId),
+  // Document count
+  getProjectDocumentCount(db, user.company_id, projectId),
+  // Comment count
+  getProjectCommentCount(db, user.company_id, projectId),
+  // Progress trend (skip for planning projects)
+  !isPlanning ? getProgressTrend(db, user.company_id, projectId) : Promise.resolve({ success: true, data: [] as ProgressTrendPoint[] }),
+  // Velocity metrics (skip for planning projects)
+  !isPlanning ? getVelocityMetrics(db, user.company_id, projectId) : Promise.resolve({ success: true, data: { completed_last_7_days: 0, completed_last_14_days: 0, completed_last_30_days: 0, average_per_week: 0, estimated_weeks_remaining: null, tasks_remaining: 0 } as VelocityMetrics }),
+  // Dependencies for Gantt
+  db.prepare(`SELECT predecessor_task_id, successor_task_id, dependency_type FROM project_task_dependencies WHERE project_id = ? AND company_id = ?`).bind(projectId, user.company_id).all(),
+]);
+
 const activities: ActivityTask[] = activitiesResult.success ? activitiesResult.data!.items : [];
 const activitiesPagination = activitiesResult.success ? activitiesResult.data! : { total: 0, page: 1, per_page: 50, total_pages: 0 };
-
-const summaryResult = await getActivitiesSummary(db, user.company_id, projectId);
 const activitySummary = summaryResult.success ? summaryResult.data! : null;
-
-// ─── Load Document & Comment Counts (Phase 7.3) ──────────────────────────────
-const projectDocCount = await getProjectDocumentCount(db, user.company_id, projectId);
-const projectCommentCount = await getProjectCommentCount(db, user.company_id, projectId);
-
-// ─── Load Progress Trend & Velocity (for Overview charts) ─────────────────────
-const [progressTrendResult, velocityResult] = await Promise.all([
-  !isPlanning ? getProgressTrend(db, user.company_id, projectId) : Promise.resolve({ success: true, data: [] as ProgressTrendPoint[] }),
-  !isPlanning ? getVelocityMetrics(db, user.company_id, projectId) : Promise.resolve({ success: true, data: { completed_last_7_days: 0, completed_last_14_days: 0, completed_last_30_days: 0, average_per_week: 0, estimated_weeks_remaining: null, tasks_remaining: 0 } as VelocityMetrics }),
-]);
 const progressTrend: ProgressTrendPoint[] = progressTrendResult.success && progressTrendResult.data ? progressTrendResult.data : [];
 const velocity: VelocityMetrics = velocityResult.success && velocityResult.data ? velocityResult.data : { completed_last_7_days: 0, completed_last_14_days: 0, completed_last_30_days: 0, average_per_week: 0, estimated_weeks_remaining: null, tasks_remaining: 0 };
+const ganttDeps: Array<{predecessor_task_id: string, successor_task_id: string, dependency_type: string}> = (depsResult?.results || []) as any;
 
-// Get activity document counts (batch)
+// ─── STAGE 3: Activity-dependent batch lookups (parallel, after activities load)
 const activityIds = activities.map(a => a.id);
-const activityDocCounts = activityIds.length > 0
-  ? await getActivityDocumentCounts(db, user.company_id, activityIds)
-  : {};
+const [activityDocCounts, evidenceStatusMap, approvalStatusMap] = await Promise.all([
+  activityIds.length > 0 ? getActivityDocumentCounts(db, user.company_id, activityIds) : Promise.resolve({} as Record<string, number>),
+  activityIds.length > 0 ? getEvidenceStatusBatch(db, user.company_id, activityIds) : Promise.resolve(new Map<string, EvidenceStatus>()),
+  activityIds.length > 0 ? getApprovalStatusBatch(db, user.company_id, activityIds) : Promise.resolve(new Map<string, ApprovalStatusInfo>()),
+]);
+
+// Serialize Maps to plain objects for client-side use
+const evidenceStatus: Record<string, EvidenceStatus> = {};
+evidenceStatusMap.forEach((v, k) => { evidenceStatus[k] = v; });
+const approvalStatus: Record<string, ApprovalStatusInfo> = {};
+approvalStatusMap.forEach((v, k) => { approvalStatus[k] = v; });
 
 const canEdit = can('projects', 'edit');
 const canDelete = can('projects', 'delete');
@@ -293,6 +328,10 @@ function statusLabel(s: string): string {
           <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
           Team
         </button>
+        <button role="tab" aria-selected="false" aria-controls="tab-panel-readiness" id="tab-readiness" data-tab="readiness" class="project-tab flex items-center gap-1.5 px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 border-transparent text-text-muted hover:text-text transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 rounded-t">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+          Readiness
+        </button>
       </nav>
     </div>
 
@@ -350,6 +389,46 @@ function statusLabel(s: string): string {
           <p class="text-xs text-text-muted mt-1">{kpi.days_to_deadline !== null ? (kpi.days_to_deadline >= 0 ? 'days left' : 'days overdue') : 'no deadline'}</p>
         </div>
       </div>
+
+      {/* ─── Phase 12E: Risk & Readiness Context ────────────────────────────── */}
+      {(risk_summary?.is_at_risk || (readiness_summary && readiness_summary.not_ready_milestones > 0)) && (
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {risk_summary?.is_at_risk && (
+            <div class:list={["border rounded-xl p-4", risk_summary.overall_risk_level === 'critical' ? 'bg-red-500/5 border-red-500/30' : risk_summary.overall_risk_level === 'high' ? 'bg-orange-500/5 border-orange-500/30' : 'bg-yellow-500/5 border-yellow-500/30']}>
+              <div class="flex items-center gap-2 mb-2">
+                <svg class:list={["w-4 h-4", risk_summary.overall_risk_level === 'critical' ? 'text-red-400' : risk_summary.overall_risk_level === 'high' ? 'text-orange-400' : 'text-yellow-400']} fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+                <span class="text-xs font-semibold uppercase tracking-wider">Risk: {risk_summary.overall_risk_level}</span>
+              </div>
+              <p class="text-sm text-text-muted">{risk_summary.total_active_risks} active risk{risk_summary.total_active_risks !== 1 ? 's' : ''}</p>
+              <div class="mt-2 flex flex-wrap gap-2 text-xs">
+                {risk_summary.task_risk_count > 0 && <span class="px-2 py-0.5 rounded-full bg-surface-elevated">{risk_summary.task_risk_count} task</span>}
+                {risk_summary.dependency_risk_count > 0 && <span class="px-2 py-0.5 rounded-full bg-surface-elevated">{risk_summary.dependency_risk_count} dependency</span>}
+                {risk_summary.milestone_risk_count > 0 && <span class="px-2 py-0.5 rounded-full bg-surface-elevated">{risk_summary.milestone_risk_count} milestone</span>}
+              </div>
+              {risk_summary.primary_risk_drivers.length > 0 && (
+                <p class="text-xs text-text-muted mt-2 truncate" title={risk_summary.primary_risk_drivers[0].reason}>
+                  Top risk: {risk_summary.primary_risk_drivers[0].reason}
+                </p>
+              )}
+            </div>
+          )}
+          {readiness_summary && readiness_summary.not_ready_milestones > 0 && (
+            <div class="bg-amber-500/5 border border-amber-500/20 rounded-xl p-4">
+              <div class="flex items-center gap-2 mb-2">
+                <svg class="w-4 h-4 text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                <span class="text-xs font-semibold uppercase tracking-wider">Readiness: {readiness_summary.overall_readiness_percent}%</span>
+              </div>
+              <p class="text-sm text-text-muted">{readiness_summary.not_ready_milestones} milestone{readiness_summary.not_ready_milestones !== 1 ? 's' : ''} not ready</p>
+              <div class="mt-2 flex flex-wrap gap-2 text-xs">
+                <span class="px-2 py-0.5 rounded-full bg-surface-elevated">{readiness_summary.ready_milestones}/{readiness_summary.total_milestones} ready</span>
+                {readiness_summary.milestones.filter(m => !m.is_ready).slice(0, 2).map(m => (
+                  <span class="px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300">{m.milestone_name}: {m.readiness_percent}%</span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       <!-- ─── Main Content: Two columns on desktop ─────────────────────────── -->
       <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -790,6 +869,7 @@ function statusLabel(s: string): string {
                 <span>{activitySummary.total} total</span>
                 <span class="text-success">{activitySummary.by_status.completed} done</span>
                 <span class="text-blue-400">{activitySummary.by_status.in_progress} active</span>
+                {(activitySummary.by_status as any).submitted > 0 && <span class="text-amber-400">{(activitySummary.by_status as any).submitted} submitted</span>}
                 {activitySummary.overdue > 0 && <span class="text-danger">{activitySummary.overdue} overdue</span>}
                 {activitySummary.critical > 0 && <span class="text-warning">{activitySummary.critical} critical</span>}
               </div>
@@ -812,6 +892,7 @@ function statusLabel(s: string): string {
               <option value="">All Statuses</option>
               <option value="not_started">Not Started</option>
               <option value="in_progress">In Progress</option>
+              <option value="submitted">Submitted</option>
               <option value="completed">Completed</option>
               <option value="blocked">Blocked</option>
               <option value="skipped">Skipped</option>
@@ -837,6 +918,8 @@ function statusLabel(s: string): string {
                   <th class="px-3 py-3 font-medium" style="min-width:180px">Activity</th>
                   <th class="px-3 py-3 font-medium w-[90px]">Status</th>
                   <th class="px-2 py-3 font-medium w-[72px] text-center">Progress</th>
+                  <th class="px-2 py-3 font-medium w-[60px] text-center col-evidence">Evidence</th>
+                  <th class="px-2 py-3 font-medium w-[60px] text-center col-approval">Approval</th>
                   <th class="px-3 py-3 font-medium w-[150px] col-department">Department</th>
                   <th class="px-3 py-3 font-medium w-[130px] col-assigned">Assigned To</th>
                   <th class="px-3 py-3 font-medium w-[90px] col-date">Start</th>
@@ -883,6 +966,7 @@ function statusLabel(s: string): string {
                           "text-xs px-2 py-0.5 rounded-full font-medium whitespace-nowrap",
                           activity.status === 'completed' && 'bg-success/10 text-success',
                           activity.status === 'in_progress' && 'bg-blue-500/10 text-blue-400',
+                          activity.status === 'submitted' && 'bg-amber-500/10 text-amber-400',
                           activity.status === 'not_started' && 'bg-surface-elevated text-text-muted',
                           activity.status === 'blocked' && 'bg-danger/10 text-danger',
                           activity.status === 'skipped' && 'bg-surface-elevated text-text-muted',
@@ -897,6 +981,26 @@ function statusLabel(s: string): string {
                           </div>
                           <span class="text-[11px] text-text-muted w-7 text-right">{activity.progress_percentage}%</span>
                         </div>
+                      </td>
+                      <td class="px-2 py-2.5 text-center col-evidence">
+                        {(() => {
+                          const ev = evidenceStatus[activity.id];
+                          if (!ev) return <span class="text-xs text-text-muted">—</span>;
+                          if (ev.is_complete) return <span class="text-xs text-success" title={`Evidence: ${ev.required_satisfied}/${ev.required_total} Complete`}>✓</span>;
+                          return <span class="text-xs text-warning" title={`Evidence: ${ev.required_satisfied}/${ev.required_total} Missing`}>⚠</span>;
+                        })()}
+                      </td>
+                      <td class="px-2 py-2.5 text-center col-approval">
+                        {(() => {
+                          const task = activity as any;
+                          if (!task.requires_approval) return <span class="text-xs text-text-muted">—</span>;
+                          const ap = approvalStatus[activity.id];
+                          if (!ap) return <span class="text-xs text-text-muted">⏳</span>;
+                          if (ap.current_status === 'approved') return <span class="text-xs text-success" title="Approved">✓</span>;
+                          if (ap.current_status === 'rejected') return <span class="text-xs text-danger" title="Rejected">✗</span>;
+                          if (ap.current_status === 'pending') return <span class="text-xs text-amber-400" title="Pending Approval">⏳</span>;
+                          return <span class="text-xs text-text-muted">—</span>;
+                        })()}
                       </td>
                       <td class="px-3 py-2.5 text-xs text-text-muted col-department">
                         <span class="truncate block" title={activity.assigned_department ? activity.assigned_department.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase()) : ''}>
@@ -978,6 +1082,9 @@ function statusLabel(s: string): string {
               <span class="text-warning">★</span> Critical
             </button>
             <button id="gantt-goto-today" class="px-2.5 py-1 text-xs border border-border rounded-lg hover:bg-surface-elevated transition-colors" title="Scroll to Today">Today</button>
+            <button id="gantt-toggle-baseline" class="px-2.5 py-1 text-xs border border-border rounded-lg hover:bg-surface-elevated transition-colors inline-flex items-center gap-1" title="Toggle Baseline Display" style={project.has_baseline !== 1 ? 'display:none' : ''}>
+              <span class="w-3 h-0.5 bg-text-muted/60 inline-block rounded-full"></span> Baseline
+            </button>
             {canEdit && (
               <button id="gantt-recalculate" class="px-2.5 py-1 text-xs bg-primary/10 text-primary border border-primary/30 rounded-lg hover:bg-primary/20 transition-colors inline-flex items-center gap-1" title="Recalculate Schedule">
                 <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
@@ -988,6 +1095,7 @@ function statusLabel(s: string): string {
         </div>
 
         <!-- Gantt Chart Container -->
+        <script type="application/json" id="gantt-deps-data" set:html={JSON.stringify(ganttDeps)}></script>
         <div class="relative overflow-hidden" id="gantt-container" style="min-height: 300px;">
           <div class="absolute left-0 top-0 bottom-0 w-[200px] bg-surface-card border-r border-border z-10 overflow-y-auto" id="gantt-labels">
             <div class="h-8 border-b border-border bg-surface-elevated/50 flex items-center px-3">
@@ -995,9 +1103,13 @@ function statusLabel(s: string): string {
             </div>
             <div id="gantt-label-rows">
               {activities.filter(a => a.planned_start && a.planned_finish).map((activity: ActivityTask) => (
-                <div class:list={["h-7 flex items-center px-3 border-b border-border/30 text-xs truncate", activity.is_critical === 1 ? 'font-medium' : 'text-text-muted']} title={activity.task_name}>
-                  {activity.is_milestone === 1 && <span class="text-primary mr-1">◆</span>}
+                <div class:list={["h-7 flex items-center px-3 border-b border-border/30 text-xs", activity.is_critical === 1 ? 'font-medium' : 'text-text-muted']} title={activity.task_name}>
+                  {activity.is_milestone === 1 && <span class="text-primary mr-1" aria-label="Milestone">◆</span>}
+                  {(activity as any).schedule_mode === 'manual' && <span class="text-amber-400 mr-1 flex-shrink-0" title="Manual schedule" aria-label="Manual schedule">⊙</span>}
+                  {(activity as any).constraint_conflict_status === 'conflict' && <span class="text-danger mr-1 flex-shrink-0" title="Scheduling conflict" aria-label="Scheduling conflict">▲</span>}
+                  {(activity as any).constraint_conflict_status === 'warning' && <span class="text-warning mr-1 flex-shrink-0" title="Scheduling warning" aria-label="Scheduling warning">△</span>}
                   <span class="truncate">{activity.task_name}</span>
+                  {(activity as any).constraint_type && (activity as any).constraint_type !== 'none' && <span class="text-purple-400 ml-1 flex-shrink-0 text-[10px]" title={`${(activity as any).constraint_type} constraint`} aria-label={`${(activity as any).constraint_type} constraint`}>⧫</span>}
                 </div>
               ))}
             </div>
@@ -1009,6 +1121,8 @@ function statusLabel(s: string): string {
               <div id="gantt-today-marker" class="absolute top-0 bottom-0 w-px bg-primary/60 z-5 hidden" style="left: 0;">
                 <div class="absolute -top-0 -left-2.5 text-[9px] text-primary font-medium bg-primary/10 px-1 rounded">Today</div>
               </div>
+              <!-- Dependency arrows SVG overlay -->
+              <svg id="gantt-dependencies-svg" class="absolute top-0 left-0 w-full h-full pointer-events-none z-[3]" style="overflow:visible;"></svg>
               {activities.filter(a => a.planned_start && a.planned_finish).map((activity: ActivityTask) => {
                 const isCrit = activity.is_critical === 1;
                 const isMilestone = activity.is_milestone === 1;
@@ -1026,6 +1140,14 @@ function statusLabel(s: string): string {
                     data-milestone={isMilestone ? '1' : '0'}
                     data-status={activity.status}
                     data-float={activity.total_float}
+                    data-constraint-type={activity.constraint_type || 'none'}
+                    data-constraint-date={activity.constraint_date || ''}
+                    data-schedule-mode={activity.schedule_mode || 'auto'}
+                    data-conflict-status={activity.constraint_conflict_status || 'none'}
+                    data-conflict-details={activity.constraint_conflict_details || ''}
+                    data-baseline-start={activity.baseline_start || ''}
+                    data-baseline-finish={activity.baseline_finish || ''}
+                    data-baseline-duration={activity.baseline_duration || ''}
                   >
                   </div>
                 );
@@ -1044,7 +1166,7 @@ function statusLabel(s: string): string {
         </div>
 
         <!-- Legend -->
-        <div class="px-5 py-3 border-t border-border flex items-center gap-4 text-xs text-text-muted flex-wrap">
+        <div class="px-5 py-3 border-t border-border flex items-center gap-4 text-xs text-text-muted flex-wrap" id="gantt-legend">
           <div class="flex items-center gap-1.5">
             <span class="w-4 h-2.5 rounded-sm bg-primary/70 inline-block"></span> Normal
           </div>
@@ -1063,7 +1185,60 @@ function statusLabel(s: string): string {
           <div class="flex items-center gap-1.5">
             <span class="w-4 h-0.5 border-t border-dashed border-text-muted inline-block"></span> Dependency
           </div>
+          <div class="flex items-center gap-1.5">
+            <span class="text-purple-400">⧫</span> Constraint
+          </div>
+          <div class="flex items-center gap-1.5">
+            <span class="text-amber-400">⊙</span> Manual Schedule
+          </div>
+          <div class="flex items-center gap-1.5">
+            <span class="text-warning">△</span> Warning
+          </div>
+          <div class="flex items-center gap-1.5">
+            <span class="text-danger">▲</span> Conflict
+          </div>
+          <div class="flex items-center gap-1.5" id="gantt-baseline-legend" style={project.has_baseline !== 1 ? 'display:none' : ''}>
+            <span class="w-4 h-1 bg-text-muted/40 inline-block rounded-full"></span> Baseline
+          </div>
         </div>
+      </div>
+
+      <!-- ─── Baseline Controls (Phase 11.3C-3) ─────────────────────────────── -->
+      <div class="bg-surface-card border border-border rounded-xl overflow-hidden" id="baseline-controls-section">
+        <div class="px-5 py-4 flex items-center justify-between">
+          <div class="flex items-center gap-3">
+            <h3 class="text-sm font-semibold text-text">Schedule Baseline</h3>
+            {project.has_baseline === 1 ? (
+              <span class="inline-flex items-center gap-1.5 px-2 py-0.5 text-xs rounded-full bg-success/10 text-success border border-success/20">
+                <span class="w-1.5 h-1.5 bg-success rounded-full"></span> Active
+              </span>
+            ) : (
+              <span class="inline-flex items-center gap-1.5 px-2 py-0.5 text-xs rounded-full bg-surface-elevated text-text-muted">
+                No baseline
+              </span>
+            )}
+          </div>
+          <div class="flex items-center gap-2" id="baseline-actions">
+            {project.has_baseline !== 1 && canEdit && (
+              <button id="btn-set-baseline" class="px-3 py-1.5 text-xs bg-primary/10 text-primary border border-primary/30 rounded-lg hover:bg-primary/20 transition-colors inline-flex items-center gap-1.5" title="Capture current schedule as baseline">
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                Set Baseline
+              </button>
+            )}
+            {project.has_baseline === 1 && (
+              <div class="flex items-center gap-3 text-xs text-text-muted">
+                <span>Set: <span id="baseline-set-date" class="text-text">{project.baseline_set_at ? new Date(project.baseline_set_at.replace(' ', 'T') + 'Z').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : ''}</span></span>
+              </div>
+            )}
+            {project.has_baseline === 1 && isOwnerOrAdmin(user.access_type || user.role) && (
+              <button id="btn-clear-baseline" class="px-3 py-1.5 text-xs text-danger border border-danger/30 rounded-lg hover:bg-danger/10 transition-colors inline-flex items-center gap-1.5" title="Clear baseline (Admin only)">
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                Clear Baseline
+              </button>
+            )}
+          </div>
+        </div>
+        <div id="baseline-feedback" class="hidden px-5 py-2 text-xs border-t border-border"></div>
       </div>
 
       <!-- ─── Project Timeline Events (Phase 7.4) ───────────────────────────── -->
@@ -1441,8 +1616,18 @@ function statusLabel(s: string): string {
   )}
 
 
+    <!-- ═══════════════════════════════════════════════════════════════════════ -->
+    <!-- TAB PANEL: Readiness (Phase 11D)                                        -->
+    <!-- ═══════════════════════════════════════════════════════════════════════ -->
+    <div id="tab-panel-readiness" role="tabpanel" aria-labelledby="tab-readiness" data-tab-panel="readiness" class="hidden space-y-4">
+      <div id="readiness-summary-container"></div>
+      <div id="readiness-detail-container"></div>
+    </div>
+
+
   <!-- ─── Client-side JavaScript ───────────────────────────────────────────── -->
-  <script define:vars={{ projectId, canEdit, canDelete, isPlanning, progressTrend, velocity, schedule_variance }}>
+  <script src="/js/milestone-readiness-ui.js" is:inline></script>
+  <script define:vars={{ projectId, canEdit, canDelete, isPlanning, progressTrend, velocity, schedule_variance, evidenceStatus, approvalStatus, userId: user.id, readinessMilestones: milestones.milestones.map((m: any) => ({ id: m.task_id, task_name: m.milestone_name, status: m.status })), readinessActivities: activities.map((a: any) => ({ id: a.id, task_name: a.task_name, status: a.status, is_milestone: a.is_milestone === 1 })), isAdmin: isOwnerOrAdmin(user.access_type || user.role) }}>
     // ─── Inject drag-and-drop styles ─────────────────────────────────────────
     (function injectDragStyles() {
       const style = document.createElement('style');
@@ -1452,7 +1637,7 @@ function statusLabel(s: string): string {
 
         /* Activities table responsive layout */
         .activities-table-wrapper {
-          overflow-x: visible;
+          overflow-x: auto;
         }
         .activities-table {
           table-layout: auto;
@@ -1470,9 +1655,11 @@ function statusLabel(s: string): string {
           }
         }
 
-        /* Small tablet / large phone: also hide date columns */
+        /* Small tablet / large phone: also hide date and evidence/approval columns */
         @media (max-width: 900px) {
-          .activities-table .col-date {
+          .activities-table .col-date,
+          .activities-table .col-evidence,
+          .activities-table .col-approval {
             display: none;
           }
         }
@@ -1523,8 +1710,9 @@ function statusLabel(s: string): string {
     (function initTabs() {
       const tabs = document.querySelectorAll('.project-tab');
       const panels = document.querySelectorAll('[data-tab-panel]');
-      const validTabs = ['overview', 'rfqs', 'activities', 'timeline', 'documents', 'team'];
+      const validTabs = ['overview', 'rfqs', 'activities', 'timeline', 'documents', 'team', 'readiness'];
       let teamLoaded = false;
+      let readinessLoaded = false;
 
       function activateTab(tabName, pushHistory = true) {
         // Redirect old #dashboard URLs to #overview
@@ -1562,6 +1750,19 @@ function statusLabel(s: string): string {
         if (tabName === 'team' && !teamLoaded) {
           teamLoaded = true;
           loadTeamMembers();
+        }
+
+        // Lazy load readiness data
+        if (tabName === 'readiness' && !readinessLoaded) {
+          readinessLoaded = true;
+          if (window.__readinessUI) {
+            window.__readinessUI.init({
+              projectId: projectId,
+              milestones: readinessMilestones,
+              activities: readinessActivities,
+              isAdmin: isAdmin,
+            });
+          }
         }
       }
 
@@ -1931,11 +2132,23 @@ function statusLabel(s: string): string {
       drawerBody.innerHTML = '<div class="text-center py-8 text-text-muted text-sm">Loading...</div>';
       if (drawerAddSubBtn) drawerAddSubBtn.classList.add('hidden');
 
-      fetch(`/workspace/api/project-activities?task_id=${taskId}`)
-        .then(r => r.json())
-        .then(res => {
-          if (!res.success) { drawerBody.innerHTML = `<p class="text-danger text-sm">${res.error || 'Failed to load'}</p>`; return; }
-          renderDrawerContent(res.data);
+      // Fetch activity detail, evidence, and approval data in parallel
+      // Phase 10.6: Merged approval history + can_approve into a single API call (was 4, now 3)
+      Promise.all([
+        fetch(`/workspace/api/project-activities?task_id=${taskId}`).then(r => r.json()),
+        fetch(`/workspace/api/activity-evidence?task_id=${taskId}`).then(r => r.json()),
+        fetch(`/workspace/api/activity-approvals?task_id=${taskId}&include_can_approve=true`).then(r => r.json()),
+      ])
+        .then(([activityRes, evidenceRes, approvalRes]) => {
+          if (!activityRes.success) { drawerBody.innerHTML = `<p class="text-danger text-sm">${activityRes.error || 'Failed to load'}</p>`; return; }
+          const detail = activityRes.data;
+          // Attach evidence and approval data to detail for drawer rendering
+          detail._evidenceData = evidenceRes.success ? evidenceRes.data : null;
+          detail._approvalData = approvalRes.success ? approvalRes.data : null;
+          detail._canApprove = approvalRes.success ? approvalRes.data.can_approve : false;
+          // Also attach to task for execution controls
+          detail.task._evidenceData = detail._evidenceData;
+          renderDrawerContent(detail);
         })
         .catch(() => { drawerBody.innerHTML = '<p class="text-danger text-sm">Network error</p>'; });
     }
@@ -1959,6 +2172,183 @@ function statusLabel(s: string): string {
       row.addEventListener('click', () => openDrawer(row.dataset.taskId));
     });
 
+
+    // ─── Shared UI Helpers (Phase 9.5) ────────────────────────────────────────
+    function getStatusLabel(status) {
+      switch (status) {
+        case 'not_started': return 'Not Started';
+        case 'in_progress': return 'In Progress';
+        case 'submitted': return 'Submitted';
+        case 'completed': return 'Completed';
+        case 'blocked': return 'Blocked';
+        case 'skipped': return 'Skipped';
+        default: return status ? status.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : '—';
+      }
+    }
+    function getStatusColor(status) {
+      switch (status) {
+        case 'completed': return 'text-success';
+        case 'in_progress': return 'text-blue-400';
+        case 'submitted': return 'text-amber-400';
+        case 'not_started': return 'text-text-muted';
+        case 'blocked': return 'text-danger';
+        case 'skipped': return 'text-text-muted';
+        default: return 'text-text-muted';
+      }
+    }
+    function getStatusIcon(status) {
+      switch (status) {
+        case 'completed': return '✓';
+        case 'in_progress': return '▶';
+        case 'submitted': return '⏳';
+        case 'not_started': return '○';
+        case 'blocked': return '✕';
+        case 'skipped': return '–';
+        default: return '○';
+      }
+    }
+
+    // ─── Evidence Section Renderer (Phase 9.5) ────────────────────────────
+    function renderEvidenceSection(task, evidenceData) {
+      // evidenceData: { requirements: [], validation: { is_complete, total_required, satisfied_required, missing } }
+      if (!evidenceData || !evidenceData.requirements || evidenceData.requirements.length === 0) {
+        return ''; // No evidence section if no requirements
+      }
+
+      const reqs = evidenceData.requirements;
+      const validation = evidenceData.validation;
+      const satisfiedCount = reqs.filter(r => r.is_satisfied).length;
+      const totalCount = reqs.length;
+      const requiredSatisfied = validation ? validation.satisfied_required : 0;
+      const totalRequired = validation ? validation.total_required : 0;
+      const isComplete = validation ? validation.is_complete : true;
+
+      let html = `<div>
+        <div class="flex items-center justify-between mb-2">
+          <p class="text-xs text-text-muted font-medium uppercase tracking-wide">📋 Evidence Requirements</p>
+          <span class="text-xs font-medium ${isComplete ? 'text-success' : 'text-warning'}">${requiredSatisfied}/${totalRequired} Required</span>
+        </div>
+        <div class="space-y-1.5">`;
+
+      for (const req of reqs) {
+        const isSatisfied = req.is_satisfied;
+        const isRequired = req.is_required;
+        const icon = isSatisfied ? '✓' : (isRequired ? '●' : '○');
+        const iconColor = isSatisfied ? 'text-success' : (isRequired ? 'text-danger' : 'text-text-muted');
+        const docName = req.satisfied_document_id ? (req.satisfied_document_name || 'Linked') : '—';
+
+        html += `<div class="flex items-center gap-2 text-xs p-2 rounded-lg bg-surface-elevated/50 evidence-req-row" data-req-id="${req.id}" data-satisfied="${isSatisfied ? '1' : '0'}">
+          <span class="${iconColor} flex-shrink-0">${icon}</span>
+          <span class="flex-1 truncate ${isSatisfied ? 'text-text' : 'text-text-muted'}">${req.requirement_label}${!isRequired ? ' <span class="text-text-muted">(optional)</span>' : ''}</span>
+          <span class="text-text-muted text-[11px] truncate max-w-[120px]">${docName}</span>
+          ${!isSatisfied && canEdit ? `<button class="evidence-link-btn text-primary hover:text-primary-hover text-[11px] flex-shrink-0" data-req-id="${req.id}" data-category="${req.document_category}" title="Link document">Link</button>` : ''}
+          ${isSatisfied && canEdit ? `<button class="evidence-unlink-btn text-danger/70 hover:text-danger text-[11px] flex-shrink-0" data-req-id="${req.id}" title="Unlink document">Unlink</button>` : ''}
+        </div>`;
+      }
+
+      html += `</div>`;
+
+      // Upload shortcut using existing document workflow
+      if (canEdit && !isComplete) {
+        html += `<div class="mt-2">
+          <button id="drawer-evidence-upload-btn" class="text-xs px-3 py-1.5 bg-primary/10 text-primary rounded-lg hover:bg-primary/20 transition-colors inline-flex items-center gap-1.5" data-task-id="${task.id}">
+            <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+            Upload Document
+          </button>
+        </div>`;
+      }
+
+      html += `</div>`;
+      return html;
+    }
+
+    // ─── Approval Section Renderer (Phase 9.5) ────────────────────────────
+    function renderApprovalSection(task, approvalData, canApprove) {
+      // approvalData: { approvals: ApprovalRequest[] }
+      // Only show if activity requires approval
+      if (!task.requires_approval) {
+        return ''; // No approval section
+      }
+
+      const approvals = approvalData ? (approvalData.approvals || []) : [];
+      const latestApproval = approvals.length > 0 ? approvals[approvals.length - 1] : null;
+      const fmtDate = d => d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+
+      let statusBadge = '';
+      let statusDetail = '';
+
+      if (task.status === 'submitted' && latestApproval && latestApproval.status === 'pending') {
+        statusBadge = '<span class="text-xs px-2.5 py-1 rounded-full font-medium bg-amber-500/10 text-amber-400">⏳ Pending</span>';
+        statusDetail = `<p class="text-xs text-text-muted mt-2">Awaiting approval${latestApproval.approver_department_id ? '' : ' from project admin'}</p>`;
+      } else if (latestApproval && latestApproval.status === 'approved') {
+        statusBadge = '<span class="text-xs px-2.5 py-1 rounded-full font-medium bg-success/10 text-success">✅ Approved</span>';
+        statusDetail = `<div class="space-y-1 mt-2 text-xs text-text-muted">
+          <p>Approved: ${fmtDate(latestApproval.decided_at)}</p>
+          ${latestApproval.decision_remarks ? `<p>Remarks: "${latestApproval.decision_remarks}"</p>` : ''}
+        </div>`;
+      } else if (latestApproval && latestApproval.status === 'rejected') {
+        statusBadge = '<span class="text-xs px-2.5 py-1 rounded-full font-medium bg-danger/10 text-danger">✗ Rejected</span>';
+        statusDetail = `<div class="space-y-1 mt-2 text-xs">
+          <p class="text-danger">Rejected: ${fmtDate(latestApproval.decided_at)}</p>
+          ${latestApproval.decision_remarks ? `<p class="text-text-muted">Reason: "${latestApproval.decision_remarks}"</p>` : ''}
+          <p class="text-text-muted">Activity returned to In Progress for rework.</p>
+        </div>`;
+      } else if (task.status !== 'submitted' && task.status !== 'completed') {
+        statusBadge = '<span class="text-xs text-text-muted">Submit activity to trigger approval</span>';
+      } else {
+        statusBadge = '<span class="text-xs text-text-muted">No approval required yet</span>';
+      }
+
+      let html = `<div>
+        <div class="flex items-center justify-between mb-2">
+          <p class="text-xs text-text-muted font-medium uppercase tracking-wide">Approval</p>
+          ${statusBadge}
+        </div>
+        ${statusDetail}`;
+
+      // Approve/Reject controls (only for authorized approvers when pending)
+      if (canApprove && task.status === 'submitted' && latestApproval && latestApproval.status === 'pending') {
+        html += `<div class="mt-3 p-3 rounded-lg border border-border bg-surface-elevated/30 space-y-2" id="approval-controls">
+          <div class="flex items-center gap-2">
+            <button id="drawer-approve-btn" class="px-3 py-2 text-xs font-medium bg-success/90 text-white rounded-lg hover:bg-success transition-colors inline-flex items-center gap-1.5" data-approval-id="${latestApproval.id}">
+              ✓ Approve
+            </button>
+            <button id="drawer-reject-btn" class="px-3 py-2 text-xs font-medium bg-danger/90 text-white rounded-lg hover:bg-danger transition-colors inline-flex items-center gap-1.5" data-approval-id="${latestApproval.id}">
+              ✗ Reject
+            </button>
+          </div>
+          <div id="approval-remarks-field" class="hidden">
+            <input type="text" id="approval-remarks-input" placeholder="Reason for decision (required for rejection, min 10 chars)" class="w-full px-3 py-2 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary" />
+            <div class="flex items-center gap-2 mt-2">
+              <button id="approval-confirm-btn" class="px-3 py-1.5 text-xs font-medium bg-primary text-white rounded-lg hover:bg-primary/90 transition-colors">Confirm</button>
+              <button id="approval-cancel-btn" class="px-3 py-1.5 text-xs font-medium border border-border rounded-lg hover:bg-surface-elevated transition-colors">Cancel</button>
+            </div>
+            <div id="approval-action-error" class="hidden mt-2 text-xs text-danger"></div>
+          </div>
+        </div>`;
+      }
+
+      // Approval history
+      if (approvals.length > 1) {
+        html += `<div class="mt-3">
+          <p class="text-xs text-text-muted mb-1">History</p>
+          <div class="space-y-1">`;
+        for (const a of approvals) {
+          const icon = a.status === 'approved' ? '✓' : a.status === 'rejected' ? '✗' : '⏳';
+          const color = a.status === 'approved' ? 'text-success' : a.status === 'rejected' ? 'text-danger' : 'text-amber-400';
+          html += `<div class="flex items-center gap-2 text-[11px]">
+            <span class="${color}">${icon}</span>
+            <span class="text-text-muted">${fmtDate(a.status === 'pending' ? a.requested_at : a.decided_at)}</span>
+            <span class="text-text">${a.status === 'pending' ? 'Submitted' : a.status.charAt(0).toUpperCase() + a.status.slice(1)}</span>
+            ${a.decision_remarks ? `<span class="text-text-muted truncate max-w-[150px]">"${a.decision_remarks}"</span>` : ''}
+          </div>`;
+        }
+        html += `</div></div>`;
+      }
+
+      html += `</div>`;
+      return html;
+    }
 
     // ─── Render Drawer Content ────────────────────────────────────────────
     // ─── Current drawer task reference for execution actions ──────────────
@@ -2100,6 +2490,10 @@ function statusLabel(s: string): string {
               <div id="drawer-inline-upload-status" class="hidden text-xs"></div>
             </div>` : ''}
           </div>
+
+          ${renderEvidenceSection(task, detail._evidenceData)}
+
+          ${renderApprovalSection(task, detail._approvalData, detail._canApprove)}
 
           <div>
             <p class="text-xs text-text-muted font-medium uppercase tracking-wide mb-2">Assignment</p>
@@ -2243,6 +2637,9 @@ function statusLabel(s: string): string {
 
       // Bind inline upload flow (Upload Document → file picker → confirm → upload)
       bindInlineUpload(task.id);
+
+      // Bind evidence/approval interactions (Phase 9.5)
+      bindEvidenceApprovalEvents(task);
     }
 
     // ─── Inline Upload Logic ────────────────────────────────────────────────
@@ -2305,6 +2702,135 @@ function statusLabel(s: string): string {
       });
     }
 
+    // ─── Evidence & Approval Interaction Events (Phase 9.5) ──────────────────
+    function bindEvidenceApprovalEvents(task) {
+      // Evidence link/unlink buttons
+      drawerBody.querySelectorAll('.evidence-link-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const reqId = btn.dataset.reqId;
+          const category = btn.dataset.category;
+          // Open document drawer filtered by category for linking
+          const entityName = `Link document for: ${btn.closest('.evidence-req-row')?.querySelector('.flex-1')?.textContent || 'requirement'}`;
+          openDocDrawer('activity', task.id, entityName);
+          // Store linking context for the document drawer to use
+          window.__evidenceLinkContext = { requirement_id: reqId, category };
+        });
+      });
+
+      drawerBody.querySelectorAll('.evidence-unlink-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const reqId = btn.dataset.reqId;
+          if (!confirm('Unlink this document from the evidence requirement?')) return;
+          btn.disabled = true;
+          btn.textContent = '...';
+          try {
+            const res = await fetch('/workspace/api/activity-evidence', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'unlink_document', requirement_id: reqId }),
+            });
+            const data = await res.json();
+            if (data.success) {
+              await refreshDrawerAndRow(task.id);
+            } else {
+              alert(data.error || 'Unlink failed');
+              btn.disabled = false;
+              btn.textContent = 'Unlink';
+            }
+          } catch {
+            alert('Network error');
+            btn.disabled = false;
+            btn.textContent = 'Unlink';
+          }
+        });
+      });
+
+      // Evidence upload shortcut
+      const evidenceUploadBtn = document.getElementById('drawer-evidence-upload-btn');
+      if (evidenceUploadBtn) {
+        evidenceUploadBtn.addEventListener('click', () => {
+          // Trigger the existing inline upload panel via the upload doc button
+          const uploadDocBtn = document.getElementById('drawer-upload-doc-btn');
+          if (uploadDocBtn) uploadDocBtn.click();
+        });
+      }
+
+      // Approval approve/reject buttons
+      const approveBtn = document.getElementById('drawer-approve-btn');
+      const rejectBtn = document.getElementById('drawer-reject-btn');
+      const remarksField = document.getElementById('approval-remarks-field');
+      const remarksInput = document.getElementById('approval-remarks-input');
+      const confirmBtn = document.getElementById('approval-confirm-btn');
+      const cancelBtn = document.getElementById('approval-cancel-btn');
+      const actionError = document.getElementById('approval-action-error');
+      let pendingApprovalAction = null;
+
+      if (approveBtn) {
+        approveBtn.addEventListener('click', () => {
+          pendingApprovalAction = 'approve';
+          if (remarksField) remarksField.classList.remove('hidden');
+          if (remarksInput) remarksInput.placeholder = 'Remarks (optional for approval)';
+          if (actionError) actionError.classList.add('hidden');
+        });
+      }
+
+      if (rejectBtn) {
+        rejectBtn.addEventListener('click', () => {
+          pendingApprovalAction = 'reject';
+          if (remarksField) remarksField.classList.remove('hidden');
+          if (remarksInput) remarksInput.placeholder = 'Reason for rejection (required, min 10 chars)';
+          if (actionError) actionError.classList.add('hidden');
+        });
+      }
+
+      if (cancelBtn) {
+        cancelBtn.addEventListener('click', () => {
+          pendingApprovalAction = null;
+          if (remarksField) remarksField.classList.add('hidden');
+          if (remarksInput) remarksInput.value = '';
+          if (actionError) actionError.classList.add('hidden');
+        });
+      }
+
+      if (confirmBtn) {
+        confirmBtn.addEventListener('click', async () => {
+          if (!pendingApprovalAction) return;
+          const approvalId = (approveBtn || rejectBtn)?.dataset.approvalId;
+          const remarks = remarksInput?.value?.trim() || '';
+
+          // Validate rejection reason
+          if (pendingApprovalAction === 'reject' && remarks.length < 10) {
+            if (actionError) { actionError.textContent = 'Rejection reason is required (minimum 10 characters)'; actionError.classList.remove('hidden'); }
+            return;
+          }
+
+          confirmBtn.disabled = true;
+          confirmBtn.textContent = '...';
+          if (actionError) actionError.classList.add('hidden');
+
+          try {
+            const res = await fetch('/workspace/api/activity-approvals', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: pendingApprovalAction, approval_id: approvalId, remarks: remarks || undefined }),
+            });
+            const data = await res.json();
+            if (data.success) {
+              await refreshDrawerAndRow(task.id);
+            } else {
+              if (actionError) { actionError.textContent = data.error || 'Operation failed'; actionError.classList.remove('hidden'); }
+              confirmBtn.disabled = false;
+              confirmBtn.textContent = 'Confirm';
+            }
+          } catch {
+            if (actionError) { actionError.textContent = 'Network error'; actionError.classList.remove('hidden'); }
+            confirmBtn.disabled = false;
+            confirmBtn.textContent = 'Confirm';
+          }
+        });
+      }
+    }
+
     // ─── Lazy Document Count Loader ─────────────────────────────────────────
     async function loadDrawerDocCount(taskId) {
       const countEl = document.getElementById('drawer-doc-count');
@@ -2334,9 +2860,29 @@ function statusLabel(s: string): string {
         if (transitions.includes('blocked')) btns += `<button class="exec-btn px-3 py-2 text-xs font-medium border border-border rounded-lg hover:bg-surface-elevated transition-colors" data-action="block">Block</button>`;
         if (transitions.includes('skipped')) btns += `<button class="exec-btn px-3 py-2 text-xs font-medium border border-border rounded-lg hover:bg-surface-elevated transition-colors text-text-muted" data-action="skip">Skip</button>`;
       } else if (status === 'in_progress') {
-        const completeDisabled = !canCompleteActivity;
-        btns += `<button class="exec-btn px-3 py-2 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 transition-colors ${completeDisabled ? 'bg-surface-elevated text-text-muted cursor-not-allowed opacity-60' : 'bg-success/90 text-white hover:bg-success'}" data-action="complete" ${completeDisabled ? 'disabled title="Blocked by dependencies"' : ''}>✓ Complete Activity</button>`;
+        // Determine completion path: submission vs direct
+        const hasEvidence = task._evidenceData && task._evidenceData.requirements && task._evidenceData.requirements.length > 0;
+        const requiresApproval = task.requires_approval;
+        const useSubmissionPath = hasEvidence || requiresApproval;
+
+        if (useSubmissionPath) {
+          // Submission path: evidence validation → submit → approval → complete
+          const evidenceComplete = !hasEvidence || (task._evidenceData && task._evidenceData.validation && task._evidenceData.validation.is_complete);
+          const submitLabel = requiresApproval ? 'Submit for Approval' : 'Submit for Completion';
+          const submitDisabled = !evidenceComplete;
+          const submitTitle = submitDisabled ? 'Complete all required evidence before submitting' : '';
+
+          btns += `<button class="exec-btn px-3 py-2 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 transition-colors ${submitDisabled ? 'bg-surface-elevated text-text-muted cursor-not-allowed opacity-60' : 'bg-amber-500/90 text-white hover:bg-amber-500'}" data-action="submit" ${submitDisabled ? `disabled title="${submitTitle}"` : ''}>${submitLabel}</button>`;
+        } else {
+          // Direct completion path (existing behavior)
+          const completeDisabled = !canCompleteActivity;
+          btns += `<button class="exec-btn px-3 py-2 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 transition-colors ${completeDisabled ? 'bg-surface-elevated text-text-muted cursor-not-allowed opacity-60' : 'bg-success/90 text-white hover:bg-success'}" data-action="complete" ${completeDisabled ? 'disabled title="Blocked by dependencies"' : ''}>✓ Complete Activity</button>`;
+        }
         if (transitions.includes('blocked')) btns += `<button class="exec-btn px-3 py-2 text-xs font-medium border border-danger/30 text-danger rounded-lg hover:bg-danger/5 transition-colors" data-action="block">Mark Blocked</button>`;
+      } else if (status === 'submitted') {
+        // Submitted state: waiting for approval or auto-completion
+        btns += `<div class="flex items-center gap-2 text-amber-400"><span>⏳</span><span class="text-sm font-medium">Submitted — Awaiting ${task.requires_approval ? 'Approval' : 'Completion'}</span></div>`;
+        if (transitions.includes('in_progress')) btns += `<button class="exec-btn px-3 py-2 text-xs font-medium border border-warning/30 text-warning rounded-lg hover:bg-warning/5 transition-colors mt-2" data-action="withdraw">Withdraw Submission</button>`;
       } else if (status === 'blocked') {
         if (transitions.includes('in_progress')) {
           const resumeDisabled = !canStartActivity;
@@ -3183,14 +3729,20 @@ function statusLabel(s: string): string {
 
     // ─── Execution Action Handler with Confirmations ────────────────────────
     async function handleExecutionAction(task, action) {
-      const statusMap = { start: 'in_progress', complete: 'completed', block: 'blocked', skip: 'skipped', resume: 'in_progress', reopen: 'in_progress', reset: 'not_started', unskip: 'not_started' };
+      const statusMap = { start: 'in_progress', complete: 'completed', block: 'blocked', skip: 'skipped', resume: 'in_progress', reopen: 'in_progress', reset: 'not_started', unskip: 'not_started', submit: 'submitted', withdraw: 'in_progress' };
       const newStatus = statusMap[action];
       if (!newStatus) return;
 
       // Confirmation for destructive/significant transitions
-      const confirmActions = ['complete', 'reopen', 'skip'];
+      const confirmActions = ['complete', 'reopen', 'skip', 'submit', 'withdraw'];
       if (confirmActions.includes(action)) {
-        const msgs = { complete: `Mark "${task.task_name}" as completed?`, reopen: `Reopen "${task.task_name}"? This will clear the actual finish date.`, skip: `Skip "${task.task_name}"? This activity will not be executed.` };
+        const msgs = {
+          complete: `Mark "${task.task_name}" as completed?`,
+          reopen: `Reopen "${task.task_name}"? This will clear the actual finish date.`,
+          skip: `Skip "${task.task_name}"? This activity will not be executed.`,
+          submit: `Submit "${task.task_name}"${task.requires_approval ? ' for approval' : ' for completion'}?`,
+          withdraw: `Withdraw submission for "${task.task_name}"? This will return it to In Progress.`,
+        };
         if (!confirm(msgs[action])) return;
       }
 
@@ -3269,12 +3821,21 @@ function statusLabel(s: string): string {
 
     // ─── Refresh Drawer Content + Activity Row after mutation ────────────────
     async function refreshDrawerAndRow(taskId) {
-      // Re-fetch activity detail
+      // Re-fetch activity detail + evidence/approval data
+      // Phase 10.6: Merged approval calls (3 API calls instead of 4)
       try {
-        const res = await fetch(`/workspace/api/project-activities?task_id=${taskId}`);
-        const data = await res.json();
-        if (data.success) {
-          renderDrawerContent(data.data);
+        const [activityRes, evidenceRes, approvalRes] = await Promise.all([
+          fetch(`/workspace/api/project-activities?task_id=${taskId}`).then(r => r.json()),
+          fetch(`/workspace/api/activity-evidence?task_id=${taskId}`).then(r => r.json()),
+          fetch(`/workspace/api/activity-approvals?task_id=${taskId}&include_can_approve=true`).then(r => r.json()),
+        ]);
+        if (activityRes.success) {
+          const detail = activityRes.data;
+          detail._evidenceData = evidenceRes.success ? evidenceRes.data : null;
+          detail._approvalData = approvalRes.success ? approvalRes.data : null;
+          detail._canApprove = approvalRes.success ? approvalRes.data.can_approve : false;
+          detail.task._evidenceData = detail._evidenceData;
+          renderDrawerContent(detail);
         }
       } catch {}
 
@@ -3318,6 +3879,7 @@ function statusLabel(s: string): string {
       switch(status) {
         case 'completed': return 'bg-success/10 text-success';
         case 'in_progress': return 'bg-blue-500/10 text-blue-400';
+        case 'submitted': return 'bg-amber-500/10 text-amber-400';
         case 'not_started': return 'bg-surface-elevated text-text-muted';
         case 'blocked': return 'bg-danger/10 text-danger';
         case 'skipped': return 'bg-surface-elevated text-text-muted';
@@ -3682,6 +4244,11 @@ function statusLabel(s: string): string {
           const status = row.dataset.status;
           const progress = parseInt(row.dataset.progress || '0', 10);
           const float = parseInt(row.dataset.float || '0', 10);
+          const constraintType = row.dataset.constraintType || 'none';
+          const constraintDate = row.dataset.constraintDate || '';
+          const scheduleMode = row.dataset.scheduleMode || 'auto';
+          const conflictStatus = row.dataset.conflictStatus || 'none';
+          const conflictDetails = row.dataset.conflictDetails || '';
 
           const leftPx = Math.round(((start - msStart) / 86400000) * dayWidth);
           const widthPx = Math.max(isMilestone ? 8 : 6, Math.round(((finish - start) / 86400000) * dayWidth));
@@ -3691,16 +4258,86 @@ function statusLabel(s: string): string {
           else if (isCrit) barColor = 'bg-danger/70';
           else if (status === 'blocked') barColor = 'bg-text-muted/50';
 
+          // Manual mode: add dashed border to distinguish from auto
+          const manualStyle = scheduleMode === 'manual' ? 'border border-dashed border-amber-400/60' : '';
+
+          let rowHtml = '';
+
           if (isMilestone) {
-            row.innerHTML = `<div class="absolute top-1/2 -translate-y-1/2" style="left:${leftPx}px;"><span class="text-xs ${isCrit ? 'text-danger' : 'text-primary'}">◆</span></div>`;
+            rowHtml = `<div class="absolute top-1/2 -translate-y-1/2" style="left:${leftPx}px;"><span class="text-xs ${isCrit ? 'text-danger' : 'text-primary'}">◆</span></div>`;
           } else {
             const progressWidth = Math.round(widthPx * progress / 100);
-            row.innerHTML = `
-              <div class="absolute top-1/2 -translate-y-1/2 h-4 rounded-sm ${barColor} opacity-90 gantt-bar" style="left:${leftPx}px;width:${widthPx}px;" title="${row.dataset.start} → ${row.dataset.finish} | Float: ${float}d">
+            // Build title with baseline variance info
+            let barTitle = `${row.dataset.start} → ${row.dataset.finish} | Float: ${float}d${scheduleMode === 'manual' ? ' | Manual' : ''}${constraintType !== 'none' ? ' | ' + constraintType : ''}`;
+            if (row.dataset.baselineStart && row.dataset.baselineFinish) {
+              const bsMs = new Date(row.dataset.baselineStart).getTime();
+              const bfMs = new Date(row.dataset.baselineFinish).getTime();
+              const sv = Math.round((start - bsMs) / 86400000);
+              const fv = Math.round((finish - bfMs) / 86400000);
+              if (sv === 0 && fv === 0) barTitle += ' | On baseline';
+              else barTitle += ` | Variance: Start ${sv > 0 ? '+' : ''}${sv}d, Finish ${fv > 0 ? '+' : ''}${fv}d`;
+            }
+            rowHtml = `
+              <div class="absolute top-1/2 -translate-y-1/2 h-4 rounded-sm ${barColor} ${manualStyle} opacity-90 gantt-bar" style="left:${leftPx}px;width:${widthPx}px;" title="${barTitle}">
                 ${progress > 0 ? `<div class="absolute left-0 top-0 bottom-0 bg-white/20 rounded-l-sm" style="width:${progressWidth}px;"></div>` : ''}
               </div>
             `;
           }
+
+          // ─── Constraint Marker ───────────────────────────────────────────
+          if (constraintType !== 'none' && constraintDate) {
+            const cDateMs = new Date(constraintDate).getTime();
+            if (cDateMs >= msStart && cDateMs <= msEnd) {
+              const cLeftPx = Math.round(((cDateMs - msStart) / 86400000) * dayWidth);
+              // Constraint type determines marker symbol and color
+              let markerSymbol = '◇';
+              let markerColor = 'text-purple-400';
+              let markerLabel = constraintType + ' constraint';
+              switch (constraintType) {
+                case 'MSO': markerSymbol = '▸'; markerLabel = 'Must Start On'; break;
+                case 'MFO': markerSymbol = '◂'; markerLabel = 'Must Finish On'; break;
+                case 'SNET': markerSymbol = '▹'; markerLabel = 'Start No Earlier Than'; break;
+                case 'FNLT': markerSymbol = '◃'; markerLabel = 'Finish No Later Than'; break;
+              }
+              rowHtml += `<div class="absolute top-0 bottom-0 flex items-center gantt-constraint-marker" style="left:${cLeftPx}px;" role="img" aria-label="${markerLabel}: ${constraintDate}" tabindex="0" data-constraint-type="${constraintType}" data-constraint-date="${constraintDate}" data-task-id="${row.dataset.taskId}"><span class="${markerColor} text-[10px] cursor-pointer drop-shadow-sm" title="${markerLabel}: ${constraintDate}">${markerSymbol}</span></div>`;
+            }
+          }
+
+          // ─── Conflict Indicator (on the bar) ─────────────────────────────
+          if (conflictStatus === 'conflict') {
+            rowHtml += `<div class="absolute top-0 right-0 gantt-conflict-indicator" style="left:${leftPx + widthPx + 2}px; top: 50%; transform: translateY(-50%);" role="img" aria-label="Scheduling conflict" tabindex="0" data-task-id="${row.dataset.taskId}"><span class="text-danger text-[10px] cursor-pointer" title="Scheduling conflict">▲</span></div>`;
+          } else if (conflictStatus === 'warning') {
+            rowHtml += `<div class="absolute top-0 right-0 gantt-conflict-indicator" style="left:${leftPx + widthPx + 2}px; top: 50%; transform: translateY(-50%);" role="img" aria-label="Scheduling warning" tabindex="0" data-task-id="${row.dataset.taskId}"><span class="text-warning text-[10px] cursor-pointer" title="Scheduling warning">△</span></div>`;
+          }
+
+          // ─── Manual Mode Indicator (small icon after bar) ────────────────
+          if (scheduleMode === 'manual') {
+            const mLeftPx = conflictStatus !== 'none' ? leftPx + widthPx + 14 : leftPx + widthPx + 2;
+            rowHtml += `<div class="absolute" style="left:${mLeftPx}px; top: 50%; transform: translateY(-50%);" role="img" aria-label="Manual schedule"><span class="text-amber-400 text-[9px]" title="Manual schedule">⊙</span></div>`;
+          }
+
+          // ─── Baseline Bar (Phase 11.3C-3) ────────────────────────────────
+          if (showBaseline && row.dataset.baselineStart && row.dataset.baselineFinish) {
+            const bStart = new Date(row.dataset.baselineStart).getTime();
+            const bFinish = new Date(row.dataset.baselineFinish).getTime();
+            if (!isNaN(bStart) && !isNaN(bFinish)) {
+              const bLeftPx = Math.round(((bStart - msStart) / 86400000) * dayWidth);
+              const bWidthPx = Math.max(4, Math.round(((bFinish - bStart) / 86400000) * dayWidth));
+              const startVar = Math.round((start - bStart) / 86400000);
+              const finishVar = Math.round((finish - bFinish) / 86400000);
+              let varTitle = 'On baseline';
+              if (startVar !== 0 || finishVar !== 0) {
+                varTitle = `Start: ${startVar > 0 ? '+' : ''}${startVar}d | Finish: ${finishVar > 0 ? '+' : ''}${finishVar}d`;
+              }
+              rowHtml += `<div class="absolute h-1.5 rounded-full bg-text-muted/30 gantt-baseline-bar" style="left:${bLeftPx}px;width:${bWidthPx}px;top:80%;" role="img" aria-label="Baseline: ${row.dataset.baselineStart} → ${row.dataset.baselineFinish}. Variance: ${varTitle}" title="Baseline: ${row.dataset.baselineStart} → ${row.dataset.baselineFinish} | ${varTitle}" tabindex="0"></div>`;
+            }
+          } else if (showBaseline && !row.dataset.baselineStart && !isMilestone) {
+            // Activity not in baseline — show indicator
+            const nibLeftPx = leftPx + widthPx + 2;
+            rowHtml += `<div class="absolute text-[8px] text-text-muted/60 italic" style="left:${nibLeftPx}px; top: 80%;" title="Not in baseline">⊘</div>`;
+          }
+
+          row.innerHTML = rowHtml;
         });
 
         const today = new Date().getTime();
@@ -3718,10 +4355,78 @@ function statusLabel(s: string): string {
         if (zoomLabel) zoomLabel.textContent = zoomLevels[zoomIndex];
       }
 
-      render();
+      let criticalHighlight = false;
+      let showBaseline = true; // Default: show baseline if available
 
-      document.getElementById('gantt-zoom-in')?.addEventListener('click', () => { if (zoomIndex > 0) { zoomIndex--; render(); } });
-      document.getElementById('gantt-zoom-out')?.addEventListener('click', () => { if (zoomIndex < zoomLevels.length - 1) { zoomIndex++; render(); } });
+      // ─── Dependency data (server-injected) ─────────────────────────────────
+      const ganttDependencies = JSON.parse(document.getElementById('gantt-deps-data')?.textContent || '[]');
+
+      function renderDependencies() {
+        const svg = document.getElementById('gantt-dependencies-svg');
+        if (!svg || !ganttDependencies.length) return;
+        svg.innerHTML = '';
+
+        const dayWidth = dayWidths[zoomIndex];
+        const rowHeight = 28; // h-7 = 28px
+
+        // Build a map of task_id → row index and bar positions
+        const rowMap = {};
+        ganttRows.forEach((row, idx) => {
+          const taskId = row.dataset.taskId;
+          const start = new Date(row.dataset.start).getTime();
+          const finish = new Date(row.dataset.finish).getTime();
+          const leftPx = Math.round(((start - msStart) / 86400000) * dayWidth);
+          const widthPx = Math.max(4, Math.round(((finish - start) / 86400000) * dayWidth));
+          rowMap[taskId] = { idx, left: leftPx, right: leftPx + widthPx, midY: idx * rowHeight + rowHeight / 2 };
+        });
+
+        // Draw dependency arrows (FS = Finish-to-Start)
+        ganttDependencies.forEach(dep => {
+          const pred = rowMap[dep.predecessor_task_id];
+          const succ = rowMap[dep.successor_task_id];
+          if (!pred || !succ) return;
+
+          const startX = pred.right + 2;
+          const startY = pred.midY;
+          const endX = succ.left - 2;
+          const endY = succ.midY;
+
+          // Create path: horizontal from predecessor end, vertical to successor row, horizontal to successor start
+          const midX = startX + 8;
+          let pathD;
+          if (endX > startX + 16) {
+            // Simple right-angle connector
+            pathD = `M ${startX} ${startY} H ${midX} V ${endY} H ${endX}`;
+          } else {
+            // Predecessor ends after successor starts — route around
+            const detourX = Math.max(startX + 12, endX + 12);
+            const detourY = Math.max(startY, endY) + rowHeight * 0.4;
+            pathD = `M ${startX} ${startY} H ${detourX} V ${detourY} H ${endX - 8} V ${endY} H ${endX}`;
+          }
+
+          const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          path.setAttribute('d', pathD);
+          path.setAttribute('fill', 'none');
+          path.setAttribute('stroke', 'rgba(148, 163, 184, 0.6)');
+          path.setAttribute('stroke-width', '1.5');
+          path.setAttribute('stroke-dasharray', '4 2');
+          path.setAttribute('marker-end', 'url(#arrow)');
+          svg.appendChild(path);
+        });
+
+        // Add arrowhead marker definition if not already present
+        if (!svg.querySelector('defs')) {
+          const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+          defs.innerHTML = `<marker id="arrow" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M 0 0 L 6 3 L 0 6 z" fill="rgba(148, 163, 184, 0.8)"/></marker>`;
+          svg.insertBefore(defs, svg.firstChild);
+        }
+      }
+
+      render();
+      renderDependencies();
+
+      document.getElementById('gantt-zoom-in')?.addEventListener('click', () => { if (zoomIndex > 0) { zoomIndex--; render(); renderDependencies(); } });
+      document.getElementById('gantt-zoom-out')?.addEventListener('click', () => { if (zoomIndex < zoomLevels.length - 1) { zoomIndex++; render(); renderDependencies(); } });
 
       document.getElementById('gantt-goto-today')?.addEventListener('click', () => {
         const today = new Date().getTime();
@@ -3729,14 +4434,20 @@ function statusLabel(s: string): string {
         const todayLeft = Math.round(((today - msStart) / 86400000) * dayWidth);
         if (scrollPane) scrollPane.scrollLeft = Math.max(0, todayLeft - 200);
       });
-
-      let criticalHighlight = false;
       document.getElementById('gantt-toggle-critical')?.addEventListener('click', () => {
         criticalHighlight = !criticalHighlight;
         ganttRows.forEach(row => {
           if (criticalHighlight && row.dataset.critical !== '1') { row.classList.add('opacity-30'); }
           else { row.classList.remove('opacity-30'); }
         });
+      });
+
+      // Baseline toggle
+      document.getElementById('gantt-toggle-baseline')?.addEventListener('click', () => {
+        showBaseline = !showBaseline;
+        const btn = document.getElementById('gantt-toggle-baseline');
+        if (btn) btn.classList.toggle('bg-primary/10', showBaseline);
+        render();
       });
 
       document.getElementById('gantt-recalculate')?.addEventListener('click', async () => {
@@ -3756,6 +4467,270 @@ function statusLabel(s: string): string {
           if (btn) { btn.disabled = false; btn.innerHTML = '<svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg> Recalculate'; }
         }
       });
+
+      // ═══════════════════════════════════════════════════════════════════════
+      // GANTT CONSTRAINT TOOLTIP / POPOVER (Phase 11.3C-2)
+      // ═══════════════════════════════════════════════════════════════════════
+      (function initGanttConstraintTooltips() {
+        let activeTooltip = null;
+
+        function removeTooltip() {
+          if (activeTooltip) { activeTooltip.remove(); activeTooltip = null; }
+        }
+
+        function formatTooltipDate(d) {
+          if (!d) return '—';
+          return new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+        }
+
+        function getConstraintLabel(type) {
+          switch (type) {
+            case 'MSO': return 'Must Start On';
+            case 'MFO': return 'Must Finish On';
+            case 'SNET': return 'Start No Earlier Than';
+            case 'FNLT': return 'Finish No Later Than';
+            default: return type;
+          }
+        }
+
+        function showConstraintTooltip(el, row) {
+          removeTooltip();
+          const constraintType = row.dataset.constraintType || 'none';
+          const constraintDate = row.dataset.constraintDate || '';
+          const scheduleMode = row.dataset.scheduleMode || 'auto';
+          const conflictStatus = row.dataset.conflictStatus || 'none';
+          const plannedStart = row.dataset.start || '';
+          const plannedFinish = row.dataset.finish || '';
+
+          let html = `<div class="gantt-tooltip bg-surface-card border border-border rounded-lg shadow-xl p-3 text-xs max-w-[260px] z-50" role="tooltip">`;
+          html += `<p class="font-semibold text-text mb-1.5">${getConstraintLabel(constraintType)}</p>`;
+          html += `<div class="space-y-1 text-text-muted">`;
+          html += `<div class="flex justify-between gap-4"><span>Requested:</span><span class="text-text font-medium">${formatTooltipDate(constraintDate)}</span></div>`;
+          html += `<div class="flex justify-between gap-4"><span>Planned Start:</span><span class="text-text">${formatTooltipDate(plannedStart)}</span></div>`;
+          html += `<div class="flex justify-between gap-4"><span>Planned Finish:</span><span class="text-text">${formatTooltipDate(plannedFinish)}</span></div>`;
+          html += `<div class="flex justify-between gap-4"><span>Schedule Mode:</span><span class="text-text">${scheduleMode === 'manual' ? 'Manual' : 'Auto'}</span></div>`;
+          if (conflictStatus !== 'none') {
+            const conflictColor = conflictStatus === 'conflict' ? 'text-danger' : 'text-warning';
+            html += `<div class="flex justify-between gap-4"><span>Status:</span><span class="${conflictColor} font-medium">${conflictStatus === 'conflict' ? 'Conflict' : 'Warning'}</span></div>`;
+          } else {
+            html += `<div class="flex justify-between gap-4"><span>Status:</span><span class="text-success">Satisfied</span></div>`;
+          }
+          if (scheduleMode === 'manual' && constraintType !== 'none') {
+            html += `<p class="mt-2 text-[11px] text-amber-400 border-t border-border/50 pt-1.5">Manual scheduling is active. The stored constraint does not control the activity while Manual mode is active.</p>`;
+          }
+          html += `</div></div>`;
+
+          const tooltip = document.createElement('div');
+          tooltip.className = 'fixed z-[60] pointer-events-none';
+          tooltip.innerHTML = html;
+          document.body.appendChild(tooltip);
+          activeTooltip = tooltip;
+          positionTooltip(tooltip, el);
+        }
+
+        function showConflictTooltip(el, row) {
+          removeTooltip();
+          const constraintType = row.dataset.constraintType || 'none';
+          const constraintDate = row.dataset.constraintDate || '';
+          const conflictStatus = row.dataset.conflictStatus || 'none';
+          const plannedStart = row.dataset.start || '';
+          const plannedFinish = row.dataset.finish || '';
+          const taskName = row.closest('.gantt-row')?.dataset?.taskId || '';
+          let detailsObj = null;
+          try {
+            const raw = row.dataset.conflictDetails;
+            if (raw) detailsObj = JSON.parse(raw);
+          } catch {}
+
+          const titleColor = conflictStatus === 'conflict' ? 'text-danger' : 'text-warning';
+          const titleLabel = conflictStatus === 'conflict' ? 'Scheduling Conflict' : 'Scheduling Warning';
+
+          let html = `<div class="gantt-tooltip bg-surface-card border border-border rounded-lg shadow-xl p-3 text-xs max-w-[280px] z-50" role="tooltip">`;
+          html += `<p class="font-semibold ${titleColor} mb-1.5">${titleLabel}</p>`;
+          html += `<div class="space-y-1 text-text-muted">`;
+          if (constraintType !== 'none') {
+            html += `<div class="flex justify-between gap-4"><span>Constraint:</span><span class="text-text">${getConstraintLabel(constraintType)}</span></div>`;
+            html += `<div class="flex justify-between gap-4"><span>Requested:</span><span class="text-text font-medium">${formatTooltipDate(constraintDate)}</span></div>`;
+          }
+          html += `<div class="flex justify-between gap-4"><span>Planned Start:</span><span class="text-text">${formatTooltipDate(plannedStart)}</span></div>`;
+          html += `<div class="flex justify-between gap-4"><span>Planned Finish:</span><span class="text-text">${formatTooltipDate(plannedFinish)}</span></div>`;
+          if (detailsObj) {
+            if (detailsObj.violation_days) {
+              html += `<div class="flex justify-between gap-4"><span>Violation:</span><span class="text-danger font-medium">${detailsObj.violation_days} working days</span></div>`;
+            }
+            if (detailsObj.reason || detailsObj.explanation) {
+              html += `<p class="mt-1.5 text-[11px] border-t border-border/50 pt-1.5">${detailsObj.reason || detailsObj.explanation}</p>`;
+            }
+          }
+          html += `</div></div>`;
+
+          const tooltip = document.createElement('div');
+          tooltip.className = 'fixed z-[60] pointer-events-none';
+          tooltip.innerHTML = html;
+          document.body.appendChild(tooltip);
+          activeTooltip = tooltip;
+          positionTooltip(tooltip, el);
+        }
+
+        function positionTooltip(tooltip, el) {
+          const rect = el.getBoundingClientRect();
+          const tipRect = tooltip.firstElementChild.getBoundingClientRect();
+          let top = rect.bottom + 4;
+          let left = rect.left;
+          // Prevent overflow right
+          if (left + tipRect.width > window.innerWidth - 8) {
+            left = window.innerWidth - tipRect.width - 8;
+          }
+          // Prevent overflow bottom - show above if needed
+          if (top + tipRect.height > window.innerHeight - 8) {
+            top = rect.top - tipRect.height - 4;
+          }
+          tooltip.style.top = top + 'px';
+          tooltip.style.left = Math.max(4, left) + 'px';
+        }
+
+        // Delegated event handlers on the gantt-bars-container
+        if (container) {
+          container.addEventListener('mouseenter', (e) => {
+            const marker = e.target.closest('.gantt-constraint-marker');
+            if (marker) {
+              const row = marker.closest('.gantt-row');
+              if (row) showConstraintTooltip(marker, row);
+              return;
+            }
+            const conflict = e.target.closest('.gantt-conflict-indicator');
+            if (conflict) {
+              const row = conflict.closest('.gantt-row');
+              if (row) showConflictTooltip(conflict, row);
+            }
+          }, true);
+
+          container.addEventListener('mouseleave', (e) => {
+            const marker = e.target.closest('.gantt-constraint-marker');
+            const conflict = e.target.closest('.gantt-conflict-indicator');
+            if (marker || conflict) removeTooltip();
+          }, true);
+
+          // Keyboard focus support
+          container.addEventListener('focusin', (e) => {
+            const marker = e.target.closest('.gantt-constraint-marker');
+            if (marker) {
+              const row = marker.closest('.gantt-row');
+              if (row) showConstraintTooltip(marker, row);
+              return;
+            }
+            const conflict = e.target.closest('.gantt-conflict-indicator');
+            if (conflict) {
+              const row = conflict.closest('.gantt-row');
+              if (row) showConflictTooltip(conflict, row);
+            }
+          });
+
+          container.addEventListener('focusout', (e) => {
+            removeTooltip();
+          });
+
+          // Click on constraint marker opens activity drawer
+          container.addEventListener('click', (e) => {
+            const marker = e.target.closest('.gantt-constraint-marker');
+            if (marker) {
+              const taskId = marker.dataset.taskId;
+              if (taskId && typeof openDrawer === 'function') openDrawer(taskId);
+              removeTooltip();
+              return;
+            }
+            const conflict = e.target.closest('.gantt-conflict-indicator');
+            if (conflict) {
+              const taskId = conflict.dataset.taskId;
+              if (taskId && typeof openDrawer === 'function') openDrawer(taskId);
+              removeTooltip();
+            }
+          });
+        }
+
+        // Close tooltip on scroll
+        scrollPane?.addEventListener('scroll', removeTooltip);
+        document.addEventListener('keydown', (e) => { if (e.key === 'Escape') removeTooltip(); });
+      })();
+    })();
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // BASELINE CONTROLS (Phase 11.3C-3)
+    // ═══════════════════════════════════════════════════════════════════════════
+    (function initBaselineControls() {
+      const setBtn = document.getElementById('btn-set-baseline');
+      const clearBtn = document.getElementById('btn-clear-baseline');
+      const feedback = document.getElementById('baseline-feedback');
+
+      function showFeedback(msg, type) {
+        if (!feedback) return;
+        feedback.textContent = msg;
+        feedback.className = `px-5 py-2 text-xs border-t border-border ${type === 'error' ? 'text-danger bg-danger/5' : type === 'success' ? 'text-success bg-success/5' : 'text-text-muted bg-surface-elevated/50'}`;
+        feedback.style.display = '';
+      }
+
+      function hideFeedback() {
+        if (feedback) { feedback.style.display = 'none'; feedback.textContent = ''; }
+      }
+
+      if (setBtn) {
+        setBtn.addEventListener('click', async () => {
+          if (!confirm('Set the project schedule baseline? This captures the current planned dates as the approved plan.')) return;
+          setBtn.disabled = true;
+          setBtn.textContent = 'Setting...';
+          hideFeedback();
+          try {
+            const res = await fetch('/workspace/api/project-scheduling', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'set_baseline', project_id: projectId }),
+            });
+            const data = await res.json();
+            if (data.success) {
+              showFeedback(`Baseline set successfully (${data.data.activities_baselined} activities).`, 'success');
+              setTimeout(() => window.location.reload(), 1200);
+            } else {
+              showFeedback(data.error || 'Failed to set baseline.', 'error');
+              setBtn.disabled = false;
+              setBtn.innerHTML = '<svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg> Set Baseline';
+            }
+          } catch (e) {
+            showFeedback('Request failed. Please try again.', 'error');
+            setBtn.disabled = false;
+            setBtn.innerHTML = '<svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg> Set Baseline';
+          }
+        });
+      }
+
+      if (clearBtn) {
+        clearBtn.addEventListener('click', async () => {
+          if (!confirm('Are you sure you want to CLEAR the project baseline? This action is destructive and cannot be undone.')) return;
+          if (!confirm('This will permanently remove all baseline data. Confirm again to proceed.')) return;
+          clearBtn.disabled = true;
+          clearBtn.textContent = 'Clearing...';
+          hideFeedback();
+          try {
+            const res = await fetch('/workspace/api/project-scheduling', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'clear_baseline', project_id: projectId }),
+            });
+            const data = await res.json();
+            if (data.success) {
+              showFeedback(`Baseline cleared (${data.data.activities_cleared} activities).`, 'success');
+              setTimeout(() => window.location.reload(), 1200);
+            } else {
+              showFeedback(data.error || 'Failed to clear baseline.', 'error');
+              clearBtn.disabled = false;
+              clearBtn.innerHTML = '<svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg> Clear Baseline';
+            }
+          } catch (e) {
+            showFeedback('Request failed. Please try again.', 'error');
+            clearBtn.disabled = false;
+            clearBtn.innerHTML = '<svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg> Clear Baseline';
+          }
+        });
+      }
     })();
 
 
@@ -4283,6 +5258,11 @@ function statusLabel(s: string): string {
     })();
 
     // ─── Drag & Drop Reorder (Subtree-Aware) ─────────────────────────────────
+    function dispatchActivityMutated() {
+      // Notify other page components that activities changed (e.g., refresh counts, sync Gantt)
+      document.dispatchEvent(new CustomEvent('activity-mutated'));
+    }
+
     (function initDragReorder() {
       if (!canEdit) return;
 
@@ -4457,7 +5437,7 @@ function statusLabel(s: string): string {
           });
           dispatchActivityMutated();
         })
-        .catch(() => window.location.reload());
+        .catch((err) => { console.error('Reorder request error:', err); window.location.reload(); });
       });
     })();
 

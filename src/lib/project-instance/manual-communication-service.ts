@@ -384,7 +384,7 @@ export async function sendManualCommunication(
     for (const userId of allRecipientIds) {
       try {
         await db.prepare(
-          `INSERT INTO notifications (id, company_id, user_id, rfq_id, notification_type, title, message, is_read, created_at)
+          `INSERT INTO notifications (id, company_id, user_id, rfq_id, type, title, message, is_read, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`
         ).bind(
           generateId(), companyId, userId, null,

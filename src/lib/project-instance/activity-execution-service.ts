@@ -919,6 +919,46 @@ export async function updateActivityStatus(
     ).catch((e: any) => console.error(`[ActivityExecution] Readiness integration failed: ${e.message}`));
   }
 
+  // ── RISK EVALUATION (Phase 12F) ─────────────────────────────────────────────
+  // When activity state changes, evaluate project risk.
+  // Risk evaluation failure NEVER blocks the status change.
+  // Uses the same waitUntil pattern as dependency-ready notifications.
+  try {
+    const { waitUntil: waitUntilRisk } = await import('cloudflare:workers');
+    const riskPromise = (async () => {
+      try {
+        const { triggerRiskEvaluationAfterMutation } = await import('./risk-platform-integration');
+        await triggerRiskEvaluationAfterMutation(db, {
+          company_id: companyId,
+          project_id: task.project_id,
+          task_id: input.task_id,
+          triggered_by: userId,
+          triggered_by_name: userName,
+          trigger_reason: input.new_status === 'completed' ? 'task_completion'
+            : (task.status === 'completed' && input.new_status !== 'completed') ? 'task_reopened'
+            : 'task_status_change',
+        });
+      } catch (riskErr: any) {
+        console.error(`[ActivityExecution] Risk evaluation failed: ${riskErr.message}`);
+      }
+    })();
+    waitUntilRisk(riskPromise);
+  } catch {
+    // Fallback: if waitUntil is not available (test environment), fire-and-forget
+    import('./risk-platform-integration').then(
+      ({ triggerRiskEvaluationAfterMutation }) => triggerRiskEvaluationAfterMutation(db, {
+        company_id: companyId,
+        project_id: task.project_id,
+        task_id: input.task_id,
+        triggered_by: userId,
+        triggered_by_name: userName,
+        trigger_reason: input.new_status === 'completed' ? 'task_completion'
+          : (task.status === 'completed' && input.new_status !== 'completed') ? 'task_reopened'
+          : 'task_status_change',
+      })
+    ).catch((e: any) => console.error(`[ActivityExecution] Risk evaluation failed: ${e.message}`));
+  }
+
   // Return updated task
   const updated = await db.prepare(
     `SELECT * FROM project_tasks WHERE id = ? AND company_id = ?`

@@ -268,21 +268,28 @@ describe('Pre-Execution Ownership Validation — Architecture', () => {
     expect(startExecSection).toContain('validatePreExecutionOwnership');
   });
 
-  it('start_execution BLOCKS with 422 when validation fails', () => {
+  it('start_execution proceeds with advisory validation (does NOT block on ownership failure)', () => {
     const startExecIndex = projectInstancesApiSource.indexOf("action === 'start_execution'");
     const afterStartExec = projectInstancesApiSource.slice(startExecIndex);
     const templateCallIndex = afterStartExec.indexOf('createProjectFromTemplate(');
     const startExecSection = afterStartExec.slice(0, templateCallIndex);
-    expect(startExecSection).toContain("!ownershipValidation.valid");
-    expect(startExecSection).toContain('422');
+    // Ownership validation is advisory — it does NOT return 422 on validation failure
+    // The code proceeds to createProjectFromTemplate regardless of ownershipValidation.valid
+    expect(startExecSection).toContain('Advisory');
+    expect(startExecSection).toContain('Non-fatal');
+    // Must NOT have a blocking check that returns 422 based on ownershipValidation.valid
+    expect(startExecSection).not.toContain("!ownershipValidation.valid");
   });
 
-  it('start_execution returns validation details in error response', () => {
+  it('start_execution returns assignment stats in success response (not validation error)', () => {
     const startExecIndex = projectInstancesApiSource.indexOf("action === 'start_execution'");
-    const afterStartExec = projectInstancesApiSource.slice(startExecIndex);
-    const templateCallIndex = afterStartExec.indexOf('createProjectFromTemplate(');
-    const startExecSection = afterStartExec.slice(0, templateCallIndex);
-    expect(startExecSection).toContain('validation: ownershipValidation');
+    const executionBlock = projectInstancesApiSource.slice(startExecIndex, startExecIndex + 12000);
+    // The success response includes assignment stats so the UI can report what was/wasn't assigned
+    expect(executionBlock).toContain('assigned: assignResult.assigned');
+    expect(executionBlock).toContain('unassigned: assignResult.unassigned');
+    expect(executionBlock).toContain('skipped: assignResult.skipped');
+    // Assignment is done post-creation via autoAssignActivities, not blocked pre-creation
+    expect(executionBlock).toContain('autoAssignActivities');
   });
 
   it('execution cannot silently create unassigned activities — pre-validation blocks it', () => {
@@ -491,16 +498,21 @@ describe('Integration — End-to-End Flow Validation', () => {
     expect(autoAssignSection).toContain('assigned_user_id = ?');
   });
 
-  it('pre-execution validation prevents unassigned activities from being created', () => {
+  it('pre-execution validation is advisory — unassigned activities are handled via repair_ownership', () => {
     const projectInstancesApiSource = fs.readFileSync(
       path.join(__dirname, '../src/pages/workspace/api/project-instances.ts'),
       'utf-8'
     );
-    // The validation blocks before createProjectFromTemplate is called
+    // The validation runs before createProjectFromTemplate but does NOT block execution
     const startExecIndex = projectInstancesApiSource.indexOf("action === 'start_execution'");
     const section = projectInstancesApiSource.slice(startExecIndex, startExecIndex + 3000);
     expect(section).toContain('validatePreExecutionOwnership');
-    expect(section).toContain('Ownership configuration incomplete');
+    // Advisory architecture: execution proceeds, unassigned activities are created,
+    // then repair_ownership can be used to fix them later
+    expect(section).toContain('Advisory');
+    expect(section).toContain('execution still proceeds');
+    // repair_ownership action exists as the remediation path
+    expect(projectInstancesApiSource).toContain("action === 'repair_ownership'");
   });
 
   it('repair mechanism correctly identifies unassigned activities', () => {

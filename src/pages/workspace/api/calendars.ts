@@ -38,6 +38,7 @@ import {
   exportExceptions,
   importExceptions,
 } from '../../../lib/calendar/calendar-exception-service';
+import { recalculateAffectedProjects } from '../../../lib/project-instance/calendar-schedule-integration';
 import {
   isWorkingDay,
   getNextWorkingDay,
@@ -421,6 +422,14 @@ export const POST: APIRoute = async ({ locals, request }) => {
           is_recurring: body.is_recurring,
           recurrence_type: body.recurrence_type,
         }, user.id, user.email, ip);
+        // Phase 11.2: Trigger recalculation of affected projects (non-blocking)
+        if (result.success) {
+          try {
+            await recalculateAffectedProjects(db, companyId, calendarId, user.id);
+          } catch (e: any) {
+            console.error(`[Calendar] Schedule recalculation after exception create failed: ${e.message}`);
+          }
+        }
         return json(result, result.success ? 201 : 400);
       }
       case 'update_exception': {
@@ -435,12 +444,28 @@ export const POST: APIRoute = async ({ locals, request }) => {
         if (body.is_recurring !== undefined) input.is_recurring = body.is_recurring;
         if (body.recurrence_type !== undefined) input.recurrence_type = body.recurrence_type;
         const result = await updateException(db, companyId, excId, input, user.id, user.email, ip);
+        // Phase 11.2: Trigger recalculation of affected projects (non-blocking)
+        if (result.success) {
+          try {
+            await recalculateAffectedProjects(db, companyId, calendarId, user.id);
+          } catch (e: any) {
+            console.error(`[Calendar] Schedule recalculation after exception update failed: ${e.message}`);
+          }
+        }
         return json(result, result.success ? 200 : 400);
       }
       case 'delete_exception': {
         const excId = body.exception_id;
         if (!excId) return json({ error: 'exception_id is required.' }, 400);
         const result = await deleteException(db, companyId, excId, user.id, user.email, ip);
+        // Phase 11.2: Trigger recalculation of affected projects (non-blocking)
+        if (result.success) {
+          try {
+            await recalculateAffectedProjects(db, companyId, calendarId, user.id);
+          } catch (e: any) {
+            console.error(`[Calendar] Schedule recalculation after exception delete failed: ${e.message}`);
+          }
+        }
         return json(result, result.success ? 200 : 400);
       }
       case 'bulk_create_exceptions': {
@@ -451,6 +476,14 @@ export const POST: APIRoute = async ({ locals, request }) => {
           calendar_id: calendarId,
           exceptions: body.exceptions,
         }, user.id, user.email, ip);
+        // Phase 11.2: Trigger recalculation of affected projects (non-blocking)
+        if (result.success && result.data && result.data.created > 0) {
+          try {
+            await recalculateAffectedProjects(db, companyId, calendarId, user.id);
+          } catch (e: any) {
+            console.error(`[Calendar] Schedule recalculation after bulk exception create failed: ${e.message}`);
+          }
+        }
         return json(result, result.success ? 201 : 400);
       }
       case 'export_exceptions': {

@@ -46,7 +46,18 @@ export type TimelineEventType =
   | 'milestone_date_changed'
   | 'comment_added'
   | 'document_uploaded'
-  | 'document_deleted';
+  | 'document_deleted'
+  // Phase 11.3B: Scheduling constraint events
+  | 'constraint_set'
+  | 'constraint_changed'
+  | 'constraint_removed'
+  | 'schedule_mode_changed'
+  // Phase 11.3C-3: Baseline events
+  | 'baseline_set'
+  | 'baseline_cleared'
+  // Phase 11.3C-4: Constraint conflict notification events
+  | 'constraint_conflict_detected'
+  | 'constraint_conflict_resolved';
 
 export interface TimelineEvent {
   id: string;

@@ -4,6 +4,12 @@
 /fonts/*
   Cache-Control: public, max-age=31536000, immutable
 
+/*.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/js/*.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
 https://mfgcal.pages.dev/*
   X-Robots-Tag: noindex
 

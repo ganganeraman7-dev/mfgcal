@@ -170,7 +170,8 @@ export async function validatePreExecutionOwnership(
       d.department_name
     FROM project_template_milestones ptm
     LEFT JOIN departments d ON ptm.responsible_department_id = d.id
-    WHERE ptm.template_id = ?
+    WHERE ptm.project_template_id = ?
+      AND ptm.is_active = 1
       AND (ptm.auto_assign IS NULL OR ptm.auto_assign = 1)
     ORDER BY ptm.sort_order ASC
   `).bind(templateId).all<{

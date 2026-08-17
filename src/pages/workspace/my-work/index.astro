@@ -1,0 +1,675 @@
+---
+/**
+ * My Work — Universal Execution Center
+ * ======================================
+ * Phase 10.4: Presentation-only page consuming GET /workspace/api/my-work.
+ *
+ * This page NEVER:
+ *   - Calls providers directly
+ *   - Queries the database
+ *   - Implements business logic
+ *
+ * All data comes from: GET /workspace/api/my-work
+ *
+ * Decision #39 FROZEN: UI pages must NEVER call providers directly.
+ */
+export const prerender = false;
+import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
+
+const user = Astro.locals.user!;
+if (!user.company_id) return Astro.redirect('/workspace/');
+---
+
+<WorkspaceLayout title="My Work" user={user}>
+  <div class="max-w-[1400px] mx-auto px-4 py-5 space-y-5" id="my-work-app">
+
+    <!-- ═══════════════════════════════════════════════════════════════════════
+         1. PAGE HEADER
+         ═══════════════════════════════════════════════════════════════════════ -->
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div>
+        <h1 class="text-xl font-bold text-text">My Work</h1>
+        <p class="text-xs text-text-muted mt-0.5">Everything requiring your action.</p>
+      </div>
+      <div class="flex items-center gap-3 text-xs">
+        <span id="mw-updated-at" class="text-text-muted hidden">Updated just now</span>
+        <button id="mw-refresh-btn" type="button" class="px-2.5 py-1.5 border border-border rounded-lg text-text-muted hover:text-text hover:bg-surface-card transition-colors" aria-label="Refresh">
+          <svg class="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════════════
+         2. KPI CARDS
+         ═══════════════════════════════════════════════════════════════════════ -->
+    <div id="mw-kpi-section">
+      <!-- Loading skeleton -->
+      <div id="mw-kpi-skeleton" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        <div class="h-[72px] bg-surface-card border border-border rounded-xl animate-pulse"></div>
+        <div class="h-[72px] bg-surface-card border border-border rounded-xl animate-pulse"></div>
+        <div class="h-[72px] bg-surface-card border border-border rounded-xl animate-pulse"></div>
+        <div class="h-[72px] bg-surface-card border border-border rounded-xl animate-pulse"></div>
+        <div class="h-[72px] bg-surface-card border border-border rounded-xl animate-pulse"></div>
+      </div>
+      <!-- KPI cards rendered by JS -->
+      <div id="mw-kpi-cards" class="hidden grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3"></div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════════════
+         3. QUICK FILTER BAR
+         ═══════════════════════════════════════════════════════════════════════ -->
+    <div class="bg-surface-card border border-border rounded-xl px-4 py-3">
+      <div class="flex flex-wrap items-center gap-3">
+        <!-- Search -->
+        <div class="relative flex-1 min-w-[180px] max-w-[280px]">
+          <svg class="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+          <input id="mw-search" type="text" placeholder="Search work items..." class="w-full pl-8 pr-3 py-1.5 text-sm bg-surface border border-border rounded-lg text-text placeholder:text-text-muted focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/30" />
+        </div>
+        <!-- Source -->
+        <select id="mw-filter-source" class="text-xs bg-surface border border-border rounded-lg px-2.5 py-1.5 text-text focus:outline-none focus:border-primary">
+          <option value="all">All Sources</option>
+          <option value="rfq">RFQ</option>
+          <option value="project_activity">Activities</option>
+          <option value="approval">Approvals</option>
+        </select>
+        <!-- Status -->
+        <select id="mw-filter-status" class="text-xs bg-surface border border-border rounded-lg px-2.5 py-1.5 text-text focus:outline-none focus:border-primary">
+          <option value="active">Active</option>
+          <option value="overdue">Overdue</option>
+          <option value="due_today">Due Today</option>
+          <option value="due_this_week">Due This Week</option>
+          <option value="blocked">Blocked</option>
+          <option value="waiting">Waiting</option>
+          <option value="submitted">Submitted</option>
+          <option value="all">All</option>
+        </select>
+        <!-- Priority -->
+        <select id="mw-filter-priority" class="text-xs bg-surface border border-border rounded-lg px-2.5 py-1.5 text-text focus:outline-none focus:border-primary">
+          <option value="">All Priorities</option>
+          <option value="critical">Critical</option>
+          <option value="high">High</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low</option>
+        </select>
+        <!-- Sort -->
+        <select id="mw-filter-sort" class="text-xs bg-surface border border-border rounded-lg px-2.5 py-1.5 text-text focus:outline-none focus:border-primary">
+          <option value="urgency">Sort: Urgency</option>
+          <option value="due_date">Sort: Due Date</option>
+          <option value="priority">Sort: Priority</option>
+          <option value="age">Sort: Age</option>
+          <option value="project">Sort: Project</option>
+        </select>
+        <!-- Direction -->
+        <select id="mw-filter-direction" class="text-xs bg-surface border border-border rounded-lg px-2.5 py-1.5 text-text focus:outline-none focus:border-primary">
+          <option value="asc">↑ Asc</option>
+          <option value="desc">↓ Desc</option>
+        </select>
+        <!-- Page Size -->
+        <select id="mw-filter-pagesize" class="text-xs bg-surface border border-border rounded-lg px-2.5 py-1.5 text-text focus:outline-none focus:border-primary">
+          <option value="10">10/page</option>
+          <option value="25" selected>25/page</option>
+          <option value="50">50/page</option>
+          <option value="100">100/page</option>
+        </select>
+        <!-- Reset -->
+        <button id="mw-reset-filters" type="button" class="text-xs text-text-muted hover:text-primary transition-colors px-2 py-1.5">Reset</button>
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════════════
+         4. NEEDS YOUR ACTION (Top 5 highest-priority actionable items)
+         ═══════════════════════════════════════════════════════════════════════ -->
+    <section id="mw-needs-action" class="hidden">
+      <h2 class="text-sm font-semibold text-text mb-2 flex items-center gap-2">
+        <span class="w-2 h-2 rounded-full bg-red-400"></span>
+        Needs Your Action
+      </h2>
+      <div id="mw-needs-action-cards" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3"></div>
+    </section>
+
+    <!-- ═══════════════════════════════════════════════════════════════════════
+         5. OVERDUE
+         ═══════════════════════════════════════════════════════════════════════ -->
+    <section id="mw-overdue-section" class="hidden">
+      <h2 class="text-sm font-semibold text-red-400 mb-2 flex items-center gap-2">
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+        Overdue
+      </h2>
+      <div id="mw-overdue-cards" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3"></div>
+    </section>
+
+    <!-- ═══════════════════════════════════════════════════════════════════════
+         6. DUE TODAY
+         ═══════════════════════════════════════════════════════════════════════ -->
+    <section id="mw-due-today-section" class="hidden">
+      <h2 class="text-sm font-semibold text-yellow-400 mb-2 flex items-center gap-2">
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        Due Today
+      </h2>
+      <div id="mw-due-today-cards" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3"></div>
+    </section>
+
+    <!-- ═══════════════════════════════════════════════════════════════════════
+         7. WAITING
+         ═══════════════════════════════════════════════════════════════════════ -->
+    <section id="mw-waiting-section" class="hidden">
+      <h2 class="text-sm font-semibold text-text-muted mb-2 flex items-center gap-2">
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+        Waiting
+      </h2>
+      <div id="mw-waiting-cards" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3"></div>
+    </section>
+
+    <!-- ═══════════════════════════════════════════════════════════════════════
+         8. ALL WORK TABLE
+         ═══════════════════════════════════════════════════════════════════════ -->
+    <section id="mw-all-work">
+      <h2 class="text-sm font-semibold text-text mb-2">All Work</h2>
+
+      <!-- Loading skeleton -->
+      <div id="mw-table-skeleton" class="bg-surface-card border border-border rounded-xl overflow-hidden">
+        <div class="p-4 space-y-3">
+          <div class="h-4 bg-surface-elevated rounded animate-pulse w-full"></div>
+          <div class="h-10 bg-surface-elevated rounded animate-pulse w-full"></div>
+          <div class="h-10 bg-surface-elevated rounded animate-pulse w-full"></div>
+          <div class="h-10 bg-surface-elevated rounded animate-pulse w-full"></div>
+          <div class="h-10 bg-surface-elevated rounded animate-pulse w-full"></div>
+          <div class="h-10 bg-surface-elevated rounded animate-pulse w-full"></div>
+        </div>
+      </div>
+
+      <!-- Desktop Table -->
+      <div id="mw-table-container" class="hidden">
+        <div class="hidden lg:block bg-surface-card border border-border rounded-xl overflow-hidden">
+          <table class="w-full text-sm" id="mw-table">
+            <thead>
+              <tr class="border-b border-border bg-surface-elevated/30">
+                <th class="px-4 py-3 text-left text-xs font-medium text-text-muted uppercase tracking-wider w-[70px]">Source</th>
+                <th class="px-4 py-3 text-left text-xs font-medium text-text-muted uppercase tracking-wider">Task</th>
+                <th class="px-4 py-3 text-left text-xs font-medium text-text-muted uppercase tracking-wider w-[140px]">Project</th>
+                <th class="px-4 py-3 text-left text-xs font-medium text-text-muted uppercase tracking-wider w-[120px]">Customer</th>
+                <th class="px-4 py-3 text-left text-xs font-medium text-text-muted uppercase tracking-wider w-[110px]">Department</th>
+                <th class="px-4 py-3 text-center text-xs font-medium text-text-muted uppercase tracking-wider w-[70px]">Priority</th>
+                <th class="px-4 py-3 text-left text-xs font-medium text-text-muted uppercase tracking-wider w-[100px]">Status</th>
+                <th class="px-4 py-3 text-left text-xs font-medium text-text-muted uppercase tracking-wider w-[90px]">Due Date</th>
+                <th class="px-4 py-3 text-right text-xs font-medium text-text-muted uppercase tracking-wider w-[50px]">Days</th>
+                <th class="px-4 py-3 text-center text-xs font-medium text-text-muted uppercase tracking-wider w-[90px]">Action</th>
+              </tr>
+            </thead>
+            <tbody id="mw-table-body"></tbody>
+          </table>
+        </div>
+
+        <!-- Mobile Cards -->
+        <div id="mw-mobile-cards" class="lg:hidden space-y-2"></div>
+      </div>
+
+      <!-- Empty State -->
+      <div id="mw-empty-state" class="hidden bg-surface-card border border-border rounded-xl p-12 text-center">
+        <div class="w-12 h-12 mx-auto mb-3 rounded-full bg-success/10 flex items-center justify-center">
+          <svg class="w-6 h-6 text-success" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+        </div>
+        <p class="text-sm font-semibold text-text" id="mw-empty-title">No work assigned.</p>
+        <p class="text-xs text-text-muted mt-1" id="mw-empty-subtitle">Check back later or explore your projects.</p>
+      </div>
+
+      <!-- Error State -->
+      <div id="mw-error-state" class="hidden bg-surface-card border border-red-500/30 rounded-xl p-8 text-center">
+        <p class="text-sm font-medium text-red-400">Something went wrong loading your work items.</p>
+        <p class="text-xs text-text-muted mt-1">Please try again.</p>
+        <button id="mw-retry-btn" type="button" class="mt-3 px-4 py-2 text-xs font-medium bg-primary/10 text-primary rounded-lg hover:bg-primary/20 transition-colors">Retry</button>
+      </div>
+
+      <!-- Pagination -->
+      <div id="mw-pagination" class="hidden flex items-center justify-between px-4 py-3 mt-3 bg-surface-card border border-border rounded-xl">
+        <span id="mw-page-info" class="text-xs text-text-muted"></span>
+        <div class="flex items-center gap-2">
+          <button id="mw-page-prev" type="button" class="px-3 py-1.5 text-xs rounded-lg border border-border hover:bg-surface-elevated disabled:opacity-40 disabled:cursor-not-allowed text-text-muted transition-colors">← Prev</button>
+          <span id="mw-page-numbers" class="text-xs text-text-muted"></span>
+          <button id="mw-page-next" type="button" class="px-3 py-1.5 text-xs rounded-lg border border-border hover:bg-surface-elevated disabled:opacity-40 disabled:cursor-not-allowed text-text-muted transition-colors">Next →</button>
+        </div>
+      </div>
+    </section>
+
+  </div>
+</WorkspaceLayout>
+
+
+<!-- ═══════════════════════════════════════════════════════════════════════════
+     CLIENT-SIDE: API Integration + Rendering
+     All data from GET /workspace/api/my-work. Zero direct provider calls.
+     ═══════════════════════════════════════════════════════════════════════════ -->
+<script>
+(function() {
+  'use strict';
+
+  // ─── Constants ──────────────────────────────────────────────────────────────
+  const API_URL = '/workspace/api/my-work';
+  const REFRESH_INTERVAL = 60000; // 60 seconds
+  const SEARCH_DEBOUNCE = 300;
+
+  // ─── Priority & Source Display Maps ─────────────────────────────────────────
+  const PRIORITY_CLASSES = {
+    critical: 'bg-red-600/20 text-red-300',
+    high: 'bg-orange-500/15 text-orange-400',
+    medium: 'bg-yellow-500/15 text-yellow-400',
+    low: 'bg-gray-500/15 text-gray-400',
+  };
+
+  const SOURCE_ICONS = {
+    rfq: { icon: '📋', label: 'RFQ', cls: 'bg-blue-500/15 text-blue-400' },
+    project_activity: { icon: '🔧', label: 'Activity', cls: 'bg-green-500/15 text-green-400' },
+    approval: { icon: '✅', label: 'Approval', cls: 'bg-amber-500/15 text-amber-400' },
+  };
+
+  const SLA_CLASSES = {
+    'On Track': 'text-green-400',
+    'Due Tomorrow': 'text-blue-400',
+    'Due Today': 'text-yellow-400',
+    'At Risk': 'text-orange-400',
+    'Overdue': 'text-red-400',
+    'Critical': 'text-red-300 font-bold',
+    'Blocked': 'text-purple-400',
+    'Waiting Customer': 'text-gray-400',
+    'Waiting Another Department': 'text-gray-400',
+  };
+
+  // ─── State ──────────────────────────────────────────────────────────────────
+  let currentData = null;
+  let currentFilters = {
+    source: 'all',
+    status: 'active',
+    priority: '',
+    sort: 'urgency',
+    direction: 'asc',
+    page: 1,
+    page_size: 25,
+    search: '',
+    department: '',
+    project: '',
+  };
+  let refreshTimer = null;
+  let searchTimeout = null;
+  let isLoading = false;
+
+  // ─── DOM References ─────────────────────────────────────────────────────────
+  const els = {
+    kpiSkeleton: document.getElementById('mw-kpi-skeleton'),
+    kpiCards: document.getElementById('mw-kpi-cards'),
+    tableSkeleton: document.getElementById('mw-table-skeleton'),
+    tableContainer: document.getElementById('mw-table-container'),
+    tableBody: document.getElementById('mw-table-body'),
+    mobileCards: document.getElementById('mw-mobile-cards'),
+    emptyState: document.getElementById('mw-empty-state'),
+    emptyTitle: document.getElementById('mw-empty-title'),
+    emptySubtitle: document.getElementById('mw-empty-subtitle'),
+    errorState: document.getElementById('mw-error-state'),
+    pagination: document.getElementById('mw-pagination'),
+    pageInfo: document.getElementById('mw-page-info'),
+    pageNumbers: document.getElementById('mw-page-numbers'),
+    pagePrev: document.getElementById('mw-page-prev'),
+    pageNext: document.getElementById('mw-page-next'),
+    needsAction: document.getElementById('mw-needs-action'),
+    needsActionCards: document.getElementById('mw-needs-action-cards'),
+    overdueSection: document.getElementById('mw-overdue-section'),
+    overdueCards: document.getElementById('mw-overdue-cards'),
+    dueTodaySection: document.getElementById('mw-due-today-section'),
+    dueTodayCards: document.getElementById('mw-due-today-cards'),
+    waitingSection: document.getElementById('mw-waiting-section'),
+    waitingCards: document.getElementById('mw-waiting-cards'),
+    updatedAt: document.getElementById('mw-updated-at'),
+    refreshBtn: document.getElementById('mw-refresh-btn'),
+    retryBtn: document.getElementById('mw-retry-btn'),
+    resetBtn: document.getElementById('mw-reset-filters'),
+    search: document.getElementById('mw-search'),
+    filterSource: document.getElementById('mw-filter-source'),
+    filterStatus: document.getElementById('mw-filter-status'),
+    filterPriority: document.getElementById('mw-filter-priority'),
+    filterSort: document.getElementById('mw-filter-sort'),
+    filterDirection: document.getElementById('mw-filter-direction'),
+    filterPagesize: document.getElementById('mw-filter-pagesize'),
+  };
+
+  // ─── API ────────────────────────────────────────────────────────────────────
+  function buildUrl() {
+    const params = new URLSearchParams();
+    if (currentFilters.source !== 'all') params.set('source', currentFilters.source);
+    if (currentFilters.status !== 'active') params.set('status', currentFilters.status);
+    if (currentFilters.priority) params.set('priority', currentFilters.priority);
+    if (currentFilters.sort !== 'urgency') params.set('sort', currentFilters.sort);
+    if (currentFilters.direction !== 'asc') params.set('direction', currentFilters.direction);
+    if (currentFilters.page > 1) params.set('page', String(currentFilters.page));
+    if (currentFilters.page_size !== 25) params.set('page_size', String(currentFilters.page_size));
+    if (currentFilters.search) params.set('search', currentFilters.search);
+    if (currentFilters.department) params.set('department', currentFilters.department);
+    if (currentFilters.project) params.set('project', currentFilters.project);
+    const qs = params.toString();
+    return qs ? `${API_URL}?${qs}` : API_URL;
+  }
+
+  async function fetchData() {
+    if (isLoading) return;
+    isLoading = true;
+    showLoading();
+
+    try {
+      const res = await fetch(buildUrl());
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error?.message || 'Unknown error');
+
+      currentData = json.data;
+      renderAll();
+      hideError();
+      els.updatedAt.classList.remove('hidden');
+      els.updatedAt.textContent = 'Updated just now';
+    } catch (err) {
+      console.error('[My Work] Fetch error:', err);
+      showError();
+    } finally {
+      isLoading = false;
+      hideLoading();
+    }
+  }
+
+  // ─── Show/Hide Helpers ──────────────────────────────────────────────────────
+  function showLoading() {
+    if (!currentData) {
+      els.kpiSkeleton.classList.remove('hidden');
+      els.tableSkeleton.classList.remove('hidden');
+    }
+  }
+
+  function hideLoading() {
+    els.kpiSkeleton.classList.add('hidden');
+    els.tableSkeleton.classList.add('hidden');
+  }
+
+  function showError() {
+    els.tableContainer.classList.add('hidden');
+    els.emptyState.classList.add('hidden');
+    els.errorState.classList.remove('hidden');
+    els.pagination.classList.add('hidden');
+  }
+
+  function hideError() {
+    els.errorState.classList.add('hidden');
+  }
+
+  // ─── Render All ─────────────────────────────────────────────────────────────
+  function renderAll() {
+    if (!currentData) return;
+    renderKpi(currentData.summary);
+    renderSections(currentData.items);
+    renderTable(currentData.items);
+    renderMobileCards(currentData.items);
+    renderPagination(currentData.pagination);
+    updateVisibility(currentData.items);
+  }
+
+  // ─── KPI Cards ──────────────────────────────────────────────────────────────
+  function renderKpi(summary) {
+    const cards = [
+      { label: 'My Work', value: summary.total, filter: { status: 'active' }, color: 'text-primary', bg: 'bg-primary/10' },
+      { label: 'Overdue', value: summary.overdue, filter: { status: 'overdue' }, color: 'text-red-400', bg: 'bg-red-500/10' },
+      { label: 'Due Today', value: summary.due_today, filter: { status: 'due_today' }, color: 'text-yellow-400', bg: 'bg-yellow-500/10' },
+      { label: 'Due This Week', value: summary.due_this_week, filter: { status: 'due_this_week' }, color: 'text-blue-400', bg: 'bg-blue-500/10' },
+      { label: 'Pending Approvals', value: summary.pending_approvals, filter: { source: 'approval' }, color: 'text-amber-400', bg: 'bg-amber-500/10' },
+    ];
+
+    els.kpiCards.innerHTML = cards.map(c => `
+      <button type="button" data-kpi-filter='${JSON.stringify(c.filter)}'
+        class="bg-surface-card border border-border rounded-xl px-4 py-3 text-left hover:border-primary/40 transition-colors cursor-pointer group">
+        <div class="text-xs text-text-muted group-hover:text-text transition-colors">${c.label}</div>
+        <div class="text-lg font-bold ${c.color} mt-0.5">${c.value}</div>
+      </button>
+    `).join('');
+
+    els.kpiCards.classList.remove('hidden');
+    els.kpiSkeleton.classList.add('hidden');
+
+    // Attach KPI click handlers
+    els.kpiCards.querySelectorAll('[data-kpi-filter]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const filter = JSON.parse(btn.getAttribute('data-kpi-filter'));
+        Object.assign(currentFilters, filter);
+        currentFilters.page = 1;
+        syncFiltersToUI();
+        fetchData();
+      });
+    });
+  }
+
+  // ─── Execution Sections (Needs Action, Overdue, Due Today, Waiting) ─────────
+  function renderSections(items) {
+    // Only show sections when viewing "active" or "all" status with no specific source filter
+    const showSections = (currentFilters.status === 'active' || currentFilters.status === 'all') && currentFilters.source === 'all';
+
+    if (!showSections) {
+      els.needsAction.classList.add('hidden');
+      els.overdueSection.classList.add('hidden');
+      els.dueTodaySection.classList.add('hidden');
+      els.waitingSection.classList.add('hidden');
+      return;
+    }
+
+    // Needs Your Action: top 5 items requiring action, sorted by urgency
+    const actionItems = items.filter(i => i.requires_action).slice(0, 5);
+    renderCardSection(els.needsAction, els.needsActionCards, actionItems);
+
+    // Overdue items
+    const overdueItems = items.filter(i => i.remaining_days !== null && i.remaining_days < 0);
+    renderCardSection(els.overdueSection, els.overdueCards, overdueItems);
+
+    // Due today items
+    const dueTodayItems = items.filter(i => i.remaining_days === 0);
+    renderCardSection(els.dueTodaySection, els.dueTodayCards, dueTodayItems);
+
+    // Waiting items (submitted, blocked, waiting)
+    const waitingItems = items.filter(i => ['submitted', 'blocked', 'waiting_customer'].includes(i.status) || !i.requires_action);
+    renderCardSection(els.waitingSection, els.waitingCards, waitingItems);
+  }
+
+  function renderCardSection(section, container, items) {
+    if (items.length === 0) {
+      section.classList.add('hidden');
+      return;
+    }
+    section.classList.remove('hidden');
+    container.innerHTML = items.map(item => renderActionCard(item)).join('');
+  }
+
+  function renderActionCard(item) {
+    const src = SOURCE_ICONS[item.source] || SOURCE_ICONS.rfq;
+    const priCls = PRIORITY_CLASSES[item.priority] || PRIORITY_CLASSES.medium;
+    const dueCls = SLA_CLASSES[item.sla] || 'text-text-muted';
+    const dueText = item.remaining_days !== null
+      ? (item.remaining_days < 0 ? `${Math.abs(item.remaining_days)}d overdue` : item.remaining_days === 0 ? 'Due today' : `${item.remaining_days}d left`)
+      : '—';
+
+    return `
+      <a href="${escHtml(item.action_href)}" class="block bg-surface-card border border-border rounded-xl p-4 hover:border-primary/30 transition-colors group">
+        <div class="flex items-start justify-between gap-2 mb-2">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${priCls}">${escHtml(item.priority)}</span>
+            <span class="px-1.5 py-0.5 rounded text-[9px] font-medium ${src.cls}">${src.icon} ${src.label}</span>
+          </div>
+          <span class="text-[10px] font-medium ${dueCls} whitespace-nowrap">${dueText}</span>
+        </div>
+        <div class="text-sm font-medium text-text truncate">${escHtml(item.title)}</div>
+        <div class="text-xs text-text-muted mt-0.5 truncate">${escHtml(item.subtitle || '')}</div>
+        ${item.project_name ? `<div class="text-[10px] text-text-muted mt-1">${escHtml(item.project_name)}</div>` : ''}
+        <div class="flex items-center justify-between mt-3 pt-2 border-t border-border/50">
+          <span class="text-xs text-text-muted">${escHtml(item.department || '')}</span>
+          <span class="px-2.5 py-1 bg-primary/10 text-primary rounded-md text-[11px] font-medium group-hover:bg-primary/20 transition-colors">${escHtml(item.action_label)}</span>
+        </div>
+      </a>
+    `;
+  }
+
+  // ─── All Work Table ─────────────────────────────────────────────────────────
+  function renderTable(items) {
+    els.tableBody.innerHTML = items.map((item, idx) => {
+      const src = SOURCE_ICONS[item.source] || SOURCE_ICONS.rfq;
+      const priCls = PRIORITY_CLASSES[item.priority] || PRIORITY_CLASSES.medium;
+      const dueCls = SLA_CLASSES[item.sla] || 'text-text-muted';
+      const dueDate = item.due_date ? formatDate(item.due_date) : '—';
+      const remaining = item.remaining_days !== null ? String(item.remaining_days) : '—';
+
+      return `
+        <tr class="hover:bg-surface/60 transition-colors ${idx > 0 ? 'border-t border-border/50' : ''}" style="height: 52px;">
+          <td class="px-4 py-2"><span class="px-1.5 py-0.5 rounded text-[9px] font-medium ${src.cls}">${src.icon}</span></td>
+          <td class="px-4 py-2">
+            <a href="${escHtml(item.action_href)}" class="text-sm font-medium text-primary hover:underline block truncate max-w-[220px]">${escHtml(item.title)}</a>
+            <span class="text-[11px] text-text-muted block truncate max-w-[220px]">${escHtml(item.subtitle || '')}</span>
+          </td>
+          <td class="px-4 py-2 text-xs text-text-muted truncate max-w-[140px]">${escHtml(item.project_name || item.project_number || '—')}</td>
+          <td class="px-4 py-2 text-xs text-text-muted truncate max-w-[120px]">${escHtml(item.customer_name || '—')}</td>
+          <td class="px-4 py-2 text-xs text-text-muted truncate max-w-[110px]">${escHtml(item.department || '—')}</td>
+          <td class="px-4 py-2 text-center"><span class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${priCls}">${escHtml(item.priority)}</span></td>
+          <td class="px-4 py-2"><span class="text-xs ${dueCls}">${escHtml(item.status_label)}</span></td>
+          <td class="px-4 py-2 text-xs text-text-muted whitespace-nowrap">${dueDate}</td>
+          <td class="px-4 py-2 text-right text-xs font-medium ${item.remaining_days !== null && item.remaining_days < 0 ? 'text-red-400' : 'text-text'}">${remaining}</td>
+          <td class="px-4 py-2 text-center">
+            <a href="${escHtml(item.action_href)}" class="inline-flex items-center px-2.5 py-1.5 bg-primary/10 text-primary hover:bg-primary/20 rounded-md text-[11px] font-medium transition-colors">${escHtml(item.action_label)}</a>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  // ─── Mobile Cards ───────────────────────────────────────────────────────────
+  function renderMobileCards(items) {
+    els.mobileCards.innerHTML = items.map(item => renderActionCard(item)).join('');
+  }
+
+  // ─── Pagination ─────────────────────────────────────────────────────────────
+  function renderPagination(pagination) {
+    if (!pagination || pagination.total_pages <= 1) {
+      els.pagination.classList.add('hidden');
+      return;
+    }
+    els.pagination.classList.remove('hidden');
+    const start = (pagination.page - 1) * pagination.page_size + 1;
+    const end = Math.min(pagination.page * pagination.page_size, pagination.total);
+    els.pageInfo.textContent = `Showing ${start}–${end} of ${pagination.total}`;
+    els.pageNumbers.textContent = `Page ${pagination.page} of ${pagination.total_pages}`;
+    els.pagePrev.disabled = pagination.page <= 1;
+    els.pageNext.disabled = pagination.page >= pagination.total_pages;
+  }
+
+  // ─── Visibility Control ─────────────────────────────────────────────────────
+  function updateVisibility(items) {
+    if (items.length === 0) {
+      els.tableContainer.classList.add('hidden');
+      els.emptyState.classList.remove('hidden');
+      els.pagination.classList.add('hidden');
+      // Update empty state text based on filters
+      if (currentFilters.search || currentFilters.priority || currentFilters.source !== 'all') {
+        els.emptyTitle.textContent = 'No matching work.';
+        els.emptySubtitle.textContent = 'Try adjusting your filters or search terms.';
+      } else {
+        els.emptyTitle.textContent = 'No work assigned.';
+        els.emptySubtitle.textContent = 'Check back later or explore your projects.';
+      }
+    } else {
+      els.tableContainer.classList.remove('hidden');
+      els.emptyState.classList.add('hidden');
+    }
+  }
+
+  // ─── Helpers ────────────────────────────────────────────────────────────────
+  function escHtml(s) {
+    if (!s) return '';
+    const d = document.createElement('div');
+    d.textContent = s;
+    return d.innerHTML;
+  }
+
+  function formatDate(dateStr) {
+    if (!dateStr) return '—';
+    const d = new Date(dateStr + 'T00:00:00');
+    return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+  }
+
+  function syncFiltersToUI() {
+    els.filterSource.value = currentFilters.source;
+    els.filterStatus.value = currentFilters.status;
+    els.filterPriority.value = currentFilters.priority;
+    els.filterSort.value = currentFilters.sort;
+    els.filterDirection.value = currentFilters.direction;
+    els.filterPagesize.value = String(currentFilters.page_size);
+    els.search.value = currentFilters.search;
+  }
+
+  function readFiltersFromUI() {
+    currentFilters.source = els.filterSource.value;
+    currentFilters.status = els.filterStatus.value;
+    currentFilters.priority = els.filterPriority.value;
+    currentFilters.sort = els.filterSort.value;
+    currentFilters.direction = els.filterDirection.value;
+    currentFilters.page_size = parseInt(els.filterPagesize.value, 10);
+    currentFilters.page = 1; // Reset page on filter change
+  }
+
+  // ─── Event Listeners ────────────────────────────────────────────────────────
+  // Filter changes
+  [els.filterSource, els.filterStatus, els.filterPriority, els.filterSort, els.filterDirection, els.filterPagesize].forEach(el => {
+    el.addEventListener('change', () => { readFiltersFromUI(); fetchData(); });
+  });
+
+  // Search (debounced)
+  els.search.addEventListener('input', () => {
+    clearTimeout(searchTimeout);
+    searchTimeout = setTimeout(() => {
+      currentFilters.search = els.search.value.trim();
+      currentFilters.page = 1;
+      fetchData();
+    }, SEARCH_DEBOUNCE);
+  });
+
+  // Pagination
+  els.pagePrev.addEventListener('click', () => {
+    if (currentFilters.page > 1) { currentFilters.page--; fetchData(); }
+  });
+  els.pageNext.addEventListener('click', () => {
+    if (currentData && currentFilters.page < currentData.pagination.total_pages) { currentFilters.page++; fetchData(); }
+  });
+
+  // Refresh
+  els.refreshBtn.addEventListener('click', () => fetchData());
+  els.retryBtn.addEventListener('click', () => fetchData());
+
+  // Reset filters
+  els.resetBtn.addEventListener('click', () => {
+    currentFilters = { source: 'all', status: 'active', priority: '', sort: 'urgency', direction: 'asc', page: 1, page_size: 25, search: '', department: '', project: '' };
+    syncFiltersToUI();
+    fetchData();
+  });
+
+  // ─── Auto-Refresh ───────────────────────────────────────────────────────────
+  function startAutoRefresh() {
+    stopAutoRefresh();
+    refreshTimer = setInterval(() => {
+      if (!document.hidden) fetchData();
+    }, REFRESH_INTERVAL);
+  }
+
+  function stopAutoRefresh() {
+    if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      stopAutoRefresh();
+    } else {
+      fetchData();
+      startAutoRefresh();
+    }
+  });
+
+  // ─── Initialize ─────────────────────────────────────────────────────────────
+  fetchData();
+  startAutoRefresh();
+})();
+</script>

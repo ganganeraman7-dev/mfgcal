@@ -112,6 +112,78 @@ export function validateCreateMilestone(input: CreateMilestoneInput): Validation
     }
   }
 
+  // Phase 9.4: Approval validation
+  if (input.requires_approval && !input.approval_department_id?.trim()) {
+    errors.push({ field: 'approval_department_id', message: 'Approval department is required when approval is enabled.', code: 'required' });
+  }
+
+  // Phase 9.4: Evidence config validation
+  if (input.evidence_config) {
+    const evidenceErrors = validateEvidenceConfigJson(input.evidence_config);
+    errors.push(...evidenceErrors);
+  }
+
+  return errors;
+}
+
+/**
+ * Validate evidence_config JSON string.
+ * Ensures valid JSON, proper structure, non-empty labels, and warns about duplicate categories.
+ */
+export function validateEvidenceConfigJson(configStr: string): ValidationError[] {
+  const errors: ValidationError[] = [];
+  if (!configStr || configStr.trim() === '') return errors;
+
+  let parsed: any;
+  try {
+    parsed = JSON.parse(configStr);
+  } catch {
+    errors.push({ field: 'evidence_config', message: 'Evidence configuration is not valid JSON.', code: 'invalid_json' });
+    return errors;
+  }
+
+  // Extract requirements array from either format
+  let requirements: any[];
+  if (Array.isArray(parsed)) {
+    requirements = parsed;
+  } else if (typeof parsed === 'object' && parsed !== null) {
+    requirements = parsed.requirements || [];
+  } else {
+    errors.push({ field: 'evidence_config', message: 'Evidence configuration must be a JSON object or array.', code: 'invalid_format' });
+    return errors;
+  }
+
+  if (!Array.isArray(requirements)) {
+    errors.push({ field: 'evidence_config', message: 'Evidence requirements must be an array.', code: 'invalid_format' });
+    return errors;
+  }
+
+  if (requirements.length > 20) {
+    errors.push({ field: 'evidence_config', message: 'Maximum 20 evidence requirements allowed.', code: 'max_length' });
+    return errors;
+  }
+
+  const categories: string[] = [];
+  for (let i = 0; i < requirements.length; i++) {
+    const item = requirements[i];
+    if (!item || typeof item !== 'object') {
+      errors.push({ field: 'evidence_config', message: `Evidence requirement #${i + 1} is invalid.`, code: 'invalid_item' });
+      continue;
+    }
+    if (!item.label || typeof item.label !== 'string' || item.label.trim() === '') {
+      errors.push({ field: 'evidence_config', message: `Evidence requirement #${i + 1}: label is required.`, code: 'empty_label' });
+    }
+    if (!item.category || typeof item.category !== 'string' || item.category.trim() === '') {
+      errors.push({ field: 'evidence_config', message: `Evidence requirement #${i + 1}: category is required.`, code: 'empty_category' });
+    } else {
+      const cat = item.category.trim().toLowerCase();
+      if (categories.includes(cat)) {
+        errors.push({ field: 'evidence_config', message: `Evidence requirement #${i + 1}: duplicate category "${item.category.trim()}".`, code: 'duplicate_category' });
+      }
+      categories.push(cat);
+    }
+  }
+
   return errors;
 }
 
@@ -187,6 +259,17 @@ export function validateUpdateMilestone(input: UpdateMilestoneInput): Validation
     if (input.escalation_after_due_days < input.reminder_before_due_days) {
       errors.push({ field: 'escalation_after_due_days', message: 'Escalation days must be >= reminder days.', code: 'cross_validation' });
     }
+  }
+
+  // Phase 9.4: Approval validation
+  if (input.requires_approval === true && input.approval_department_id !== undefined && !input.approval_department_id?.trim()) {
+    errors.push({ field: 'approval_department_id', message: 'Approval department is required when approval is enabled.', code: 'required' });
+  }
+
+  // Phase 9.4: Evidence config validation
+  if (input.evidence_config !== undefined && input.evidence_config !== null) {
+    const evidenceErrors = validateEvidenceConfigJson(input.evidence_config);
+    errors.push(...evidenceErrors);
   }
 
   return errors;
@@ -340,8 +423,8 @@ export async function createMilestone(
   const id = crypto.randomUUID();
 
   await db.prepare(
-    `INSERT INTO project_template_milestones (id, company_id, project_template_id, sequence_no, milestone_code, milestone_name, description, category, is_required, estimated_duration_days, sort_order, is_active, responsible_department_id, responsible_role, auto_assign, notify_assignee, reminder_before_due_days, escalation_after_due_days, created_by, updated_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO project_template_milestones (id, company_id, project_template_id, sequence_no, milestone_code, milestone_name, description, category, is_required, estimated_duration_days, sort_order, is_active, responsible_department_id, responsible_role, auto_assign, notify_assignee, reminder_before_due_days, escalation_after_due_days, requires_approval, approval_department_id, evidence_config, created_by, updated_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(
     id,
     companyId,
@@ -360,6 +443,9 @@ export async function createMilestone(
     input.notify_assignee ? 1 : 0,
     input.reminder_before_due_days ?? null,
     input.escalation_after_due_days ?? null,
+    input.requires_approval ? 1 : 0,
+    input.approval_department_id?.trim() || null,
+    input.evidence_config?.trim() || null,
     userId,
     userId,
   ).run();
@@ -495,6 +581,13 @@ export async function updateMilestone(
     return { success: false, error: 'Validation failed.', errors };
   }
 
+  // Phase 9.4: Cross-validate approval — check resulting state
+  const resultingRequiresApproval = input.requires_approval !== undefined ? input.requires_approval : (existing.requires_approval === 1);
+  const resultingApprovalDept = input.approval_department_id !== undefined ? input.approval_department_id : existing.approval_department_id;
+  if (resultingRequiresApproval && !resultingApprovalDept?.trim()) {
+    return { success: false, error: 'Validation failed.', errors: [{ field: 'approval_department_id', message: 'Approval department is required when approval is enabled.', code: 'required' }] };
+  }
+
   // Check code duplicate if changing
   if (input.milestone_code !== undefined) {
     const code = input.milestone_code.trim();
@@ -569,6 +662,19 @@ export async function updateMilestone(
   if (input.escalation_after_due_days !== undefined) {
     setClauses.push('escalation_after_due_days = ?');
     setParams.push(input.escalation_after_due_days ?? null);
+  }
+  // Phase 9.4: Approval & Evidence fields
+  if (input.requires_approval !== undefined) {
+    setClauses.push('requires_approval = ?');
+    setParams.push(input.requires_approval ? 1 : 0);
+  }
+  if (input.approval_department_id !== undefined) {
+    setClauses.push('approval_department_id = ?');
+    setParams.push(input.approval_department_id?.trim() || null);
+  }
+  if (input.evidence_config !== undefined) {
+    setClauses.push('evidence_config = ?');
+    setParams.push(input.evidence_config?.trim() || null);
   }
 
   if (setClauses.length === 0) {

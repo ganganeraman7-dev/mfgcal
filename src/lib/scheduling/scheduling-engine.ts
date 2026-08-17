@@ -54,7 +54,15 @@ import {
   countWorkingDays,
   getNextWorkingDay,
   getPreviousWorkingDay,
+  addWorkingDaysWithContext,
+  subtractWorkingDaysWithContext,
+  getNextWorkingDayWithContext,
+  countWorkingDaysWithContext,
+  resolveWorkingWeek,
+  resolveExceptions,
 } from '../calendar/calendar-calculation-engine';
+import type { CalendarContext } from '../calendar/calendar-calculation-engine';
+import type { WorkingWeekMap, ResolvedException } from '../calendar/types';
 
 // ─── Internal Types ───────────────────────────────────────────────────────────
 
@@ -141,10 +149,13 @@ export async function generateSchedule(
   };
 
   // Count working days for summary
-  const countResult = await countWorkingDays(db, calendar_id, summary.project_start, summary.project_finish);
-  if (countResult.success && countResult.data) {
-    summary.total_working_days = countResult.data.working_days;
-    summary.total_calendar_days = countResult.data.calendar_days;
+  const calCtx = await loadCalendarContext(db, calendar_id, summary.project_start, summary.project_finish);
+  if (calCtx) {
+    const countResult = countWorkingDaysWithContext(calCtx.weekMap, calCtx.exceptions, summary.project_start, summary.project_finish);
+    if (countResult.success && countResult.data) {
+      summary.total_working_days = countResult.data.working_days;
+      summary.total_calendar_days = countResult.data.calendar_days;
+    }
   }
 
   const result: ScheduleResult = {
@@ -945,6 +956,23 @@ function calculateBackwardConstraint(succNode: CPMNode, edge: CPMEdge): number {
 }
 
 /**
+ * Load calendar context (weekMap + exceptions) for a given date range.
+ * Used to batch-load calendar data for cached calculations.
+ */
+async function loadCalendarContext(
+  db: D1Database,
+  calendarId: string,
+  projectStart: string,
+  projectEnd: string,
+): Promise<CalendarContext | null> {
+  const weekMap = await resolveWorkingWeek(db, calendarId);
+  if (weekMap.size === 0) return null;
+
+  const exceptions = await resolveExceptions(db, calendarId, projectStart, projectEnd);
+  return { weekMap, exceptions };
+}
+
+/**
  * Convert CPM working-day offsets to actual calendar dates using the Working Calendar Engine.
  *
  * @param db - Database connection
@@ -961,8 +989,33 @@ async function convertToCalendarDates(
   order: string[],
   cpmNodes: Map<string, CPMNode>,
 ): Promise<ScheduledTask[] | null> {
+  // Phase 11.2: Load calendar data ONCE for the entire scheduling calculation
+  const weekMap = await resolveWorkingWeek(db, calendarId);
+  if (weekMap.size === 0) {
+    return null;
+  }
+
+  // Calculate the maximum date range needed
+  // The largest offset determines how far into the future we need exception data
+  let maxOffset = 0;
+  for (const node of cpmNodes.values()) {
+    if (node.early_finish > maxOffset) maxOffset = node.early_finish;
+    if (node.late_finish > maxOffset) maxOffset = node.late_finish;
+  }
+  // Use same safety formula as addWorkingDays: offset * 3 + 30 calendar days
+  const estimatedCalendarDays = maxOffset * 3 + 30;
+  const rangeEndDate = new Date(Date.UTC(
+    parseInt(projectStart.slice(0, 4)),
+    parseInt(projectStart.slice(5, 7)) - 1,
+    parseInt(projectStart.slice(8, 10))
+  ));
+  rangeEndDate.setUTCDate(rangeEndDate.getUTCDate() + estimatedCalendarDays);
+  const rangeEndStr = rangeEndDate.toISOString().slice(0, 10);
+
+  const exceptions = await resolveExceptions(db, calendarId, projectStart, rangeEndStr);
+
   // First, ensure project start is on a working day
-  const startResult = await getNextWorkingDay(db, calendarId, projectStart);
+  const startResult = getNextWorkingDayWithContext(weekMap, exceptions, projectStart);
   if (!startResult.success || !startResult.data) {
     return null;
   }
@@ -979,7 +1032,7 @@ async function convertToCalendarDates(
     if (!node) continue;
 
     // Resolve Early Start date
-    const esDate = await resolveOffsetDate(db, calendarId, effectiveStart, node.early_start, dateCache);
+    const esDate = resolveOffsetDateCached(weekMap, exceptions, effectiveStart, node.early_start, dateCache);
     if (!esDate) return null;
 
     // Resolve Early Finish date
@@ -987,13 +1040,13 @@ async function convertToCalendarDates(
     if (node.is_milestone || node.duration === 0) {
       efDate = esDate;
     } else {
-      const efResult = await addWorkingDays(db, calendarId, esDate, node.duration);
+      const efResult = addWorkingDaysWithContext(weekMap, exceptions, esDate, node.duration);
       if (!efResult.success || !efResult.data) return null;
       efDate = efResult.data.end_date;
     }
 
     // Resolve Late Start date
-    const lsDate = await resolveOffsetDate(db, calendarId, effectiveStart, node.late_start, dateCache);
+    const lsDate = resolveOffsetDateCached(weekMap, exceptions, effectiveStart, node.late_start, dateCache);
     if (!lsDate) return null;
 
     // Resolve Late Finish date
@@ -1001,7 +1054,7 @@ async function convertToCalendarDates(
     if (node.is_milestone || node.duration === 0) {
       lfDate = lsDate;
     } else {
-      const lfResult = await addWorkingDays(db, calendarId, lsDate, node.duration);
+      const lfResult = addWorkingDaysWithContext(weekMap, exceptions, lsDate, node.duration);
       if (!lfResult.success || !lfResult.data) return null;
       lfDate = lfResult.data.end_date;
     }
@@ -1017,6 +1070,10 @@ async function convertToCalendarDates(
       late_finish: lfDate,
       total_float: node.total_float,
       free_float: node.free_float,
+      early_start_offset: node.early_start,
+      early_finish_offset: node.early_finish,
+      late_start_offset: node.late_start,
+      late_finish_offset: node.late_finish,
       is_critical: node.is_critical,
     });
   }
@@ -1026,15 +1083,15 @@ async function convertToCalendarDates(
 
 /**
  * Resolve a working-day offset from a base date into a calendar date.
- * Uses a cache to avoid redundant calendar API calls.
+ * Uses a cache to avoid redundant calculations and pre-loaded calendar context.
  */
-async function resolveOffsetDate(
-  db: D1Database,
-  calendarId: string,
+function resolveOffsetDateCached(
+  weekMap: WorkingWeekMap,
+  exceptions: Map<string, ResolvedException>,
   baseDate: string,
   offset: number,
   cache: Map<number, string>,
-): Promise<string | null> {
+): string | null {
   if (cache.has(offset)) {
     return cache.get(offset)!;
   }
@@ -1045,13 +1102,13 @@ async function resolveOffsetDate(
   }
 
   if (offset > 0) {
-    const result = await addWorkingDays(db, calendarId, baseDate, offset);
+    const result = addWorkingDaysWithContext(weekMap, exceptions, baseDate, offset);
     if (!result.success || !result.data) return null;
     cache.set(offset, result.data.end_date);
     return result.data.end_date;
   } else {
     // Negative offset (shouldn't happen in normal scheduling, but handle gracefully)
-    const result = await subtractWorkingDays(db, calendarId, baseDate, Math.abs(offset));
+    const result = subtractWorkingDaysWithContext(weekMap, exceptions, baseDate, Math.abs(offset));
     if (!result.success || !result.data) return null;
     cache.set(offset, result.data.end_date);
     return result.data.end_date;

@@ -1196,10 +1196,10 @@ describe('E2E: Dashboard & Timeline Data Integrity', () => {
       resolve(__dirname, '../src/lib/project-instance/project-dashboard-service.ts'), 'utf8'
     );
 
-    // Must query from project_tasks
+    // Must query from project_tasks (progress trend + velocity)
     expect(dashSource).toContain('project_tasks');
-    // Must use existing KPI service functions
-    expect(dashSource).toContain('calculateProjectKpis');
+    // Must query timeline events for trend data
+    expect(dashSource).toContain('project_timeline_events');
     // Must not hardcode KPIs
     expect(dashSource).not.toContain('return 85'); // no fake percentages
   });

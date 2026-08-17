@@ -176,7 +176,7 @@ describe('Phase 8.5 — Assignment Notification (NULL→user)', () => {
   it('assignment notification links to project activities view', async () => {
     const fs = await import('fs');
     const content = fs.readFileSync('src/lib/project-instance/activity-assignment-notification-service.ts', 'utf-8');
-    expect(content).toContain('/workspace/projects/${input.project_id}#activities');
+    expect(content).toContain('/workspace/projects/${input.project_id}/activities/${input.task_id}/');
   });
 });
 
@@ -649,13 +649,13 @@ describe('Phase 8.5 — Recovery (recoverMissingEmailQueueItems) Handles New Typ
 describe('Phase 8.5 — Ownership Service Integration', () => {
   it('ownership service imports createBulkAssignmentNotifications', async () => {
     const fs = await import('fs');
-    const content = fs.readFileSync('src/lib/project-instance/activity-ownership-service.ts', 'utf-8');
+    const content = fs.readFileSync('src/lib/project-instance/activity-ownership-service.ts', 'utf-8').replace(/\r\n/g, '\n');
     expect(content).toContain("import {\n  createBulkAssignmentNotifications,\n  dispatchAssignmentNotification,\n} from './activity-assignment-notification-service'");
   });
 
   it('ownership service imports BulkAssignmentEntry type', async () => {
     const fs = await import('fs');
-    const content = fs.readFileSync('src/lib/project-instance/activity-ownership-service.ts', 'utf-8');
+    const content = fs.readFileSync('src/lib/project-instance/activity-ownership-service.ts', 'utf-8').replace(/\r\n/g, '\n');
     expect(content).toContain("import type { BulkAssignmentEntry } from './activity-assignment-notification-service'");
   });
 

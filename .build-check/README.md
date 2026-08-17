@@ -1,0 +1,1 @@
+This folder contains the built output assets for the worker "mfgcal" generated at 2026-08-03T14:44:42.622Z.

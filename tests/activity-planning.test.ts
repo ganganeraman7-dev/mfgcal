@@ -334,8 +334,11 @@ describe('Ordering — Reorder Without Dependency Mutation', () => {
     // sort_order already exists in migration 087
   });
 
-  it('reorder shifts siblings to make room', () => {
-    expect(serviceSource).toContain('sort_order = sort_order + ${blockSize}');
+  it('reorder renormalizes all siblings sequentially', () => {
+    // The new approach loads siblings, inserts at target index, then renumbers all to (i+1)*10
+    expect(serviceSource).toContain('ORDER BY sort_order ASC, sequence_no ASC');
+    expect(serviceSource).toContain('const newOrder');
+    expect(serviceSource).toContain('db.batch(');
   });
 
   it('reorder supports hierarchy change (new_parent_task_id)', () => {
@@ -933,8 +936,8 @@ describe('Subtree Drag & Drop — Root without children reorder', () => {
     expect(serviceSource).toContain('subtreeCount');
   });
 
-  it('blockSize is calculated based on subtree count', () => {
-    expect(serviceSource).toContain('const blockSize = (subtreeCount + 1) * 10');
+  it('target index is derived from new_sort_order', () => {
+    expect(serviceSource).toContain('Math.round(new_sort_order / 10) - 1');
   });
 
   it('when subtreeCount is 0, resequenceDescendants is not called', () => {
@@ -953,13 +956,13 @@ describe('Subtree Drag & Drop — Parent + one child reorder', () => {
     expect(reorderSection).toContain('getDescendantSubtree(db, companyId, projectId, task_id)');
   });
 
-  it('subtree IDs are excluded from sort_order shift', () => {
+  it('dragged task is excluded from sibling list before reinsert', () => {
     const reorderSection = serviceSource.slice(
       serviceSource.indexOf('export async function reorderActivity'),
       serviceSource.indexOf('// ─── Parent Rollup')
     );
-    expect(reorderSection).toContain('excludeIds');
-    expect(reorderSection).toContain('id NOT IN');
+    expect(reorderSection).toContain('AND id != ?');
+    expect(reorderSection).toContain('newOrder.push(task_id)');
   });
 
   it('ReorderResult includes subtree_moved count', () => {
@@ -979,8 +982,8 @@ describe('Subtree Drag & Drop — Parent + multiple children reorder', () => {
     expect(subtreeFunc).toContain('descendants.push(child.id)');
   });
 
-  it('block shift creates space for entire subtree (blockSize = (count+1)*10)', () => {
-    expect(serviceSource).toContain('sort_order + ${blockSize}');
+  it('renormalization assigns sequential sort_order (i+1)*10 to all siblings', () => {
+    expect(serviceSource).toContain('const newSortVal = (i + 1) * 10');
   });
 });
 

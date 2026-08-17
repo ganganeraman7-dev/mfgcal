@@ -10,7 +10,7 @@ export type { ServiceResult, ValidationError, PaginatedResult, SortDirection } f
 
 export type ProjectStatus = 'planning' | 'active' | 'on_hold' | 'completed' | 'cancelled' | 'archived';
 
-export type TaskStatus = 'not_started' | 'in_progress' | 'completed' | 'skipped' | 'blocked';
+export type TaskStatus = 'not_started' | 'in_progress' | 'submitted' | 'completed' | 'skipped' | 'blocked';
 
 export type MilestoneStatus = 'pending' | 'reached' | 'missed' | 'skipped';
 
@@ -68,6 +68,11 @@ export interface ProjectTask {
   early_finish_offset: number;
   late_start_offset: number;
   late_finish_offset: number;
+  constraint_type: string;
+  constraint_date: string | null;
+  schedule_mode: string;
+  constraint_conflict_status: string;
+  constraint_conflict_details: string | null;
   created_by: string;
   updated_by: string;
   created_at: string;
@@ -301,3 +306,274 @@ export const PROJECT_INSTANCE_LIMITS = {
   MAX_TASKS_PER_PROJECT: 500,
   MAX_DEPENDENCIES_PER_PROJECT: 500,
 } as const;
+
+
+// ─── Milestone Readiness Requirements (Phase 11A) ─────────────────────────────
+
+export interface MilestoneReadinessRequirement {
+  id: string;
+  company_id: string;
+  project_id: string;
+  milestone_task_id: string;
+  required_task_id: string;
+  requirement_type: 'required' | 'optional';
+  completion_criteria: 'completed' | 'approved' | 'evidence_submitted';
+  sort_order: number;
+  notes: string | null;
+  is_active: number;
+  created_by: string;
+  updated_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateReadinessRequirementInput {
+  project_id: string;
+  milestone_task_id: string;
+  required_task_id: string;
+  requirement_type?: 'required' | 'optional';
+  completion_criteria?: 'completed' | 'approved' | 'evidence_submitted';
+  sort_order?: number;
+  notes?: string | null;
+}
+
+export interface UpdateReadinessRequirementInput {
+  requirement_type?: 'required' | 'optional';
+  completion_criteria?: 'completed' | 'approved' | 'evidence_submitted';
+  sort_order?: number;
+  notes?: string | null;
+  is_active?: boolean;
+}
+
+export interface ListReadinessRequirementsOptions {
+  is_active?: boolean;
+  requirement_type?: 'required' | 'optional';
+  sort_by?: 'sort_order' | 'created_at';
+  sort_dir?: 'asc' | 'desc';
+  page?: number;
+  per_page?: number;
+}
+
+export type MilestoneReadinessAuditAction =
+  | 'milestone_readiness_requirement.created'
+  | 'milestone_readiness_requirement.updated'
+  | 'milestone_readiness_requirement.deleted'
+  | 'milestone_readiness_requirement.deactivated'
+  | 'milestone_readiness_requirement.activated';
+
+
+// ─── Milestone Readiness Engine (Phase 11B) ───────────────────────────────────
+
+/**
+ * Configuration state: whether a milestone has any active readiness requirements configured.
+ * - 'configured': At least one active requirement exists.
+ * - 'not_configured': No active requirements exist. Readiness cannot be evaluated.
+ */
+export type ReadinessConfigurationState = 'configured' | 'not_configured';
+
+/**
+ * The current execution state of a required task, as observed by the engine.
+ * These map directly to existing TaskStatus values from the project execution architecture.
+ */
+export type RequirementExecutionState =
+  | 'not_started'
+  | 'in_progress'
+  | 'submitted'
+  | 'completed'
+  | 'skipped'
+  | 'blocked'
+  | 'not_found';  // execution record does not exist
+
+/**
+ * Detail about a single blocking requirement — why a milestone is not yet ready.
+ */
+export interface BlockingRequirementDetail {
+  requirement_id: string;
+  required_task_id: string;
+  requirement_type: 'required' | 'optional';
+  completion_criteria: 'completed' | 'approved' | 'evidence_submitted';
+  current_execution_state: RequirementExecutionState;
+  reason_not_satisfied: string;
+}
+
+/**
+ * Status of a single evaluated requirement (required or optional).
+ */
+export interface EvaluatedRequirement {
+  requirement_id: string;
+  required_task_id: string;
+  requirement_type: 'required' | 'optional';
+  completion_criteria: 'completed' | 'approved' | 'evidence_submitted';
+  is_satisfied: boolean;
+  current_execution_state: RequirementExecutionState;
+  reason?: string;
+}
+
+/**
+ * The deterministic readiness result for a single milestone.
+ *
+ * When configuration_state = 'not_configured':
+ *   - All numeric fields are 0
+ *   - is_ready = false
+ *   - readiness_percent = 0
+ *   - blocking_requirements = []
+ *
+ * This prevents a misleading "100% ready" for milestones with no requirements.
+ */
+export interface MilestoneReadinessResult {
+  milestone_id: string;
+  project_id: string;
+  configuration_state: ReadinessConfigurationState;
+  required_total: number;
+  required_completed: number;
+  required_remaining: number;
+  readiness_percent: number;
+  is_ready: boolean;
+  optional_total: number;
+  optional_completed: number;
+  blocking_requirements: BlockingRequirementDetail[];
+  evaluated_requirements: EvaluatedRequirement[];
+  evaluated_at: string;
+}
+
+/**
+ * Project-level milestone readiness summary — evaluates all milestones in a project.
+ */
+export interface ProjectMilestoneReadinessResult {
+  project_id: string;
+  milestones: MilestoneReadinessResult[];
+  summary: {
+    total_milestones: number;
+    configured_milestones: number;
+    ready_milestones: number;
+    not_ready_milestones: number;
+    not_configured_milestones: number;
+  };
+  evaluated_at: string;
+}
+
+
+// ─── Milestone Readiness Rules (Phase 11C) ────────────────────────────────────
+
+/**
+ * Supported rule types for milestone readiness configuration.
+ *
+ * - completion_policy: Determines how many requirements must pass (ALL_REQUIRED or THRESHOLD).
+ * - readiness_threshold: Minimum weighted percentage (0-100) for is_ready=true.
+ * - requirement_weight: Custom weight for a specific requirement (default: 1).
+ * - optional_behavior: How optional requirements affect readiness (EXCLUDE or INCLUDE_IN_PERCENTAGE).
+ * - evidence_behavior: How evidence_submitted criterion behaves with no evidence records.
+ */
+export type ReadinessRuleType =
+  | 'completion_policy'
+  | 'readiness_threshold'
+  | 'requirement_weight'
+  | 'optional_behavior'
+  | 'evidence_behavior';
+
+/**
+ * Completion policy values.
+ * - ALL_REQUIRED: All required requirements must be satisfied (Phase 11B default).
+ * - THRESHOLD: Readiness is determined by the readiness_threshold rule.
+ */
+export type CompletionPolicyValue = 'ALL_REQUIRED' | 'THRESHOLD';
+
+/**
+ * Optional requirement behavior values.
+ * - EXCLUDE: Optional requirements do not affect readiness_percent (Phase 11B default).
+ * - INCLUDE_IN_PERCENTAGE: Optional requirements contribute to readiness_percent but do not block.
+ */
+export type OptionalBehaviorValue = 'EXCLUDE' | 'INCLUDE_IN_PERCENTAGE';
+
+/**
+ * Evidence behavior values when no evidence requirements exist for a task.
+ * - NOT_SATISFIED: evidence_submitted criterion is unsatisfied (Phase 11B default).
+ * - SATISFIED_WHEN_EMPTY: Consider satisfied if zero evidence records exist.
+ */
+export type EvidenceBehaviorValue = 'NOT_SATISFIED' | 'SATISFIED_WHEN_EMPTY';
+
+/**
+ * Database entity: milestone_readiness_rules table row.
+ */
+export interface MilestoneReadinessRule {
+  id: string;
+  company_id: string;
+  project_id: string | null;
+  milestone_task_id: string | null;
+  rule_type: ReadinessRuleType;
+  rule_value: string;
+  requirement_id: string | null;
+  sort_order: number;
+  is_active: number;
+  created_by: string;
+  updated_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
+ * Input to create a new readiness rule.
+ */
+export interface CreateReadinessRuleInput {
+  project_id?: string | null;
+  milestone_task_id?: string | null;
+  rule_type: ReadinessRuleType;
+  rule_value: string;
+  requirement_id?: string | null;
+  sort_order?: number;
+}
+
+/**
+ * Input to update an existing readiness rule.
+ */
+export interface UpdateReadinessRuleInput {
+  rule_value?: string;
+  requirement_id?: string | null;
+  sort_order?: number;
+  is_active?: boolean;
+}
+
+/**
+ * Options for listing rules.
+ */
+export interface ListReadinessRulesOptions {
+  project_id?: string | null;
+  milestone_task_id?: string | null;
+  rule_type?: ReadinessRuleType;
+  is_active?: boolean;
+  sort_by?: 'sort_order' | 'created_at' | 'rule_type';
+  sort_dir?: 'asc' | 'desc';
+  page?: number;
+  per_page?: number;
+}
+
+/**
+ * Resolved effective rules for a milestone.
+ * This is the output of scope resolution (company → project → milestone).
+ * Consumers use these to evaluate readiness.
+ */
+export interface EffectiveReadinessRules {
+  completion_policy: CompletionPolicyValue;
+  readiness_threshold: number;
+  requirement_weights: Map<string, number>;
+  optional_behavior: OptionalBehaviorValue;
+  evidence_behavior: EvidenceBehaviorValue;
+}
+
+/**
+ * Audit actions for readiness rules.
+ */
+export type MilestoneReadinessRuleAuditAction =
+  | 'milestone_readiness_rule.created'
+  | 'milestone_readiness_rule.updated'
+  | 'milestone_readiness_rule.deleted'
+  | 'milestone_readiness_rule.deactivated'
+  | 'milestone_readiness_rule.activated';
+
+/**
+ * Extended blocking requirement detail with rule impact information.
+ */
+export interface BlockingRequirementDetailWithRuleImpact extends BlockingRequirementDetail {
+  weight: number;
+  weighted_contribution: number;
+}

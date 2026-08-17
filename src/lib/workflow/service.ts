@@ -278,7 +278,7 @@ async function createDepartmentTasks(db: D1Database, rfqId: string, companyId: s
         );
         stmts.push(
           db.prepare(
-            `INSERT INTO notifications (id, company_id, user_id, rfq_id, notification_type, title, message, is_read, created_at) VALUES (?, ?, ?, ?, 'rfq_assigned', ?, ?, 0, ?)`
+            `INSERT INTO notifications (id, company_id, user_id, rfq_id, type, title, message, is_read, created_at) VALUES (?, ?, ?, ?, 'rfq_assigned', ?, ?, 0, ?)`
           ).bind(id(), companyId, assigneeId, rfqId, subject, `Review task assigned: ${dept?.department_name || ''}`, ts)
         );
       }

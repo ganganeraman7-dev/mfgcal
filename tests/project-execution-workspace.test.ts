@@ -25,6 +25,15 @@ class ExecutionServiceD1Mock {
   prepare(sql: string) {
     return new MockStatement(this, sql);
   }
+
+  async batch(statements: MockStatement[]): Promise<any[]> {
+    const results: any[] = [];
+    for (const stmt of statements) {
+      const allResult = await stmt.all();
+      results.push(allResult);
+    }
+    return results;
+  }
 }
 
 class MockStatement {
@@ -48,6 +57,13 @@ class MockStatement {
 
   async all<T = any>(): Promise<{ results: T[] }> {
     const results = this.execute('all');
+    // If execute returns a single object (from find()), wrap it in an array
+    if (results === null || results === undefined) {
+      return { results: [] as any[] };
+    }
+    if (!Array.isArray(results)) {
+      return { results: [results] as any[] };
+    }
     return { results: results as any[] };
   }
 
@@ -66,6 +82,22 @@ class MockStatement {
     // Project tasks
     if (s.includes('from project_tasks') && s.includes('where project_id = ?') && s.includes('company_id = ?')) {
       const tasks = this.db.projectTasks.filter(t => t.project_id === this.params[0] && t.company_id === this.params[1]);
+      // Handle GROUP BY assigned_department_id for department progress
+      if (s.includes('group by')) {
+        const deptMap = new Map<string, { department_id: string; department_name: string; total: number; completed: number }>();
+        for (const t of tasks) {
+          const deptId = t.assigned_department_id || '__unassigned__';
+          const deptName = t.assigned_department || 'Unassigned';
+          const key = `${deptId}::${deptName}`;
+          if (!deptMap.has(key)) {
+            deptMap.set(key, { department_id: deptId, department_name: deptName, total: 0, completed: 0 });
+          }
+          const entry = deptMap.get(key)!;
+          entry.total++;
+          if (t.status === 'completed') entry.completed++;
+        }
+        return Array.from(deptMap.values()).sort((a, b) => b.total - a.total);
+      }
       if (mode === 'first') return tasks[0] || null;
       return tasks;
     }
@@ -84,6 +116,21 @@ class MockStatement {
     // Calendars
     if (s.includes('from calendar_master') && s.includes('where id = ?')) {
       return this.db.calendars.find(c => c.id === this.params[0]) || null;
+    }
+
+    // RFQs (Phase 10.6 batch query)
+    if (s.includes('from rfqs') && s.includes('project_id = ?')) {
+      return (this.db as any).rfqs?.filter((r: any) => r.project_id === this.params[0]) || [];
+    }
+
+    // Customers (Phase 10.6 batch query)
+    if (s.includes('from customers') && s.includes('where id = ?')) {
+      return (this.db as any).customers?.find((c: any) => c.id === this.params[0]) || null;
+    }
+
+    // NULL fallback for conditional batch queries (e.g. SELECT NULL WHERE 0)
+    if (s.includes('where 0')) {
+      return mode === 'first' ? null : [];
     }
 
     if (mode === 'first') return null;
@@ -514,44 +561,44 @@ describe('Phase 7.1 — Project Execution Workspace', () => {
       expect(result.data!.status_breakdown.skipped).toBe(1);
     });
 
-    it('should calculate category breakdown', async () => {
+    it('should calculate department progress breakdown', async () => {
       db.projects.push(createProject());
       db.projectTasks.push(
-        createTask('t1', { status: 'completed', category: 'Design' }),
-        createTask('t2', { status: 'completed', category: 'Design' }),
-        createTask('t3', { status: 'in_progress', category: 'Design' }),
-        createTask('t4', { status: 'completed', category: 'Production' }),
-        createTask('t5', { status: 'not_started', category: 'Production' }),
+        createTask('t1', { status: 'completed', assigned_department_id: 'dept-design', assigned_department: 'Design' }),
+        createTask('t2', { status: 'completed', assigned_department_id: 'dept-design', assigned_department: 'Design' }),
+        createTask('t3', { status: 'in_progress', assigned_department_id: 'dept-design', assigned_department: 'Design' }),
+        createTask('t4', { status: 'completed', assigned_department_id: 'dept-prod', assigned_department: 'Production' }),
+        createTask('t5', { status: 'not_started', assigned_department_id: 'dept-prod', assigned_department: 'Production' }),
       );
 
       const result = await calculateProgressSummary(db as any, COMPANY_ID, PROJECT_ID);
       expect(result.success).toBe(true);
-      expect(result.data!.category_breakdown.length).toBe(2);
+      expect(result.data!.department_progress.length).toBe(2);
 
-      const design = result.data!.category_breakdown.find(c => c.category === 'Design');
+      const design = result.data!.department_progress.find(c => c.department_name === 'Design');
       expect(design).toBeDefined();
       expect(design!.total).toBe(3);
       expect(design!.completed).toBe(2);
       expect(design!.percentage).toBe(67); // 2/3 = 66.67% → 67%
 
-      const production = result.data!.category_breakdown.find(c => c.category === 'Production');
+      const production = result.data!.department_progress.find(c => c.department_name === 'Production');
       expect(production).toBeDefined();
       expect(production!.total).toBe(2);
       expect(production!.completed).toBe(1);
       expect(production!.percentage).toBe(50);
     });
 
-    it('should group tasks with null category as Uncategorized', async () => {
+    it('should group tasks with null department as Unassigned', async () => {
       db.projects.push(createProject());
       db.projectTasks.push(
-        createTask('t1', { status: 'completed', category: null }),
-        createTask('t2', { status: 'not_started', category: null }),
+        createTask('t1', { status: 'completed', assigned_department_id: null, assigned_department: null }),
+        createTask('t2', { status: 'not_started', assigned_department_id: null, assigned_department: null }),
       );
 
       const result = await calculateProgressSummary(db as any, COMPANY_ID, PROJECT_ID);
       expect(result.success).toBe(true);
-      expect(result.data!.category_breakdown.length).toBe(1);
-      expect(result.data!.category_breakdown[0].category).toBe('Uncategorized');
+      expect(result.data!.department_progress.length).toBe(1);
+      expect(result.data!.department_progress[0].department_name).toBe('Unassigned');
     });
 
     it('should track last completion date', async () => {
@@ -691,9 +738,9 @@ describe('Phase 7.1 — Project Execution Workspace', () => {
     it('should return complete project detail with all sections', async () => {
       db.projects.push(createProject());
       db.projectTasks.push(
-        createTask('t1', { status: 'completed', actual_start: '2026-08-01', actual_finish: '2026-08-05', planned_finish: '2026-08-07', is_critical: 1, category: 'Phase A' }),
-        createTask('t2', { status: 'in_progress', actual_start: '2026-08-06', planned_finish: '2099-12-31', category: 'Phase A' }),
-        createTask('t3', { status: 'not_started', planned_finish: '2099-12-31', category: 'Phase B' }),
+        createTask('t1', { status: 'completed', actual_start: '2026-08-01', actual_finish: '2026-08-05', planned_finish: '2026-08-07', is_critical: 1, assigned_department_id: 'dept-a', assigned_department: 'Phase A' }),
+        createTask('t2', { status: 'in_progress', actual_start: '2026-08-06', planned_finish: '2099-12-31', assigned_department_id: 'dept-a', assigned_department: 'Phase A' }),
+        createTask('t3', { status: 'not_started', planned_finish: '2099-12-31', assigned_department_id: 'dept-b', assigned_department: 'Phase B' }),
       );
       db.projectMilestones.push(
         createMilestone('m1', { status: 'reached', planned_date: '2026-08-05', actual_date: '2026-08-05' }),
@@ -727,7 +774,7 @@ describe('Phase 7.1 — Project Execution Workspace', () => {
       expect(data.progress).toBeDefined();
       expect(data.progress.overall_percentage).toBe(33);
       expect(data.progress.status_breakdown.completed).toBe(1);
-      expect(data.progress.category_breakdown.length).toBe(2);
+      expect(data.progress.department_progress.length).toBe(2);
 
       // Milestones
       expect(data.milestones).toBeDefined();

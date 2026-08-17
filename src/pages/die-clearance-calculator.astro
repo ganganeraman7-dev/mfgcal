@@ -1,0 +1,752 @@
+---
+export const prerender = true;
+import Layout from '../layouts/Layout.astro';
+import RelatedCalculators from '../components/RelatedCalculators.astro';
+import ManufacturingWorkflow from '../components/ManufacturingWorkflow.astro';
+import RfqResultCta from '../components/RfqResultCta.astro';
+import '../styles/global.css';
+
+const faqs = [
+  {
+    q: "What is die clearance?",
+    a: "Die clearance is the gap between the cutting edge of the punch and the cutting edge of the die button. It is specified as a percentage of material thickness per side. Proper clearance ensures clean cuts, minimizes burr, reduces tooling wear, and produces consistent edge quality in punching and blanking operations."
+  },
+  {
+    q: "What is the die clearance formula?",
+    a: "Per-Side Clearance = Material Thickness × (Clearance Percentage ÷ 100). Total Clearance = 2 × Per-Side Clearance. For piercing: Die Opening = Hole Size + Total Clearance. For blanking: Punch Size = Blank Size − Total Clearance. The clearance percentage is always expressed per side in this calculator."
+  },
+  {
+    q: "How do you calculate die clearance?",
+    a: "To calculate die clearance: (1) Identify your material type, (2) Determine the material thickness, (3) Select an appropriate clearance percentage per side based on material and application, (4) Multiply thickness by the percentage to get per-side clearance, (5) Double it for total clearance, (6) Apply to punch or die dimension depending on whether the operation is piercing or blanking."
+  },
+  {
+    q: "Is die clearance measured per side or total?",
+    a: "Die clearance is conventionally specified per side — the gap at each edge between the punch and die. Total clearance is twice the per-side value. This calculator uses the per-side convention. When reading external references, verify whether they report per-side or total clearance, as some sources use total clearance in their documentation."
+  },
+  {
+    q: "What is the difference between per-side and total clearance?",
+    a: "Per-side clearance is the distance between one cutting edge of the punch and the corresponding cutting edge of the die. Total clearance is the sum of both sides — the full difference between die opening and punch size. For a 10% per-side clearance on 2mm material: per-side = 0.2mm, total = 0.4mm, meaning the die opening is 0.4mm larger than the punch."
+  },
+  {
+    q: "How much clearance should a punch and die have?",
+    a: "Clearance recommendations vary with material type, thickness, strength/hardness, tooling design, and application requirements. Published references suggest approximately 10% per side for mild steel, 9% for soft aluminum, and 12.5% for austenitic stainless steel as general starting values. These are reference points — final clearance should be validated for your specific tooling and production requirements."
+  },
+  {
+    q: "How does material thickness affect die clearance?",
+    a: "Clearance is proportional to material thickness — thicker material requires more absolute clearance (in mm or inches) even at the same percentage. Very thin materials (below approximately 0.5mm) may require proportionally higher clearance percentages, while very thick materials may benefit from slightly increased percentages to reduce double-break and tooling stress."
+  },
+  {
+    q: "How does material hardness affect die clearance?",
+    a: "Harder and higher-strength materials generally require increased clearance percentages. The punch must generate sufficient fracture propagation through the material, and harder materials resist deformation more. Increasing clearance allows the upper and lower fracture planes to connect cleanly. Specific adjustments depend on the material grade and condition."
+  },
+  {
+    q: "What is the difference between piercing and blanking clearance?",
+    a: "The clearance percentage is the same — the difference is where it is applied. In piercing, the punch defines the hole size and clearance is added to the die (die is larger). In blanking, the die defines the blank size and clearance is subtracted from the punch (punch is smaller). The formulas ensure the desired feature dimension is maintained."
+  },
+  {
+    q: "How do you calculate die opening from punch size?",
+    a: "Die Opening = Punch Size + Total Clearance = Punch Size + 2 × (Thickness × Clearance % ÷ 100). This applies to piercing operations where the punch controls the hole size. Example: 10mm punch, 1.5mm material, 10% per side → Die Opening = 10 + 2×(1.5×0.10) = 10.30mm."
+  },
+  {
+    q: "How do you calculate punch size from die opening?",
+    a: "Punch Size = Die Opening − Total Clearance = Die Opening − 2 × (Thickness × Clearance % ÷ 100). This applies to blanking operations where the die controls the blank size. Example: 50mm die, 2mm material, 10% per side → Punch Size = 50 − 2×(2×0.10) = 49.60mm."
+  },
+  {
+    q: "What happens if die clearance is too small?",
+    a: "Insufficient clearance causes: secondary shear and double-break on cut edges, increased cutting force and tooling stress, accelerated punch and die wear, potential punch chipping or breakage, material grabbing the punch during withdrawal (increasing stripping force), and slug expansion jamming in the die. Edge quality may appear to have more burnish but at significant cost to tool life."
+  },
+  {
+    q: "What happens if die clearance is too large?",
+    a: "Excessive clearance causes: increased rollover at the hole entry, larger burr height initially (though engineered clearances can reduce burr below tight-clearance levels), greater variation in hole/blank dimensions, potential slug-pulling issues, and a rougher fracture zone. However, modern engineered clearance approaches show that appropriately increased clearance often improves overall tool life and reduces maintenance."
+  }
+];
+
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebPage",
+      "name": "Die Clearance Calculator - Punch & Die Clearance | MfgCal",
+      "url": "https://mfgcal.com/die-clearance-calculator/",
+      "description": "Calculate punch and die clearance per side, total clearance, and tooling dimensions for sheet metal punching and blanking operations. Free manufacturing calculator.",
+      "isPartOf": { "@type": "WebSite", "url": "https://mfgcal.com" },
+      "about": { "@type": "Thing", "name": "Die Clearance Calculation for Sheet Metal" }
+    },
+    {
+      "@type": "WebApplication",
+      "name": "Die Clearance Calculator",
+      "url": "https://mfgcal.com/die-clearance-calculator/",
+      "applicationCategory": "Engineering",
+      "operatingSystem": "All",
+      "description": "Calculate punch and die clearance per side, total clearance, punch size, and die opening for sheet metal piercing and blanking operations.",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "browserRequirements": "Requires JavaScript",
+      "featureList": "Per-side clearance, Total clearance, Punch size, Die opening, Piercing calculation, Blanking calculation, Reverse tooling check, Material reference database"
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://mfgcal.com" },
+        { "@type": "ListItem", "position": 2, "name": "Die Clearance Calculator", "item": "https://mfgcal.com/die-clearance-calculator/" }
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": faqs.map(f => ({
+        "@type": "Question",
+        "name": f.q,
+        "acceptedAnswer": { "@type": "Answer", "text": f.a }
+      }))
+    }
+  ]
+};
+---
+
+
+<Layout title="Die Clearance Calculator - Punch & Die Clearance | MfgCal" description="Calculate punch and die clearance per side, total clearance, and tooling dimensions for sheet metal punching and blanking operations. Free manufacturing calculator." breadcrumbs={[{label: 'Home', href: '/'}, {label: 'Die Clearance Calculator'}]}>
+  <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
+
+  <section class="max-w-6xl mx-auto px-4 py-8 sm:py-10">
+    <h1 class="heading-1 mb-1 sm:mb-2">Die Clearance Calculator</h1>
+    <p class="text-text-muted mb-6">Calculate punch and die clearance per side, total clearance, punch size, and die opening for sheet metal piercing and blanking operations. Calculate die opening from a known punch size, or design tooling from a required hole or blank dimension.</p>
+    <div id="app"></div>
+  </section>
+
+  <RfqResultCta />
+
+  <!-- Educational Content -->
+  <section class="max-w-4xl mx-auto px-4 py-12 space-y-10 border-t border-border">
+    <div>
+      <h2 class="heading-2 mb-4">How to Calculate Die Clearance</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Die clearance calculation determines the gap between the punch cutting edge and the die cutting edge. This gap is expressed as a <strong>percentage of material thickness per side</strong>.</p>
+      <div class="text-text-muted leading-relaxed space-y-2 mb-4">
+        <p><strong>Step 1:</strong> Identify the material being punched or blanked.</p>
+        <p><strong>Step 2:</strong> Measure the material thickness.</p>
+        <p><strong>Step 3:</strong> Select an appropriate clearance percentage per side based on the material and application.</p>
+        <p><strong>Step 4:</strong> Calculate per-side clearance = Thickness × (Clearance % ÷ 100).</p>
+        <p><strong>Step 5:</strong> Calculate total clearance = 2 × per-side clearance.</p>
+        <p><strong>Step 6:</strong> Apply to tooling — add to die opening (piercing) or subtract from punch (blanking).</p>
+      </div>
+      <p class="text-text-muted leading-relaxed">Published clearance recommendations vary with material grade, thickness, strength/hardness, tooling design and application. Use the recommended values as starting references and verify for your specific tooling and production requirements.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Die Clearance Formula</h2>
+      <p class="text-text-muted leading-relaxed mb-4">The fundamental formulas for punch and die clearance calculation:</p>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-3 mb-4">
+        <p><strong>Per-Side Clearance</strong> = Material Thickness × (Clearance Percentage ÷ 100)</p>
+        <p><strong>Total Clearance</strong> = 2 × Per-Side Clearance</p>
+        <p><strong>Piercing — Die Opening</strong> = Required Hole Size + Total Clearance</p>
+        <p><strong>Blanking — Punch Size</strong> = Required Blank Size − Total Clearance</p>
+      </div>
+      <p class="text-text-muted leading-relaxed">The clearance percentage is always specified <strong>per side</strong> in this calculator. Some external references report total clearance — always verify the convention before applying published values.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Clearance Per Side vs Total Clearance</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Understanding the distinction between per-side and total clearance prevents costly tooling errors:</p>
+      <div class="text-text-muted leading-relaxed space-y-3 mb-4">
+        <p><strong>Per-Side Clearance</strong> is the gap at each cutting edge between the punch and die. It is the standard way clearance is specified in tooling design.</p>
+        <p><strong>Total Clearance</strong> is the full dimensional difference between the die opening and the punch. It equals twice the per-side clearance.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
+        <p><strong>Example:</strong> 2.0mm mild steel, 10% per side</p>
+        <p>Per-Side Clearance: 2.0 × 0.10 = <strong>0.20 mm</strong></p>
+        <p>Total Clearance: 2 × 0.20 = <strong>0.40 mm</strong></p>
+        <p>Die Opening (for Ø10 hole): 10.00 + 0.40 = <strong>10.40 mm</strong></p>
+      </div>
+      <p class="text-text-muted leading-relaxed">When reading external sources, always verify whether the published percentage means per-side or total clearance. Some tooling suppliers (e.g., UniPunch) publish total clearance values, while others (e.g., MISUMI, Dayton Lamina) publish per-side values.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Punch and Die Clearance for Piercing</h2>
+      <p class="text-text-muted leading-relaxed mb-4">In piercing (punching holes), the <strong>punch controls the hole size</strong>. Clearance is added to the die opening:</p>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
+        <p><strong>Punch Size</strong> = Required Hole Size (the punch defines the finished hole)</p>
+        <p><strong>Die Opening</strong> = Required Hole Size + Total Clearance</p>
+        <p><strong>Example:</strong> Ø10.00mm hole, 1.5mm steel, 10% per side</p>
+        <p>Per-Side: 1.5 × 0.10 = 0.15mm</p>
+        <p>Total: 2 × 0.15 = 0.30mm</p>
+        <p>Punch: <strong>10.00mm</strong> | Die Opening: <strong>10.30mm</strong></p>
+      </div>
+      <p class="text-text-muted leading-relaxed">The slug (material removed) falls through the die opening. Since the die is larger than the punch, the hole in the workpiece matches the punch size.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Punch and Die Clearance for Blanking</h2>
+      <p class="text-text-muted leading-relaxed mb-4">In blanking, the <strong>die controls the blank/part size</strong>. Clearance is subtracted from the punch:</p>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
+        <p><strong>Die Opening</strong> = Required Blank Size (the die defines the finished part)</p>
+        <p><strong>Punch Size</strong> = Required Blank Size − Total Clearance</p>
+        <p><strong>Example:</strong> 50.00mm blank, 2.0mm steel, 10% per side</p>
+        <p>Per-Side: 2.0 × 0.10 = 0.20mm</p>
+        <p>Total: 2 × 0.20 = 0.40mm</p>
+        <p>Die Opening: <strong>50.00mm</strong> | Punch: <strong>49.60mm</strong></p>
+      </div>
+      <p class="text-text-muted leading-relaxed">The blank (finished part) is pushed through the die. Since the die defines the part's outer dimension, the punch must be smaller by the total clearance amount.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">How Material and Thickness Affect Clearance</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Clearance recommendations vary with material properties and thickness. Key factors include:</p>
+      <div class="text-text-muted leading-relaxed space-y-3 mb-4">
+        <p><strong>Material Type:</strong> Harder, stronger materials require more clearance to allow proper fracture propagation. Softer materials (aluminum, soft brass) can use less clearance than stainless steel or high-strength steels.</p>
+        <p><strong>Tensile Strength:</strong> Higher tensile strength correlates with increased recommended clearance. The material's resistance to fracture directly affects optimal die gap.</p>
+        <p><strong>Thickness:</strong> While clearance percentage may remain similar across typical gauges, very thin and very thick materials may benefit from adjusted percentages.</p>
+        <p><strong>Material Condition:</strong> Annealed, cold-rolled, and hardened conditions of the same alloy may require different clearances. Hardened materials generally require more clearance.</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
+        <p><strong>Typical Starting References (per side):</strong></p>
+        <p>Mild Steel / Low Carbon: 10–13%</p>
+        <p>Aluminum (Soft): 7.5–11%</p>
+        <p>Stainless Steel (Austenitic): 12.5–14%</p>
+        <p>Copper: 12–13%</p>
+        <p>Brass (Soft): 9–11%</p>
+      </div>
+      <p class="text-text-muted leading-relaxed">These are starting references only. Clearance recommendations vary substantially between published sources and depend on the specific tooling approach, required edge quality, and production requirements. Always verify for your application.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">What Happens When Clearance Is Too Small?</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Insufficient punch-to-die clearance creates multiple problems:</p>
+      <div class="text-text-muted leading-relaxed space-y-2 mb-4">
+        <p>• <strong>Secondary shear / double-break:</strong> Upper and lower fracture planes fail to meet, creating irregular cut edges and potential slivers.</p>
+        <p>• <strong>Increased cutting force:</strong> More press tonnage required, increasing energy consumption and press loading.</p>
+        <p>• <strong>Accelerated tool wear:</strong> Material grabs the punch during withdrawal, creating a press-fit condition that causes abrasive wear on both punch and die.</p>
+        <p>• <strong>Punch chipping or breakage:</strong> Excessive stress concentration at cutting edges under repeated impact loading.</p>
+        <p>• <strong>Slug expansion and jamming:</strong> Slugs may expand and become jammed in the die button, requiring frequent clearing.</p>
+        <p>• <strong>Higher stripping force:</strong> Material clings to punch during withdrawal, increasing mechanical stress on the tooling.</p>
+      </div>
+      <p class="text-text-muted leading-relaxed">While tighter clearance can produce more burnish on the cut edge, this comes at significant cost to tool life and maintenance requirements. The relationship between clearance and quality is not simply "tighter is better."</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">What Happens When Clearance Is Too Large?</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Excessive punch-to-die clearance has different effects:</p>
+      <div class="text-text-muted leading-relaxed space-y-2 mb-4">
+        <p>• <strong>Increased rollover:</strong> More material deformation at the entry side of the hole or blank edge.</p>
+        <p>• <strong>Larger burr (initially):</strong> Burr height increases as clearance grows beyond the optimum — but engineered clearances beyond a certain threshold can actually reduce burr below standard-clearance levels.</p>
+        <p>• <strong>Rougher fracture zone:</strong> The break portion of the cut edge becomes coarser.</p>
+        <p>• <strong>Dimensional variation:</strong> Hole or blank size may deviate more from nominal.</p>
+        <p>• <strong>Slug pulling:</strong> Smaller slugs relative to the die opening may be pulled back up during punch withdrawal if no slug-control mechanism is present.</p>
+      </div>
+      <p class="text-text-muted leading-relaxed">Modern "engineered clearance" approaches (documented by Dayton Lamina and others) demonstrate that appropriately increased clearance — often 10–14% per side versus the traditional 5% — can simultaneously improve tool life, reduce burr, and lower maintenance costs. However, these approaches typically require slug-control mechanisms such as spring-loaded ejector punches or air-blow systems.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Die Clearance Calculation Examples</h2>
+
+      <h3 class="heading-3 mb-2">Example 1 — Piercing Mild Steel</h3>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
+        <p><strong>Given:</strong> Ø8.00mm hole, 1.6mm mild steel, 10% per side</p>
+        <p><strong>Per-Side Clearance:</strong> 1.6 × 0.10 = 0.160mm</p>
+        <p><strong>Total Clearance:</strong> 2 × 0.160 = 0.320mm</p>
+        <p><strong>Punch Size:</strong> 8.000mm</p>
+        <p><strong>Die Opening:</strong> 8.000 + 0.320 = <strong>8.320mm</strong></p>
+      </div>
+
+      <h3 class="heading-3 mb-2">Example 2 — Blanking Stainless Steel</h3>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
+        <p><strong>Given:</strong> 40.00mm blank, 1.2mm SS304, 12.5% per side</p>
+        <p><strong>Per-Side Clearance:</strong> 1.2 × 0.125 = 0.150mm</p>
+        <p><strong>Total Clearance:</strong> 2 × 0.150 = 0.300mm</p>
+        <p><strong>Die Opening:</strong> 40.000mm</p>
+        <p><strong>Punch Size:</strong> 40.000 − 0.300 = <strong>39.700mm</strong></p>
+      </div>
+
+      <h3 class="heading-3 mb-2">Example 3 — Reverse Tooling Check</h3>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-6">
+        <p><strong>Given:</strong> Existing tooling — Punch Ø12.000mm, Die Ø12.480mm, Material 2.0mm</p>
+        <p><strong>Total Clearance:</strong> 12.480 − 12.000 = 0.480mm</p>
+        <p><strong>Per-Side Clearance:</strong> 0.480 ÷ 2 = 0.240mm</p>
+        <p><strong>Clearance Percentage:</strong> (0.240 ÷ 2.0) × 100 = <strong>12.0% per side</strong></p>
+      </div>
+    </div>
+  </section>
+
+  <ManufacturingWorkflow calculatorType="die-clearance" />
+  <RelatedCalculators currentPath="/die-clearance-calculator" />
+
+  <!-- FAQ Section -->
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="heading-2 mb-6">Frequently Asked Questions</h2>
+    <div class="space-y-4">
+      {faqs.map(faq => (
+        <details class="group border border-border rounded-lg">
+          <summary class="flex items-center justify-between px-5 py-4 cursor-pointer font-medium hover:text-primary transition-colors">
+            <span>{faq.q}</span>
+            <svg class="w-5 h-5 shrink-0 ml-2 transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+          </summary>
+          <p class="px-5 pb-4 text-text-muted leading-relaxed">{faq.a}</p>
+        </details>
+      ))}
+    </div>
+  </section>
+
+
+  <script>
+    import { toMm, fromMm, calculatePerSideClearance, calculateTotalClearance, calculatePiercing, calculateBlanking, calculateReverseCheck, validateCalculation, validateReverseCheck, getClearanceReference, clearanceFamilies, formatDimension, formatPercentage, calculatePiercingFromPunch, calculateBlankingFromPunch, validatePunchSizeInputs, validatePunchSizeBlankingInputs } from '../lib/die-clearance';
+    import type { LengthUnit, Operation, ClearanceReference, InputMode } from '../lib/die-clearance';
+    import { createMaterialDropdown } from '../lib/material-dropdown';
+    import { materials } from '../lib/materials';
+    import { renderActionButtons, bindActionButtons, showRfqCta } from '../lib/result-actions';
+    import type { ResultActionsConfig } from '../lib/result-actions';
+
+    type Mode = 'calculate' | 'reverse';
+    let currentMode: Mode = 'calculate';
+    let currentOperation: Operation = 'piercing';
+    let currentInputMode: InputMode = 'featureSize';
+    let currentUnit: LengthUnit = 'mm';
+    let lastConfig: ResultActionsConfig | null = null;
+    let selectedMaterialName = '';
+    let selectedMaterialGroup = '';
+    let currentClearanceRef: ClearanceReference | null = null;
+    let matDropdownInstance: ReturnType<typeof createMaterialDropdown> | null = null;
+
+    const app = document.getElementById('app')!;
+
+    /** Find the group name for a material from the canonical library */
+    function findGroupForMaterial(name: string): string {
+      for (const g of materials) {
+        if (g.items.some(i => i.name === name)) return g.group;
+      }
+      return '';
+    }
+
+    function unitSelect(id: string): string {
+      return `<select id="${id}" class="w-full xs:w-auto bg-surface border border-border rounded-lg px-2 py-2 text-sm text-text focus:outline-none focus:border-primary" aria-label="Length unit">
+        <option value="mm" ${currentUnit === 'mm' ? 'selected' : ''}>mm</option>
+        <option value="inch" ${currentUnit === 'inch' ? 'selected' : ''}>inch</option>
+      </select>`;
+    }
+
+    function inputField(id: string, label: string, placeholder: string, hint?: string, extra?: string): string {
+      const wrapClass = extra ? 'flex flex-col xs:flex-row gap-2' : 'flex gap-2';
+      return `<div>
+        <label for="${id}" class="block text-sm text-text-muted mb-1">${label}</label>
+        ${hint ? `<p class="text-xs text-text-muted mb-1.5 opacity-80">${hint}</p>` : ''}
+        <div class="${wrapClass}">
+          <input id="${id}" type="number" step="any" min="0" class="w-full xs:flex-1 bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="${placeholder}" />
+          ${extra || ''}
+        </div>
+      </div>`;
+    }
+
+    function renderCalculateMode(): string {
+      // Dynamic labels based on operation and input mode
+      let dimensionSection = '';
+      if (currentInputMode === 'featureSize') {
+        const dimLabel = currentOperation === 'piercing' ? 'Required Hole Size' : 'Blank / Part Size';
+        const dimHint = currentOperation === 'piercing'
+          ? 'The required hole size — the punch will match this dimension.'
+          : 'The finished blank/part dimension — the die opening will match this.';
+        dimensionSection = inputField('dimension', dimLabel, currentUnit === 'mm' ? 'e.g. 10' : 'e.g. 0.500', dimHint, unitSelect('dimUnit'));
+      } else {
+        // Punch Size input mode
+        dimensionSection = inputField('punchSizeInput', 'Punch Size', currentUnit === 'mm' ? 'e.g. 10' : 'e.g. 0.500', 'Enter the punch diameter or cutting dimension.', unitSelect('punchUnit'));
+        if (currentOperation === 'blanking') {
+          dimensionSection += inputField('targetBlankInput', 'Target Blank / Part Size', currentUnit === 'mm' ? 'e.g. 50' : 'e.g. 2.000', 'The finished blank/part dimension — the die opening will match this.', unitSelect('blankUnit'));
+        }
+      }
+
+      return `<div class="space-y-4">
+        <div>
+          <label class="block text-sm text-text-muted mb-1">Material</label>
+          <p class="text-xs text-text-muted mb-1.5 opacity-80">Select material from the MfgCal Material Library.</p>
+          <div id="matDropdown"></div>
+          <div id="materialHint" class="mt-1.5 text-xs text-text-muted opacity-80 hidden"></div>
+        </div>
+        ${inputField('thickness', 'Material Thickness', currentUnit === 'mm' ? 'e.g. 1.5' : 'e.g. 0.060', 'Thickness of the sheet being punched or blanked.', unitSelect('thicknessUnit'))}
+        ${inputField('clearancePct', 'Clearance Percentage (per side)', 'e.g. 10', 'Clearance as a percentage of material thickness, applied per side.')}
+        <div>
+          <label class="block text-sm text-text-muted mb-1">Operation</label>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" data-op="piercing" class="py-3 px-3 text-center rounded-lg border transition-colors ${currentOperation === 'piercing' ? 'bg-primary/10 border-primary text-primary' : 'border-border hover:border-border-hover hover:bg-surface-elevated'}">
+              <span class="block text-sm font-medium">Piercing / Punching</span>
+              <span class="block text-xs ${currentOperation === 'piercing' ? 'text-primary/70' : 'text-text-muted'} mt-0.5">Punch = hole size</span>
+            </button>
+            <button type="button" data-op="blanking" class="py-3 px-3 text-center rounded-lg border transition-colors ${currentOperation === 'blanking' ? 'bg-primary/10 border-primary text-primary' : 'border-border hover:border-border-hover hover:bg-surface-elevated'}">
+              <span class="block text-sm font-medium">Blanking</span>
+              <span class="block text-xs ${currentOperation === 'blanking' ? 'text-primary/70' : 'text-text-muted'} mt-0.5">Die = blank size</span>
+            </button>
+          </div>
+        </div>
+        <div>
+          <label class="block text-sm text-text-muted mb-1">What do you know?</label>
+          <p class="text-xs text-text-muted mb-1.5 opacity-80">Choose the dimension you already have or need to design from.</p>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" data-inputmode="featureSize" class="py-2.5 px-3 text-center rounded-lg border transition-colors ${currentInputMode === 'featureSize' ? 'bg-primary/10 border-primary text-primary' : 'border-border hover:border-border-hover hover:bg-surface-elevated'}">
+              <span class="block text-sm font-medium">${currentOperation === 'piercing' ? 'Required Hole Size' : 'Required Blank / Part Size'}</span>
+            </button>
+            <button type="button" data-inputmode="punchSize" class="py-2.5 px-3 text-center rounded-lg border transition-colors ${currentInputMode === 'punchSize' ? 'bg-primary/10 border-primary text-primary' : 'border-border hover:border-border-hover hover:bg-surface-elevated'}">
+              <span class="block text-sm font-medium">Punch Size</span>
+            </button>
+          </div>
+        </div>
+        ${dimensionSection}
+      </div>`;
+    }
+
+    function renderReverseMode(): string {
+      return `<div class="space-y-4">
+        ${inputField('revPunch', 'Punch Size', currentUnit === 'mm' ? 'e.g. 10.000' : 'e.g. 0.500', 'Measured punch diameter or dimension.', unitSelect('revPunchUnit'))}
+        ${inputField('revDie', 'Die Opening', currentUnit === 'mm' ? 'e.g. 10.400' : 'e.g. 0.512', 'Measured die button opening diameter or dimension.', unitSelect('revDieUnit'))}
+        ${inputField('revThickness', 'Material Thickness', currentUnit === 'mm' ? 'e.g. 2.0' : 'e.g. 0.080', 'Thickness of material being punched.', unitSelect('revThicknessUnit'))}
+      </div>`;
+    }
+
+    function resultRow(label: string, value: string, highlight?: boolean): string {
+      return `<div class="flex justify-between items-baseline gap-3 py-2 ${highlight ? 'border-b border-border' : ''}">
+        <span class="text-sm text-text-muted min-w-0 overflow-wrap-anywhere">${label}</span>
+        <span class="text-sm font-semibold shrink-0 ${highlight ? 'text-primary text-base' : 'text-text'}">${value}</span>
+      </div>`;
+    }
+
+    function render() {
+      const modes: { key: Mode; label: string; desc: string }[] = [
+        { key: 'calculate', label: 'Calculate Clearance', desc: 'Piercing or blanking' },
+        { key: 'reverse', label: 'Check Existing Tooling', desc: 'Verify actual clearance' },
+      ];
+      app.innerHTML = `
+        <div class="max-w-2xl space-y-6">
+          <!-- Mode Selector -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            ${modes.map(m => `<button data-mode="${m.key}" class="py-3 px-3 text-left sm:text-center rounded-lg border transition-colors ${currentMode === m.key ? 'bg-primary/10 border-primary text-primary' : 'border-border hover:border-border-hover hover:bg-surface-elevated'}" type="button">
+              <span class="block text-sm font-medium">${m.label}</span>
+              <span class="block text-xs ${currentMode === m.key ? 'text-primary/70' : 'text-text-muted'} mt-0.5">${m.desc}</span>
+            </button>`).join('')}
+          </div>
+
+          <!-- Input Card -->
+          <div class="bg-surface-card border border-border rounded-xl p-5 sm:p-6">
+            <h2 class="heading-2-workspace mb-4">${currentMode === 'calculate' ? 'Calculate Clearance' : 'Check Existing Tooling'}</h2>
+            ${currentMode === 'calculate' ? renderCalculateMode() : renderReverseMode()}
+            <button id="calcBtn" type="button" class="w-full mt-5 py-3 btn-text bg-primary hover:bg-primary-hover text-white rounded-lg transition-colors">Calculate</button>
+            <div id="errorMsg" class="mt-3 text-sm text-danger hidden"></div>
+          </div>
+
+          <!-- Result Card -->
+          <div id="resultCard" class="hidden">
+            <div class="bg-surface-card border border-border rounded-xl p-5 sm:p-6 result-fade-in">
+              <h2 class="heading-2-workspace mb-4">Results</h2>
+              <div id="resultContent"></div>
+              ${renderActionButtons()}
+            </div>
+          </div>
+
+          <!-- Disclaimer -->
+          <p class="text-xs text-text-muted leading-relaxed px-1">Clearance values shown are engineering starting references derived from published industry sources. Final punch-to-die clearance should be verified for your specific material grade, hardness, thickness, tooling geometry, slug-control method, required edge quality, and production requirements.</p>
+        </div>
+      `;
+
+      // Bind mode tabs
+      app.querySelectorAll('[data-mode]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          currentMode = (btn as HTMLElement).dataset.mode as Mode;
+          render();
+        });
+      });
+
+      // Bind operation toggle (calculate mode only)
+      app.querySelectorAll('[data-op]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          currentOperation = (btn as HTMLElement).dataset.op as Operation;
+          render();
+        });
+      });
+
+      // Bind input mode toggle (calculate mode only)
+      app.querySelectorAll('[data-inputmode]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          currentInputMode = (btn as HTMLElement).dataset.inputmode as InputMode;
+          render();
+        });
+      });
+
+      // Initialize material dropdown (calculate mode only)
+      const matContainer = document.getElementById('matDropdown');
+      if (matContainer) {
+        matDropdownInstance = createMaterialDropdown({
+          container: matContainer,
+          onSelect: (_density, name, _shearStrength) => {
+            selectedMaterialName = name;
+            selectedMaterialGroup = findGroupForMaterial(name);
+            currentClearanceRef = getClearanceReference(name, selectedMaterialGroup);
+
+            const hint = document.getElementById('materialHint')!;
+            const clearanceInput = document.getElementById('clearancePct') as HTMLInputElement;
+
+            if (currentClearanceRef) {
+              clearanceInput.value = String(currentClearanceRef.defaultClearance);
+              hint.textContent = `Typical starting reference: ${formatPercentage(currentClearanceRef.range.min)}–${formatPercentage(currentClearanceRef.range.max)}% per side (${currentClearanceRef.family}). Published recommendations vary with material grade, thickness, strength/hardness, tooling design and application.`;
+              hint.classList.remove('hidden');
+            } else if (name === 'Custom Material') {
+              clearanceInput.value = '';
+              hint.textContent = 'Enter your required clearance percentage per side. No universal default — clearance depends on material type, strength, thickness, and application requirements.';
+              hint.classList.remove('hidden');
+            } else {
+              clearanceInput.value = '';
+              hint.textContent = `Reference clearance data unavailable for ${name}. Enter a validated clearance percentage for your material and tooling.`;
+              hint.classList.remove('hidden');
+            }
+          }
+        });
+        // Apply initial material state
+        selectedMaterialName = matDropdownInstance.getName();
+        selectedMaterialGroup = findGroupForMaterial(selectedMaterialName);
+        currentClearanceRef = getClearanceReference(selectedMaterialName, selectedMaterialGroup);
+        if (currentClearanceRef) {
+          const clearanceInput = document.getElementById('clearancePct') as HTMLInputElement;
+          if (clearanceInput) clearanceInput.value = String(currentClearanceRef.defaultClearance);
+        }
+      }
+
+      // Sync unit selects
+      app.querySelectorAll('select[id$="Unit"]').forEach(sel => {
+        sel.addEventListener('change', (e) => {
+          currentUnit = (e.target as HTMLSelectElement).value as LengthUnit;
+          app.querySelectorAll('select[id$="Unit"]').forEach(s => {
+            (s as HTMLSelectElement).value = currentUnit;
+          });
+        });
+      });
+
+      // Bind calculate button
+      document.getElementById('calcBtn')?.addEventListener('click', calculate);
+
+      // Bind action buttons
+      bindActionButtons(() => lastConfig);
+    }
+
+    function getVal(id: string): number { return parseFloat((document.getElementById(id) as HTMLInputElement)?.value) || 0; }
+
+    function showError(msg: string) {
+      const el = document.getElementById('errorMsg')!;
+      el.textContent = msg;
+      el.classList.remove('hidden');
+    }
+
+    function hideError() {
+      document.getElementById('errorMsg')!.classList.add('hidden');
+    }
+
+    function calculate() {
+      hideError();
+      const resultCard = document.getElementById('resultCard')!;
+      const resultContent = document.getElementById('resultContent')!;
+      const unit = currentUnit;
+      const unitLabel = unit === 'mm' ? 'mm' : 'in';
+
+      if (currentMode === 'calculate') {
+        const thickness = getVal('thickness');
+        const clearancePct = getVal('clearancePct');
+        const materialName = matDropdownInstance ? matDropdownInstance.getName() : '';
+
+        if (currentInputMode === 'featureSize') {
+          // Existing behavior — feature size mode
+          const dimension = getVal('dimension');
+          const err = validateCalculation({ thickness, clearancePct, dimension, operation: currentOperation });
+          if (err) { showError(err.message); return; }
+
+          const perSide = calculatePerSideClearance(thickness, clearancePct);
+          const total = calculateTotalClearance(thickness, clearancePct);
+
+          let punchSize: number, dieOpening: number;
+          if (currentOperation === 'piercing') {
+            const r = calculatePiercing(thickness, clearancePct, dimension);
+            punchSize = r.punchSize;
+            dieOpening = r.dieOpening;
+          } else {
+            const r = calculateBlanking(thickness, clearancePct, dimension);
+            punchSize = r.punchSize;
+            dieOpening = r.dieOpening;
+          }
+
+          // Find material range for display
+          const rangeText = currentClearanceRef ? `${formatPercentage(currentClearanceRef.range.min)}–${formatPercentage(currentClearanceRef.range.max)}% per side` : '';
+
+          if (currentOperation === 'piercing') {
+            resultContent.innerHTML =
+              `<p class="text-xs text-text-muted uppercase tracking-wide mb-1">Piercing / Punching Tooling Dimensions</p>` +
+              resultRow('Required Hole Size', `${formatDimension(dimension, unit)} ${unitLabel}`) +
+              resultRow('Punch Size', `${formatDimension(punchSize, unit)} ${unitLabel}`) +
+              `<p class="text-xs text-text-muted mt-1 mb-2">Punch Size = Hole Size</p>` +
+              resultRow('Clearance Per Side', `${formatDimension(perSide, unit)} ${unitLabel}`, true) +
+              resultRow('Total Clearance', `${formatDimension(total, unit)} ${unitLabel}`, true) +
+              (rangeText ? `<p class="text-xs text-text-muted mt-1 mb-2">Recommended range: ${rangeText}</p>` : '') +
+              resultRow('Die Opening', `${formatDimension(dieOpening, unit)} ${unitLabel}`, true);
+          } else {
+            resultContent.innerHTML =
+              `<p class="text-xs text-text-muted uppercase tracking-wide mb-1">Blanking Tooling Dimensions</p>` +
+              resultRow('Target Blank / Part Size', `${formatDimension(dimension, unit)} ${unitLabel}`) +
+              resultRow('Die Opening', `${formatDimension(dieOpening, unit)} ${unitLabel}`) +
+              resultRow('Clearance Per Side', `${formatDimension(perSide, unit)} ${unitLabel}`, true) +
+              resultRow('Total Clearance', `${formatDimension(total, unit)} ${unitLabel}`, true) +
+              (rangeText ? `<p class="text-xs text-text-muted mt-1 mb-2">Recommended range: ${rangeText}</p>` : '') +
+              resultRow('Punch Size', `${formatDimension(punchSize, unit)} ${unitLabel}`, true);
+          }
+
+          lastConfig = {
+            calculatorName: 'Die Clearance Calculator',
+            calculatorSlug: 'die-clearance-calculator',
+            inputs: [
+              { label: 'Material', value: materialName || 'Not specified' },
+              { label: 'Material Thickness', value: `${formatDimension(thickness, unit)} ${unitLabel}` },
+              { label: 'Clearance Percentage (per side)', value: `${formatPercentage(clearancePct)}%` },
+              { label: 'Operation', value: currentOperation === 'piercing' ? 'Piercing / Punching' : 'Blanking' },
+              { label: 'Input Mode', value: 'Required Hole / Blank Size' },
+              { label: currentOperation === 'piercing' ? 'Hole Size' : 'Blank Size', value: `${formatDimension(dimension, unit)} ${unitLabel}` },
+            ],
+            results: [
+              { label: 'Clearance Per Side', value: `${formatDimension(perSide, unit)} ${unitLabel}` },
+              { label: 'Total Clearance', value: `${formatDimension(total, unit)} ${unitLabel}` },
+              { label: 'Punch Size', value: `${formatDimension(punchSize, unit)} ${unitLabel}` },
+              { label: 'Die Opening', value: `${formatDimension(dieOpening, unit)} ${unitLabel}` },
+            ],
+            formula: 'Per-Side Clearance = Thickness × (% ÷ 100), Total = 2 × Per-Side',
+          };
+
+        } else {
+          // Punch Size input mode
+          const punchSize = getVal('punchSizeInput');
+
+          if (currentOperation === 'piercing') {
+            const err = validatePunchSizeInputs({ thickness, clearancePct, punchSize, operation: 'piercing' });
+            if (err) { showError(err.message); return; }
+
+            const r = calculatePiercingFromPunch(thickness, clearancePct, punchSize);
+            const rangeText = currentClearanceRef ? `${formatPercentage(currentClearanceRef.range.min)}–${formatPercentage(currentClearanceRef.range.max)}% per side` : '';
+
+            resultContent.innerHTML =
+              `<p class="text-xs text-text-muted uppercase tracking-wide mb-1">Piercing / Punching Tooling Dimensions</p>` +
+              resultRow('Punch Size', `${formatDimension(r.punchSize, unit)} ${unitLabel}`) +
+              resultRow('Clearance Per Side', `${formatDimension(r.perSideClearance, unit)} ${unitLabel}`, true) +
+              resultRow('Total Clearance', `${formatDimension(r.totalClearance, unit)} ${unitLabel}`, true) +
+              (rangeText ? `<p class="text-xs text-text-muted mt-1 mb-2">Recommended range: ${rangeText}</p>` : '') +
+              resultRow('Die Opening', `${formatDimension(r.dieOpening, unit)} ${unitLabel}`, true);
+
+            lastConfig = {
+              calculatorName: 'Die Clearance Calculator',
+              calculatorSlug: 'die-clearance-calculator',
+              inputs: [
+                { label: 'Material', value: materialName || 'Not specified' },
+                { label: 'Material Thickness', value: `${formatDimension(thickness, unit)} ${unitLabel}` },
+                { label: 'Clearance Percentage (per side)', value: `${formatPercentage(clearancePct)}%` },
+                { label: 'Operation', value: 'Piercing / Punching' },
+                { label: 'Input Mode', value: 'Punch Size' },
+                { label: 'Punch Size', value: `${formatDimension(punchSize, unit)} ${unitLabel}` },
+              ],
+              results: [
+                { label: 'Punch Size', value: `${formatDimension(r.punchSize, unit)} ${unitLabel}` },
+                { label: 'Clearance Per Side', value: `${formatDimension(r.perSideClearance, unit)} ${unitLabel}` },
+                { label: 'Total Clearance', value: `${formatDimension(r.totalClearance, unit)} ${unitLabel}` },
+                { label: 'Die Opening', value: `${formatDimension(r.dieOpening, unit)} ${unitLabel}` },
+              ],
+              formula: 'Die Opening = Punch Size + 2 × (Thickness × Clearance % ÷ 100)',
+            };
+
+          } else {
+            // Blanking — punch size mode — requires target blank size
+            const targetBlankSize = getVal('targetBlankInput');
+            const err = validatePunchSizeBlankingInputs({ thickness, clearancePct, punchSize, targetBlankSize, operation: 'blanking' });
+            if (err) { showError(err.message); return; }
+
+            const r = calculateBlankingFromPunch(thickness, clearancePct, punchSize, targetBlankSize);
+            const rangeText = currentClearanceRef ? `${formatPercentage(currentClearanceRef.range.min)}–${formatPercentage(currentClearanceRef.range.max)}% per side` : '';
+
+            let mismatchHtml = '';
+            if (r.mismatch) {
+              mismatchHtml = `<div class="mt-3 p-3 bg-warning/10 border border-warning/30 rounded-lg text-sm text-warning">
+                <strong>⚠ Punch Size Mismatch</strong>
+                <p class="mt-1 text-xs">The entered punch size (${formatDimension(r.punchSize, unit)} ${unitLabel}) does not match the expected punch size (${formatDimension(r.calculatedPunchSize, unit)} ${unitLabel}) for this blank and clearance combination. Difference: ${formatDimension(r.mismatchDelta, unit)} ${unitLabel}.</p>
+              </div>`;
+            } else {
+              mismatchHtml = `<div class="mt-3 p-3 bg-success/10 border border-success/30 rounded-lg text-sm text-success">
+                <strong>✓ Punch size matches calculated clearance.</strong>
+              </div>`;
+            }
+
+            resultContent.innerHTML =
+              `<p class="text-xs text-text-muted uppercase tracking-wide mb-1">Blanking Tooling Dimensions</p>` +
+              resultRow('Target Blank / Part Size', `${formatDimension(r.targetBlankSize, unit)} ${unitLabel}`) +
+              resultRow('Die Opening', `${formatDimension(r.dieOpening, unit)} ${unitLabel}`) +
+              resultRow('Entered Punch Size', `${formatDimension(r.punchSize, unit)} ${unitLabel}`) +
+              resultRow('Expected Punch Size', `${formatDimension(r.calculatedPunchSize, unit)} ${unitLabel}`, true) +
+              resultRow('Clearance Per Side', `${formatDimension(r.perSideClearance, unit)} ${unitLabel}`, true) +
+              resultRow('Total Clearance', `${formatDimension(r.totalClearance, unit)} ${unitLabel}`, true) +
+              (rangeText ? `<p class="text-xs text-text-muted mt-1 mb-2">Recommended range: ${rangeText}</p>` : '') +
+              mismatchHtml;
+
+            lastConfig = {
+              calculatorName: 'Die Clearance Calculator',
+              calculatorSlug: 'die-clearance-calculator',
+              inputs: [
+                { label: 'Material', value: materialName || 'Not specified' },
+                { label: 'Material Thickness', value: `${formatDimension(thickness, unit)} ${unitLabel}` },
+                { label: 'Clearance Percentage (per side)', value: `${formatPercentage(clearancePct)}%` },
+                { label: 'Operation', value: 'Blanking' },
+                { label: 'Input Mode', value: 'Punch Size' },
+                { label: 'Punch Size', value: `${formatDimension(punchSize, unit)} ${unitLabel}` },
+                { label: 'Target Blank / Part Size', value: `${formatDimension(targetBlankSize, unit)} ${unitLabel}` },
+              ],
+              results: [
+                { label: 'Target Blank / Part Size', value: `${formatDimension(r.targetBlankSize, unit)} ${unitLabel}` },
+                { label: 'Die Opening', value: `${formatDimension(r.dieOpening, unit)} ${unitLabel}` },
+                { label: 'Entered Punch Size', value: `${formatDimension(r.punchSize, unit)} ${unitLabel}` },
+                { label: 'Expected Punch Size', value: `${formatDimension(r.calculatedPunchSize, unit)} ${unitLabel}` },
+                { label: 'Clearance Per Side', value: `${formatDimension(r.perSideClearance, unit)} ${unitLabel}` },
+                { label: 'Total Clearance', value: `${formatDimension(r.totalClearance, unit)} ${unitLabel}` },
+                ...(r.mismatch ? [{ label: '⚠ Mismatch', value: `${formatDimension(r.mismatchDelta, unit)} ${unitLabel}` }] : [{ label: '✓ Match', value: 'Punch size matches calculated clearance' }]),
+              ],
+              formula: 'Die Opening = Target Blank Size, Calculated Punch = Die Opening − Total Clearance',
+            };
+          }
+        }
+
+      } else {
+        // Reverse check mode
+        const punchSize = getVal('revPunch');
+        const dieOpening = getVal('revDie');
+        const thickness = getVal('revThickness');
+        const unit = currentUnit;
+        const unitLabel = unit === 'mm' ? 'mm' : 'in';
+
+        const err = validateReverseCheck({ punchSize, dieOpening, thickness });
+        if (err) { showError(err.message); return; }
+
+        const r = calculateReverseCheck(punchSize, dieOpening, thickness);
+
+        resultContent.innerHTML =
+          resultRow('Actual Per-Side Clearance', `${formatDimension(r.perSideClearance, unit)} ${unitLabel}`, true) +
+          resultRow('Actual Total Clearance', `${formatDimension(r.totalClearance, unit)} ${unitLabel}`, true) +
+          resultRow('Actual Clearance Percentage', `${formatPercentage(r.clearancePercentage)}% per side`, true) +
+          `<p class="text-xs text-text-muted uppercase tracking-wide mt-3 mb-1">Tooling Measured</p>` +
+          resultRow('Punch Size', `${formatDimension(punchSize, unit)} ${unitLabel}`) +
+          resultRow('Die Opening', `${formatDimension(dieOpening, unit)} ${unitLabel}`) +
+          resultRow('Material Thickness', `${formatDimension(thickness, unit)} ${unitLabel}`);
+
+        lastConfig = {
+          calculatorName: 'Die Clearance Calculator',
+          calculatorSlug: 'die-clearance-calculator',
+          inputs: [
+            { label: 'Punch Size', value: `${formatDimension(punchSize, unit)} ${unitLabel}` },
+            { label: 'Die Opening', value: `${formatDimension(dieOpening, unit)} ${unitLabel}` },
+            { label: 'Material Thickness', value: `${formatDimension(thickness, unit)} ${unitLabel}` },
+          ],
+          results: [
+            { label: 'Actual Per-Side Clearance', value: `${formatDimension(r.perSideClearance, unit)} ${unitLabel}` },
+            { label: 'Actual Total Clearance', value: `${formatDimension(r.totalClearance, unit)} ${unitLabel}` },
+            { label: 'Actual Clearance %', value: `${formatPercentage(r.clearancePercentage)}% per side` },
+          ],
+          formula: 'Total Clearance = Die Opening − Punch Size, Per-Side = Total ÷ 2, % = (Per-Side ÷ Thickness) × 100',
+        };
+      }
+
+      resultCard.classList.remove('hidden');
+      showRfqCta();
+    }
+
+    render();
+  </script>
+
+</Layout>

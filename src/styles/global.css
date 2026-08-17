@@ -114,6 +114,8 @@
   --color-warning: #ff9800;
   --color-danger: #f44336;
   --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  /* Narrow-mobile breakpoint: stack inputs at ≤360px, side-by-side at xs+ */
+  --breakpoint-xs: 390px;
 }
 
 /* Smooth theme transition */

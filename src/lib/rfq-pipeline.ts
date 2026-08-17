@@ -624,8 +624,8 @@ async function createDynamicDepartmentTasks(
     const assigneeInfo = await db.prepare("SELECT email, name FROM users WHERE id = ?").bind(assigneeId).first<{ email: string; name: string }>();
     if (assigneeInfo) {
       stmts.push(
-        db.prepare("INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link, is_read, created_at) VALUES (?, ?, ?, 'task_assigned', ?, ?, ?, 0, ?)")
-          .bind(crypto.randomUUID(), assigneeId, rfqId, `Review Task: ${dept.department_name}`, `You have been assigned a review task for ${rfqNumber}.`, `/workspace/rfqs/${rfqId}/`, ts)
+        db.prepare("INSERT INTO notifications (id, company_id, user_id, rfq_id, type, title, message, link, is_read, created_at) VALUES (?, ?, ?, ?, 'task_assigned', ?, ?, ?, 0, ?)")
+          .bind(crypto.randomUUID(), companyId, assigneeId, rfqId, `Review Task: ${dept.department_name}`, `You have been assigned a review task for ${rfqNumber}.`, `/workspace/rfqs/${rfqId}/`, ts)
       );
       if (assigneeInfo.email) {
         const subject = `[MfgCal] Review Task: ${dept.department_name} — ${rfqNumber}`;
@@ -704,8 +704,8 @@ async function buildStepNotifications(
 
   if (ownerId) {
     stmts.push(
-      db.prepare("INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link, is_read, created_at) VALUES (?, ?, ?, 'rfq_assigned', ?, ?, ?, 0, ?)")
-        .bind(crypto.randomUUID(), ownerId, rfqId, `RFQ Assigned: ${targetStep.department_name}`, `${rfqNumber} — Action required at ${targetStep.department_name}.`, `/workspace/rfqs/${rfqId}/`, ts)
+      db.prepare("INSERT INTO notifications (id, company_id, user_id, rfq_id, type, title, message, link, is_read, created_at) VALUES (?, ?, ?, ?, 'rfq_assigned', ?, ?, ?, 0, ?)")
+        .bind(crypto.randomUUID(), companyId, ownerId, rfqId, `RFQ Assigned: ${targetStep.department_name}`, `${rfqNumber} — Action required at ${targetStep.department_name}.`, `/workspace/rfqs/${rfqId}/`, ts)
     );
     if (ownerEmail) {
       const subject = `[MfgCal] RFQ ${rfqNumber} — Action Required: ${targetStep.department_name}`;

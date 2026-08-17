@@ -49,6 +49,7 @@ import {
   getAssignmentSummary,
 } from '../../../lib/project-instance/activity-ownership-service';
 import { isOwnerOrAdmin } from '../../../lib/rbac';
+import { authorizeActivityExecution } from '../../../lib/project-instance/activity-authorization';
 
 const json = (data: any, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -150,9 +151,6 @@ export const POST: APIRoute = async ({ locals, request }) => {
   if (!user.company_id) return json({ error: 'No workspace' }, 403);
 
   const can = locals.can;
-  if (!can('projects', 'edit')) {
-    return json({ error: 'Forbidden. Insufficient permissions to edit projects.' }, 403);
-  }
 
   const db = env.DB;
   const companyId = user.company_id;
@@ -177,6 +175,11 @@ export const POST: APIRoute = async ({ locals, request }) => {
       if (errors.length > 0) {
         return json({ success: false, errors }, 400);
       }
+      // Activity-level execution authorization
+      const authResult = await authorizeActivityExecution(db, user, body.task_id);
+      if (authResult === null) return json({ success: false, error: 'Activity not found' }, 404);
+      if (!authResult.authorized) return json({ success: false, error: authResult.reason }, 403);
+
       const result = await updateActivityStatus(db, companyId, userId, {
         task_id: body.task_id,
         new_status: body.new_status,
@@ -197,6 +200,11 @@ export const POST: APIRoute = async ({ locals, request }) => {
       if (errors.length > 0) {
         return json({ success: false, errors }, 400);
       }
+      // Activity-level execution authorization
+      const authResult = await authorizeActivityExecution(db, user, body.task_id);
+      if (authResult === null) return json({ success: false, error: 'Activity not found' }, 404);
+      if (!authResult.authorized) return json({ success: false, error: authResult.reason }, 403);
+
       const result = await updateActivityProgress(db, companyId, userId, {
         task_id: body.task_id,
         progress_percentage: body.progress_percentage,
@@ -211,6 +219,8 @@ export const POST: APIRoute = async ({ locals, request }) => {
     }
 
     case 'update_assignment': {
+      if (!can('projects', 'edit')) return json({ error: 'Forbidden. Insufficient permissions to edit projects.' }, 403);
+
       const errors = validateActivityOperation('assignment', body);
       if (errors.length > 0) {
         return json({ success: false, errors }, 400);
@@ -237,6 +247,11 @@ export const POST: APIRoute = async ({ locals, request }) => {
       if (errors.length > 0) {
         return json({ success: false, errors }, 400);
       }
+      // Activity-level execution authorization
+      const authResult = await authorizeActivityExecution(db, user, body.task_id);
+      if (authResult === null) return json({ success: false, error: 'Activity not found' }, 404);
+      if (!authResult.authorized) return json({ success: false, error: authResult.reason }, 403);
+
       const result = await recordActivityDates(db, companyId, userId, {
         task_id: body.task_id,
         actual_start: body.actual_start,
@@ -247,6 +262,8 @@ export const POST: APIRoute = async ({ locals, request }) => {
     }
 
     case 'get_transitions': {
+      if (!can('projects', 'view')) return json({ error: 'Forbidden.' }, 403);
+
       if (!body.current_status) {
         return json({ success: false, error: 'Missing required field: current_status' }, 400);
       }
@@ -255,6 +272,8 @@ export const POST: APIRoute = async ({ locals, request }) => {
     }
 
     case 'reassign_activity': {
+      if (!can('projects', 'edit')) return json({ error: 'Forbidden. Insufficient permissions to edit projects.' }, 403);
+
       // Permission check: Only admins/project managers may reassign
       if (!isOwnerOrAdmin(user.access_type || user.role)) {
         return json({ success: false, error: 'Only Project Managers and Administrators may reassign activities.' }, 403);

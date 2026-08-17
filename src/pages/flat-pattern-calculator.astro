@@ -1,0 +1,845 @@
+---
+export const prerender = true;
+import Layout from '../layouts/Layout.astro';
+import ManufacturingWorkflow from '../components/ManufacturingWorkflow.astro';
+import RelatedCalculators from '../components/RelatedCalculators.astro';
+import RfqResultCta from '../components/RfqResultCta.astro';
+import '../styles/global.css';
+
+const faqs = [
+  { q: "What is a flat pattern?", a: "A flat pattern is the unfolded, two-dimensional shape of a sheet metal part before any bending operations are performed. It represents the exact blank size and shape that must be cut so the finished part matches design dimensions after forming on the press brake. Accurate flat pattern calculation is essential for CNC programming, nesting, and material procurement." },
+  { q: "What is developed length?", a: "Developed length is the total length of the flat blank required to produce a bent sheet metal part. It accounts for both the straight flange segments and the material consumed by each bend. The term 'developed length' comes from the concept of 'developing' (unfolding) a 3D formed shape into a flat 2D blank." },
+  { q: "How do you calculate sheet metal flat pattern length?", a: "Flat pattern length is calculated by combining all straight flange dimensions with the bend allowance or bend deduction for each bend. For bend-line dimensions: Developed Length = sum of flange lengths + sum of bend allowances. For outside/apex dimensions: Developed Length = sum of flange lengths − sum of bend deductions. Each bend's contribution depends on the bend angle, inside radius, material thickness, and K-factor." },
+  { q: "What is the flat pattern formula?", a: "For bend-line dimensions: Developed Length = Σ(flange lengths) + Σ(BA), where BA = (π/180) × θ × (R + K × T). For outside dimensions: Developed Length = Σ(flange lengths) − Σ(BD), where BD = 2 × OSSB − BA, and OSSB = tan(θ/2) × (R + T). The choice of formula depends entirely on how your flange dimensions are defined." },
+  { q: "What is the difference between bend allowance and bend deduction?", a: "Bend allowance (BA) is the arc length of the neutral axis through the bend—the material consumed by the bend. Bend deduction (BD) is the amount subtracted from outside flange dimensions to get the flat length. They are related by BD = 2 × OSSB − BA. Use BA when dimensions are between bend tangent lines; use BD when dimensions are to the outside mold line." },
+  { q: "What is K-factor?", a: "K-factor is the ratio of the neutral axis position to the material thickness (K = t/T, where t is the distance from the inside surface to the neutral axis). It determines how much material is consumed by the bend. K-factor ranges from approximately 0.25 to 0.50 and varies with material type, thickness, bend radius, and forming method." },
+  { q: "How does K-factor affect flat pattern length?", a: "A higher K-factor produces a larger bend allowance, which increases the flat pattern length (for bend-line dimensions) or decreases the bend deduction (for outside dimensions). The difference between K=0.33 and K=0.44 can be several millimeters per bend—significant for precision work and multi-bend parts where errors accumulate." },
+  { q: "How do I calculate a multi-bend flat pattern?", a: "For a multi-bend part, calculate the bend allowance (or deduction) for each bend individually, then combine with all flange lengths. Each bend may have different angles and radii. The total developed length accounts for every bend and every straight segment. This calculator handles any number of bends automatically." },
+  { q: "What is the difference between bend-line dimensions and outside dimensions?", a: "Bend-line dimensions measure flange lengths between the bend tangent lines (where the bend zone begins and ends). Outside dimensions measure to the outside mold line (the virtual apex where the two flat surfaces would intersect). Most engineering drawings use outside dimensions, while CAD/CAM systems often work with bend-line dimensions." },
+  { q: "How are bend-line positions calculated?", a: "Bend-line positions indicate where each bend occurs on the flat blank, measured from one end. For bend-line convention: position = sum of preceding flange lengths + sum of preceding bend allowances. For outside convention: position = first flange minus OSSB, then accumulated with BA and interior flange contributions. These positions are used for press brake back-gauge programming." },
+  { q: "Can this calculator handle multiple bends?", a: "Yes. This calculator supports any number of bends with different angles, radii, and K-factors for each bend. You can dynamically add or remove bends. The calculator computes the total developed length, individual bend allowances and deductions, and all bend-line positions for the complete multi-bend part." },
+  { q: "Can I use metric and imperial units?", a: "Yes. This calculator supports millimeters (mm), centimeters (cm), and inches. Select your unit system and all inputs and results are displayed in that unit. Calculations are performed in a canonical internal unit (mm) and converted at the display boundary, ensuring consistent results regardless of unit choice." },
+  { q: "What thickness should I enter?", a: "Enter the nominal material thickness as specified on your drawing or material certificate. For sheet metal, this is the gauge thickness in mm or inches. Common values: 0.5mm, 0.8mm, 1.0mm, 1.2mm, 1.5mm, 2.0mm, 3.0mm for thin sheet; up to 6mm or more for plate bending. The thickness directly affects bend allowance through the K×T term." },
+  { q: "Does material affect flat pattern development?", a: "Material affects K-factor selection, which in turn affects the flat pattern length. Softer materials (aluminum, copper) typically have lower K-factors for air bending, while harder materials (stainless steel, HSLA) may have slightly different neutral axis behavior. However, the mathematical formula is the same—only the K-factor input changes." },
+  { q: "Does bend radius affect developed length?", a: "Yes. Larger inside bend radius increases the bend allowance (because the neutral axis arc is longer) and increases the outside setback. This means more material is consumed by each bend. The minimum practical bend radius depends on material type and thickness—typically 0.5× to 2× material thickness." },
+  { q: "Does air bending change the flat pattern?", a: "The bending method affects K-factor selection: air bending typically uses K=0.44, bottom bending K=0.42, and coining K=0.33. A lower K-factor produces a smaller bend allowance. The difference between methods can be significant—coining vs. air bending can differ by 0.5–1mm per bend for typical geometries." },
+  { q: "Can I use this for press brake work?", a: "Yes. This calculator is designed for press brake applications. Enter your part dimensions, select the bending method, and the calculator provides the flat blank length and bend-line positions. The bend-line positions can be used directly for back-gauge setup on the press brake." },
+  { q: "How accurate is a theoretical flat pattern calculation?", a: "Theoretical calculations provide a good engineering estimate but are not guaranteed to match production results exactly. Actual results depend on material lot variation, tooling condition, machine deflection, temperature, grain direction, and other factors not captured in analytical models. For critical parts, always validate with a test bend." },
+  { q: "Can I use a measured test bend to improve the result?", a: "Yes. Make a test bend with known dimensions, measure the actual flat length consumed, and back-calculate the effective K-factor for your specific material/tooling/machine combination. Enter that measured K-factor into this calculator for more accurate production flat patterns." },
+  { q: "Should I verify the calculated blank before production?", a: "Always verify calculated blanks with a test piece before committing to production, especially for tight-tolerance parts or expensive materials. A single test bend validates your K-factor assumption and catches any systematic errors from tooling wear, material variation, or machine deflection." },
+];
+
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebPage",
+      "name": "Flat Pattern Calculator - Sheet Metal Developed Length | MfgCal",
+      "url": "https://mfgcal.com/flat-pattern-calculator/",
+      "description": "Calculate sheet metal flat pattern developed length for multiple bends. Free flat pattern calculator with bend allowance, bend deduction, and bend-line positions.",
+      "isPartOf": { "@type": "WebSite", "url": "https://mfgcal.com" },
+      "about": { "@type": "Thing", "name": "Sheet Metal Flat Pattern Calculator" }
+    },
+    {
+      "@type": "WebApplication",
+      "name": "Flat Pattern Calculator",
+      "url": "https://mfgcal.com/flat-pattern-calculator/",
+      "applicationCategory": "Engineering",
+      "operatingSystem": "All",
+      "description": "Calculate sheet metal flat pattern developed length for multi-bend parts. Supports bend allowance and bend deduction methods, metric and imperial units, dynamic multi-bend input, and bend-line position calculation.",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "browserRequirements": "Requires JavaScript",
+      "featureList": "Multi-bend flat pattern calculation, Bend allowance method, Bend deduction method, Bend-line positions, K-factor presets, Unit conversion (mm/cm/inch), Material database, Dynamic bend addition"
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://mfgcal.com" },
+        { "@type": "ListItem", "position": 2, "name": "Flat Pattern Calculator", "item": "https://mfgcal.com/flat-pattern-calculator/" }
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": faqs.map(f => ({
+        "@type": "Question",
+        "name": f.q,
+        "acceptedAnswer": { "@type": "Answer", "text": f.a }
+      }))
+    }
+  ]
+};
+---
+
+
+<Layout title="Flat Pattern Calculator - Sheet Metal Developed Length | MfgCal" description="Calculate sheet metal flat pattern developed length for multiple bends with bend allowance, bend deduction, K-factor, and bend-line positions. Free multi-bend flat pattern calculator for engineers and fabricators." breadcrumbs={[{label: 'Home', href: '/'}, {label: 'Flat Pattern Calculator'}]}>
+  <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
+
+  <section class="max-w-6xl mx-auto px-4 py-8 sm:py-10">
+    <h1 class="heading-1 mb-1 sm:mb-2">Flat Pattern / Developed Length Calculator</h1>
+    <p class="text-text-muted mb-8">Calculate the developed flat length of a sheet metal part with multiple bends. Supports bend-line and outside/apex dimension conventions with per-bend breakdown and bend-line positions for press brake programming.</p>
+
+    <div class="max-w-2xl space-y-6">
+      <!-- Global Inputs Card -->
+      <div class="bg-surface-card border border-border rounded-xl p-5 sm:p-6">
+        <h2 class="heading-2-workspace mb-4">Inputs</h2>
+
+        <!-- Unit & Bend Method -->
+        <div class="grid sm:grid-cols-2 gap-4 mb-4">
+          <div>
+            <label for="fpUnit" class="block text-sm text-text-muted mb-1">Unit System</label>
+            <select id="fpUnit" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary">
+              <option value="mm" selected>Metric (mm)</option>
+              <option value="cm">Metric (cm)</option>
+              <option value="inch">Imperial (inch)</option>
+            </select>
+          </div>
+          <div>
+            <label for="fpBendMethod" class="block text-sm text-text-muted mb-1">Bend / Forming Method</label>
+            <select id="fpBendMethod" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary">
+              <option value="air" selected>Air Bending</option>
+              <option value="bottom">Bottom Bending</option>
+              <option value="coining">Coining</option>
+              <option value="custom">Custom</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Material -->
+        <div class="mb-4">
+          <label for="fpMatSearch" class="block text-sm text-text-muted mb-1">Material</label>
+          <div id="fpMaterialContainer"></div>
+        </div>
+
+        <!-- Thickness & K-Factor -->
+        <div class="grid sm:grid-cols-2 gap-4 mb-4">
+          <div>
+            <label for="fpThickness" class="block text-sm text-text-muted mb-1">Material Thickness <span id="fpThicknessUnit" class="text-xs">(mm)</span></label>
+            <input id="fpThickness" type="number" step="any" min="0.01" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 2" />
+          </div>
+          <div>
+            <label for="fpKFactor" class="block text-sm text-text-muted mb-1">Default K-Factor</label>
+            <input id="fpKFactor" type="number" step="any" min="0.01" max="0.5" class="w-full bg-surface border border-border rounded-lg px-3 py-2 text-text focus:outline-none focus:border-primary" placeholder="e.g. 0.44" value="0.44" />
+          </div>
+        </div>
+
+        <!-- Dimension Convention -->
+        <div class="mb-4">
+          <label class="block text-sm text-text-muted mb-2">Dimension Convention</label>
+          <div class="grid sm:grid-cols-2 gap-3">
+            <label class="flex items-start gap-3 p-3 border border-primary rounded-lg cursor-pointer bg-primary/5" id="fpConvOutsideLabel">
+              <input type="radio" name="fpConvention" value="outside" checked class="mt-1 accent-primary" id="fpConvOutside" />
+              <div>
+                <span class="text-sm font-medium">Outside / Apex</span>
+                <p class="text-xs text-text-muted mt-0.5">Flanges measured to the outside mold line (most common on drawings)</p>
+              </div>
+            </label>
+            <label class="flex items-start gap-3 p-3 border border-border rounded-lg cursor-pointer" id="fpConvBendLineLabel">
+              <input type="radio" name="fpConvention" value="bend-line" class="mt-1 accent-primary" id="fpConvBendLine" />
+              <div>
+                <span class="text-sm font-medium">Bend-Line</span>
+                <p class="text-xs text-text-muted mt-0.5">Flanges measured between bend tangent lines</p>
+              </div>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- Dynamic Bend Profile Card -->
+      <div class="bg-surface-card border border-border rounded-xl p-5 sm:p-6">
+        <h2 class="heading-2-workspace mb-4">Bend Profile</h2>
+        <div id="fpBendProfile" class="space-y-3">
+          <!-- Dynamic content rendered by script -->
+        </div>
+        <button id="fpAddBend" type="button" class="mt-4 w-full py-3 border-2 border-dashed border-border hover:border-primary rounded-lg text-sm text-text-muted hover:text-primary transition-colors flex items-center justify-center gap-2" aria-label="Add another bend to the profile">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+          Add Bend
+        </button>
+      </div>
+
+      <!-- Calculate Button -->
+      <div class="flex gap-3">
+        <button id="fpCalcBtn" type="button" class="flex-1 bg-primary hover:bg-primary-hover text-white btn-text py-3 px-6 rounded-lg transition-colors">Calculate Flat Pattern</button>
+        <button id="fpResetBtn" type="button" class="px-4 py-3 border border-border hover:border-border-hover rounded-lg text-text-muted hover:text-text transition-colors text-sm">Reset</button>
+      </div>
+
+      <!-- Results Card -->
+      <div id="fpResultsCard" class="bg-surface-card border border-border rounded-xl p-5 sm:p-6 hidden">
+        <h2 class="heading-2-workspace mb-4">Results</h2>
+
+        <!-- Primary Result -->
+        <div class="bg-surface border border-primary/30 rounded-lg p-4 text-center mb-4">
+          <p class="text-xs text-text-muted mb-1">Developed / Flat Pattern Length</p>
+          <p id="fpResDeveloped" class="text-2xl font-bold text-primary">—</p>
+          <p id="fpResConvention" class="text-xs text-text-muted mt-1">—</p>
+        </div>
+
+        <!-- Summary Grid -->
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-4 text-sm">
+          <div class="bg-surface border border-border rounded-lg p-3">
+            <p class="text-xs text-text-muted">Total Flange Length</p>
+            <p id="fpResTotalFlange" class="font-semibold mt-1">—</p>
+          </div>
+          <div class="bg-surface border border-border rounded-lg p-3">
+            <p class="text-xs text-text-muted">Total Bend Allowance</p>
+            <p id="fpResTotalBA" class="font-semibold mt-1">—</p>
+          </div>
+          <div class="bg-surface border border-border rounded-lg p-3">
+            <p class="text-xs text-text-muted">Total Bend Deduction</p>
+            <p id="fpResTotalBD" class="font-semibold mt-1">—</p>
+          </div>
+          <div class="bg-surface border border-border rounded-lg p-3">
+            <p class="text-xs text-text-muted">Number of Bends</p>
+            <p id="fpResBendCount" class="font-semibold mt-1">—</p>
+          </div>
+          <div class="bg-surface border border-border rounded-lg p-3">
+            <p class="text-xs text-text-muted">Material</p>
+            <p id="fpResMaterial" class="font-semibold mt-1">—</p>
+          </div>
+          <div class="bg-surface border border-border rounded-lg p-3">
+            <p class="text-xs text-text-muted">Thickness</p>
+            <p id="fpResThickness" class="font-semibold mt-1">—</p>
+          </div>
+        </div>
+
+        <!-- Per-Bend Table -->
+        <div class="overflow-x-auto mb-4">
+          <h3 class="text-sm font-semibold mb-2">Per-Bend Breakdown</h3>
+          <table class="w-full text-sm border-collapse">
+            <thead>
+              <tr class="border-b border-border text-left text-xs text-text-muted">
+                <th class="py-2 pr-2">Bend</th>
+                <th class="py-2 pr-2 text-right">Angle</th>
+                <th class="py-2 pr-2 text-right">Radius</th>
+                <th class="py-2 pr-2 text-right">K</th>
+                <th class="py-2 pr-2 text-right">BA</th>
+                <th class="py-2 text-right">BD</th>
+              </tr>
+            </thead>
+            <tbody id="fpBendTable"></tbody>
+          </table>
+        </div>
+
+        <!-- Bend-Line Positions Table -->
+        <div class="overflow-x-auto mb-4">
+          <h3 class="text-sm font-semibold mb-2">Bend-Line Positions</h3>
+          <table class="w-full text-sm border-collapse">
+            <thead>
+              <tr class="border-b border-border text-left text-xs text-text-muted">
+                <th class="py-2 pr-2">Bend</th>
+                <th class="py-2 text-right">Position from Blank Start</th>
+              </tr>
+            </thead>
+            <tbody id="fpPositionTable"></tbody>
+          </table>
+        </div>
+
+        <!-- Calculation Note -->
+        <div class="bg-surface border border-border rounded-lg p-3 text-xs text-text-muted">
+          <p><strong class="text-text">Calculation method:</strong> <span id="fpResMethod">—</span></p>
+          <p class="mt-1">K-factor is an engineering approximation and may vary with material, thickness, bend radius, tooling, forming method, grain direction, and machine conditions. Always verify with a test bend for production work.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+
+  <!-- Flat Pattern Diagram -->
+  <section class="max-w-6xl mx-auto px-4 py-10 border-t border-border">
+    <h2 class="heading-2 mb-6">How the Developed Length Calculator Works</h2>
+    <p class="text-text-muted leading-relaxed mb-6">This calculator determines the flat blank length needed to produce a bent sheet metal part. It works by combining straight flange dimensions with bend allowance or bend deduction values for each bend in the part.</p>
+
+    <div class="bg-surface-card border border-border rounded-xl p-4 sm:p-6 mb-6">
+      <svg viewBox="0 0 560 240" class="w-full max-w-xl mx-auto" aria-label="Multi-bend flat pattern diagram showing flanges, bends, and developed length">
+        <!-- Flat pattern (unfolded) -->
+        <rect x="30" y="90" width="500" height="20" rx="2" fill="currentColor" fill-opacity="0.06" stroke="currentColor" stroke-width="1.5" class="text-text"/>
+        <!-- Flange 1 -->
+        <line x1="30" y1="130" x2="130" y2="130" stroke="#3b82f6" stroke-width="2"/>
+        <line x1="30" y1="126" x2="30" y2="134" stroke="#3b82f6" stroke-width="1.5"/>
+        <line x1="130" y1="126" x2="130" y2="134" stroke="#3b82f6" stroke-width="1.5"/>
+        <text x="70" y="146" font-size="10" fill="#3b82f6" font-weight="bold" text-anchor="middle" font-family="sans-serif">Flange 1</text>
+        <!-- BA 1 -->
+        <rect x="130" y="88" width="50" height="24" fill="#6366f1" fill-opacity="0.12" stroke="#6366f1" stroke-width="1" stroke-dasharray="3 2"/>
+        <text x="155" y="82" font-size="9" fill="#6366f1" font-weight="bold" text-anchor="middle" font-family="monospace">BA₁</text>
+        <!-- Flange 2 -->
+        <line x1="180" y1="130" x2="310" y2="130" stroke="#3b82f6" stroke-width="2"/>
+        <line x1="180" y1="126" x2="180" y2="134" stroke="#3b82f6" stroke-width="1.5"/>
+        <line x1="310" y1="126" x2="310" y2="134" stroke="#3b82f6" stroke-width="1.5"/>
+        <text x="245" y="146" font-size="10" fill="#3b82f6" font-weight="bold" text-anchor="middle" font-family="sans-serif">Flange 2</text>
+        <!-- BA 2 -->
+        <rect x="310" y="88" width="50" height="24" fill="#6366f1" fill-opacity="0.12" stroke="#6366f1" stroke-width="1" stroke-dasharray="3 2"/>
+        <text x="335" y="82" font-size="9" fill="#6366f1" font-weight="bold" text-anchor="middle" font-family="monospace">BA₂</text>
+        <!-- Flange 3 -->
+        <line x1="360" y1="130" x2="530" y2="130" stroke="#3b82f6" stroke-width="2"/>
+        <line x1="360" y1="126" x2="360" y2="134" stroke="#3b82f6" stroke-width="1.5"/>
+        <line x1="530" y1="126" x2="530" y2="134" stroke="#3b82f6" stroke-width="1.5"/>
+        <text x="445" y="146" font-size="10" fill="#3b82f6" font-weight="bold" text-anchor="middle" font-family="sans-serif">Flange 3</text>
+        <!-- Total developed length -->
+        <line x1="30" y1="60" x2="530" y2="60" stroke="#10b981" stroke-width="2"/>
+        <line x1="30" y1="54" x2="30" y2="66" stroke="#10b981" stroke-width="1.5"/>
+        <line x1="530" y1="54" x2="530" y2="66" stroke="#10b981" stroke-width="1.5"/>
+        <text x="280" y="50" font-size="11" fill="#10b981" font-weight="bold" text-anchor="middle" font-family="sans-serif">Developed Length</text>
+        <!-- Bend line markers -->
+        <line x1="130" y1="70" x2="130" y2="115" stroke="#ef4444" stroke-width="1" stroke-dasharray="3 2"/>
+        <line x1="180" y1="70" x2="180" y2="115" stroke="#ef4444" stroke-width="1" stroke-dasharray="3 2"/>
+        <line x1="310" y1="70" x2="310" y2="115" stroke="#ef4444" stroke-width="1" stroke-dasharray="3 2"/>
+        <line x1="360" y1="70" x2="360" y2="115" stroke="#ef4444" stroke-width="1" stroke-dasharray="3 2"/>
+        <!-- Bend line position labels -->
+        <text x="155" y="175" font-size="9" fill="#ef4444" text-anchor="middle" font-family="sans-serif">Bend 1</text>
+        <text x="335" y="175" font-size="9" fill="#ef4444" text-anchor="middle" font-family="sans-serif">Bend 2</text>
+        <!-- Formula box -->
+        <g transform="translate(30, 190)">
+          <rect x="0" y="0" width="500" height="36" rx="4" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.12" stroke-width="1"/>
+          <text x="12" y="15" font-size="9" fill="currentColor" class="text-text-muted" font-family="sans-serif">Bend-line convention:</text>
+          <text x="12" y="29" font-size="10" fill="#10b981" font-weight="bold" font-family="monospace">Developed Length = Flange₁ + BA₁ + Flange₂ + BA₂ + Flange₃</text>
+        </g>
+      </svg>
+    </div>
+
+    <div class="grid sm:grid-cols-2 gap-6">
+      <div>
+        <h3 class="heading-3 mb-3">Bend-Line Convention</h3>
+        <p class="text-text-muted text-sm leading-relaxed">When flanges are measured between bend tangent lines, the developed length equals the sum of all flange lengths plus the bend allowance for each bend. Each bend allowance adds material to account for the arc through the bend zone.</p>
+        <div class="bg-surface border border-border rounded-lg p-3 mt-3 font-mono text-sm text-primary">DL = Σ Flanges + Σ BA</div>
+      </div>
+      <div>
+        <h3 class="heading-3 mb-3">Outside / Apex Convention</h3>
+        <p class="text-text-muted text-sm leading-relaxed">When flanges are measured to the outside mold line, the sum of dimensions exceeds the flat length because the apex of each bend is counted twice. Subtract the bend deduction for each bend to get the correct developed length.</p>
+        <div class="bg-surface border border-border rounded-lg p-3 mt-3 font-mono text-sm text-primary">DL = Σ Flanges − Σ BD</div>
+      </div>
+    </div>
+  </section>
+
+
+  <!-- Flat Pattern Formula Section -->
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="heading-2 mb-4">Flat Pattern Formula</h2>
+    <p class="text-text-muted leading-relaxed mb-6">The flat pattern formula calculates the total blank length needed before bending. The correct formula depends on how your flange dimensions are defined—between bend tangent lines or to the outside mold line.</p>
+
+    <div class="grid sm:grid-cols-2 gap-4 mb-6">
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-2">Bend Allowance Formula</h3>
+        <p class="text-sm font-mono text-primary bg-surface rounded-lg p-3">BA = (π/180) × θ × (R + K × T)</p>
+        <p class="text-xs text-text-muted mt-2">Arc length of the neutral axis through each bend zone</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-2">Bend Deduction Formula</h3>
+        <p class="text-sm font-mono text-primary bg-surface rounded-lg p-3">BD = 2 × OSSB − BA</p>
+        <p class="text-xs text-text-muted mt-2">Amount subtracted from outside dimensions per bend</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-2">Outside Setback</h3>
+        <p class="text-sm font-mono text-primary bg-surface rounded-lg p-3">OSSB = tan(θ/2) × (R + T)</p>
+        <p class="text-xs text-text-muted mt-2">Distance from bend tangent to the outside mold line apex</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-2">Variables</h3>
+        <ul class="text-xs text-text-muted space-y-1 mt-2">
+          <li><strong class="text-text">θ</strong> — Bend angle (degrees)</li>
+          <li><strong class="text-text">R</strong> — Inside bend radius</li>
+          <li><strong class="text-text">K</strong> — K-factor (0.25–0.50)</li>
+          <li><strong class="text-text">T</strong> — Material thickness</li>
+        </ul>
+      </div>
+    </div>
+
+    <p class="text-text-muted leading-relaxed">For a single-bend calculation with full formula details, use the <a href="/bend-allowance-calculator/" class="text-primary hover:text-primary-hover transition-colors font-medium">Bend Allowance Calculator</a>. This flat pattern calculator applies the same formulas to multi-bend parts automatically.</p>
+  </section>
+
+  <!-- Bend Allowance vs Bend Deduction -->
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="heading-2 mb-4">Bend Allowance vs Bend Deduction</h2>
+    <p class="text-text-muted leading-relaxed mb-6">Both methods produce the same flat pattern length—they are mathematically equivalent. The choice depends on how your flange dimensions are defined on the engineering drawing.</p>
+
+    <div class="grid sm:grid-cols-2 gap-6 mb-6">
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-3 text-primary">Use Bend Allowance When:</h3>
+        <ul class="text-text-muted space-y-2 text-sm">
+          <li>Dimensions are between bend tangent lines</li>
+          <li>Working with CAD/CAM flat pattern unfolding</li>
+          <li>Building flat length additively from segments</li>
+          <li>Programming CNC press brakes from tangent dimensions</li>
+        </ul>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-5">
+        <h3 class="heading-3 mb-3 text-primary">Use Bend Deduction When:</h3>
+        <ul class="text-text-muted space-y-2 text-sm">
+          <li>Dimensions are to the outside mold line (apex)</li>
+          <li>Reading standard engineering drawings</li>
+          <li>Flanges measured to outside surface intersections</li>
+          <li>Working from overall part envelope dimensions</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- Outside vs Bend-Line Dimensions -->
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="heading-2 mb-4">Outside / Apex Dimensions vs Bend-Line Dimensions</h2>
+    <p class="text-text-muted leading-relaxed mb-6">The dimension convention determines which formula produces the correct flat pattern. Using the wrong formula for your dimension type will give an incorrect result.</p>
+
+    <div class="bg-surface-card border border-border rounded-xl p-5 mb-6">
+      <h3 class="heading-3 mb-3">Outside / Apex Dimensions</h3>
+      <p class="text-text-muted text-sm leading-relaxed mb-3">Flange lengths are measured from the edge of the material to the virtual intersection point (apex) where the outer surfaces of adjacent flanges would meet. This is the most common dimensioning method on engineering drawings. Each bend's apex is effectively counted twice (once by each adjacent flange), so the bend deduction is subtracted.</p>
+      <p class="text-sm font-mono text-primary">Developed Length = Σ Flange Lengths − Σ Bend Deductions</p>
+    </div>
+
+    <div class="bg-surface-card border border-border rounded-xl p-5 mb-6">
+      <h3 class="heading-3 mb-3">Bend-Line Dimensions</h3>
+      <p class="text-text-muted text-sm leading-relaxed mb-3">Flange lengths are measured from the edge of the material to the bend tangent line (where the bend zone begins). These dimensions do not overlap at bends, so the bend allowance (arc length through the bend) is added between each pair of flanges.</p>
+      <p class="text-sm font-mono text-primary">Developed Length = Σ Flange Lengths + Σ Bend Allowances</p>
+    </div>
+
+    <p class="text-text-muted text-sm leading-relaxed">If you are unsure which convention your drawing uses, check whether the flange dimensions overlap at the bend. If the sum of two adjacent flange dimensions passes through the bend zone, you likely have outside dimensions.</p>
+  </section>
+
+  <!-- How to Calculate Multi-Bend -->
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="heading-2 mb-4">How to Calculate a Multi-Bend Flat Pattern</h2>
+    <p class="text-text-muted leading-relaxed mb-6">For parts with multiple bends, calculate the bend allowance or deduction for each bend individually, then combine all segments. Each bend may have a different angle, radius, or even K-factor.</p>
+
+    <h3 class="heading-3 mb-3">Worked Flat Pattern Example</h3>
+    <p class="text-text-muted text-sm mb-4">Consider a part with two 90° bends in 2mm mild steel (K=0.44), inside radius 2mm, with outside dimensions: Flange 1 = 50mm, Flange 2 = 30mm, Flange 3 = 40mm.</p>
+
+    <div class="bg-surface-card border border-border rounded-xl p-5 mb-4 text-sm">
+      <p class="font-mono text-text-muted mb-2">For each 90° bend:</p>
+      <p class="font-mono text-primary mb-1">BA = (π/180) × 90 × (2 + 0.44 × 2) = 4.526 mm</p>
+      <p class="font-mono text-primary mb-1">OSSB = tan(45°) × (2 + 2) = 4.000 mm</p>
+      <p class="font-mono text-primary mb-3">BD = 2 × 4.000 − 4.526 = 3.474 mm</p>
+      <p class="font-mono text-text-muted mb-2">Using outside convention:</p>
+      <p class="font-mono text-primary">DL = (50 + 30 + 40) − (3.474 + 3.474) = 120 − 6.947 = <strong>113.05 mm</strong></p>
+    </div>
+
+    <p class="text-text-muted text-sm leading-relaxed">The bend-line positions for this example would be: Bend 1 at 46.53mm from the start, Bend 2 at 77.05mm from the start. These positions are used for press brake back-gauge setup.</p>
+  </section>
+
+  <!-- Bend-Line Position Calculation -->
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="heading-2 mb-4">Bend-Line Position Calculation</h2>
+    <p class="text-text-muted leading-relaxed mb-6">Bend-line positions tell you where each bend occurs on the flat blank, measured from one edge. This information is critical for press brake back-gauge programming and for marking bend locations on the blank before forming.</p>
+
+    <div class="grid sm:grid-cols-2 gap-6 mb-6">
+      <div>
+        <h3 class="heading-3 mb-3">Bend-Line Convention</h3>
+        <ul class="text-text-muted text-sm space-y-2">
+          <li><strong class="text-text">Bend 1:</strong> Position = Flange 1 length</li>
+          <li><strong class="text-text">Bend 2:</strong> Position = Flange 1 + BA₁ + Flange 2</li>
+          <li><strong class="text-text">Bend n:</strong> Sum of all preceding flanges + all preceding BAs</li>
+        </ul>
+      </div>
+      <div>
+        <h3 class="heading-3 mb-3">Outside Convention</h3>
+        <ul class="text-text-muted text-sm space-y-2">
+          <li><strong class="text-text">Bend 1:</strong> Position = Flange 1 − OSSB₁</li>
+          <li><strong class="text-text">Bend 2:</strong> Previous + BA₁ + (Flange 2 − OSSB₁ − OSSB₂)</li>
+          <li><strong class="text-text">Bend n:</strong> Accumulated flat contributions</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- K-Factor Section -->
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="heading-2 mb-4">K-Factor and Sheet Metal Development</h2>
+    <p class="text-text-muted leading-relaxed mb-6">K-factor is the single most influential variable in flat pattern calculations. It defines where the neutral axis sits within the material, directly determining how much material each bend consumes.</p>
+
+    <div class="grid sm:grid-cols-3 gap-4 mb-6">
+      <div class="bg-surface-card border border-border rounded-xl p-4 text-center">
+        <p class="text-sm font-semibold mb-1">Air Bending</p>
+        <p class="text-2xl font-bold text-primary">0.44</p>
+        <p class="text-xs text-text-muted mt-1">Most common method</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-4 text-center">
+        <p class="text-sm font-semibold mb-1">Bottom Bending</p>
+        <p class="text-2xl font-bold text-primary">0.42</p>
+        <p class="text-xs text-text-muted mt-1">Higher accuracy</p>
+      </div>
+      <div class="bg-surface-card border border-border rounded-xl p-4 text-center">
+        <p class="text-sm font-semibold mb-1">Coining</p>
+        <p class="text-2xl font-bold text-primary">0.33</p>
+        <p class="text-xs text-text-muted mt-1">No springback</p>
+      </div>
+    </div>
+
+    <p class="text-text-muted text-sm leading-relaxed mb-4">These are starting values. Actual K-factor depends on material grade, thickness-to-radius ratio, tooling condition, and forming process. For production-critical work, determine K-factor empirically through test bends with your specific material and tooling combination.</p>
+    <p class="text-text-muted text-sm leading-relaxed">For springback compensation after bending, use the <a href="/springback-calculator/" class="text-primary hover:text-primary-hover transition-colors font-medium">Springback Calculator</a>. For die clearance in punching operations before bending, see the <a href="/die-clearance-calculator/" class="text-primary hover:text-primary-hover transition-colors font-medium">Die Clearance Calculator</a>.</p>
+  </section>
+
+  <!-- Common Applications -->
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="heading-2 mb-4">Common Applications</h2>
+    <p class="text-text-muted leading-relaxed mb-6">Flat pattern calculation is used in virtually every sheet metal fabrication operation. Accurate developed lengths reduce scrap, eliminate trial-and-error on the press brake, and enable correct material procurement.</p>
+
+    <div class="grid sm:grid-cols-2 gap-4">
+      <ul class="text-text-muted text-sm space-y-2">
+        <li>• Sheet metal enclosures and cabinets</li>
+        <li>• Electrical panels and switchgear housings</li>
+        <li>• HVAC ductwork and components</li>
+        <li>• Automotive body panels and brackets</li>
+        <li>• Machine guards and safety covers</li>
+      </ul>
+      <ul class="text-text-muted text-sm space-y-2">
+        <li>• Press brake formed brackets and angles</li>
+        <li>• Industrial fabrication parts</li>
+        <li>• Structural support channels</li>
+        <li>• Equipment frames and chassis</li>
+        <li>• Custom sheet metal prototypes</li>
+      </ul>
+    </div>
+
+    <p class="text-text-muted text-sm mt-6 leading-relaxed">For material cost estimation after determining blank sizes, use the <a href="/material-cost-calculator/" class="text-primary hover:text-primary-hover transition-colors font-medium">Material Cost Calculator</a>. For BOM-level costing including labor and overhead, see the <a href="/bom-cost-calculator/" class="text-primary hover:text-primary-hover transition-colors font-medium">BOM Cost Calculator</a>.</p>
+  </section>
+
+
+  <!-- FAQ Section -->
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="heading-2 mb-6">Frequently Asked Questions</h2>
+    <div class="space-y-4">
+      {faqs.map(faq => (
+        <details class="group bg-surface-card border border-border rounded-xl overflow-hidden">
+          <summary class="px-5 py-4 cursor-pointer flex items-center justify-between text-sm font-medium hover:text-primary transition-colors">
+            <span>{faq.q}</span>
+            <svg class="w-4 h-4 shrink-0 ml-2 transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M19 9l-7 7-7-7"/></svg>
+          </summary>
+          <div class="px-5 pb-4 text-sm text-text-muted leading-relaxed">{faq.a}</div>
+        </details>
+      ))}
+    </div>
+  </section>
+
+  <RelatedCalculators currentPath="/flat-pattern-calculator/" />
+  <RfqResultCta />
+  <ManufacturingWorkflow calculatorType="flat-pattern" />
+
+
+  <!-- Calculator Script -->
+  <script>
+    import { createMaterialDropdown } from '../lib/material-dropdown';
+    import {
+      toMm, fromMm, calculateFlatPattern, validateInput,
+      K_FACTOR_PRESETS, formatDimension, formatAngle, formatKFactor,
+      type LengthUnit, type DimensionConvention, type BendMethod,
+      type FlatPatternInput, type FlatPatternResult
+    } from '../lib/flat-pattern';
+
+    // ─── State ───
+    let currentUnit: LengthUnit = 'mm';
+    let materialName = 'CRCA';
+    let bendCount = 1;
+
+    // ─── DOM References ───
+    const unitSelect = document.getElementById('fpUnit') as HTMLSelectElement;
+    const bendMethodSelect = document.getElementById('fpBendMethod') as HTMLSelectElement;
+    const thicknessInput = document.getElementById('fpThickness') as HTMLInputElement;
+    const kFactorInput = document.getElementById('fpKFactor') as HTMLInputElement;
+    const convOutside = document.getElementById('fpConvOutside') as HTMLInputElement;
+    const convBendLine = document.getElementById('fpConvBendLine') as HTMLInputElement;
+    const convOutsideLabel = document.getElementById('fpConvOutsideLabel') as HTMLLabelElement;
+    const convBendLineLabel = document.getElementById('fpConvBendLineLabel') as HTMLLabelElement;
+    const bendProfileDiv = document.getElementById('fpBendProfile') as HTMLDivElement;
+    const addBendBtn = document.getElementById('fpAddBend') as HTMLButtonElement;
+    const calcBtn = document.getElementById('fpCalcBtn') as HTMLButtonElement;
+    const resetBtn = document.getElementById('fpResetBtn') as HTMLButtonElement;
+    const resultsCard = document.getElementById('fpResultsCard') as HTMLDivElement;
+    const thicknessUnitSpan = document.getElementById('fpThicknessUnit') as HTMLSpanElement;
+
+    // ─── Material Dropdown ───
+    const matContainer = document.getElementById('fpMaterialContainer')!;
+    createMaterialDropdown({
+      container: matContainer,
+      onSelect: (_density, name) => { materialName = name; }
+    });
+
+    // ─── K-Factor Presets ───
+    bendMethodSelect.addEventListener('change', () => {
+      const method = bendMethodSelect.value as BendMethod;
+      if (method !== 'custom') {
+        kFactorInput.value = String(K_FACTOR_PRESETS[method]);
+      } else {
+        kFactorInput.value = '';
+      }
+      // Update all per-bend K-factors if not individually overridden
+      updateDefaultKFactors();
+    });
+
+    function updateDefaultKFactors() {
+      const defaultK = kFactorInput.value;
+      if (!defaultK) return;
+      document.querySelectorAll<HTMLInputElement>('.fp-bend-kfactor').forEach(input => {
+        if (!input.dataset.custom) {
+          input.value = defaultK;
+        }
+      });
+    }
+
+    // ─── Convention Toggle ───
+    convOutside.addEventListener('change', updateConventionStyle);
+    convBendLine.addEventListener('change', updateConventionStyle);
+
+    function updateConventionStyle() {
+      if (convOutside.checked) {
+        convOutsideLabel.className = 'flex items-start gap-3 p-3 border border-primary rounded-lg cursor-pointer bg-primary/5';
+        convBendLineLabel.className = 'flex items-start gap-3 p-3 border border-border rounded-lg cursor-pointer';
+      } else {
+        convBendLineLabel.className = 'flex items-start gap-3 p-3 border border-primary rounded-lg cursor-pointer bg-primary/5';
+        convOutsideLabel.className = 'flex items-start gap-3 p-3 border border-border rounded-lg cursor-pointer';
+      }
+    }
+
+    // ─── Unit Conversion ───
+    unitSelect.addEventListener('change', () => {
+      const newUnit = unitSelect.value as LengthUnit;
+      const allLengthInputs = document.querySelectorAll<HTMLInputElement>('.fp-length-input');
+
+      allLengthInputs.forEach(input => {
+        const v = parseFloat(input.value);
+        if (!isNaN(v) && v > 0) {
+          const mm = toMm(v, currentUnit);
+          input.value = String(+(fromMm(mm, newUnit)).toPrecision(6));
+        }
+      });
+
+      // Convert thickness
+      const tv = parseFloat(thicknessInput.value);
+      if (!isNaN(tv) && tv > 0) {
+        const mm = toMm(tv, currentUnit);
+        thicknessInput.value = String(+(fromMm(mm, newUnit)).toPrecision(6));
+      }
+
+      // Update unit labels
+      const unitLabelParens = newUnit === 'inch' ? '(in)' : `(${newUnit})`;
+      const unitLabelPlain = newUnit === 'inch' ? 'in' : newUnit;
+      thicknessUnitSpan.textContent = unitLabelParens;
+      document.querySelectorAll('.fp-unit-label').forEach(el => { el.textContent = unitLabelParens; });
+      document.querySelectorAll('.fp-unit-addon').forEach(el => { el.textContent = unitLabelPlain; });
+      currentUnit = newUnit;
+    });
+
+    // ─── Render Bend Profile ───
+    function renderBendProfile() {
+      const defaultK = kFactorInput.value || '0.44';
+      const unitLabel = currentUnit === 'inch' ? 'in' : currentUnit;
+      let html = '';
+
+      for (let i = 0; i <= bendCount; i++) {
+        // Flange card — unit indicator visually attached as input addon
+        html += `
+          <div class="bg-surface border border-border rounded-lg p-3">
+            <label class="block text-xs font-semibold text-text-muted mb-1" for="fpFlange${i}">FLANGE ${i + 1}</label>
+            <div class="flex items-stretch">
+              <input type="number" step="any" min="0.01"
+                class="flex-1 min-w-0 bg-surface-card border border-border rounded-l-lg px-3 py-2 text-text text-sm focus:outline-none focus:border-primary fp-length-input"
+                id="fpFlange${i}" placeholder="Length" aria-label="Flange ${i + 1} length in ${unitLabel}" />
+              <span class="inline-flex items-center px-2.5 bg-surface-card border border-l-0 border-border rounded-r-lg text-xs text-text-muted fp-unit-addon whitespace-nowrap">${unitLabel}</span>
+            </div>
+          </div>`;
+
+        // Bend card (except after last flange) — responsive: stacks on mobile, 3-col on xs+
+        if (i < bendCount) {
+          html += `
+          <div class="bg-surface border border-primary/20 rounded-lg p-3 relative">
+            <div class="flex items-center justify-between mb-2">
+              <label class="text-xs font-semibold text-primary">BEND ${i + 1}</label>
+              ${bendCount > 1 ? `<button type="button" class="fp-remove-bend text-xs text-danger hover:text-danger/80 transition-colors px-2 py-1 rounded" data-index="${i}" aria-label="Remove bend ${i + 1}">✕ Remove</button>` : ''}
+            </div>
+            <div class="grid grid-cols-1 xs:grid-cols-3 gap-2">
+              <div>
+                <label class="block text-xs text-text-muted mb-1" for="fpBendAngle${i}">Angle (°)</label>
+                <input type="number" step="any" min="0.1" max="180"
+                  class="w-full bg-surface-card border border-border rounded-lg px-2 py-2 text-text text-sm focus:outline-none focus:border-primary"
+                  id="fpBendAngle${i}" placeholder="90" aria-label="Bend ${i + 1} angle in degrees" />
+              </div>
+              <div>
+                <label class="block text-xs text-text-muted mb-1" for="fpBendRadius${i}">Radius <span class="fp-unit-label">(${unitLabel})</span></label>
+                <input type="number" step="any" min="0.01"
+                  class="w-full bg-surface-card border border-border rounded-lg px-2 py-2 text-text text-sm focus:outline-none focus:border-primary fp-length-input"
+                  id="fpBendRadius${i}" placeholder="2" aria-label="Bend ${i + 1} inside radius in ${unitLabel}" />
+              </div>
+              <div>
+                <label class="block text-xs text-text-muted mb-1" for="fpBendK${i}">K-Factor</label>
+                <input type="number" step="any" min="0.01" max="0.5"
+                  class="w-full bg-surface-card border border-border rounded-lg px-2 py-2 text-text text-sm focus:outline-none focus:border-primary fp-bend-kfactor"
+                  id="fpBendK${i}" value="${defaultK}" aria-label="Bend ${i + 1} K-factor" />
+              </div>
+            </div>
+          </div>`;
+        }
+      }
+
+      bendProfileDiv.innerHTML = html;
+
+      // Attach remove listeners
+      document.querySelectorAll('.fp-remove-bend').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          const idx = parseInt((e.currentTarget as HTMLElement).dataset.index!);
+          removeBend(idx);
+        });
+      });
+
+      // Mark per-bend K-factors as custom if changed
+      document.querySelectorAll<HTMLInputElement>('.fp-bend-kfactor').forEach(input => {
+        input.addEventListener('input', () => { input.dataset.custom = '1'; });
+      });
+    }
+
+    // ─── Add / Remove Bends ───
+    addBendBtn.addEventListener('click', () => {
+      bendCount++;
+      renderBendProfile();
+    });
+
+    function removeBend(index: number) {
+      // Save current values
+      const flangeVals: string[] = [];
+      const bendVals: { angle: string; radius: string; k: string }[] = [];
+      for (let i = 0; i <= bendCount; i++) {
+        flangeVals.push((document.getElementById(`fpFlange${i}`) as HTMLInputElement)?.value || '');
+      }
+      for (let i = 0; i < bendCount; i++) {
+        bendVals.push({
+          angle: (document.getElementById(`fpBendAngle${i}`) as HTMLInputElement)?.value || '',
+          radius: (document.getElementById(`fpBendRadius${i}`) as HTMLInputElement)?.value || '',
+          k: (document.getElementById(`fpBendK${i}`) as HTMLInputElement)?.value || '',
+        });
+      }
+
+      // Remove the bend and the flange AFTER it
+      flangeVals.splice(index + 1, 1);
+      bendVals.splice(index, 1);
+      bendCount--;
+
+      renderBendProfile();
+
+      // Restore values
+      for (let i = 0; i <= bendCount; i++) {
+        const el = document.getElementById(`fpFlange${i}`) as HTMLInputElement;
+        if (el && flangeVals[i]) el.value = flangeVals[i];
+      }
+      for (let i = 0; i < bendCount; i++) {
+        const aEl = document.getElementById(`fpBendAngle${i}`) as HTMLInputElement;
+        const rEl = document.getElementById(`fpBendRadius${i}`) as HTMLInputElement;
+        const kEl = document.getElementById(`fpBendK${i}`) as HTMLInputElement;
+        if (aEl && bendVals[i]) aEl.value = bendVals[i].angle;
+        if (rEl && bendVals[i]) rEl.value = bendVals[i].radius;
+        if (kEl && bendVals[i]) kEl.value = bendVals[i].k;
+      }
+    }
+
+    // ─── Calculate ───
+    calcBtn.addEventListener('click', () => {
+      const thickness = parseFloat(thicknessInput.value);
+      const convention: DimensionConvention = convBendLine.checked ? 'bend-line' : 'outside';
+      const method = bendMethodSelect.value as BendMethod;
+
+      // Gather inputs
+      const flanges = [];
+      for (let i = 0; i <= bendCount; i++) {
+        const el = document.getElementById(`fpFlange${i}`) as HTMLInputElement;
+        flanges.push({ length: parseFloat(el?.value || '0') });
+      }
+      const bends = [];
+      for (let i = 0; i < bendCount; i++) {
+        const aEl = document.getElementById(`fpBendAngle${i}`) as HTMLInputElement;
+        const rEl = document.getElementById(`fpBendRadius${i}`) as HTMLInputElement;
+        const kEl = document.getElementById(`fpBendK${i}`) as HTMLInputElement;
+        bends.push({
+          angle: parseFloat(aEl?.value || '0'),
+          radius: parseFloat(rEl?.value || '0'),
+          kFactor: parseFloat(kEl?.value || '0'),
+        });
+      }
+
+      const input: FlatPatternInput = {
+        unit: currentUnit,
+        thickness,
+        dimensionConvention: convention,
+        bendMethod: method,
+        flanges,
+        bends,
+        materialName,
+      };
+
+      // Validate
+      const error = validateInput(input);
+      if (error) {
+        alert(`Validation Error: ${error.message}`);
+        return;
+      }
+
+      // Calculate
+      try {
+        const result = calculateFlatPattern(input);
+        displayResults(result);
+      } catch (e: any) {
+        alert(`Calculation Error: ${e.message}`);
+      }
+    });
+
+    // ─── Display Results ───
+    function displayResults(r: FlatPatternResult) {
+      const unit = currentUnit;
+      const unitStr = unit === 'inch' ? ' in' : ` ${unit}`;
+
+      resultsCard.classList.remove('hidden');
+
+      document.getElementById('fpResDeveloped')!.textContent = formatDimension(r.developedLength, unit) + unitStr;
+      document.getElementById('fpResConvention')!.textContent =
+        r.dimensionConvention === 'outside'
+          ? 'Using outside/apex dimension convention (Σ flanges − Σ BD)'
+          : 'Using bend-line dimension convention (Σ flanges + Σ BA)';
+      document.getElementById('fpResTotalFlange')!.textContent = formatDimension(r.totalFlangeLength, unit) + unitStr;
+      document.getElementById('fpResTotalBA')!.textContent = formatDimension(r.totalBendAllowance, unit) + unitStr;
+      document.getElementById('fpResTotalBD')!.textContent = formatDimension(r.totalBendDeduction, unit) + unitStr;
+      document.getElementById('fpResBendCount')!.textContent = `${r.bendCount} bends / ${r.flangeCount} flanges`;
+      document.getElementById('fpResMaterial')!.textContent = r.materialName || '—';
+      document.getElementById('fpResThickness')!.textContent = formatDimension(r.thickness, unit) + unitStr;
+
+      // Per-bend table
+      const tableBody = document.getElementById('fpBendTable')!;
+      tableBody.innerHTML = r.bends.map(b => `
+        <tr class="border-b border-border/50">
+          <td class="py-2 pr-2">${b.index + 1}</td>
+          <td class="py-2 pr-2 text-right">${formatAngle(b.angle)}</td>
+          <td class="py-2 pr-2 text-right">${formatDimension(b.radius, unit)}${unitStr}</td>
+          <td class="py-2 pr-2 text-right">${formatKFactor(b.kFactor)}</td>
+          <td class="py-2 pr-2 text-right">${formatDimension(b.bendAllowance, unit)}${unitStr}</td>
+          <td class="py-2 text-right">${formatDimension(b.bendDeduction, unit)}${unitStr}</td>
+        </tr>
+      `).join('');
+
+      // Bend-line positions table
+      const posBody = document.getElementById('fpPositionTable')!;
+      posBody.innerHTML = r.bendLinePositions.map(p => `
+        <tr class="border-b border-border/50">
+          <td class="py-2 pr-2">Bend ${p.index + 1}</td>
+          <td class="py-2 text-right">${formatDimension(p.position, unit)}${unitStr}</td>
+        </tr>
+      `).join('');
+
+      // Method note
+      const methodNote = r.dimensionConvention === 'outside'
+        ? 'Developed Length = Σ(flange lengths) − Σ(bend deductions). Bend Deduction = 2 × OSSB − BA.'
+        : 'Developed Length = Σ(flange lengths) + Σ(bend allowances). BA = (π/180) × θ × (R + K × T).';
+      document.getElementById('fpResMethod')!.textContent = methodNote;
+
+      // Scroll to results
+      setTimeout(() => {
+        resultsCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 50);
+    }
+
+    // ─── Reset ───
+    resetBtn.addEventListener('click', () => {
+      thicknessInput.value = '';
+      kFactorInput.value = '0.44';
+      bendMethodSelect.value = 'air';
+      convOutside.checked = true;
+      updateConventionStyle();
+      bendCount = 1;
+      renderBendProfile();
+      resultsCard.classList.add('hidden');
+    });
+
+    // ─── Initialize ───
+    renderBendProfile();
+  </script>
+</Layout>

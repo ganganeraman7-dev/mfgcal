@@ -157,12 +157,160 @@ function actionLabel(accessType: string, item: QueueItem): string {
   </div>
 
   <script>
-    let countdown = 60;
+    // Incremental refresh: fetch updated queue data every 60s without full page reload.
+    // Preserves pagination state (current page, page size) and scroll position.
+    const REFRESH_INTERVAL = 60;
+    let countdown = REFRESH_INTERVAL;
     const timer = document.getElementById('refresh-timer');
+
+    function shortActionLabel(action) {
+      if (action.includes('Start Product Development')) return 'Start Review';
+      if (action.includes('Start') && action.includes('Review')) return 'Start Review';
+      if (action.includes('Manage Reviews')) return 'Manage Reviews';
+      if (action.includes('Consolidation')) return 'Consolidate Reviews';
+      if (action.includes('Prepare Pricing')) return 'Prepare Pricing';
+      if (action.includes('Management Approval')) return 'Approve';
+      if (action.includes('Generate Quotation')) return 'Generate Quote';
+      if (action.includes('Record Customer')) return 'Record Decision';
+      if (action.includes('Review')) return 'Continue Review';
+      return action.length > 20 ? action.slice(0, 18) + '…' : action;
+    }
+
+    function dueStatusHtml(remainingDays) {
+      if (remainingDays === null) return { text: '—', cls: 'text-text-muted' };
+      if (remainingDays < -1) return { text: `🔴 ${Math.abs(remainingDays)}d Overdue`, cls: 'text-red-400' };
+      if (remainingDays === -1) return { text: '🔴 1d Overdue', cls: 'text-red-400' };
+      if (remainingDays === 0) return { text: '🟡 Due Today', cls: 'text-yellow-400' };
+      if (remainingDays === 1) return { text: '🟢 1d Left', cls: 'text-green-400' };
+      return { text: `🟢 ${remainingDays}d Left`, cls: 'text-green-400' };
+    }
+
+    function btnLabel(item) {
+      const action = shortActionLabel(item.action_required);
+      if (action.includes('Start')) return '▶ Start';
+      if (action.includes('Continue')) return '▶ Continue';
+      if (action.includes('Review') || action.includes('Manage')) return 'Review';
+      if (action.includes('Approve')) return 'Approve';
+      if (action.includes('Consolidate')) return 'Consolidate';
+      return '▶ Continue';
+    }
+
+    const PRIORITY_BADGES = {
+      critical: 'bg-red-500/20 text-red-300',
+      high: 'bg-orange-500/15 text-orange-400',
+      medium: 'bg-blue-500/15 text-blue-400',
+      low: 'bg-gray-500/15 text-gray-400',
+    };
+
+    // Save/restore pagination state
+    function getPaginationState() {
+      const paginationEl = document.querySelector('[data-paginated-table="queue"]');
+      if (!paginationEl) return null;
+      const wrapper = paginationEl.closest('.bg-surface-card');
+      const sizeSelect = wrapper?.querySelector('select');
+      const pageInfo = wrapper?.querySelector('[data-page-info]');
+      const currentPage = pageInfo ? parseInt(pageInfo.dataset.currentPage || '1') : 1;
+      const pageSize = sizeSelect ? parseInt(sizeSelect.value) : 10;
+      return { currentPage, pageSize };
+    }
+
+    async function refreshQueue() {
+      try {
+        const res = await fetch('/workspace/api/queue');
+        if (!res.ok) return; // Silently fail — user stays on current data
+        const data = await res.json();
+
+        // Update header stats
+        const subtitle = document.querySelector('h1 + p');
+        if (subtitle && data.deptLabel) {
+          subtitle.textContent = `${data.deptLabel} · ${data.totalCount} actionable item${data.totalCount !== 1 ? 's' : ''}`;
+        }
+
+        // Update overdue badge
+        const headerRight = document.querySelector('.flex.items-center.gap-3.text-xs');
+        if (headerRight) {
+          const badge = headerRight.querySelector('.bg-red-500\\/15');
+          if (data.overdueCount > 0) {
+            if (badge) {
+              badge.textContent = `${data.overdueCount} Overdue`;
+            } else {
+              const newBadge = document.createElement('span');
+              newBadge.className = 'px-2.5 py-1 bg-red-500/15 text-red-400 rounded-full font-medium';
+              newBadge.textContent = `${data.overdueCount} Overdue`;
+              headerRight.insertBefore(newBadge, timer);
+            }
+          } else if (badge) {
+            badge.remove();
+          }
+        }
+
+        // Update table body (desktop)
+        const tbody = document.querySelector('[data-paginated-table="queue"]');
+        if (tbody && data.items.length > 0) {
+          tbody.innerHTML = data.items.map((item, idx) => {
+            const due = dueStatusHtml(item.remaining_days);
+            const btn = btnLabel(item);
+            const priBadge = PRIORITY_BADGES[item.priority] || PRIORITY_BADGES.medium;
+            return `<tr data-paginated-row class="hover:bg-surface/60 transition-colors ${idx > 0 ? 'border-t border-border/50' : ''}" style="height: 58px;">
+              <td class="px-4 py-3"><span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase leading-none ${priBadge}">${item.priority}</span></td>
+              <td class="px-4 py-3"><a href="/workspace/rfqs/${item.id}/" class="font-medium text-primary hover:underline text-sm leading-tight block">${item.rfq_number}</a><span class="text-xs text-text-muted leading-tight block mt-0.5">${item.part_name || '—'}</span></td>
+              <td class="px-4 py-3 text-text-muted text-sm">${item.customer_name || '—'}</td>
+              <td class="px-4 py-3"><span class="text-sm font-medium text-text">${shortActionLabel(item.action_required)}</span></td>
+              <td class="px-4 py-3 text-right"><span class="text-sm font-medium text-text">${item.days_in_department}<span class="text-text-muted font-normal ml-0.5">d</span></span></td>
+              <td class="px-4 py-3"><span class="text-sm font-medium whitespace-nowrap ${due.cls}">${due.text}</span></td>
+              <td class="px-4 py-3 text-center"><a href="/workspace/rfqs/${item.id}/" class="inline-flex items-center px-3 py-1.5 bg-primary/10 text-primary hover:bg-primary/20 rounded-md text-xs font-medium transition-colors">${btn}</a></td>
+            </tr>`;
+          }).join('');
+          // Re-trigger pagination (dispatch event for Pagination component)
+          window.dispatchEvent(new CustomEvent('queue-data-updated'));
+        } else if (tbody && data.items.length === 0) {
+          // Show empty state
+          const container = tbody.closest('.bg-surface-card');
+          if (container) {
+            container.outerHTML = `<div class="bg-surface-card border border-border rounded-xl p-12 text-center"><p class="text-lg font-medium text-text">🎉 All caught up!</p><p class="text-sm text-text-muted mt-2">No RFQs require action right now.</p></div>`;
+          }
+        }
+
+        // Update mobile cards
+        const mobileContainer = document.querySelector('.lg\\:hidden.space-y-2');
+        if (mobileContainer && data.items.length > 0) {
+          mobileContainer.innerHTML = data.items.map((item) => {
+            const due = dueStatusHtml(item.remaining_days);
+            const btn = btnLabel(item);
+            const priBadge = PRIORITY_BADGES[item.priority] || PRIORITY_BADGES.medium;
+            return `<a href="/workspace/rfqs/${item.id}/" class="block bg-surface-card border border-border rounded-xl p-4 hover:border-primary/30 transition-colors">
+              <div class="flex items-start justify-between gap-3">
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center gap-2">
+                    <span class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${priBadge}">${item.priority}</span>
+                    <span class="text-sm font-medium text-primary">${item.rfq_number}</span>
+                  </div>
+                  <p class="text-xs text-text-muted mt-1">${item.part_name || '—'} · ${item.customer_name || '—'}</p>
+                </div>
+                <span class="text-xs font-medium whitespace-nowrap shrink-0 ${due.cls}">${due.text}</span>
+              </div>
+              <div class="flex items-center justify-between mt-3 pt-2 border-t border-border/50">
+                <span class="text-xs font-medium text-text">${shortActionLabel(item.action_required)}</span>
+                <div class="flex items-center gap-3 text-xs text-text-muted">
+                  <span>${item.days_in_department}d in dept</span>
+                  <span class="px-2.5 py-1 bg-primary/10 text-primary rounded-md text-[11px] font-medium">${btn}</span>
+                </div>
+              </div>
+            </a>`;
+          }).join('');
+        }
+      } catch (e) {
+        // Network error — silently skip this refresh cycle
+      }
+    }
+
     const interval = setInterval(() => {
       countdown--;
       if (timer) timer.textContent = `Auto-refresh in ${countdown}s`;
-      if (countdown <= 0) { clearInterval(interval); window.location.reload(); }
+      if (countdown <= 0) {
+        countdown = REFRESH_INTERVAL;
+        refreshQueue();
+      }
     }, 1000);
   </script>
 </WorkspaceLayout>

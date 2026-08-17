@@ -26,4 +26,5 @@ CREATE INDEX IF NOT EXISTS idx_rfq_quote_components_revision ON rfq_quote_compon
 
 -- Ensure rfqs has a quote_submitted_at column for automatic submission timestamp
 -- This is the system-generated "Customer Submission Date" (set on Submit Quote only).
-ALTER TABLE rfqs ADD COLUMN quote_submitted_at TEXT;
+-- NOTE: This column may already exist from a prior deployment. Safe to skip if present.
+-- ALTER TABLE rfqs ADD COLUMN quote_submitted_at TEXT;

@@ -575,7 +575,7 @@ async function resolveEscalationRecipients(
     if (!user) {
       // User not in batch cache — load individually (reassignment after batch)
       const freshUser = await db.prepare(
-        `SELECT id, email, first_name || ' ' || last_name AS name, company_id
+        `SELECT id, email, name, company_id
          FROM users WHERE id = ? AND is_active = 1`
       ).bind(assignedUserId).first<RecipientUser>();
 
@@ -613,7 +613,7 @@ async function resolveEscalationRecipients(
         let ownerUser = userMap.get(deptMgr.manager_id);
         if (!ownerUser) {
           const freshOwner = await db.prepare(
-            `SELECT id, email, first_name || ' ' || last_name AS name, company_id
+            `SELECT id, email, name, company_id
              FROM users WHERE id = ? AND is_active = 1`
           ).bind(deptMgr.manager_id).first<RecipientUser>();
 
@@ -684,7 +684,7 @@ async function batchLoadUsers(db: D1Database, userIds: string[]): Promise<Map<st
     const placeholders = batch.map(() => '?').join(',');
 
     const rows = await db.prepare(
-      `SELECT id, email, first_name || ' ' || last_name AS name, company_id
+      `SELECT id, email, name, company_id
        FROM users WHERE id IN (${placeholders}) AND is_active = 1`
     ).bind(...batch).all<RecipientUser>();
 

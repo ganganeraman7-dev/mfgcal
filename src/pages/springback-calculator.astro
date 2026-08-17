@@ -1,0 +1,971 @@
+---
+export const prerender = true;
+import Layout from '../layouts/Layout.astro';
+import RelatedCalculators from '../components/RelatedCalculators.astro';
+import ManufacturingWorkflow from '../components/ManufacturingWorkflow.astro';
+import RfqResultCta from '../components/RfqResultCta.astro';
+import '../styles/global.css';
+
+const faqs = [
+  {
+    q: "What is springback in sheet metal?",
+    a: "Springback is the elastic recovery of sheet metal after a bending force is released. When material is bent, the outer fibers stretch beyond yield while the inner fibers compress. After the bending force is removed, the elastic portion of the deformation recovers, causing the bend angle to open slightly and the bend radius to increase. The amount of springback depends on material properties, thickness, bend radius, and bending method."
+  },
+  {
+    q: "How do you calculate springback?",
+    a: "Springback is calculated using the Gardiner analytical model: first compute the dimensionless parameter x = (Ri × Sy) / (E × t), then calculate the springback factor Ks = 4x³ − 3x + 1. The final angle after springback equals the forming angle multiplied by Ks. The springback angle is the difference between the initial forming angle and the final angle."
+  },
+  {
+    q: "What is the springback formula?",
+    a: "The Gardiner springback formula uses: x = (Ri × Sy) / (E × t), where Ri is the initial bend radius, Sy is yield strength, E is Young's modulus, and t is material thickness. The radius ratio is Ri/Rf = 4x³ − 3x + 1, and the springback factor Ks equals Ri/Rf. Final Angle = Forming Angle × Ks."
+  },
+  {
+    q: "What is the springback factor Ks?",
+    a: "The springback factor Ks represents the ratio of the final bend angle to the initial/forming bend angle (Ks = θf / θi). It also equals the ratio of initial to final bend radius (Ks = Ri / Rf). When Ks = 1, there is no springback. Lower Ks values indicate more springback. The actual Ks value depends on the material's Sy/E ratio and the bend geometry R/t ratio, and should be calculated for each specific combination."
+  },
+  {
+    q: "How do you calculate springback angle?",
+    a: "Springback angle = Initial/Forming Angle − Final Bend Angle. Using the Gardiner model: first calculate Ks, then Final Angle = Forming Angle × Ks, and Springback Angle = Forming Angle × (1 − Ks). For example, if Ks = 0.990 and forming angle is 90°, the springback angle is 90 × (1 − 0.990) = 0.9°."
+  },
+  {
+    q: "How do you compensate for springback?",
+    a: "To compensate for springback, overbend the material beyond the target angle. The required forming angle = Target Final Angle / Ks. For example, if the target is 90° and Ks = 0.990, the recommended forming angle is 90 / 0.990 ≈ 90.91°. Use the Bend Compensation mode of this calculator to determine the recommended overbend for your specific material and geometry."
+  },
+  {
+    q: "What causes sheet metal springback?",
+    a: "Springback is caused by the elastic recovery of the material after bending. During bending, the outer fibers yield in tension while inner fibers yield in compression, but the neutral axis region remains elastic. When the forming force is removed, this elastic zone recovers, partially straightening the bend. Higher yield strength, larger bend radius relative to thickness, and lower Young's modulus all increase springback."
+  },
+  {
+    q: "Does stainless steel have more springback than mild steel?",
+    a: "Stainless steel generally has more springback than mild steel due to its higher yield strength relative to modulus. However, the exact comparison depends on specific grades and conditions. Austenitic stainless steels (304, 316) typically have yield strengths of 200–300 MPa with a modulus of ~193 GPa, while mild steel has ~250 MPa yield with ~210 GPa modulus. The higher Sy/E ratio of stainless produces more springback."
+  },
+  {
+    q: "Does aluminum have high springback?",
+    a: "Aluminum alloys typically have higher springback than mild steel because of their lower Young's modulus (~69 GPa vs ~210 GPa for steel). Even though aluminum alloys may have lower yield strengths, the much lower stiffness means the elastic recovery after bending is proportionally larger. High-strength aluminum alloys (6061-T6, 7075) have particularly significant springback."
+  },
+  {
+    q: "Does bend radius affect springback?",
+    a: "Yes, larger bend radius increases springback. The Gardiner parameter x is directly proportional to the initial bend radius (x = Ri × Sy / E × t). A larger radius means more of the cross-section remains elastic during bending, resulting in greater elastic recovery. Tight-radius bends (small R/t ratio) have less springback because more material is plastically deformed."
+  },
+  {
+    q: "Does sheet thickness affect springback?",
+    a: "Yes, thicker material reduces springback for a given bend radius. The Gardiner parameter x is inversely proportional to thickness (x = Ri × Sy / E × t). Thicker sheets develop more plastic deformation through the cross-section at the same bend radius, leaving less elastic material to recover. However, thickness also affects the required bending force and minimum bend radius."
+  },
+  {
+    q: "What is the difference between springback and bend allowance?",
+    a: "Springback and bend allowance are different calculations for different purposes. Bend allowance calculates the flat pattern length needed to achieve a desired bent part geometry — it accounts for material stretching during bending. Springback predicts how much a bend opens after the forming force is released. Both are needed for accurate sheet metal part design: bend allowance for flat patterns, springback for tooling compensation."
+  },
+  {
+    q: "What is the difference between springback and K-factor?",
+    a: "K-factor describes the location of the neutral axis within the sheet during bending (ratio of neutral axis distance to thickness). It is used for bend allowance calculations. Springback is the elastic recovery after bending. K-factor affects the geometric relationship between flat length and bent geometry, while springback affects the angular difference between the loaded and unloaded states. They are independent concepts used in different calculations."
+  },
+  {
+    q: "Can springback be calculated exactly?",
+    a: "No. Analytical springback models like Gardiner provide estimates based on simplified material assumptions (elastic-perfectly-plastic behavior). Actual springback is affected by many factors not captured in simplified models: strain hardening, Bauschinger effect, material anisotropy, grain direction, tooling deflection, friction, machine compliance, and deformation history. For critical applications, validate with a test bend."
+  },
+  {
+    q: "How accurate is a springback calculator?",
+    a: "Analytical springback calculators provide reasonable engineering estimates for preliminary design and process planning. The Gardiner model typically predicts the correct direction and approximate magnitude of springback. However, actual production springback can differ substantially from analytical predictions due to material variability, tooling condition, machine compliance, bending method, and deformation history — factors not captured by simplified models. Always validate critical dimensions with test bends."
+  },
+  {
+    q: "How do you determine press-brake overbend?",
+    a: "Press-brake overbend is determined by: (1) calculating the analytical springback using material properties and bend geometry, (2) determining the required forming angle = target angle / Ks, or (3) making a test bend and measuring actual springback. Method 3 (test bend) is most reliable for production. Use the Measured Springback mode of this calculator to determine overbend from test bend results."
+  },
+  {
+    q: "What is the Gardiner springback model?",
+    a: "The Gardiner model (1957) is an analytical springback prediction method based on elastic-perfectly-plastic material behavior. It uses the dimensionless parameter x = (Ri × Sy) / (E × t) to calculate the ratio of initial to final bend radius: Ri/Rf = 4x³ − 3x + 1. The model assumes plane strain bending with no strain hardening, Bauschinger effect, or friction. It provides a useful engineering estimate but should be validated for production applications."
+  }
+];
+
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebPage",
+      "name": "Springback Calculator - Sheet Metal Springback & Compensation | MfgCal",
+      "url": "https://mfgcal.com/springback-calculator/",
+      "description": "Calculate sheet metal springback, final bend angle, final radius and overbend compensation using an analytical springback model. Free Springback Calculator by MfgCal.",
+      "isPartOf": { "@type": "WebSite", "url": "https://mfgcal.com" },
+      "about": { "@type": "Thing", "name": "Sheet Metal Springback Calculation" }
+    },
+    {
+      "@type": "WebApplication",
+      "name": "Springback Calculator",
+      "url": "https://mfgcal.com/springback-calculator/",
+      "applicationCategory": "Engineering",
+      "operatingSystem": "All",
+      "description": "Calculate sheet metal springback, final bend angle, final bend radius and overbend compensation for manufacturing applications using the Gardiner analytical model.",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "browserRequirements": "Requires JavaScript",
+      "featureList": "Springback calculation, Bend compensation, Measured springback check, Final bend angle, Final bend radius, Springback factor Ks, Overbend recommendation, Material Library, PDF export, Save calculation"
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://mfgcal.com" },
+        { "@type": "ListItem", "position": 2, "name": "Springback Calculator", "item": "https://mfgcal.com/springback-calculator/" }
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": faqs.map(f => ({
+        "@type": "Question",
+        "name": f.q,
+        "acceptedAnswer": { "@type": "Answer", "text": f.a }
+      }))
+    }
+  ]
+};
+---
+
+<Layout title="Springback Calculator - Sheet Metal Springback & Compensation | MfgCal" description="Calculate sheet metal springback, final bend angle, final radius and overbend compensation using an analytical springback model. Free Springback Calculator by MfgCal." breadcrumbs={[{label: 'Home', href: '/'}, {label: 'Springback Calculator'}]}>
+  <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
+
+  <section class="max-w-6xl mx-auto px-4 py-8 sm:py-10">
+    <h1 class="heading-1 mb-1 sm:mb-2">Springback Calculator</h1>
+    <p class="text-text-muted mb-6">Calculate sheet metal springback, final bend angle, final bend radius and bend compensation for manufacturing applications. Estimate analytical springback, calculate required overbend, or check measured production springback.</p>
+    <div id="app"></div>
+  </section>
+
+  <RfqResultCta />
+
+
+  <!-- Educational Content -->
+  <section class="max-w-4xl mx-auto px-4 py-12 space-y-10 border-t border-border">
+    <div>
+      <h2 class="heading-2 mb-4">What Is Springback?</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Springback is the elastic recovery of sheet metal after a bending force is released. When sheet metal is bent on a press brake or in a forming die, the material deforms plastically in the outer and inner fibers of the bend zone. However, the material near the neutral axis remains elastic. When the punch retracts and the forming force is removed, this elastic zone recovers, causing the bend to partially straighten.</p>
+      <p class="text-text-muted leading-relaxed mb-4">The result is that the <strong>final bend angle is slightly less</strong> than the angle while the material was held in the forming condition, and the <strong>final inside bend radius is slightly larger</strong> than the tool radius. This angular and radial recovery must be compensated for in tooling design and press-brake programming to achieve the required part geometry.</p>
+      <p class="text-text-muted leading-relaxed">Springback affects all sheet metal bending operations including air bending, bottoming, V-bending, wiping, and roll forming. The magnitude depends on material properties (yield strength, Young's modulus), sheet thickness, bend radius, and the bending process used.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">How to Calculate Sheet Metal Springback</h2>
+      <p class="text-text-muted leading-relaxed mb-4">This calculator uses the <strong>Gardiner analytical springback model</strong> — an elastic-perfectly-plastic approximation that provides a useful engineering estimate of springback magnitude.</p>
+      <div class="text-text-muted leading-relaxed space-y-2 mb-4">
+        <p><strong>Step 1:</strong> Determine the material yield strength (Sy) and Young's modulus (E).</p>
+        <p><strong>Step 2:</strong> Measure or specify the material thickness (t) and initial/forming inside bend radius (Ri).</p>
+        <p><strong>Step 3:</strong> Calculate the dimensionless Gardiner parameter: x = (Ri × Sy) / (E × t).</p>
+        <p><strong>Step 4:</strong> Calculate the springback factor: Ks = 4x³ − 3x + 1.</p>
+        <p><strong>Step 5:</strong> Calculate the final bend angle: θf = θi × Ks.</p>
+        <p><strong>Step 6:</strong> Calculate the springback angle: Δθ = θi − θf.</p>
+      </div>
+      <p class="text-text-muted leading-relaxed">For compensation: to achieve a target final angle, form at θi = θ_target / Ks. This overbend accounts for the elastic recovery.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Springback Formula</h2>
+      <p class="text-text-muted leading-relaxed mb-4">The Gardiner (1957) analytical model for springback prediction:</p>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-3 mb-4">
+        <p><strong>Dimensionless Parameter</strong></p>
+        <p class="font-mono">x = (Ri × Sy) / (E × t)</p>
+        <p class="text-xs mt-1">Ri = initial/forming inside bend radius (mm) · Sy = yield strength (MPa) · E = Young's modulus (MPa) · t = thickness (mm)</p>
+        <hr class="border-border my-3" />
+        <p><strong>Radius Relation (Gardiner)</strong></p>
+        <p class="font-mono">Ri / Rf = 4x³ − 3x + 1</p>
+        <p class="text-xs mt-1">Rf = final inside bend radius after elastic recovery</p>
+        <hr class="border-border my-3" />
+        <p><strong>Springback Factor</strong></p>
+        <p class="font-mono">Ks = Ri / Rf = θf / θi = 4x³ − 3x + 1</p>
+        <p class="text-xs mt-1">Ks = 1 means no springback · Lower Ks = more springback</p>
+        <hr class="border-border my-3" />
+        <p><strong>Final Bend Angle</strong></p>
+        <p class="font-mono">θf = θi × Ks</p>
+        <hr class="border-border my-3" />
+        <p><strong>Springback Angle</strong></p>
+        <p class="font-mono">Δθ = θi − θf = θi × (1 − Ks)</p>
+      </div>
+      <p class="text-text-muted leading-relaxed">The angle convention used is the <strong>included bend angle</strong> — the angle between the two formed sheet legs. The model assumes elastic-perfectly-plastic material behavior and plane strain bending conditions.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Springback Factor (Ks)</h2>
+      <p class="text-text-muted leading-relaxed mb-4">The springback factor Ks is the key output of the Gardiner model. It represents the ratio of the final angle to the forming angle, and equivalently the ratio of the initial radius to the final radius:</p>
+      <ul class="list-disc list-inside text-text-muted space-y-1 mb-4">
+        <li><strong>Ks = 1.0:</strong> No springback — the bend holds its formed angle exactly.</li>
+        <li><strong>Ks = 0.99:</strong> 1% angular loss — a 90° forming angle results in 89.1° final.</li>
+        <li><strong>Ks = 0.95:</strong> 5% angular loss — significant springback requiring substantial overbend.</li>
+      </ul>
+      <p class="text-text-muted leading-relaxed">The Ks value for a given bend depends primarily on the material's Sy/E ratio and the geometric R/t ratio. A higher yield-strength-to-modulus ratio or a larger radius-to-thickness ratio produces a lower Ks (more springback). Because both ratios vary with material grade, temper, and tooling geometry, Ks should be calculated for each specific combination rather than assumed from generic ranges.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">How to Calculate Springback Compensation</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Bend compensation (overbending) is the practical manufacturing solution to springback. The process is:</p>
+      <div class="text-text-muted leading-relaxed space-y-2 mb-4">
+        <p><strong>1.</strong> Determine the target final bend angle for the finished part.</p>
+        <p><strong>2.</strong> Calculate the springback factor Ks for the material/geometry combination.</p>
+        <p><strong>3.</strong> Calculate the required forming angle: θ_forming = θ_target / Ks.</p>
+        <p><strong>4.</strong> Program the press brake to form at the calculated overbend angle.</p>
+      </div>
+      <p class="text-text-muted leading-relaxed mb-4"><strong>Example:</strong> Target = 90°, Ks = 0.987 → Forming angle = 90 / 0.987 = 91.19°. The material must be overbent by approximately 1.19° to achieve a 90° final angle.</p>
+      <p class="text-text-muted leading-relaxed"><strong>Important:</strong> The actual machine programming angle depends on the specific press-brake angle convention and control system. Some systems use complementary angles. Verify the angle convention with your machine documentation before programming.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Factors That Affect Sheet Metal Springback</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Multiple factors influence the magnitude of springback in production:</p>
+      <div class="grid sm:grid-cols-2 gap-4 mb-4">
+        <div class="bg-surface-card border border-border rounded-lg p-4">
+          <p class="font-medium text-sm mb-2">Material Properties</p>
+          <ul class="list-disc list-inside text-text-muted text-sm space-y-1">
+            <li>Higher yield strength → more springback</li>
+            <li>Lower Young's modulus → more springback</li>
+            <li>Higher Sy/E ratio → more springback</li>
+            <li>Material temper and hardness</li>
+            <li>Grain direction relative to bend axis</li>
+          </ul>
+        </div>
+        <div class="bg-surface-card border border-border rounded-lg p-4">
+          <p class="font-medium text-sm mb-2">Geometry</p>
+          <ul class="list-disc list-inside text-text-muted text-sm space-y-1">
+            <li>Larger bend radius → more springback</li>
+            <li>Thinner material → more springback</li>
+            <li>Higher R/t ratio → more springback</li>
+            <li>Bend angle affects absolute springback</li>
+          </ul>
+        </div>
+        <div class="bg-surface-card border border-border rounded-lg p-4">
+          <p class="font-medium text-sm mb-2">Process</p>
+          <ul class="list-disc list-inside text-text-muted text-sm space-y-1">
+            <li>Air bending: most springback</li>
+            <li>Bottoming: reduced springback</li>
+            <li>Coining: minimal springback</li>
+            <li>Die opening width</li>
+            <li>Punch nose radius</li>
+          </ul>
+        </div>
+        <div class="bg-surface-card border border-border rounded-lg p-4">
+          <p class="font-medium text-sm mb-2">Not Captured by Analytical Model</p>
+          <ul class="list-disc list-inside text-text-muted text-sm space-y-1">
+            <li>Strain hardening</li>
+            <li>Bauschinger effect</li>
+            <li>Material anisotropy</li>
+            <li>Tooling deflection</li>
+            <li>Friction and machine compliance</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Air Bending vs Bottoming</h2>
+      <p class="text-text-muted leading-relaxed mb-4">The bending method significantly affects springback behavior:</p>
+      <div class="text-text-muted leading-relaxed space-y-3 mb-4">
+        <p><strong>Air Bending:</strong> The punch does not press the material fully into the die. The bend angle is controlled by punch penetration depth. This method produces the most springback because the material is only partially constrained. The Gardiner analytical model is most applicable to air bending conditions.</p>
+        <p><strong>Bottoming:</strong> The punch presses the material into full contact with the die surfaces. The additional contact pressure and constraint reduce springback compared to air bending. However, some elastic recovery still occurs. The simplified Gardiner model may overestimate springback for bottoming operations.</p>
+        <p><strong>Coining:</strong> The punch applies very high pressure, plastically deforming the material through its full thickness in the bend zone. This nearly eliminates springback but requires significantly higher tonnage (5–10× air bending force). Coining is used when very tight angular tolerances are required.</p>
+      </div>
+      <p class="text-text-muted leading-relaxed text-sm bg-surface-card border border-border rounded-lg p-3"><strong>Note:</strong> This calculator uses the Gardiner analytical estimate, which is most applicable to air bending. For bottoming and coining, the actual springback may be significantly less than the analytical prediction. Validate with a test bend for production applications.</p>
+    </div>
+
+
+    <div>
+      <h2 class="heading-2 mb-4">Springback in Steel, Stainless Steel and Aluminum</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Different materials exhibit different springback behavior due to their mechanical properties:</p>
+      <div class="overflow-x-auto mb-4">
+        <table class="w-full text-sm text-text-muted border border-border rounded-lg">
+          <thead class="bg-surface-card">
+            <tr>
+              <th class="px-3 py-2 text-left border-b border-border">Material</th>
+              <th class="px-3 py-2 text-left border-b border-border">Sy (MPa)</th>
+              <th class="px-3 py-2 text-left border-b border-border">E (GPa)</th>
+              <th class="px-3 py-2 text-left border-b border-border">Sy/E Ratio</th>
+              <th class="px-3 py-2 text-left border-b border-border">Relative Springback</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td class="px-3 py-2 border-b border-border">Mild Steel</td><td class="px-3 py-2 border-b border-border">200–300</td><td class="px-3 py-2 border-b border-border">210</td><td class="px-3 py-2 border-b border-border">~0.0012</td><td class="px-3 py-2 border-b border-border">Low</td></tr>
+            <tr><td class="px-3 py-2 border-b border-border">Stainless 304</td><td class="px-3 py-2 border-b border-border">200–300</td><td class="px-3 py-2 border-b border-border">193</td><td class="px-3 py-2 border-b border-border">~0.0013</td><td class="px-3 py-2 border-b border-border">Moderate</td></tr>
+            <tr><td class="px-3 py-2 border-b border-border">Aluminum 5052</td><td class="px-3 py-2 border-b border-border">130–190</td><td class="px-3 py-2 border-b border-border">69</td><td class="px-3 py-2 border-b border-border">~0.0023</td><td class="px-3 py-2 border-b border-border">High</td></tr>
+            <tr><td class="px-3 py-2 border-b border-border">Aluminum 6061-T6</td><td class="px-3 py-2 border-b border-border">240–280</td><td class="px-3 py-2 border-b border-border">69</td><td class="px-3 py-2 border-b border-border">~0.0037</td><td class="px-3 py-2 border-b border-border">Very High</td></tr>
+            <tr><td class="px-3 py-2">HSLA Steel</td><td class="px-3 py-2">350–550</td><td class="px-3 py-2">210</td><td class="px-3 py-2">~0.0021</td><td class="px-3 py-2">Moderate–High</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="text-text-muted leading-relaxed">The Sy/E ratio is the primary indicator of springback magnitude. Aluminum alloys have the highest springback tendency due to their low modulus. High-strength steels have more springback than mild steel because of their elevated yield strength. For accurate predictions, use the specific yield strength and modulus for your material grade and temper condition.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">How to Use Measured Springback</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Measured springback from a test bend is often <strong>more useful for production compensation</strong> than a generic analytical estimate. Actual material, tooling, and machine conditions affect springback in ways that analytical models cannot fully capture.</p>
+      <div class="text-text-muted leading-relaxed space-y-2 mb-4">
+        <p><strong>1.</strong> Make a test bend using your actual material, tooling, and machine settings.</p>
+        <p><strong>2.</strong> Measure the forming/tool angle and the resulting final bend angle.</p>
+        <p><strong>3.</strong> Use the <em>Check Measured Springback</em> mode to determine the observed Ks.</p>
+        <p><strong>4.</strong> Apply the observed Ks to calculate compensation for your target angle.</p>
+      </div>
+      <p class="text-text-muted leading-relaxed"><strong>Caution:</strong> Measured springback from one test bend applies to that specific combination of material lot, thickness, tooling, machine, and bend conditions. Changing any of these factors may change the actual springback. Re-validate when production conditions change significantly.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Springback vs Bend Allowance</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Springback and bend allowance are distinct calculations serving different purposes:</p>
+      <div class="grid sm:grid-cols-2 gap-4 mb-4">
+        <div class="bg-surface-card border border-border rounded-lg p-4">
+          <p class="font-medium text-sm mb-2">Springback</p>
+          <ul class="list-disc list-inside text-text-muted text-sm space-y-1">
+            <li>Predicts angular recovery after forming</li>
+            <li>Used for tooling compensation (overbend)</li>
+            <li>Depends on Sy/E ratio and geometry</li>
+            <li>Affects the forming angle needed</li>
+          </ul>
+        </div>
+        <div class="bg-surface-card border border-border rounded-lg p-4">
+          <p class="font-medium text-sm mb-2">Bend Allowance</p>
+          <ul class="list-disc list-inside text-text-muted text-sm space-y-1">
+            <li>Calculates flat blank length for a bend</li>
+            <li>Used for flat pattern development</li>
+            <li>Depends on K-factor and geometry</li>
+            <li>Affects the material cut size</li>
+          </ul>
+        </div>
+      </div>
+      <p class="text-text-muted leading-relaxed">Both are needed for a complete sheet metal design workflow. Use the <a href="/bend-allowance-calculator/" class="text-primary hover:text-primary-hover transition-colors">Bend Allowance Calculator</a> for flat pattern calculations.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Springback vs K-Factor</h2>
+      <p class="text-text-muted leading-relaxed mb-4">K-factor and the springback factor Ks are often confused but represent completely different physical quantities:</p>
+      <div class="text-text-muted leading-relaxed space-y-3 mb-4">
+        <p><strong>K-factor</strong> describes the position of the neutral axis within the sheet during bending. It ranges from 0 to 1 and is used to calculate bend allowance. K-factor depends on material, bend radius, and process but is a <em>geometric parameter</em>.</p>
+        <p><strong>Springback factor Ks</strong> describes the angular ratio between final and forming angles after elastic recovery. It ranges from 0 to 1 and is used to calculate overbend compensation. Ks depends on the Sy/E ratio and R/t ratio and is an <em>elastic recovery parameter</em>.</p>
+      </div>
+      <p class="text-text-muted leading-relaxed">K-factor does not appear in the Gardiner springback equation. Springback factor Ks does not appear in the bend allowance equation. They are independent parameters used in separate calculations for different aspects of bend design.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Worked Example</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Complete springback calculation for a mild steel part:</p>
+      <div class="bg-surface-card border border-border rounded-lg p-4 text-text-muted text-sm space-y-2 mb-4">
+        <p><strong>Given:</strong></p>
+        <p>Material: Mild Steel · Thickness: 1.50 mm · Yield Strength: 250 MPa · Young's Modulus: 210 GPa (210,000 MPa)</p>
+        <p>Initial Inside Bend Radius: 3.00 mm · Forming Angle: 92° (included)</p>
+        <hr class="border-border my-3" />
+        <p><strong>Step 1: Calculate x</strong></p>
+        <p class="font-mono">x = (3.00 × 250) / (210,000 × 1.50) = 750 / 315,000 = 0.002381</p>
+        <hr class="border-border my-3" />
+        <p><strong>Step 2: Calculate Ks</strong></p>
+        <p class="font-mono">Ks = 4(0.002381)³ − 3(0.002381) + 1 = 0.992857</p>
+        <hr class="border-border my-3" />
+        <p><strong>Step 3: Calculate Final Radius</strong></p>
+        <p class="font-mono">Rf = 3.00 / 0.992857 = 3.022 mm</p>
+        <hr class="border-border my-3" />
+        <p><strong>Step 4: Calculate Final Angle</strong></p>
+        <p class="font-mono">θf = 92° × 0.992857 = 91.34°</p>
+        <hr class="border-border my-3" />
+        <p><strong>Step 5: Calculate Springback Angle</strong></p>
+        <p class="font-mono">Δθ = 92° − 91.34° = 0.66°</p>
+        <hr class="border-border my-3" />
+        <p><strong>Step 6: For a 90° target, what forming angle is needed?</strong></p>
+        <p class="font-mono">θ_forming = 90° / 0.992857 = 90.65°</p>
+        <p class="mt-1">Overbend approximately 0.65° beyond the target to compensate for springback.</p>
+      </div>
+      <p class="text-text-muted leading-relaxed text-sm"><strong>Note:</strong> This is a mathematical example using the analytical model. Actual production springback may differ due to material variability, tooling conditions, and process factors. Validate critical dimensions with a test bend.</p>
+    </div>
+
+    <div>
+      <h2 class="heading-2 mb-4">Common Springback Calculator Applications</h2>
+      <p class="text-text-muted leading-relaxed mb-4">Springback calculation is relevant across a range of sheet metal forming and fabrication scenarios:</p>
+      <ul class="list-disc list-inside text-text-muted space-y-2">
+        <li><strong>Press brake air bending</strong> — estimating angular recovery to set correct punch penetration depth.</li>
+        <li><strong>Sheet metal fabrication</strong> — predicting dimensional deviation on formed parts before production.</li>
+        <li><strong>CNC press brake programming</strong> — calculating overbend angles for automatic bend sequences.</li>
+        <li><strong>Tooling design</strong> — specifying die and punch geometry to achieve target part angles after springback.</li>
+        <li><strong>Bend compensation</strong> — determining the required forming angle to hit a final target angle.</li>
+        <li><strong>Stainless steel bending</strong> — accounting for the higher Sy/E ratio that increases elastic recovery.</li>
+        <li><strong>Aluminum bending</strong> — managing the significant springback caused by low Young's modulus.</li>
+        <li><strong>High-strength steel</strong> — compensating for elevated springback in HSLA and advanced high-strength grades.</li>
+        <li><strong>Production verification</strong> — comparing analytical predictions against measured test-bend results to calibrate process parameters.</li>
+      </ul>
+    </div>
+  </section>
+
+
+  <!-- Engineering Disclaimer -->
+  <section class="max-w-4xl mx-auto px-4 py-6">
+    <div class="bg-surface-card border border-border rounded-lg p-4 text-sm text-text-muted leading-relaxed">
+      <p><strong>Engineering estimate:</strong> This calculator uses a simplified analytical springback model (Gardiner, 1957). Actual springback depends on material grade and temper, thickness, bend radius, tooling geometry, bending method, work hardening, grain direction, machine conditions and deformation history. Validate critical production dimensions with a test bend. Do not use analytical estimates as sole basis for production tooling design without physical validation.</p>
+    </div>
+  </section>
+
+  <!-- FAQ Section -->
+  <section class="max-w-4xl mx-auto px-4 py-12 border-t border-border">
+    <h2 class="heading-2 mb-6">Frequently Asked Questions</h2>
+    <div class="space-y-4">
+      {faqs.map(faq => (
+        <details class="bg-surface-card border border-border rounded-lg group">
+          <summary class="px-4 py-3 cursor-pointer font-medium text-sm hover:text-primary transition-colors list-none flex items-center justify-between gap-2">
+            <span>{faq.q}</span>
+            <svg class="w-4 h-4 shrink-0 text-text-muted group-open:rotate-180 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M19 9l-7 7-7-7"/></svg>
+          </summary>
+          <div class="px-4 pb-4 text-sm text-text-muted leading-relaxed border-t border-border pt-3">{faq.a}</div>
+        </details>
+      ))}
+    </div>
+  </section>
+
+  <ManufacturingWorkflow calculatorType="springback" />
+  <RelatedCalculators currentPath="/springback-calculator/" />
+
+
+  <script>
+    import { toMm, fromMm, toMPa, validateModeA, validateModeB, validateModeC, calculateSpringback, calculateCompensation, calculateMeasuredSpringback, calculateFormingAngleFromObservedKs, formatDimension, formatAngle, formatKs, formatX } from '../lib/springback';
+    import { renderActionButtons, bindActionButtons, copyResults, downloadPdf, saveToWorkspace, showRfqCta } from '../lib/result-actions';
+    import type { ResultActionsConfig } from '../lib/result-actions';
+    import { materials } from '../lib/materials';
+    import type { LengthUnit, StressUnit } from '../lib/springback';
+
+    type Mode = 'A' | 'B' | 'C';
+    let currentMode: Mode = 'A';
+    let selectedMaterialName = '';
+    let materialSource: 'library' | 'manual' = 'manual';
+
+    const app = document.getElementById('app')!;
+
+    function render() {
+      app.innerHTML = `
+        ${renderModeCards()}
+        ${renderAngleConvention()}
+        ${currentMode === 'A' ? renderModeA() : currentMode === 'B' ? renderModeB() : renderModeC()}
+        <div id="resultContainer"></div>
+      `;
+      bindEvents();
+    }
+
+    function renderModeCards(): string {
+      const modes = [
+        { id: 'A', title: 'Calculate Springback', desc: 'Estimate springback from material and geometry' },
+        { id: 'B', title: 'Calculate Bend Compensation', desc: 'Find the forming angle for a target final angle' },
+        { id: 'C', title: 'Check Measured Springback', desc: 'Determine springback from a test bend' },
+      ];
+      return `<div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
+        ${modes.map(m => `
+          <button data-mode="${m.id}" class="mode-card text-left p-4 rounded-xl border-2 transition-all ${currentMode === m.id ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/50 hover:bg-surface-card'}">
+            <p class="font-medium text-sm">${m.title}</p>
+            <p class="text-xs text-text-muted mt-1">${m.desc}</p>
+          </button>
+        `).join('')}
+      </div>`;
+    }
+
+    function renderAngleConvention(): string {
+      return `<div class="text-xs text-text-muted bg-surface-card border border-border rounded-lg px-3 py-2 mb-4">
+        <strong>Angle convention:</strong> This calculator uses the included angle between the two formed sheet legs. A 90° bend means the legs form a right angle. Do not mix this with complementary tool angles used by some press-brake controls.
+      </div>`;
+    }
+
+    function renderMaterialSelect(): string {
+      let html = `<div class="space-y-3">
+        <label class="block text-sm font-medium">Material</label>
+        <select id="materialSelect" class="w-full bg-surface border border-border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-primary">
+          ${materials.map(g => `
+            <optgroup label="${g.group}">
+              ${g.items.map(m => `<option value="${m.name}" data-sy="${m.yieldStrength || ''}" data-e="${m.youngsModulus || ''}" data-group="${g.group}" ${m.name === selectedMaterialName ? 'selected' : ''}>${m.name}</option>`).join('')}
+            </optgroup>
+          `).join('')}
+        </select>
+        <div id="materialSourceBadge" class="text-xs text-text-muted"></div>
+      </div>`;
+      return html;
+    }
+
+    function renderStressInputs(): string {
+      return `<div class="grid grid-cols-1 xs:grid-cols-2 gap-3">
+        <div>
+          <label for="yieldStrength" class="block text-sm font-medium mb-1">Yield Strength (Sy)</label>
+          <div class="flex gap-2">
+            <input id="yieldStrength" type="number" step="any" min="0" class="flex-1 min-w-0 bg-surface border border-border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-primary" placeholder="e.g. 250" />
+            <span class="flex items-center text-sm text-text-muted px-2">MPa</span>
+          </div>
+        </div>
+        <div>
+          <label for="youngsModulus" class="block text-sm font-medium mb-1">Young's Modulus (E)</label>
+          <div class="flex gap-2">
+            <input id="youngsModulus" type="number" step="any" min="0" class="flex-1 min-w-0 bg-surface border border-border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-primary" placeholder="e.g. 210" />
+            <select id="modulusUnit" class="bg-surface border border-border rounded-lg px-2 py-2.5 text-sm focus:outline-none focus:border-primary">
+              <option value="GPa" selected>GPa</option>
+              <option value="MPa">MPa</option>
+            </select>
+          </div>
+        </div>
+      </div>`;
+    }
+
+    function renderGeometryInputs(angleLabel: string, anglePlaceholder: string): string {
+      return `<div class="grid grid-cols-1 xs:grid-cols-2 gap-3">
+        <div>
+          <label for="thickness" class="block text-sm font-medium mb-1">Material Thickness</label>
+          <div class="flex gap-2">
+            <input id="thickness" type="number" step="any" min="0" class="flex-1 min-w-0 bg-surface border border-border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-primary" placeholder="e.g. 1.5" />
+            <select id="lengthUnit" class="bg-surface border border-border rounded-lg px-2 py-2.5 text-sm focus:outline-none focus:border-primary">
+              <option value="mm" selected>mm</option>
+              <option value="inch">inch</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label for="initialRadius" class="block text-sm font-medium mb-1">Initial Inside Bend Radius</label>
+          <div class="flex gap-2">
+            <input id="initialRadius" type="number" step="any" min="0" class="flex-1 min-w-0 bg-surface border border-border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-primary" placeholder="e.g. 3.0" />
+            <span id="radiusUnitLabel" class="flex items-center text-sm text-text-muted px-2">mm</span>
+          </div>
+          <p class="text-xs text-text-muted mt-1">Inside radius while the part is in the formed condition</p>
+        </div>
+      </div>
+      <div class="mt-3">
+        <label for="angle" class="block text-sm font-medium mb-1">${angleLabel}</label>
+        <div class="flex gap-2 max-w-xs">
+          <input id="angle" type="number" step="any" min="0" max="179.99" class="flex-1 min-w-0 bg-surface border border-border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-primary" placeholder="${anglePlaceholder}" />
+          <span class="flex items-center text-sm text-text-muted px-2">°</span>
+        </div>
+        <p class="text-xs text-text-muted mt-1">Included angle between the two formed sheet legs</p>
+      </div>`;
+    }
+
+
+    function renderModeA(): string {
+      return `<div class="bg-surface-card border border-border rounded-xl p-4 sm:p-6 space-y-4">
+        <h2 class="font-semibold text-lg">Calculate Springback</h2>
+        <p class="text-sm text-text-muted">Estimate analytical springback from material properties and bend geometry.</p>
+        ${renderMaterialSelect()}
+        ${renderStressInputs()}
+        ${renderGeometryInputs('Initial / Forming Bend Angle', 'e.g. 92')}
+        <button id="calcBtn" class="w-full sm:w-auto px-6 py-3 bg-primary hover:bg-primary-hover text-white font-medium rounded-lg transition-colors mt-4 cursor-pointer">Calculate Springback</button>
+        <div id="errorMsg" class="hidden text-sm text-red-500 mt-2"></div>
+      </div>`;
+    }
+
+    function renderModeB(): string {
+      return `<div class="bg-surface-card border border-border rounded-xl p-4 sm:p-6 space-y-4">
+        <h2 class="font-semibold text-lg">Calculate Bend Compensation</h2>
+        <p class="text-sm text-text-muted">Find the required forming/overbend angle to achieve a target final bend angle.</p>
+        ${renderMaterialSelect()}
+        ${renderStressInputs()}
+        ${renderGeometryInputs('Target Final Bend Angle', 'e.g. 90')}
+        <button id="calcBtn" class="w-full sm:w-auto px-6 py-3 bg-primary hover:bg-primary-hover text-white font-medium rounded-lg transition-colors mt-4 cursor-pointer">Calculate Compensation</button>
+        <div id="errorMsg" class="hidden text-sm text-red-500 mt-2"></div>
+      </div>`;
+    }
+
+    function renderModeC(): string {
+      return `<div class="bg-surface-card border border-border rounded-xl p-4 sm:p-6 space-y-4">
+        <h2 class="font-semibold text-lg">Check Measured Springback</h2>
+        <p class="text-sm text-text-muted">Determine actual springback from a production test bend measurement.</p>
+        <div class="grid grid-cols-1 xs:grid-cols-2 gap-3">
+          <div>
+            <label for="formingAngle" class="block text-sm font-medium mb-1">Forming / Tool Angle</label>
+            <div class="flex gap-2">
+              <input id="formingAngle" type="number" step="any" min="0" max="179.99" class="flex-1 min-w-0 bg-surface border border-border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-primary" placeholder="e.g. 92" />
+              <span class="flex items-center text-sm text-text-muted px-2">°</span>
+            </div>
+            <p class="text-xs text-text-muted mt-1">Angle while material was held in the die/tool</p>
+          </div>
+          <div>
+            <label for="measuredAngle" class="block text-sm font-medium mb-1">Measured Final Bend Angle</label>
+            <div class="flex gap-2">
+              <input id="measuredAngle" type="number" step="any" min="0" max="179.99" class="flex-1 min-w-0 bg-surface border border-border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-primary" placeholder="e.g. 90" />
+              <span class="flex items-center text-sm text-text-muted px-2">°</span>
+            </div>
+            <p class="text-xs text-text-muted mt-1">Angle measured on the bent part after release</p>
+          </div>
+        </div>
+        <div>
+          <label for="targetAngleC" class="block text-sm font-medium mb-1">Target Angle for Next Bend (optional)</label>
+          <div class="flex gap-2 max-w-xs">
+            <input id="targetAngleC" type="number" step="any" min="0" max="179.99" class="flex-1 min-w-0 bg-surface border border-border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-primary" placeholder="e.g. 90" />
+            <span class="flex items-center text-sm text-text-muted px-2">°</span>
+          </div>
+          <p class="text-xs text-text-muted mt-1">If specified, calculates the recommended forming angle using observed Ks</p>
+        </div>
+        <button id="calcBtn" class="w-full sm:w-auto px-6 py-3 bg-primary hover:bg-primary-hover text-white font-medium rounded-lg transition-colors mt-4 cursor-pointer">Check Springback</button>
+        <div id="errorMsg" class="hidden text-sm text-red-500 mt-2"></div>
+      </div>`;
+    }
+
+
+    function bindEvents() {
+      // Mode cards
+      document.querySelectorAll('.mode-card').forEach(btn => {
+        btn.addEventListener('click', () => {
+          currentMode = (btn as HTMLElement).dataset.mode as Mode;
+          render();
+        });
+      });
+
+      // Material select (Mode A & B)
+      const matSelect = document.getElementById('materialSelect') as HTMLSelectElement | null;
+      if (matSelect) {
+        matSelect.addEventListener('change', () => {
+          const opt = matSelect.selectedOptions[0];
+          const syStr = opt.dataset.sy || '';
+          const eStr = opt.dataset.e || '';
+          const sy = syStr ? parseFloat(syStr) : 0;
+          const e = eStr ? parseFloat(eStr) : 0;
+          selectedMaterialName = opt.value;
+
+          const syInput = document.getElementById('yieldStrength') as HTMLInputElement;
+          const eInput = document.getElementById('youngsModulus') as HTMLInputElement;
+          const eUnit = document.getElementById('modulusUnit') as HTMLSelectElement;
+          const badge = document.getElementById('materialSourceBadge')!;
+
+          if (sy > 0 && e > 0) {
+            syInput.value = String(sy);
+            eInput.value = String(e / 1000); // Display as GPa
+            eUnit.value = 'GPa';
+            materialSource = 'library';
+            badge.innerHTML = '<span class="text-green-500">✓ From MfgCal Material Library</span> · <button type="button" id="overrideBtn" class="underline hover:text-primary transition-colors">Use custom values</button>';
+          } else if (sy > 0 && e === 0) {
+            syInput.value = String(sy);
+            eInput.value = '';
+            materialSource = 'manual';
+            badge.innerHTML = '<span class="text-yellow-500">⚠ Young\'s Modulus not available for this material — enter manually</span>';
+          } else if (sy === 0 && e > 0) {
+            syInput.value = '';
+            eInput.value = String(e / 1000);
+            eUnit.value = 'GPa';
+            materialSource = 'manual';
+            badge.innerHTML = '<span class="text-yellow-500">⚠ Yield Strength not available for this material — enter manually</span>';
+          } else {
+            syInput.value = '';
+            eInput.value = '';
+            materialSource = 'manual';
+            badge.innerHTML = 'Manual input — enter Yield Strength and Young\'s Modulus';
+          }
+
+          // Bind override button if present
+          document.getElementById('overrideBtn')?.addEventListener('click', () => {
+            materialSource = 'manual';
+            badge.innerHTML = '<span class="text-text-muted">Manual override — using custom values for this calculation</span>';
+          });
+        });
+        // Trigger initial selection
+        matSelect.dispatchEvent(new Event('change'));
+
+        // Listen for manual edits to Sy/E fields — switch to manual override
+        const syInput = document.getElementById('yieldStrength') as HTMLInputElement | null;
+        const eInput = document.getElementById('youngsModulus') as HTMLInputElement | null;
+        const markManualOverride = () => {
+          if (materialSource === 'library') {
+            materialSource = 'manual';
+            const badge = document.getElementById('materialSourceBadge');
+            if (badge) badge.innerHTML = '<span class="text-text-muted">Manual override — using custom values for this calculation</span>';
+          }
+        };
+        syInput?.addEventListener('input', markManualOverride);
+        eInput?.addEventListener('input', markManualOverride);
+      }
+
+      // Length unit sync
+      const lengthUnit = document.getElementById('lengthUnit') as HTMLSelectElement | null;
+      const radiusLabel = document.getElementById('radiusUnitLabel');
+      if (lengthUnit && radiusLabel) {
+        lengthUnit.addEventListener('change', () => {
+          radiusLabel.textContent = lengthUnit.value;
+        });
+      }
+
+      // Calculate button
+      document.getElementById('calcBtn')?.addEventListener('click', calculate);
+    }
+
+    function showError(msg: string) {
+      const el = document.getElementById('errorMsg')!;
+      el.textContent = msg;
+      el.classList.remove('hidden');
+    }
+
+    function hideError() {
+      const el = document.getElementById('errorMsg');
+      if (el) el.classList.add('hidden');
+    }
+
+    function calculate() {
+      hideError();
+      if (currentMode === 'A') calculateA();
+      else if (currentMode === 'B') calculateB();
+      else calculateC();
+    }
+
+    function calculateA() {
+      const lengthUnit = (document.getElementById('lengthUnit') as HTMLSelectElement).value as LengthUnit;
+      const modulusUnit = (document.getElementById('modulusUnit') as HTMLSelectElement).value as StressUnit;
+
+      const thicknessRaw = parseFloat((document.getElementById('thickness') as HTMLInputElement).value);
+      const radiusRaw = parseFloat((document.getElementById('initialRadius') as HTMLInputElement).value);
+      const angle = parseFloat((document.getElementById('angle') as HTMLInputElement).value);
+      const syRaw = parseFloat((document.getElementById('yieldStrength') as HTMLInputElement).value);
+      const eRaw = parseFloat((document.getElementById('youngsModulus') as HTMLInputElement).value);
+
+      if (isNaN(thicknessRaw) || isNaN(radiusRaw) || isNaN(angle) || isNaN(syRaw) || isNaN(eRaw)) {
+        showError('Please fill in all fields with valid numbers.');
+        return;
+      }
+
+      const thickness = toMm(thicknessRaw, lengthUnit);
+      const initialRadius = toMm(radiusRaw, lengthUnit);
+      const yieldStrength = syRaw; // Always MPa
+      const youngsModulus = toMPa(eRaw, modulusUnit);
+
+      const error = validateModeA({ thickness, initialRadius, initialAngle: angle, yieldStrength, youngsModulus });
+      if (error) { showError(error.message); return; }
+
+      const result = calculateSpringback({ thickness, initialRadius, initialAngle: angle, yieldStrength, youngsModulus });
+
+      const resultContainer = document.getElementById('resultContainer')!;
+      const finalRadiusDisplay = fromMm(result.finalRadius, lengthUnit);
+      const radiusRecoveryDisplay = fromMm(result.radiusRecovery, lengthUnit);
+
+      let warningHtml = '';
+      if (result.warnings.length > 0) {
+        warningHtml = `<div class="bg-yellow-500/10 border border-yellow-500/30 rounded-lg p-3 mb-4">
+          <p class="text-sm text-yellow-600 dark:text-yellow-400 font-medium">⚠️ Analytical Model Limitation</p>
+          ${result.warnings.map(w => `<p class="text-sm text-yellow-600 dark:text-yellow-400 mt-1">${w.message}</p>`).join('')}
+        </div>`;
+      }
+
+      resultContainer.innerHTML = `
+        <div class="mt-6 bg-surface-card border border-border rounded-xl p-4 sm:p-6 result-fade-in">
+          <h3 class="font-semibold text-lg mb-4">Results — Gardiner Analytical Springback Estimate</h3>
+          ${warningHtml}
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+            <div class="bg-surface border border-border rounded-lg p-3">
+              <p class="text-xs text-text-muted">Final Inside Bend Radius</p>
+              <p class="text-xl font-semibold mt-1">${formatDimension(finalRadiusDisplay, lengthUnit)} ${lengthUnit}</p>
+            </div>
+            <div class="bg-surface border border-border rounded-lg p-3">
+              <p class="text-xs text-text-muted">Springback Factor (Ks)</p>
+              <p class="text-xl font-semibold mt-1">${formatKs(result.springbackFactor)}</p>
+            </div>
+            <div class="bg-surface border border-border rounded-lg p-3">
+              <p class="text-xs text-text-muted">Final Bend Angle</p>
+              <p class="text-xl font-semibold mt-1">${formatAngle(result.finalAngle)}°</p>
+            </div>
+            <div class="bg-surface border border-border rounded-lg p-3">
+              <p class="text-xs text-text-muted">Springback Angle</p>
+              <p class="text-xl font-semibold mt-1">${formatAngle(result.springbackAngle)}°</p>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm text-text-muted mb-4">
+            <div><span class="text-xs">Gardiner x:</span> <span class="font-mono">${formatX(result.x)}</span></div>
+            <div><span class="text-xs">Radius Recovery:</span> <span class="font-mono">${formatDimension(radiusRecoveryDisplay, lengthUnit)} ${lengthUnit}</span></div>
+            <div><span class="text-xs">R/t Ratio:</span> <span class="font-mono">${(initialRadius / thickness).toFixed(2)}</span></div>
+          </div>
+          <details class="text-sm text-text-muted">
+            <summary class="cursor-pointer hover:text-primary transition-colors font-medium">Input Summary</summary>
+            <div class="mt-2 grid grid-cols-2 gap-2 text-xs">
+              <div>Material: ${selectedMaterialName || 'Custom'}</div>
+              <div>Thickness: ${thicknessRaw} ${lengthUnit}</div>
+              <div>Initial Radius: ${radiusRaw} ${lengthUnit}</div>
+              <div>Forming Angle: ${angle}°</div>
+              <div>Yield Strength: ${syRaw} MPa</div>
+              <div>Young's Modulus: ${eRaw} ${modulusUnit}</div>
+            </div>
+          </details>
+          ${renderActionButtons()}
+        </div>`;
+
+      bindResultActions(() => ({
+        calculatorName: 'Springback Calculator',
+        calculatorSlug: 'springback-calculator',
+        inputs: [
+          { label: 'Mode', value: 'Calculate Springback' },
+          { label: 'Material', value: selectedMaterialName || 'Custom' },
+          { label: 'Thickness', value: `${thicknessRaw} ${lengthUnit}` },
+          { label: 'Initial Radius', value: `${radiusRaw} ${lengthUnit}` },
+          { label: 'Forming Angle', value: `${angle}°` },
+          { label: 'Yield Strength', value: `${syRaw} MPa` },
+          { label: "Young's Modulus", value: `${eRaw} ${modulusUnit}` },
+        ],
+        results: [
+          { label: 'Final Bend Radius', value: `${formatDimension(finalRadiusDisplay, lengthUnit)} ${lengthUnit}` },
+          { label: 'Springback Factor (Ks)', value: formatKs(result.springbackFactor) },
+          { label: 'Final Bend Angle', value: `${formatAngle(result.finalAngle)}°` },
+          { label: 'Springback Angle', value: `${formatAngle(result.springbackAngle)}°` },
+          { label: 'Radius Recovery', value: `${formatDimension(radiusRecoveryDisplay, lengthUnit)} ${lengthUnit}` },
+          { label: 'Gardiner x', value: formatX(result.x) },
+        ],
+        formula: 'x = (Ri × Sy) / (E × t) · Ks = 4x³ − 3x + 1 · θf = θi × Ks',
+      }));
+      showRfqCta();
+    }
+
+
+    function calculateB() {
+      const lengthUnit = (document.getElementById('lengthUnit') as HTMLSelectElement).value as LengthUnit;
+      const modulusUnit = (document.getElementById('modulusUnit') as HTMLSelectElement).value as StressUnit;
+
+      const thicknessRaw = parseFloat((document.getElementById('thickness') as HTMLInputElement).value);
+      const radiusRaw = parseFloat((document.getElementById('initialRadius') as HTMLInputElement).value);
+      const targetAngle = parseFloat((document.getElementById('angle') as HTMLInputElement).value);
+      const syRaw = parseFloat((document.getElementById('yieldStrength') as HTMLInputElement).value);
+      const eRaw = parseFloat((document.getElementById('youngsModulus') as HTMLInputElement).value);
+
+      if (isNaN(thicknessRaw) || isNaN(radiusRaw) || isNaN(targetAngle) || isNaN(syRaw) || isNaN(eRaw)) {
+        showError('Please fill in all fields with valid numbers.');
+        return;
+      }
+
+      const thickness = toMm(thicknessRaw, lengthUnit);
+      const initialRadius = toMm(radiusRaw, lengthUnit);
+      const yieldStrength = syRaw;
+      const youngsModulus = toMPa(eRaw, modulusUnit);
+
+      const error = validateModeB({ thickness, initialRadius, targetFinalAngle: targetAngle, yieldStrength, youngsModulus });
+      if (error) { showError(error.message); return; }
+
+      const result = calculateCompensation({ thickness, initialRadius, targetFinalAngle: targetAngle, yieldStrength, youngsModulus });
+
+      const resultContainer = document.getElementById('resultContainer')!;
+      const finalRadiusDisplay = fromMm(result.finalRadius, lengthUnit);
+
+      let warningHtml = '';
+      if (result.warnings.length > 0) {
+        warningHtml = `<div class="bg-yellow-500/10 border border-yellow-500/30 rounded-lg p-3 mb-4">
+          <p class="text-sm text-yellow-600 dark:text-yellow-400 font-medium">⚠️ Analytical Model Limitation</p>
+          ${result.warnings.map(w => `<p class="text-sm text-yellow-600 dark:text-yellow-400 mt-1">${w.message}</p>`).join('')}
+        </div>`;
+      }
+
+      resultContainer.innerHTML = `
+        <div class="mt-6 bg-surface-card border border-border rounded-xl p-4 sm:p-6 result-fade-in">
+          <h3 class="font-semibold text-lg mb-4">Results — Bend Compensation Estimate</h3>
+          ${warningHtml}
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+            <div class="bg-surface border border-border rounded-lg p-3">
+              <p class="text-xs text-text-muted">Target Final Bend Angle</p>
+              <p class="text-xl font-semibold mt-1">${formatAngle(targetAngle)}°</p>
+            </div>
+            <div class="bg-surface border border-border rounded-lg p-3">
+              <p class="text-xs text-text-muted">Recommended Forming Angle</p>
+              <p class="text-xl font-semibold mt-1 text-primary">${formatAngle(result.recommendedFormingAngle)}°</p>
+            </div>
+            <div class="bg-surface border border-border rounded-lg p-3">
+              <p class="text-xs text-text-muted">Estimated Springback</p>
+              <p class="text-xl font-semibold mt-1">${formatAngle(result.estimatedSpringback)}°</p>
+            </div>
+            <div class="bg-surface border border-border rounded-lg p-3">
+              <p class="text-xs text-text-muted">Springback Factor (Ks)</p>
+              <p class="text-xl font-semibold mt-1">${formatKs(result.springbackFactor)}</p>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm text-text-muted mb-4">
+            <div><span class="text-xs">Gardiner x:</span> <span class="font-mono">${formatX(result.x)}</span></div>
+            <div><span class="text-xs">Final Radius:</span> <span class="font-mono">${formatDimension(finalRadiusDisplay, lengthUnit)} ${lengthUnit}</span></div>
+            <div><span class="text-xs">R/t Ratio:</span> <span class="font-mono">${(initialRadius / thickness).toFixed(2)}</span></div>
+          </div>
+          <p class="text-xs text-text-muted bg-surface border border-border rounded-lg p-2 mb-4">Estimated forming angle / overbend target. Actual machine programming may depend on the press-brake angle convention and control system.</p>
+          <details class="text-sm text-text-muted">
+            <summary class="cursor-pointer hover:text-primary transition-colors font-medium">Input Summary</summary>
+            <div class="mt-2 grid grid-cols-2 gap-2 text-xs">
+              <div>Material: ${selectedMaterialName || 'Custom'}</div>
+              <div>Thickness: ${thicknessRaw} ${lengthUnit}</div>
+              <div>Initial Radius: ${radiusRaw} ${lengthUnit}</div>
+              <div>Target Angle: ${targetAngle}°</div>
+              <div>Yield Strength: ${syRaw} MPa</div>
+              <div>Young's Modulus: ${eRaw} ${modulusUnit}</div>
+            </div>
+          </details>
+          ${renderActionButtons()}
+        </div>`;
+
+      bindResultActions(() => ({
+        calculatorName: 'Springback Calculator',
+        calculatorSlug: 'springback-calculator',
+        inputs: [
+          { label: 'Mode', value: 'Bend Compensation' },
+          { label: 'Material', value: selectedMaterialName || 'Custom' },
+          { label: 'Thickness', value: `${thicknessRaw} ${lengthUnit}` },
+          { label: 'Initial Radius', value: `${radiusRaw} ${lengthUnit}` },
+          { label: 'Target Final Angle', value: `${targetAngle}°` },
+          { label: 'Yield Strength', value: `${syRaw} MPa` },
+          { label: "Young's Modulus", value: `${eRaw} ${modulusUnit}` },
+        ],
+        results: [
+          { label: 'Recommended Forming Angle', value: `${formatAngle(result.recommendedFormingAngle)}°` },
+          { label: 'Estimated Springback', value: `${formatAngle(result.estimatedSpringback)}°` },
+          { label: 'Springback Factor (Ks)', value: formatKs(result.springbackFactor) },
+          { label: 'Final Radius', value: `${formatDimension(finalRadiusDisplay, lengthUnit)} ${lengthUnit}` },
+          { label: 'Gardiner x', value: formatX(result.x) },
+        ],
+        formula: 'Forming Angle = Target Angle / Ks · Ks = 4x³ − 3x + 1',
+      }));
+      showRfqCta();
+    }
+
+    function calculateC() {
+      const formingAngle = parseFloat((document.getElementById('formingAngle') as HTMLInputElement).value);
+      const measuredAngle = parseFloat((document.getElementById('measuredAngle') as HTMLInputElement).value);
+      const targetAngleC = parseFloat((document.getElementById('targetAngleC') as HTMLInputElement)?.value || '');
+
+      if (isNaN(formingAngle) || isNaN(measuredAngle)) {
+        showError('Please enter both the forming angle and measured final angle.');
+        return;
+      }
+
+      const error = validateModeC({ formingAngle, measuredFinalAngle: measuredAngle });
+      if (error) { showError(error.message); return; }
+
+      const result = calculateMeasuredSpringback({ formingAngle, measuredFinalAngle: measuredAngle });
+
+      let compensationHtml = '';
+      if (!isNaN(targetAngleC) && targetAngleC > 0 && targetAngleC < 180) {
+        const suggestedForming = calculateFormingAngleFromObservedKs(targetAngleC, result.observedKs);
+        compensationHtml = `
+          <div class="bg-surface border border-border rounded-lg p-3 sm:col-span-2">
+            <p class="text-xs text-text-muted">Suggested Forming Angle for ${formatAngle(targetAngleC)}° Target</p>
+            <p class="text-xl font-semibold mt-1 text-primary">${formatAngle(suggestedForming)}°</p>
+            <p class="text-xs text-text-muted mt-1">Based on observed Ks from this test bend</p>
+          </div>`;
+      }
+
+      const resultContainer = document.getElementById('resultContainer')!;
+      resultContainer.innerHTML = `
+        <div class="mt-6 bg-surface-card border border-border rounded-xl p-4 sm:p-6 result-fade-in">
+          <h3 class="font-semibold text-lg mb-4">Results — Observed Production Springback</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+            <div class="bg-surface border border-border rounded-lg p-3">
+              <p class="text-xs text-text-muted">Observed Springback Angle</p>
+              <p class="text-xl font-semibold mt-1">${formatAngle(result.observedSpringback)}°</p>
+            </div>
+            <div class="bg-surface border border-border rounded-lg p-3">
+              <p class="text-xs text-text-muted">Observed Springback Factor (Ks)</p>
+              <p class="text-xl font-semibold mt-1">${formatKs(result.observedKs)}</p>
+            </div>
+            ${compensationHtml}
+          </div>
+          <div class="grid grid-cols-2 gap-3 text-sm text-text-muted mb-4">
+            <div><span class="text-xs">Forming Angle:</span> <span class="font-mono">${formingAngle}°</span></div>
+            <div><span class="text-xs">Measured Final:</span> <span class="font-mono">${measuredAngle}°</span></div>
+          </div>
+          <p class="text-xs text-text-muted bg-surface border border-border rounded-lg p-2 mb-4">Measured springback from a test bend is often more useful for production compensation than a generic analytical estimate because actual material, tooling, and machine conditions affect springback. This observed correction applies to the same material lot, tooling, and machine conditions used in the test bend.</p>
+          ${renderActionButtons()}
+        </div>`;
+
+      const targetInfo = !isNaN(targetAngleC) && targetAngleC > 0 ? [{ label: 'Target Angle', value: `${targetAngleC}°` }, { label: 'Suggested Forming Angle', value: `${formatAngle(calculateFormingAngleFromObservedKs(targetAngleC, result.observedKs))}°` }] : [];
+
+      bindResultActions(() => ({
+        calculatorName: 'Springback Calculator',
+        calculatorSlug: 'springback-calculator',
+        inputs: [
+          { label: 'Mode', value: 'Measured Springback' },
+          { label: 'Forming Angle', value: `${formingAngle}°` },
+          { label: 'Measured Final Angle', value: `${measuredAngle}°` },
+        ],
+        results: [
+          { label: 'Observed Springback', value: `${formatAngle(result.observedSpringback)}°` },
+          { label: 'Observed Ks', value: formatKs(result.observedKs) },
+          ...targetInfo,
+        ],
+      }));
+      showRfqCta();
+    }
+
+    function bindResultActions(getConfig: () => ResultActionsConfig) {
+      bindActionButtons(getConfig);
+    }
+
+    // Initialize
+    render();
+  </script>
+</Layout>

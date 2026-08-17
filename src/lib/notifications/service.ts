@@ -24,7 +24,7 @@ export async function dispatch(db: D1Database, env: { BREVO_API_KEY: string }, p
   for (const recipient of payload.recipients) {
     // In-app notification (always)
     await db.prepare(
-      `INSERT INTO notifications (id, company_id, user_id, rfq_id, notification_type, title, message, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`
+      `INSERT INTO notifications (id, company_id, user_id, rfq_id, type, title, message, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`
     ).bind(id(), payload.company_id, recipient.user_id, payload.rfq_id, payload.type, title, message, ts).run();
 
     // Email (if active channel)

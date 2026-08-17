@@ -25,6 +25,7 @@ import {
   buildDefaultEscalationMessage,
 } from '../../../lib/project-instance/manual-communication-service';
 import { canSendCommunication } from '../../../lib/project-instance/activity-communication-service';
+import { authorizeActivityExecution } from '../../../lib/project-instance/activity-authorization';
 
 const json = (data: any, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -222,11 +223,6 @@ export const POST: APIRoute = async ({ locals, request }) => {
   if (!user) return json({ error: 'Unauthorized' }, 401);
   if (!user.company_id) return json({ error: 'No workspace' }, 403);
 
-  const can = locals.can;
-  if (!can('projects', 'edit')) {
-    return json({ success: false, error: 'Forbidden. Requires edit permission.' }, 403);
-  }
-
   const db = env.DB;
   const companyId = user.company_id;
 
@@ -240,6 +236,14 @@ export const POST: APIRoute = async ({ locals, request }) => {
   if (body.action !== 'send_communication') {
     return json({ success: false, error: 'Unknown action' }, 400);
   }
+
+  // Activity-level execution authorization
+  if (!body.task_id) {
+    return json({ success: false, error: 'Missing required field: task_id' }, 400);
+  }
+  const authResult = await authorizeActivityExecution(db, user, body.task_id);
+  if (authResult === null) return json({ success: false, error: 'Activity not found' }, 404);
+  if (!authResult.authorized) return json({ success: false, error: authResult.reason }, 403);
 
   // Validate required fields
   const {

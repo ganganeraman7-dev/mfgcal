@@ -3,6 +3,11 @@ import { SQL, DATE_NOW_IST, todayIST } from '../lib/rfq-filters';
 import { formatCompactCurrency } from '../lib/currency';
 import WorkQueue from './WorkQueue.astro';
 import PersonalNotifications from './PersonalNotifications.astro';
+import MyWorkWidget from './MyWorkWidget.astro';
+import { WorkQueueEngine } from '../lib/work-queue/work-queue-engine';
+import { rfqProvider } from '../lib/work-queue/providers/rfq-provider';
+import { projectProvider } from '../lib/work-queue/providers/project-provider';
+import { resolveAccessType } from '../lib/rbac';
 
 interface Props { user: any; db: any; }
 const { user, db } = Astro.props;
@@ -94,6 +99,22 @@ const avgPricingDays = Math.max(0, Math.round(avgPricingTime?.d || 0));
 
 // Personal Notifications
 const personalNotifs = await db.prepare("SELECT id, type, title, message, link, created_at FROM notifications WHERE user_id=? AND is_read=0 ORDER BY created_at DESC LIMIT 10").bind(user.id).all().catch(()=>({results:[]}));
+
+// My Work Widget — Phase 10.5 integration (consumes engine, NOT direct DB queries)
+let myWorkItems: any[] = [];
+let myWorkSummary: any = null;
+try {
+  const engine = new WorkQueueEngine();
+  engine.registerProvider(rfqProvider);
+  engine.registerProvider(projectProvider);
+  const accessType = resolveAccessType(user);
+  const result = await engine.execute(
+    { scope: 'user', company_id: user.company_id, user_id: user.id, department_id: user.department || undefined, access_type: accessType, db },
+    { per_page: 5, sort: 'urgency' }
+  );
+  myWorkItems = result.items;
+  myWorkSummary = result.summary;
+} catch (e) { /* graceful degradation — widget shows empty state */ }
 ---
 
 <div class="space-y-6">
@@ -133,6 +154,8 @@ const personalNotifs = await db.prepare("SELECT id, type, title, message, link, 
   </div>
 
   <!-- Section 2 — Work Queue -->
+  <!-- My Work Widget — Phase 10.5 -->
+  <MyWorkWidget items={myWorkItems} summary={myWorkSummary} />
   <WorkQueue items={workQueue.results||[]} role="customer_pricing" today={today} />
 
   <!-- Section 3 — Pipeline + Recent Activity -->

@@ -109,6 +109,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
 
   const userId = user.id;
 
+  try {
   switch (action) {
     case 'edit_schedule': {
       const { task_id, planned_start, planned_finish, estimated_duration_days } = body;
@@ -196,5 +197,9 @@ export const POST: APIRoute = async ({ locals, request }) => {
 
     default:
       return json({ error: `Unknown action: ${action}` }, 400);
+  }
+  } catch (err: any) {
+    console.error(`[activity-planning] action=${action} error:`, err?.message || err);
+    return json({ success: false, error: err?.message || 'Internal server error.' }, 500);
   }
 };

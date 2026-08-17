@@ -1,0 +1,743 @@
+globalThis.process ??= {};
+globalThis.process.env ??= {};
+import { n as __exportAll } from "./rolldown-runtime_Upwk45wU.mjs";
+import { c as isOwnerOrAdmin } from "./rbac_DWywGumT.mjs";
+import { a as getNextWorkingDay, d as resolveWorkingWeek, f as subtractWorkingDays, l as isWorkingDay, r as countWorkingDays, s as getPreviousWorkingDay, t as addWorkingDays } from "./calendar-calculation-engine_DEC-Ftlw.mjs";
+import { i as recalculateProjectSchedule } from "./project-scheduling-service_BRssnZAM.mjs";
+import { n as getClientIp } from "./audit_BpYC0cKo.mjs";
+import { a as getCalendar, c as restoreCalendar, d as updateWorkingWeek, i as deactivateCalendar, l as setDefaultCalendar, n as archiveCalendar, o as getDefaultCalendar, r as createCalendar, s as listCalendars, t as activateCalendar, u as updateCalendar } from "./calendar-service_CrKNFkHO.mjs";
+import { a as getException, c as updateException, i as exportExceptions, n as createException, o as importExceptions, r as deleteException, s as listExceptions, t as bulkCreateExceptions } from "./calendar-exception-service_ogekr1Me.mjs";
+import { env } from "cloudflare:workers";
+//#region src/lib/project-instance/calendar-schedule-integration.ts
+/**
+* Calendar-Schedule Integration — Phase 11.2
+*
+* Bridges calendar exception changes to project schedule recalculation.
+* When a calendar exception is created/updated/deleted, affected projects
+* (those using the modified calendar) must recalculate their schedules.
+*
+* DESIGN DECISIONS:
+*   - Only recalculates projects using the affected calendar_id
+*   - Only recalculates active projects (not planning/completed/archived)
+*   - Scoped by company_id (never touches other companies)
+*   - Non-blocking: if one project recalculation fails, others still proceed
+*   - Bulk-loads project IDs to avoid N+1 queries
+*/
+/**
+* Find all active projects using a specific calendar and recalculate their schedules.
+*
+* Called after calendar exception create/update/delete operations.
+*
+* @param db - D1 database connection
+* @param companyId - Company isolation
+* @param calendarId - The calendar that was modified
+* @param userId - Who triggered the change (for audit trail)
+* @returns Summary of recalculation results
+*/
+async function recalculateAffectedProjects(db, companyId, calendarId, userId) {
+	const projectIds = (await db.prepare(`SELECT id FROM projects
+     WHERE company_id = ? AND calendar_id = ? AND status = 'active'`).bind(companyId, calendarId).all()).results || [];
+	if (projectIds.length === 0) return {
+		projects_found: 0,
+		projects_recalculated: 0,
+		errors: []
+	};
+	let recalculated = 0;
+	const errors = [];
+	for (const project of projectIds) try {
+		const scheduleResult = await recalculateProjectSchedule(db, companyId, project.id, userId);
+		if (scheduleResult.success) recalculated++;
+		else errors.push(`Project ${project.id}: ${scheduleResult.error || "Unknown error"}`);
+	} catch (e) {
+		errors.push(`Project ${project.id}: ${e.message || "Unexpected error"}`);
+	}
+	return {
+		projects_found: projectIds.length,
+		projects_recalculated: recalculated,
+		errors
+	};
+}
+//#endregion
+//#region src/pages/workspace/api/calendars.ts
+/**
+* Working Calendars — REST API Endpoint
+*
+* Phase 5.1: Calendar Foundation API.
+* Phase 5.6: Calculation, Simulation, and Summary endpoints.
+* Supports GET, POST, PUT, PATCH, DELETE operations.
+* All operations require admin permissions.
+* Company-scoped — all queries are isolated by company_id.
+*
+* Platform Service (Decision #21) — generic /api/calendars namespace.
+* Follows the same pattern as /workspace/api/project-templates.ts
+*/
+var calendars_exports = /* @__PURE__ */ __exportAll({
+	DELETE: () => DELETE,
+	GET: () => GET,
+	PATCH: () => PATCH,
+	POST: () => POST,
+	PUT: () => PUT,
+	prerender: () => false
+});
+var json = (data, status = 200) => new Response(JSON.stringify(data), {
+	status,
+	headers: { "Content-Type": "application/json" }
+});
+/**
+* Validate that a calendar belongs to the given company. Returns the calendar or null.
+*/
+async function verifyCalendarOwnership(db, companyId, calendarId) {
+	return await db.prepare(`SELECT * FROM calendar_master WHERE id = ? AND company_id = ?`).bind(calendarId, companyId).first() || null;
+}
+/**
+* Validate date format (YYYY-MM-DD) for API parameter validation.
+*/
+function isValidDate(dateStr) {
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+	const [year, month, day] = dateStr.split("-").map(Number);
+	const d = new Date(Date.UTC(year, month - 1, day));
+	return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
+}
+var GET = async ({ locals, url }) => {
+	const user = locals.user;
+	if (!user) return json({ error: "Unauthorized" }, 401);
+	if (!user.company_id) return json({ error: "No workspace" }, 403);
+	if (!isOwnerOrAdmin(user.access_type || user.role)) return json({ error: "Forbidden. Admin access required." }, 403);
+	const db = env.DB;
+	const companyId = user.company_id;
+	const calcAction = url.searchParams.get("calc");
+	if (calcAction) {
+		const calId = url.searchParams.get("calendar_id");
+		if (!calId) return json({ error: "calendar_id is required for calculation." }, 400);
+		if (!await verifyCalendarOwnership(db, companyId, calId)) return json({ error: "Calendar not found." }, 404);
+		switch (calcAction) {
+			case "is_working_day": {
+				const date = url.searchParams.get("date");
+				if (!date) return json({ error: "date parameter is required." }, 400);
+				if (!isValidDate(date)) return json({ error: "Invalid date format. Use YYYY-MM-DD." }, 400);
+				const result = await isWorkingDay(db, calId, date);
+				return json(result, result.success ? 200 : 400);
+			}
+			case "next_working_day": {
+				const date = url.searchParams.get("date");
+				if (!date) return json({ error: "date parameter is required." }, 400);
+				if (!isValidDate(date)) return json({ error: "Invalid date format. Use YYYY-MM-DD." }, 400);
+				const result = await getNextWorkingDay(db, calId, date);
+				return json(result, result.success ? 200 : 400);
+			}
+			case "previous_working_day": {
+				const date = url.searchParams.get("date");
+				if (!date) return json({ error: "date parameter is required." }, 400);
+				if (!isValidDate(date)) return json({ error: "Invalid date format. Use YYYY-MM-DD." }, 400);
+				const result = await getPreviousWorkingDay(db, calId, date);
+				return json(result, result.success ? 200 : 400);
+			}
+			case "count_working_days": {
+				const startDate = url.searchParams.get("start_date");
+				const endDate = url.searchParams.get("end_date");
+				if (!startDate) return json({ error: "start_date parameter is required." }, 400);
+				if (!endDate) return json({ error: "end_date parameter is required." }, 400);
+				if (!isValidDate(startDate)) return json({ error: "Invalid start_date format. Use YYYY-MM-DD." }, 400);
+				if (!isValidDate(endDate)) return json({ error: "Invalid end_date format. Use YYYY-MM-DD." }, 400);
+				const result = await countWorkingDays(db, calId, startDate, endDate);
+				return json(result, result.success ? 200 : 400);
+			}
+			default: return json({ error: `Unknown calculation: ${calcAction}. Valid: is_working_day, next_working_day, previous_working_day, count_working_days` }, 400);
+		}
+	}
+	const summaryId = url.searchParams.get("summary");
+	if (summaryId) {
+		const calendar = await verifyCalendarOwnership(db, companyId, summaryId);
+		if (!calendar) return json({ error: "Calendar not found." }, 404);
+		const year = parseInt(url.searchParams.get("year") || (/* @__PURE__ */ new Date()).getUTCFullYear().toString(), 10);
+		const month = url.searchParams.get("month") ? parseInt(url.searchParams.get("month"), 10) : null;
+		if (isNaN(year) || year < 1900 || year > 2100) return json({ error: "Invalid year. Must be between 1900 and 2100." }, 400);
+		if (month !== null && (isNaN(month) || month < 1 || month > 12)) return json({ error: "Invalid month. Must be between 1 and 12." }, 400);
+		let dateFrom;
+		let dateTo;
+		if (month) {
+			dateFrom = `${year}-${String(month).padStart(2, "0")}-01`;
+			const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+			dateTo = `${year}-${String(month).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+		} else {
+			dateFrom = `${year}-01-01`;
+			dateTo = `${year}-12-31`;
+		}
+		const weekMap = await resolveWorkingWeek(db, summaryId);
+		const workingDaysPattern = [];
+		const WEEKDAY_LABELS = {
+			0: "Sunday",
+			1: "Monday",
+			2: "Tuesday",
+			3: "Wednesday",
+			4: "Thursday",
+			5: "Friday",
+			6: "Saturday"
+		};
+		for (let i = 0; i < 7; i++) workingDaysPattern.push({
+			weekday: i,
+			label: WEEKDAY_LABELS[i],
+			is_working: weekMap.get(i) ?? false
+		});
+		const countResult = await countWorkingDays(db, summaryId, dateFrom, dateTo);
+		const workingDaysCount = countResult.success ? countResult.data.working_days : 0;
+		const calendarDaysCount = countResult.success ? countResult.data.calendar_days : 0;
+		const nonWorkingDaysCount = countResult.success ? countResult.data.non_working_days : 0;
+		const exceptionsResult = await db.prepare(`SELECT exception_type, exception_category, COUNT(*) as count
+       FROM calendar_exceptions
+       WHERE calendar_id = ? AND (
+         (is_recurring = 0 AND exception_date >= ? AND exception_date <= ?)
+         OR is_recurring = 1
+       )
+       GROUP BY exception_type, exception_category`).bind(summaryId, dateFrom, dateTo).all();
+		let holidayCount = 0;
+		let workingDayOverrideCount = 0;
+		let halfDayCount = 0;
+		const categoryBreakdown = {};
+		for (const row of exceptionsResult.results || []) {
+			if (row.exception_type === "holiday") holidayCount += row.count;
+			else if (row.exception_type === "working_day") workingDayOverrideCount += row.count;
+			else if (row.exception_type === "half_day") halfDayCount += row.count;
+			categoryBreakdown[row.exception_category] = (categoryBreakdown[row.exception_category] || 0) + row.count;
+		}
+		const totalExceptionsRow = await db.prepare(`SELECT COUNT(*) as total FROM calendar_exceptions WHERE calendar_id = ?`).bind(summaryId).first();
+		return json({
+			success: true,
+			data: {
+				calendar: {
+					id: calendar.id,
+					calendar_code: calendar.calendar_code,
+					calendar_name: calendar.calendar_name,
+					description: calendar.description,
+					timezone: calendar.timezone,
+					is_default: calendar.is_default === 1,
+					is_active: calendar.is_active === 1,
+					created_at: calendar.created_at,
+					updated_at: calendar.updated_at
+				},
+				working_week: workingDaysPattern,
+				period: {
+					year,
+					month: month || null,
+					date_from: dateFrom,
+					date_to: dateTo
+				},
+				statistics: {
+					calendar_days: calendarDaysCount,
+					working_days: workingDaysCount,
+					non_working_days: nonWorkingDaysCount,
+					holidays: holidayCount,
+					working_day_overrides: workingDayOverrideCount,
+					half_days: halfDayCount,
+					total_exceptions: totalExceptionsRow?.total || 0
+				},
+				category_breakdown: categoryBreakdown
+			}
+		});
+	}
+	const exceptionId = url.searchParams.get("exception_id");
+	if (exceptionId) {
+		const exception = await getException(db, companyId, exceptionId);
+		if (!exception) return json({ error: "Exception not found." }, 404);
+		return json({
+			success: true,
+			data: exception
+		});
+	}
+	const exceptionsFor = url.searchParams.get("exceptions_for");
+	if (exceptionsFor || url.searchParams.get("list") === "exceptions") {
+		const options = {};
+		if (exceptionsFor) options.calendar_id = exceptionsFor;
+		const calIdParam = url.searchParams.get("calendar_id");
+		if (calIdParam) options.calendar_id = calIdParam;
+		const dateFrom = url.searchParams.get("date_from");
+		if (dateFrom) options.date_from = dateFrom;
+		const dateTo = url.searchParams.get("date_to");
+		if (dateTo) options.date_to = dateTo;
+		const excType = url.searchParams.get("exception_type");
+		if (excType) options.exception_type = excType;
+		const excCategory = url.searchParams.get("exception_category");
+		if (excCategory) options.exception_category = excCategory;
+		const recurring = url.searchParams.get("is_recurring");
+		if (recurring === "true") options.is_recurring = true;
+		else if (recurring === "false") options.is_recurring = false;
+		const excSearch = url.searchParams.get("search") || url.searchParams.get("q");
+		if (excSearch) options.search = excSearch;
+		const excSortBy = url.searchParams.get("sort_by");
+		if (excSortBy) options.sort_by = excSortBy;
+		const excSortDir = url.searchParams.get("sort_dir");
+		if (excSortDir) options.sort_dir = excSortDir;
+		const excPage = url.searchParams.get("page");
+		if (excPage) options.page = parseInt(excPage, 10);
+		const excPerPage = url.searchParams.get("per_page");
+		if (excPerPage) options.per_page = parseInt(excPerPage, 10);
+		return json({
+			success: true,
+			data: await listExceptions(db, companyId, options)
+		});
+	}
+	const calendarId = url.searchParams.get("id");
+	if (calendarId) {
+		const calendar = await getCalendar(db, companyId, calendarId);
+		if (!calendar) return json({ error: "Calendar not found." }, 404);
+		return json({
+			success: true,
+			data: calendar
+		});
+	}
+	if (url.searchParams.get("default") === "true") return json({
+		success: true,
+		data: await getDefaultCalendar(db, companyId)
+	});
+	const options = {};
+	const search = url.searchParams.get("search") || url.searchParams.get("q");
+	if (search) options.search = search;
+	const isActive = url.searchParams.get("is_active");
+	if (isActive === "true") options.is_active = true;
+	else if (isActive === "false") options.is_active = false;
+	const isDefault = url.searchParams.get("is_default");
+	if (isDefault === "true") options.is_default = true;
+	else if (isDefault === "false") options.is_default = false;
+	const sortBy = url.searchParams.get("sort_by");
+	if (sortBy) options.sort_by = sortBy;
+	const sortDir = url.searchParams.get("sort_dir");
+	if (sortDir) options.sort_dir = sortDir;
+	const page = url.searchParams.get("page");
+	if (page) options.page = parseInt(page, 10);
+	const perPage = url.searchParams.get("per_page");
+	if (perPage) options.per_page = parseInt(perPage, 10);
+	return json({
+		success: true,
+		data: await listCalendars(db, companyId, options)
+	});
+};
+var POST = async ({ locals, request }) => {
+	const user = locals.user;
+	if (!user) return json({ error: "Unauthorized" }, 401);
+	if (!user.company_id) return json({ error: "No workspace" }, 403);
+	if (!isOwnerOrAdmin(user.access_type || user.role)) return json({ error: "Forbidden. Admin access required." }, 403);
+	const db = env.DB;
+	const companyId = user.company_id;
+	const ip = getClientIp(request);
+	let body;
+	try {
+		body = await request.json();
+	} catch {
+		return json({ error: "Invalid JSON body." }, 400);
+	}
+	const { action } = body;
+	if (action) {
+		const calendarId = body.calendar_id || body.id;
+		if (!calendarId) return json({ error: "calendar_id is required." }, 400);
+		switch (action) {
+			case "archive": {
+				const result = await archiveCalendar(db, companyId, calendarId, user.id, user.email, ip);
+				return json(result, result.success ? 200 : 400);
+			}
+			case "restore": {
+				const result = await restoreCalendar(db, companyId, calendarId, user.id, user.email, ip);
+				return json(result, result.success ? 200 : 400);
+			}
+			case "activate": {
+				const result = await activateCalendar(db, companyId, calendarId, user.id, user.email, ip);
+				return json(result, result.success ? 200 : 400);
+			}
+			case "deactivate": {
+				const result = await deactivateCalendar(db, companyId, calendarId, user.id, user.email, ip);
+				return json(result, result.success ? 200 : 400);
+			}
+			case "set_default": {
+				const result = await setDefaultCalendar(db, companyId, calendarId, user.id, user.email, ip);
+				return json(result, result.success ? 200 : 400);
+			}
+			case "update_working_week": {
+				if (!body.working_days || !Array.isArray(body.working_days)) return json({ error: "working_days array is required." }, 400);
+				const result = await updateWorkingWeek(db, companyId, calendarId, body.working_days, user.id, user.email, ip);
+				return json(result, result.success ? 200 : 400);
+			}
+			case "create_exception": {
+				const result = await createException(db, companyId, {
+					calendar_id: calendarId,
+					exception_date: body.exception_date,
+					exception_type: body.exception_type,
+					exception_category: body.exception_category,
+					name: body.name,
+					description: body.description,
+					is_recurring: body.is_recurring,
+					recurrence_type: body.recurrence_type
+				}, user.id, user.email, ip);
+				if (result.success) try {
+					await recalculateAffectedProjects(db, companyId, calendarId, user.id);
+				} catch (e) {
+					console.error(`[Calendar] Schedule recalculation after exception create failed: ${e.message}`);
+				}
+				return json(result, result.success ? 201 : 400);
+			}
+			case "update_exception": {
+				const excId = body.exception_id;
+				if (!excId) return json({ error: "exception_id is required." }, 400);
+				const input = {};
+				if (body.exception_date !== void 0) input.exception_date = body.exception_date;
+				if (body.exception_type !== void 0) input.exception_type = body.exception_type;
+				if (body.exception_category !== void 0) input.exception_category = body.exception_category;
+				if (body.name !== void 0) input.name = body.name;
+				if (body.description !== void 0) input.description = body.description;
+				if (body.is_recurring !== void 0) input.is_recurring = body.is_recurring;
+				if (body.recurrence_type !== void 0) input.recurrence_type = body.recurrence_type;
+				const result = await updateException(db, companyId, excId, input, user.id, user.email, ip);
+				if (result.success) try {
+					await recalculateAffectedProjects(db, companyId, calendarId, user.id);
+				} catch (e) {
+					console.error(`[Calendar] Schedule recalculation after exception update failed: ${e.message}`);
+				}
+				return json(result, result.success ? 200 : 400);
+			}
+			case "delete_exception": {
+				const excId = body.exception_id;
+				if (!excId) return json({ error: "exception_id is required." }, 400);
+				const result = await deleteException(db, companyId, excId, user.id, user.email, ip);
+				if (result.success) try {
+					await recalculateAffectedProjects(db, companyId, calendarId, user.id);
+				} catch (e) {
+					console.error(`[Calendar] Schedule recalculation after exception delete failed: ${e.message}`);
+				}
+				return json(result, result.success ? 200 : 400);
+			}
+			case "bulk_create_exceptions": {
+				if (!body.exceptions || !Array.isArray(body.exceptions)) return json({ error: "exceptions array is required." }, 400);
+				const result = await bulkCreateExceptions(db, companyId, {
+					calendar_id: calendarId,
+					exceptions: body.exceptions
+				}, user.id, user.email, ip);
+				if (result.success && result.data && result.data.created > 0) try {
+					await recalculateAffectedProjects(db, companyId, calendarId, user.id);
+				} catch (e) {
+					console.error(`[Calendar] Schedule recalculation after bulk exception create failed: ${e.message}`);
+				}
+				return json(result, result.success ? 201 : 400);
+			}
+			case "export_exceptions": {
+				const options = {};
+				if (body.date_from) options.date_from = body.date_from;
+				if (body.date_to) options.date_to = body.date_to;
+				const result = await exportExceptions(db, companyId, calendarId, user.id, user.email, options, ip);
+				return json(result, result.success ? 200 : 400);
+			}
+			case "import_exceptions": {
+				if (!body.data || !Array.isArray(body.data)) return json({ error: "data array is required." }, 400);
+				const result = await importExceptions(db, companyId, calendarId, body.data, user.id, user.email, ip);
+				return json(result, result.success ? 201 : 400);
+			}
+			case "add_working_days": {
+				if (!await verifyCalendarOwnership(db, companyId, calendarId)) return json({ error: "Calendar not found." }, 404);
+				const startDate = body.start_date;
+				if (!startDate) return json({ error: "start_date is required." }, 400);
+				if (!isValidDate(startDate)) return json({ error: "Invalid start_date format. Use YYYY-MM-DD." }, 400);
+				const days = body.days;
+				if (days === void 0 || days === null) return json({ error: "days is required." }, 400);
+				if (!Number.isInteger(days) || days < 0) return json({ error: "days must be a non-negative integer." }, 400);
+				const result = await addWorkingDays(db, calendarId, startDate, days);
+				return json(result, result.success ? 200 : 400);
+			}
+			case "subtract_working_days": {
+				if (!await verifyCalendarOwnership(db, companyId, calendarId)) return json({ error: "Calendar not found." }, 404);
+				const startDate = body.start_date;
+				if (!startDate) return json({ error: "start_date is required." }, 400);
+				if (!isValidDate(startDate)) return json({ error: "Invalid start_date format. Use YYYY-MM-DD." }, 400);
+				const days = body.days;
+				if (days === void 0 || days === null) return json({ error: "days is required." }, 400);
+				if (!Number.isInteger(days) || days < 0) return json({ error: "days must be a non-negative integer." }, 400);
+				const result = await subtractWorkingDays(db, calendarId, startDate, days);
+				return json(result, result.success ? 200 : 400);
+			}
+			case "simulate": {
+				const calOwner = await verifyCalendarOwnership(db, companyId, calendarId);
+				if (!calOwner) return json({ error: "Calendar not found." }, 404);
+				const operations = body.operations;
+				if (!operations || !Array.isArray(operations) || operations.length === 0) return json({ error: "operations array is required (non-empty)." }, 400);
+				if (operations.length > 20) return json({ error: "Maximum 20 operations per simulation request." }, 400);
+				const results = [];
+				for (const op of operations) {
+					const opType = op.type || op.operation;
+					if (!opType) {
+						results.push({
+							operation: "unknown",
+							input: op,
+							result: null,
+							success: false,
+							error: "operation type is required."
+						});
+						continue;
+					}
+					switch (opType) {
+						case "is_working_day": {
+							if (!op.date || !isValidDate(op.date)) {
+								results.push({
+									operation: opType,
+									input: op,
+									result: null,
+									success: false,
+									error: "Invalid or missing date."
+								});
+								break;
+							}
+							const r = await isWorkingDay(db, calendarId, op.date);
+							results.push({
+								operation: opType,
+								input: { date: op.date },
+								result: r.data || null,
+								success: r.success,
+								error: r.error
+							});
+							break;
+						}
+						case "next_working_day": {
+							if (!op.date || !isValidDate(op.date)) {
+								results.push({
+									operation: opType,
+									input: op,
+									result: null,
+									success: false,
+									error: "Invalid or missing date."
+								});
+								break;
+							}
+							const r = await getNextWorkingDay(db, calendarId, op.date);
+							results.push({
+								operation: opType,
+								input: { date: op.date },
+								result: r.success ? r.data : null,
+								success: r.success,
+								error: r.error
+							});
+							break;
+						}
+						case "previous_working_day": {
+							if (!op.date || !isValidDate(op.date)) {
+								results.push({
+									operation: opType,
+									input: op,
+									result: null,
+									success: false,
+									error: "Invalid or missing date."
+								});
+								break;
+							}
+							const r = await getPreviousWorkingDay(db, calendarId, op.date);
+							results.push({
+								operation: opType,
+								input: { date: op.date },
+								result: r.success ? r.data : null,
+								success: r.success,
+								error: r.error
+							});
+							break;
+						}
+						case "add_working_days": {
+							if (!op.start_date || !isValidDate(op.start_date)) {
+								results.push({
+									operation: opType,
+									input: op,
+									result: null,
+									success: false,
+									error: "Invalid or missing start_date."
+								});
+								break;
+							}
+							if (!Number.isInteger(op.days) || op.days < 0) {
+								results.push({
+									operation: opType,
+									input: op,
+									result: null,
+									success: false,
+									error: "days must be a non-negative integer."
+								});
+								break;
+							}
+							const r = await addWorkingDays(db, calendarId, op.start_date, op.days);
+							results.push({
+								operation: opType,
+								input: {
+									start_date: op.start_date,
+									days: op.days
+								},
+								result: r.data || null,
+								success: r.success,
+								error: r.error
+							});
+							break;
+						}
+						case "subtract_working_days": {
+							if (!op.start_date || !isValidDate(op.start_date)) {
+								results.push({
+									operation: opType,
+									input: op,
+									result: null,
+									success: false,
+									error: "Invalid or missing start_date."
+								});
+								break;
+							}
+							if (!Number.isInteger(op.days) || op.days < 0) {
+								results.push({
+									operation: opType,
+									input: op,
+									result: null,
+									success: false,
+									error: "days must be a non-negative integer."
+								});
+								break;
+							}
+							const r = await subtractWorkingDays(db, calendarId, op.start_date, op.days);
+							results.push({
+								operation: opType,
+								input: {
+									start_date: op.start_date,
+									days: op.days
+								},
+								result: r.data || null,
+								success: r.success,
+								error: r.error
+							});
+							break;
+						}
+						case "count_working_days": {
+							if (!op.start_date || !isValidDate(op.start_date)) {
+								results.push({
+									operation: opType,
+									input: op,
+									result: null,
+									success: false,
+									error: "Invalid or missing start_date."
+								});
+								break;
+							}
+							if (!op.end_date || !isValidDate(op.end_date)) {
+								results.push({
+									operation: opType,
+									input: op,
+									result: null,
+									success: false,
+									error: "Invalid or missing end_date."
+								});
+								break;
+							}
+							const r = await countWorkingDays(db, calendarId, op.start_date, op.end_date);
+							results.push({
+								operation: opType,
+								input: {
+									start_date: op.start_date,
+									end_date: op.end_date
+								},
+								result: r.data || null,
+								success: r.success,
+								error: r.error
+							});
+							break;
+						}
+						default: results.push({
+							operation: opType,
+							input: op,
+							result: null,
+							success: false,
+							error: `Unknown operation: ${opType}. Valid: is_working_day, next_working_day, previous_working_day, add_working_days, subtract_working_days, count_working_days`
+						});
+					}
+				}
+				return json({
+					success: true,
+					data: {
+						calendar_id: calendarId,
+						calendar_name: calOwner.calendar_name,
+						operations_count: operations.length,
+						results
+					}
+				});
+			}
+			default: return json({ error: `Unknown action: ${action}` }, 400);
+		}
+	}
+	const result = await createCalendar(db, companyId, {
+		calendar_code: body.calendar_code,
+		calendar_name: body.calendar_name,
+		description: body.description,
+		timezone: body.timezone,
+		is_default: body.is_default,
+		working_days: body.working_days
+	}, user.id, user.email, ip);
+	return json(result, result.success ? 201 : 400);
+};
+var PUT = async ({ locals, request }) => {
+	const user = locals.user;
+	if (!user) return json({ error: "Unauthorized" }, 401);
+	if (!user.company_id) return json({ error: "No workspace" }, 403);
+	if (!isOwnerOrAdmin(user.access_type || user.role)) return json({ error: "Forbidden. Admin access required." }, 403);
+	const db = env.DB;
+	const companyId = user.company_id;
+	const ip = getClientIp(request);
+	let body;
+	try {
+		body = await request.json();
+	} catch {
+		return json({ error: "Invalid JSON body." }, 400);
+	}
+	const calendarId = body.id || body.calendar_id;
+	if (!calendarId) return json({ error: "id is required." }, 400);
+	const result = await updateCalendar(db, companyId, calendarId, {
+		calendar_code: body.calendar_code,
+		calendar_name: body.calendar_name,
+		description: body.description,
+		timezone: body.timezone,
+		is_default: body.is_default,
+		working_days: body.working_days
+	}, user.id, user.email, ip);
+	return json(result, result.success ? 200 : 400);
+};
+var PATCH = async ({ locals, request }) => {
+	const user = locals.user;
+	if (!user) return json({ error: "Unauthorized" }, 401);
+	if (!user.company_id) return json({ error: "No workspace" }, 403);
+	if (!isOwnerOrAdmin(user.access_type || user.role)) return json({ error: "Forbidden. Admin access required." }, 403);
+	const db = env.DB;
+	const companyId = user.company_id;
+	const ip = getClientIp(request);
+	let body;
+	try {
+		body = await request.json();
+	} catch {
+		return json({ error: "Invalid JSON body." }, 400);
+	}
+	const calendarId = body.id || body.calendar_id;
+	if (!calendarId) return json({ error: "id is required." }, 400);
+	const input = {};
+	if (body.calendar_code !== void 0) input.calendar_code = body.calendar_code;
+	if (body.calendar_name !== void 0) input.calendar_name = body.calendar_name;
+	if (body.description !== void 0) input.description = body.description;
+	if (body.timezone !== void 0) input.timezone = body.timezone;
+	if (body.is_default !== void 0) input.is_default = body.is_default;
+	if (body.working_days !== void 0) input.working_days = body.working_days;
+	const result = await updateCalendar(db, companyId, calendarId, input, user.id, user.email, ip);
+	return json(result, result.success ? 200 : 400);
+};
+var DELETE = async ({ locals, request, url }) => {
+	const user = locals.user;
+	if (!user) return json({ error: "Unauthorized" }, 401);
+	if (!user.company_id) return json({ error: "No workspace" }, 403);
+	if (!isOwnerOrAdmin(user.access_type || user.role)) return json({ error: "Forbidden. Admin access required." }, 403);
+	const db = env.DB;
+	const companyId = user.company_id;
+	const ip = getClientIp(request);
+	let calendarId = url.searchParams.get("id");
+	if (!calendarId) try {
+		const body = await request.json();
+		calendarId = body.id || body.calendar_id;
+	} catch {}
+	if (!calendarId) return json({ error: "id is required." }, 400);
+	const result = await archiveCalendar(db, companyId, calendarId, user.id, user.email, ip);
+	return json(result, result.success ? 200 : 400);
+};
+//#endregion
+//#region \0virtual:astro:page:src/pages/workspace/api/calendars@_@ts
+var page = () => calendars_exports;
+//#endregion
+export { page };

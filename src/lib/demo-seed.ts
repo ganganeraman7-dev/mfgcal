@@ -432,8 +432,8 @@ export async function seedDemoData(db: D1Database): Promise<{ success: boolean; 
     { type: 'rfq_overdue', title: 'RFQ Overdue', message: `${rfqs[rfqs.length - 5]?.rfq_number || 'RFQ'} is overdue by 2 days`, link: `/workspace/rfqs/${rfqIds[rfqIds.length - 5]}/` },
     { type: 'rfq_won', title: 'RFQ Won!', message: 'Tata Auto Components order confirmed — ₹4.2L', link: `/workspace/rfqs/${rfqIds[0]}/` },
     { type: 'rfq_due', title: 'RFQ Due This Week', message: `${rfqs[rfqs.length - 8]?.rfq_number || 'RFQ'} due in 3 days`, link: `/workspace/rfqs/${rfqIds[rfqIds.length - 8]}/` },
-  ].map((n, i) => db.prepare('INSERT INTO notifications (id, user_id, rfq_id, type, title, message, link, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(`notif-${String(i + 1).padStart(3, '0')}`, DEMO_USER.id, rfqIds[Math.max(0, rfqIds.length - (i + 1) * 5)], n.type, n.title, n.message, n.link, 0, `2026-06-${String(13 - i).padStart(2, '0')} 10:00:00`));
+  ].map((n, i) => db.prepare('INSERT INTO notifications (id, company_id, user_id, rfq_id, type, title, message, link, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(`notif-${String(i + 1).padStart(3, '0')}`, DEMO_USER.company_id, DEMO_USER.id, rfqIds[Math.max(0, rfqIds.length - (i + 1) * 5)], n.type, n.title, n.message, n.link, 0, `2026-06-${String(13 - i).padStart(2, '0')} 10:00:00`));
   await db.batch(notifStmts);
 
   // Saved calculations

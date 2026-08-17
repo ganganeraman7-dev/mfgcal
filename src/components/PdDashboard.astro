@@ -7,6 +7,11 @@ import type { TemplateStep } from '../lib/workflow/template-service';
 import { getParallelDeptKpis } from '../lib/kpi/profile-queries';
 import WorkQueue from './WorkQueue.astro';
 import PersonalNotifications from './PersonalNotifications.astro';
+import MyWorkWidget from './MyWorkWidget.astro';
+import { WorkQueueEngine } from '../lib/work-queue/work-queue-engine';
+import { rfqProvider } from '../lib/work-queue/providers/rfq-provider';
+import { projectProvider } from '../lib/work-queue/providers/project-provider';
+import { resolveAccessType } from '../lib/rbac';
 
 interface Props { user: any; db: any; templateSteps?: TemplateStep[]; }
 const { user, db, templateSteps: parentSteps } = Astro.props;
@@ -89,6 +94,22 @@ const quickActions = [
   { label: 'View Queue', href: '/workspace/queue/', icon: '📋' },
   { label: 'Search', href: '/workspace/search/', icon: '🔍' },
 ];
+
+// My Work Widget — Phase 10.5 integration (consumes engine, NOT direct DB queries)
+let myWorkItems: any[] = [];
+let myWorkSummary: any = null;
+try {
+  const engine = new WorkQueueEngine();
+  engine.registerProvider(rfqProvider);
+  engine.registerProvider(projectProvider);
+  const accessType = resolveAccessType(user);
+  const result = await engine.execute(
+    { scope: 'user', company_id: user.company_id, user_id: user.id, department_id: user.department || undefined, access_type: accessType, db },
+    { per_page: 5, sort: 'urgency' }
+  );
+  myWorkItems = result.items;
+  myWorkSummary = result.summary;
+} catch (e) { /* graceful degradation — widget shows empty state */ }
 ---
 
 <div class="space-y-6">
@@ -103,6 +124,8 @@ const quickActions = [
   </div>
 
   <!-- Section 2: Work Queue -->
+  <!-- My Work Widget — Phase 10.5 -->
+  <MyWorkWidget items={myWorkItems} summary={myWorkSummary} />
   <WorkQueue items={workQueue?.results||[]} role="product_development" today={today} waitingItems={waitingWithLabels} showValue={false} />
 
   <!-- Section 3: Two-column grid -->
