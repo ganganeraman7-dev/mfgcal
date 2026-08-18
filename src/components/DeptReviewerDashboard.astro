@@ -1,25 +1,17 @@
 ---
-import { SQL, DATE_NOW_IST, todayIST } from '../lib/rfq-filters';
-import WorkQueue from './WorkQueue.astro';
+import { DATE_NOW_IST } from '../lib/rfq-filters';
 import PersonalNotifications from './PersonalNotifications.astro';
 import MyWorkWidget from './MyWorkWidget.astro';
 import { WorkQueueEngine } from '../lib/work-queue/work-queue-engine';
 import { rfqProvider } from '../lib/work-queue/providers/rfq-provider';
 import { projectProvider } from '../lib/work-queue/providers/project-provider';
 import { resolveAccessType } from '../lib/rbac';
-import { loadWorkQueue } from '../lib/work-queue';
 
 interface Props { user: any; db: any; deptType: string; }
 const { user, db, deptType } = Astro.props;
-const today = todayIST();
 
 const DEPT_LABELS: Record<string,string> = { manufacturing_engineering:'Manufacturing Engineering', tool_engineering:'Tool Engineering', material:'Material', sourcing:'Sourcing' };
 const deptLabel = DEPT_LABELS[deptType] || deptType.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-
-// Load queue items via the shared loadWorkQueue service — the SAME function
-// that the My Queue page (/workspace/queue/) uses. This guarantees KPI counts
-// and queue items are always consistent between Dashboard and My Queue.
-const queueItems = await loadWorkQueue(db, { ...user, access_type: deptType });
 
 // KPIs — must match exactly the same definitions used by the My Tasks page
 // to prevent any count discrepancies between Dashboard and My Tasks.
@@ -40,7 +32,6 @@ console.info('[DeptReviewerDashboard] Tasks loaded', JSON.stringify({
   inProgress: inProgress?.c || 0,
   completed: completed?.c || 0,
   overdue: overdue?.c || 0,
-  queueItems: queueItems.length,
 }));
 
 // Recent Activity
@@ -96,10 +87,9 @@ try {
     </a>
   </div>
 
-  <!-- Work Queue -->
+  <!-- My Work -->
   <!-- My Work Widget — Phase 10.5 -->
   <MyWorkWidget items={myWorkItems} summary={myWorkSummary} />
-  <WorkQueue items={queueItems} role={deptType} today={today} />
 
   <!-- Recent Activity -->
   <div class="bg-surface-card border border-border rounded-xl">

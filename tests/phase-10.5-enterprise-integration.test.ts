@@ -126,15 +126,13 @@ describe('Phase 10.5 — Dashboard Widget Integration', () => {
       expect(dashboard).toContain('<MyWorkWidget items={myWorkItems} summary={myWorkSummary}');
     });
 
-    it('still renders WorkQueue (existing, not replaced)', () => {
-      expect(dashboard).toContain('<WorkQueue');
-      expect(dashboard).toContain("role=\"business_development\"");
+    it('no longer renders WorkQueue (duplicate eliminated)', () => {
+      expect(dashboard).not.toContain('<WorkQueue');
     });
 
-    it('MyWorkWidget appears BEFORE WorkQueue', () => {
+    it('MyWorkWidget is the sole work summary widget', () => {
       const widgetPos = dashboard.indexOf('<MyWorkWidget');
-      const queuePos = dashboard.indexOf('<WorkQueue');
-      expect(widgetPos).toBeLessThan(queuePos);
+      expect(widgetPos).toBeGreaterThan(-1);
     });
 
     it('loads engine data with try/catch for graceful degradation', () => {
@@ -150,16 +148,13 @@ describe('Phase 10.5 — Dashboard Widget Integration', () => {
       expect(dashboard).toContain("import MyWorkWidget from './MyWorkWidget.astro'");
     });
 
-    it('renders MyWorkWidget before WorkQueue', () => {
+    it('renders MyWorkWidget as sole work summary', () => {
       const widgetPos = dashboard.indexOf('<MyWorkWidget');
-      const queuePos = dashboard.indexOf('<WorkQueue');
       expect(widgetPos).toBeGreaterThan(-1);
-      expect(widgetPos).toBeLessThan(queuePos);
     });
 
-    it('still renders existing WorkQueue', () => {
-      expect(dashboard).toContain('<WorkQueue');
-      expect(dashboard).toContain("role=\"product_development\"");
+    it('no longer renders WorkQueue (duplicate eliminated)', () => {
+      expect(dashboard).not.toContain('<WorkQueue');
     });
   });
 
@@ -170,16 +165,13 @@ describe('Phase 10.5 — Dashboard Widget Integration', () => {
       expect(dashboard).toContain("import MyWorkWidget from './MyWorkWidget.astro'");
     });
 
-    it('renders MyWorkWidget before WorkQueue', () => {
+    it('renders MyWorkWidget as sole work summary', () => {
       const widgetPos = dashboard.indexOf('<MyWorkWidget');
-      const queuePos = dashboard.indexOf('<WorkQueue');
       expect(widgetPos).toBeGreaterThan(-1);
-      expect(widgetPos).toBeLessThan(queuePos);
     });
 
-    it('still renders existing WorkQueue', () => {
-      expect(dashboard).toContain('<WorkQueue');
-      expect(dashboard).toContain("role=\"management\"");
+    it('no longer renders WorkQueue (duplicate eliminated)', () => {
+      expect(dashboard).not.toContain('<WorkQueue');
     });
   });
 
@@ -190,16 +182,13 @@ describe('Phase 10.5 — Dashboard Widget Integration', () => {
       expect(dashboard).toContain("import MyWorkWidget from './MyWorkWidget.astro'");
     });
 
-    it('renders MyWorkWidget before WorkQueue', () => {
+    it('renders MyWorkWidget as sole work summary', () => {
       const widgetPos = dashboard.indexOf('<MyWorkWidget');
-      const queuePos = dashboard.indexOf('<WorkQueue');
       expect(widgetPos).toBeGreaterThan(-1);
-      expect(widgetPos).toBeLessThan(queuePos);
     });
 
-    it('still renders existing WorkQueue', () => {
-      expect(dashboard).toContain('<WorkQueue');
-      expect(dashboard).toContain('role={deptType}');
+    it('no longer renders WorkQueue (duplicate eliminated)', () => {
+      expect(dashboard).not.toContain('<WorkQueue');
     });
   });
 
@@ -210,16 +199,13 @@ describe('Phase 10.5 — Dashboard Widget Integration', () => {
       expect(dashboard).toContain("import MyWorkWidget from './MyWorkWidget.astro'");
     });
 
-    it('renders MyWorkWidget before WorkQueue', () => {
+    it('renders MyWorkWidget as sole work summary', () => {
       const widgetPos = dashboard.indexOf('<MyWorkWidget');
-      const queuePos = dashboard.indexOf('<WorkQueue');
       expect(widgetPos).toBeGreaterThan(-1);
-      expect(widgetPos).toBeLessThan(queuePos);
     });
 
-    it('still renders existing WorkQueue', () => {
-      expect(dashboard).toContain('<WorkQueue');
-      expect(dashboard).toContain("role=\"customer_pricing\"");
+    it('no longer renders WorkQueue (duplicate eliminated)', () => {
+      expect(dashboard).not.toContain('<WorkQueue');
     });
   });
 });
@@ -579,8 +565,11 @@ describe('Phase 10.5 — Regression Verification', () => {
       expect(file).not.toContain('UnifiedWorkItem');
     });
 
-    it('WorkQueue.astro component still exists', () => {
-      expect(fileExists('src/components/WorkQueue.astro')).toBe(true);
+    it('WorkQueue.astro dashboard widget removed (duplicate eliminated)', () => {
+      // WorkQueue.astro was deliberately deleted — it was a redundant dashboard
+      // presentation of the same RFQ data already shown by MyWorkWidget.
+      // The underlying queue infrastructure remains intact.
+      expect(fileExists('src/components/WorkQueue.astro')).toBe(false);
     });
 
     it('/workspace/queue/ page still exists', () => {
@@ -788,11 +777,11 @@ describe('Phase 10.5 — Navigation & Backward Compatibility', () => {
       expect(queueApi).toContain('loadWorkQueue');
     });
 
-    it('WorkQueue.astro is NOT deleted', () => {
-      expect(fileExists('src/components/WorkQueue.astro')).toBe(true);
+    it('WorkQueue.astro dashboard widget is removed (duplicate eliminated)', () => {
+      expect(fileExists('src/components/WorkQueue.astro')).toBe(false);
     });
 
-    it('All dashboards still render WorkQueue (not removed)', () => {
+    it('All dashboards no longer render WorkQueue (duplicate eliminated)', () => {
       const files = [
         'src/components/BdDashboard.astro',
         'src/components/PdDashboard.astro',
@@ -802,7 +791,9 @@ describe('Phase 10.5 — Navigation & Backward Compatibility', () => {
       ];
       for (const f of files) {
         const content = readFile(f);
-        expect(content).toContain('<WorkQueue');
+        expect(content).not.toContain('<WorkQueue');
+        // MyWorkWidget remains as the sole work summary widget
+        expect(content).toContain('<MyWorkWidget');
       }
     });
   });

@@ -50,19 +50,19 @@ if (Astro.request.method === 'POST') {
   const customer_part_number = form.get('customer_part_number')?.toString().trim() || null;
   const industry = form.get('industry')?.toString().trim() || null;
   const rfq_type = form.get('rfq_type')?.toString() || 'single_part';
-  const manufacturing_process = form.get('manufacturing_process')?.toString() || 'press_parts';
+  const manufacturing_process = 'press_parts'; // Database default; not collected on creation form
   const rfq_source = form.get('rfq_source')?.toString() || null;
   const project_id = form.get('project_id')?.toString() || null;
   const part_name = form.get('part_name')?.toString().trim() || null;
-  const quantity = parseInt(form.get('quantity')?.toString() || '0') || null;
-  const quantity_unit = form.get('quantity_unit')?.toString() || 'pieces';
+  const quantity = null; // Not collected on creation form; set in Program Information later
+  const quantity_unit = null; // Not collected on creation form; set in Program Information later
 
   const priority = form.get('priority')?.toString() || 'medium';
-  const status = form.get('status')?.toString() || 'new';
+  const status = 'new'; // Always starts at initial workflow state; not user-selectable on creation
   const currency_code = form.get('currency_code')?.toString() || 'INR';
 
-  const material = rfq_type === 'single_part' ? (form.get('material')?.toString().trim() || null) : null;
-  const thickness = rfq_type === 'single_part' ? (parseFloat(form.get('thickness')?.toString() || '0') || null) : null;
+  const material = null; // Not collected on creation form; set in Program Information later
+  const thickness = null; // Not collected on creation form; set in Program Information later
   const product_category = form.get('product_category')?.toString().trim() || null;
   const product_number = form.get('product_number')?.toString().trim() || null;
   const rfq_received_date = form.get('rfq_received_date')?.toString() || null;
@@ -413,19 +413,6 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
               </select>
             </div>
             <div>
-              <label for="manufacturing_process" class={labelClass}>Manufacturing Process *</label>
-              <select id="manufacturing_process" name="manufacturing_process" required class={inputClass}>
-                <option value="press_parts">Press Parts / Sheet Metal</option>
-                <option value="injection_molding">Injection Molding</option>
-                <option value="machining">Machining</option>
-                <option value="fabrication">Fabrication</option>
-                <option value="casting">Casting</option>
-                <option value="tool_manufacturing">Tool Manufacturing</option>
-                <option value="assembly">Assembly</option>
-                <option value="other">Other</option>
-              </select>
-            </div>
-            <div>
               <label class={labelClass}>Internal RFQ Number</label>
               <div class="px-3 py-2.5 bg-surface border border-border rounded-lg text-sm text-text-muted italic">Auto-generated on save (RFQ-YYYY-MM-XXXX)</div>
             </div>
@@ -433,6 +420,8 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
               <label for="internal_rfq_reference" class={labelClass}>Internal RFQ Reference</label>
               <input type="text" id="internal_rfq_reference" name="internal_rfq_reference" class={inputClass} placeholder="SMAE/RFQ/2027/052" />
             </div>
+          </div>
+          <div class="grid sm:grid-cols-3 gap-4">
             <div>
               <label for="rfq_source" class={labelClass}>RFQ Source</label>
               <select id="rfq_source" name="rfq_source" class={inputClass}>
@@ -445,8 +434,6 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
                 <option value="other">Other</option>
               </select>
             </div>
-          </div>
-          <div class="grid sm:grid-cols-3 gap-4">
             <div>
               <label for="priority" class={labelClass}>Priority</label>
               <select id="priority" name="priority" class={inputClass}>
@@ -454,21 +441,6 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
                 <option value="medium" selected>Medium</option>
                 <option value="high">High</option>
                 <option value="critical">Critical</option>
-              </select>
-            </div>
-            <div>
-              <label for="status" class={labelClass}>Status</label>
-              <select id="status" name="status" class={inputClass}>
-                <option value="new" selected>RFQ Creation</option>
-                <option value="reviewing">Product Development</option>
-                <option value="parallel_review">Department Review</option>
-                <option value="consolidation">Consolidation</option>
-                <option value="costing">Customer Pricing</option>
-                <option value="management_review">Management Review</option>
-                <option value="quote_ready">Quote Ready</option>
-                <option value="quote_sent">Quote Sent</option>
-                <option value="won">Won</option>
-                <option value="lost">Lost</option>
               </select>
             </div>
             <div>
@@ -563,46 +535,6 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
             <div>
               <label for="part_name" class={labelClass}><span id="part_name_label">Part Name</span></label>
               <input type="text" id="part_name" name="part_name" class={inputClass} placeholder="Bracket Assembly" />
-            </div>
-          </div>
-          <!-- Single Part only: Material, Thickness, Quantity -->
-          <div id="single-part-fields" class="grid sm:grid-cols-3 gap-4">
-            <div>
-              <label for="material" class={labelClass}>Material</label>
-              <input type="text" id="material" name="material" class={inputClass} placeholder="SS304" />
-            </div>
-            <div>
-              <label for="thickness" class={labelClass}>Thickness (mm)</label>
-              <input type="number" id="thickness" name="thickness" step="0.01" min="0" class={inputClass} placeholder="1.5" />
-            </div>
-            <div>
-              <label for="quantity" class={labelClass}>Quantity</label>
-              <div class="flex gap-2">
-                <input type="number" id="quantity" name="quantity" min="1" class={`${inputClass} flex-1`} placeholder="1000" />
-                <select id="quantity_unit" name="quantity_unit" class="w-24 px-2 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
-                  <option value="pieces" selected>Pcs</option>
-                  <option value="sets">Sets</option>
-                  <option value="pairs">Pairs</option>
-                  <option value="kg">Kg</option>
-                  <option value="tons">Tons</option>
-                </select>
-              </div>
-            </div>
-          </div>
-          <!-- Assembly only: Quantity (no material/thickness at top level) -->
-          <div id="assembly-quantity-field" class="hidden grid sm:grid-cols-3 gap-4">
-            <div>
-              <label class={labelClass}>Quantity</label>
-              <div class="flex gap-2">
-                <input type="number" id="assembly_quantity" min="1" class={`${inputClass} flex-1`} placeholder="1000" />
-                <select id="assembly_quantity_unit" class="w-24 px-2 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
-                  <option value="pieces" selected>Pcs</option>
-                  <option value="sets">Sets</option>
-                  <option value="pairs">Pairs</option>
-                  <option value="kg">Kg</option>
-                  <option value="tons">Tons</option>
-                </select>
-              </div>
             </div>
           </div>
         </div>
@@ -826,36 +758,17 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
 <script>
   // --- RFQ Type toggle ---
   const rfqType = document.getElementById('rfq_type') as HTMLSelectElement;
-  const singlePartFields = document.getElementById('single-part-fields')!;
-  const assemblyQtyField = document.getElementById('assembly-quantity-field')!;
   const childPartsSection = document.getElementById('child-parts-section')!;
   const partNameLabel = document.getElementById('part_name_label')!;
 
   function toggleRfqType() {
     const isAssembly = rfqType.value === 'assembly';
-    singlePartFields.classList.toggle('hidden', isAssembly);
-    assemblyQtyField.classList.toggle('hidden', !isAssembly);
     childPartsSection.classList.toggle('hidden', !isAssembly);
     partNameLabel.textContent = isAssembly ? 'Assembly Name' : 'Part Name';
     if (isAssembly) childPartsSection.setAttribute('open', '');
-    // Sync quantity fields
-    if (isAssembly) {
-      const q = document.getElementById('quantity') as HTMLInputElement;
-      const u = document.getElementById('quantity_unit') as HTMLSelectElement;
-      (document.getElementById('assembly_quantity') as HTMLInputElement).value = q.value;
-      (document.getElementById('assembly_quantity_unit') as HTMLSelectElement).value = u.value;
-    }
   }
   rfqType.addEventListener('change', toggleRfqType);
   toggleRfqType();
-
-  // Sync assembly quantity back to hidden fields
-  document.getElementById('assembly_quantity')!.addEventListener('input', (e) => {
-    (document.getElementById('quantity') as HTMLInputElement).value = (e.target as HTMLInputElement).value;
-  });
-  document.getElementById('assembly_quantity_unit')!.addEventListener('change', (e) => {
-    (document.getElementById('quantity_unit') as HTMLSelectElement).value = (e.target as HTMLSelectElement).value;
-  });
 
   // --- Child Parts ---
   const childPartsList = document.getElementById('child-parts-list')!;

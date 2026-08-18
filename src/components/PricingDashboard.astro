@@ -1,7 +1,6 @@
 ---
 import { SQL, DATE_NOW_IST, todayIST } from '../lib/rfq-filters';
 import { formatCompactCurrency } from '../lib/currency';
-import WorkQueue from './WorkQueue.astro';
 import PersonalNotifications from './PersonalNotifications.astro';
 import MyWorkWidget from './MyWorkWidget.astro';
 import { WorkQueueEngine } from '../lib/work-queue/work-queue-engine';
@@ -47,21 +46,6 @@ const kpis = {
   overdue: overdue?.c || 0,
   pipelineVal: pipelineVal?.v || 0,
 };
-
-// Section 2 — Work Queue
-const workQueue = await db.prepare(`
-  SELECT r.id, r.rfq_number, r.part_name, r.status, r.priority, r.quote_submission_due_date, r.estimated_value, r.updated_at, c.company_name as customer_name
-  FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id
-  WHERE r.company_id = ? AND r.status IN ('costing','quote_ready')
-  ORDER BY
-    CASE WHEN r.quote_submission_due_date < ${DATE_NOW_IST} THEN 0
-         WHEN r.quote_submission_due_date = ${DATE_NOW_IST} THEN 1
-         WHEN r.priority = 'critical' THEN 2
-         WHEN r.priority = 'high' THEN 3
-         ELSE 4 END,
-    r.quote_submission_due_date ASC NULLS LAST
-  LIMIT 15
-`).bind(user.company_id).all();
 
 // Section 3 — Pipeline summary by stage
 // Uses workflow_instances + screen_key for accurate stage grouping in dynamic mode
@@ -153,10 +137,9 @@ try {
     </div>
   </div>
 
-  <!-- Section 2 — Work Queue -->
+  <!-- Section 2 — My Work -->
   <!-- My Work Widget — Phase 10.5 -->
   <MyWorkWidget items={myWorkItems} summary={myWorkSummary} />
-  <WorkQueue items={workQueue.results||[]} role="customer_pricing" today={today} />
 
   <!-- Section 3 — Pipeline + Recent Activity -->
   <div class="grid lg:grid-cols-2 gap-4">

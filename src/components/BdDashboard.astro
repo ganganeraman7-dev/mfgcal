@@ -3,7 +3,6 @@ import { SQL, REMINDER_SQL, DATE_NOW_IST, todayIST, WORKFLOW_OWNER_GROUPS, owner
 import { formatCompactCurrency } from '../lib/currency';
 import { getWorkflowStatusCounts } from '../lib/kpi/profile-queries';
 import type { TemplateStep } from '../lib/workflow/template-service';
-import WorkQueue from './WorkQueue.astro';
 import PersonalNotifications from './PersonalNotifications.astro';
 import MyWorkWidget from './MyWorkWidget.astro';
 import { WorkQueueEngine } from '../lib/work-queue/work-queue-engine';
@@ -76,57 +75,6 @@ const kpi2 = {
   avgVal: Math.round(avgVal?.v||0),
   revenueWon: revenueWon?.v||0, pipelineVal: kpi1.pipelineVal,
 };
-
-// Section 3 — Work Queue (ONLY BD-owned RFQs)
-// Creating an RFQ is an INSTANT action: a saved RFQ is handed straight to
-// Product Development, so it never appears here as a "Create RFQ" task. BD's
-// only remaining queue action is recording the customer's decision once a
-// quote has been submitted (quote_sent → won/lost). Drafts (work-in-progress)
-// are excluded. Quote preparation and SENDING (quote_ready) belong to Customer
-// Pricing and must not appear as BD work.
-//
-// Workflow state resolution: uses workflow_instances → current_step → screen_key = 'submission'
-// for dynamic workflow, with legacy status IN ('quote_sent') as fallback.
-const workQueue = await db.prepare(`
-  SELECT r.id, r.rfq_number, r.part_name, r.status, r.priority, r.quote_submission_due_date, r.estimated_value, r.created_at, r.updated_at, c.company_name as customer_name
-  FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id
-  WHERE r.company_id = ? AND COALESCE(r.is_draft,0) = 0 AND r.user_id = ?
-    AND (
-      r.status IN ('quote_sent')
-      OR EXISTS (
-        SELECT 1 FROM workflow_instances wi
-        JOIN workflow_template_steps wts ON wi.current_step_id = wts.id
-        WHERE wi.rfq_id = r.id AND wi.company_id = r.company_id
-          AND wi.status = 'active' AND wts.screen_key = 'submission'
-      )
-    )
-  ORDER BY
-    CASE WHEN r.quote_submission_due_date < ${DATE_NOW_IST} THEN 0
-         WHEN r.quote_submission_due_date = ${DATE_NOW_IST} THEN 1
-         WHEN r.priority = 'critical' THEN 2
-         WHEN r.priority = 'high' THEN 3
-         WHEN r.quote_submission_due_date <= date('now','+5 hours','+30 minutes','+1 day') THEN 4
-         ELSE 5 END,
-    r.quote_submission_due_date ASC NULLS LAST
-  LIMIT 20
-`).bind(user.company_id, user.id).all();
-
-// Waiting on other departments — read-only visibility for BD. Includes quote_ready
-// (now owned by Customer Pricing) so BD can SEE a quote is being prepared/sent
-// without it being an actionable BD task.
-const OWNER_LABELS: Record<string,string> = { reviewing:'Product Development', parallel_review:'Dept Review', consolidation:'PD Consolidation', costing:'Customer Pricing', management_review:'Management', quote_ready:'Customer Pricing' };
-const waitingItems = await db.prepare(`
-  SELECT r.id, r.rfq_number, r.status, r.updated_at, r.quote_submission_due_date, c.company_name as customer_name
-  FROM rfqs r LEFT JOIN customers c ON r.customer_id = c.id
-  WHERE r.company_id = ? AND r.status IN ('reviewing','parallel_review','consolidation','costing','management_review','quote_ready')
-  ORDER BY r.updated_at ASC LIMIT 15
-`).bind(user.company_id).all();
-const waitingWithLabels = (waitingItems.results||[]).map((r: any) => ({...r, owner_label: OWNER_LABELS[r.status] || r.status}));
-
-// Department Bottlenecks intentionally omitted on the operational (BD) dashboard.
-// Per PRD, bottleneck analytics are visible only to Management/Admin. Operational
-// users instead see "Waiting on Other Departments" (rendered via the WorkQueue).
-
 
 // Section 8 — Recent Activity
 const recentActivity = await db.prepare("SELECT type, entity_type, description, created_at FROM activity WHERE user_id = ? ORDER BY created_at DESC LIMIT 20").bind(user.id).all();
@@ -256,10 +204,9 @@ try {
     </div>
   </div>
 
-  <!-- SECTION 3 — My Work Queue -->
+  <!-- SECTION 3 — My Work -->
   <!-- My Work Widget — Phase 10.5 -->
   <MyWorkWidget items={myWorkItems} summary={myWorkSummary} />
-  <WorkQueue items={workQueue.results||[]} role="business_development" today={today} waitingItems={waitingWithLabels} />
 
 
   <!-- Upcoming Deadlines -->

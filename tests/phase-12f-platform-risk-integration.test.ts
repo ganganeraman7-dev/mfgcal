@@ -199,7 +199,7 @@ describe('E. Notification Creation', () => {
   });
 
   it('includes standard notification fields (id, company_id, user_id, title, message)', () => {
-    expect(INTEGRATION_SERVICE).toContain('id, company_id, user_id, rfq_id, notification_type, title, message, is_read, created_at');
+    expect(INTEGRATION_SERVICE).toContain('id, company_id, user_id, rfq_id, type, title, message, is_read, created_at');
   });
 
   it('uses rfq_id field for project_id (existing column reuse)', () => {
@@ -217,7 +217,7 @@ describe('E. Notification Creation', () => {
   });
 
   it('only notifies for active users', () => {
-    expect(INTEGRATION_SERVICE).toContain('u.is_active = 1');
+    expect(INTEGRATION_SERVICE).toContain("u.status IS NULL OR u.status = 'active'");
   });
 });
 
@@ -228,7 +228,7 @@ describe('E. Notification Creation', () => {
 describe('F. Notification Deduplication', () => {
   it('checks for recent notifications before creating new ones', () => {
     expect(INTEGRATION_SERVICE).toContain('SELECT id FROM notifications');
-    expect(INTEGRATION_SERVICE).toContain("notification_type = 'risk_state_change'");
+    expect(INTEGRATION_SERVICE).toContain("type = 'risk_state_change'");
     expect(INTEGRATION_SERVICE).toContain('created_at > ?');
   });
 
