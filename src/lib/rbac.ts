@@ -6,7 +6,7 @@ export type AccessType = 'admin' | 'management' | 'business_development' | 'prod
 // Legacy aliases for backward compat
 export type Role = 'super_admin' | 'owner' | 'admin' | 'management' | 'sales' | 'engineering' | 'costing' | 'procurement' | 'quality' | 'viewer';
 export type Permission = 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'export' | 'download';
-export type Resource = 'rfqs' | 'customers' | 'projects' | 'reports' | 'exports' | 'attachments' | 'audit_logs' | 'team' | 'settings';
+export type Resource = 'rfqs' | 'customers' | 'projects' | 'reports' | 'exports' | 'attachments' | 'audit_logs' | 'team' | 'settings' | 'timeplan_import';
 
 const ALL_PERMS: Permission[] = ['view','create','edit','delete','approve','export','download'];
 
@@ -119,6 +119,18 @@ const MATRIX: Record<Resource, Partial<Record<AccessType, Permission[]>>> = {
     customer_pricing: [],
     read_only: [],
   },
+  timeplan_import: {
+    admin: ['view','create','edit','delete'],
+    management: ['view','create','delete'],
+    business_development: [],
+    product_development: ['view','create'],
+    manufacturing_engineering: [],
+    tool_engineering: [],
+    material: [],
+    sourcing: [],
+    customer_pricing: [],
+    read_only: [],
+  },
 };
 
 // ============================================================
@@ -161,6 +173,7 @@ const DYNAMIC_DEPT_PERMISSIONS: Record<Resource, Permission[]> = {
   audit_logs: [],
   team: [],
   settings: [],
+  timeplan_import: ['view'],
 };
 
 /**
@@ -301,7 +314,7 @@ export const ROLE_LABELS: Record<string, string> = {
 export const ALL_ROLES: Role[] = ['super_admin','owner','admin','management','sales','engineering','costing','procurement','quality','viewer'];
 export const ASSIGNABLE_ROLES: Role[] = ['admin','management','sales','engineering','costing','procurement','quality','viewer'];
 export const ALL_PERMISSIONS: Permission[] = ['view','create','edit','delete','approve','export','download'];
-export const ALL_RESOURCES: Resource[] = ['rfqs','customers','projects','reports','exports','attachments','audit_logs','team','settings'];
+export const ALL_RESOURCES: Resource[] = ['rfqs','customers','projects','reports','exports','attachments','audit_logs','team','settings','timeplan_import'];
 
 export const DEPARTMENTS = [
   'Business Development','Product Development','Manufacturing Engineering',

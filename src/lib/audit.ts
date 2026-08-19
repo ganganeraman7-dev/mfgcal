@@ -6,7 +6,13 @@ export type AuditAction =
   | 'file.uploaded' | 'file.downloaded'
   | 'customer.created' | 'customer.updated' | 'customer.deleted'
   | 'export.generated'
-  | 'auth.login' | 'auth.logout';
+  | 'auth.login' | 'auth.logout'
+  | 'timeplan_import.uploaded' | 'timeplan_import.mapping_submitted'
+  | 'timeplan_import.confirmed' | 'timeplan_import.completed'
+  | 'timeplan_import.failed' | 'timeplan_import.cancelled'
+  | 'timeplan_import.rolled_back'
+  | 'timeplan_import.profile_created' | 'timeplan_import.profile_updated'
+  | 'timeplan_import.profile_deleted';
 
 export interface AuditEntry {
   userId: string;
