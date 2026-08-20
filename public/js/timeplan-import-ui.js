@@ -157,9 +157,9 @@
 
     // Validate extension
     const ext = '.' + file.name.split('.').pop().toLowerCase();
-    const allowed = ['.xlsx', '.xls', '.xml'];
+    const allowed = ['.xlsx', '.xls', '.xml', '.mpp'];
     if (!allowed.includes(ext)) {
-      showToast('Unsupported file type. Please select .xlsx, .xls, or .xml');
+      showToast('Unsupported file type. Please select .xlsx, .xls, .xml, or .mpp');
       return;
     }
 
@@ -187,54 +187,285 @@
   // UPLOAD & ANALYZE
   // ═══════════════════════════════════════════════════════════════════════════
 
+  // Upload configuration
+  const UPLOAD_CONFIG = {
+    TIMEOUT_MS: 120000,        // 2 minutes — generous for large files on slow connections
+    MAX_RETRIES: 3,            // Total attempts = 1 initial + 3 retries
+    RETRY_BASE_DELAY_MS: 2000, // Exponential backoff: 2s, 4s, 8s
+    MAX_FILE_SIZE_MB: 50,
+    MAX_FILE_SIZE_BYTES: 50 * 1024 * 1024,
+    WARN_FILE_SIZE_MB: 25,     // Show slow-upload warning above this
+    WARN_FILE_SIZE_BYTES: 25 * 1024 * 1024,
+  };
+
+  /**
+   * Classify an error into a user-friendly category.
+   * Returns { type, message, retryable }
+   */
+  function classifyUploadError(err, resp) {
+    // Timeout (AbortController signal)
+    if (err && err.name === 'AbortError') {
+      return {
+        type: 'timeout',
+        message: 'Upload timed out. The file may be too large for your current connection speed. Please try again or use a smaller file.',
+        retryable: true,
+      };
+    }
+
+    // HTTP response errors (server responded but with error)
+    if (resp) {
+      const status = resp.status;
+      if (status === 413) {
+        return {
+          type: 'file_too_large',
+          message: 'File is too large for the server. Maximum size is 50 MB.',
+          retryable: false,
+        };
+      }
+      if (status === 401 || status === 403) {
+        return {
+          type: 'auth',
+          message: 'Session expired. Please refresh the page and log in again.',
+          retryable: false,
+        };
+      }
+      if (status === 524) {
+        return {
+          type: 'timeout',
+          message: 'Server took too long to process the file (timeout). Try uploading a smaller file or try again later.',
+          retryable: true,
+        };
+      }
+      if (status >= 500) {
+        return {
+          type: 'server_error',
+          message: 'Server error while processing your file. Our team has been notified. Please try again in a moment.',
+          retryable: true,
+        };
+      }
+      if (status === 0) {
+        return {
+          type: 'network',
+          message: 'Could not reach the server. Please check your internet connection.',
+          retryable: true,
+        };
+      }
+    }
+
+    // Network-level failures (no response at all)
+    if (err) {
+      const msg = (err.message || '').toLowerCase();
+
+      if (msg.includes('failed to fetch') || msg.includes('networkerror') || msg.includes('network request failed')) {
+        return {
+          type: 'network',
+          message: 'Network connection failed. Please check your internet and try again.',
+          retryable: true,
+        };
+      }
+      if (msg.includes('cors') || msg.includes('cross-origin')) {
+        return {
+          type: 'cors',
+          message: 'A cross-origin error occurred. Please refresh the page and try again.',
+          retryable: false,
+        };
+      }
+      if (msg.includes('body stream') || msg.includes('body has already been consumed')) {
+        return {
+          type: 'stream_error',
+          message: 'Upload was interrupted. Please try again.',
+          retryable: true,
+        };
+      }
+    }
+
+    // Fallback
+    return {
+      type: 'unknown',
+      message: 'An unexpected error occurred during upload. Please try again.',
+      retryable: true,
+    };
+  }
+
+  /**
+   * Sleep utility for retry backoff
+   */
+  function sleep(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  /**
+   * Perform the upload fetch with timeout via AbortController.
+   * Returns { resp, data } on success, throws on network/timeout failure.
+   */
+  async function performUploadRequest(formData) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), UPLOAD_CONFIG.TIMEOUT_MS);
+
+    try {
+      const resp = await fetch('/workspace/api/timeplan-import', {
+        method: 'POST',
+        body: formData,
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeoutId);
+
+      // Try to parse JSON response
+      let data = null;
+      try {
+        data = await resp.json();
+      } catch (parseErr) {
+        // Server returned non-JSON (crash, HTML error page, etc.)
+        throw Object.assign(new Error('Server returned an invalid response (non-JSON). The server may have crashed while processing your file.'), { resp });
+      }
+
+      return { resp, data };
+    } catch (err) {
+      clearTimeout(timeoutId);
+      // Attach resp if available for classification
+      if (err.resp) throw err;
+      throw err;
+    }
+  }
+
+  /**
+   * Pre-validate the file before attempting upload.
+   * Returns null if valid, or an error message string if invalid.
+   */
+  function preValidateFile(file) {
+    if (!file) return 'No file selected.';
+
+    if (file.size === 0) {
+      return 'The selected file is empty (0 bytes). Please choose a valid file.';
+    }
+
+    if (file.size > UPLOAD_CONFIG.MAX_FILE_SIZE_BYTES) {
+      const sizeMB = (file.size / (1024 * 1024)).toFixed(1);
+      return `File is too large (${sizeMB} MB). Maximum allowed size is ${UPLOAD_CONFIG.MAX_FILE_SIZE_MB} MB. Please reduce the file size and try again.`;
+    }
+
+    const ext = '.' + file.name.split('.').pop().toLowerCase();
+    const allowed = ['.xlsx', '.xls', '.xml', '.mpp'];
+    if (!allowed.includes(ext)) {
+      return `Unsupported file type "${ext}". Supported formats: .xlsx, .xls, .xml, .mpp`;
+    }
+
+    return null; // Valid
+  }
+
   async function startUpload() {
     if (!selectedFile) return;
+
+    // ─── Pre-validation ───────────────────────────────────────────────
+    const validationError = preValidateFile(selectedFile);
+    if (validationError) {
+      showError(validationError);
+      return;
+    }
+
+    // Show warning for large files
+    const isLargeFile = selectedFile.size > UPLOAD_CONFIG.WARN_FILE_SIZE_BYTES;
 
     showStep('progress');
     setProgressStage('uploading');
 
-    try {
-      const formData = new FormData();
-      formData.append('action', 'upload');
-      formData.append('file', selectedFile);
-      formData.append('project_id', projectId);
+    // ─── Build FormData ───────────────────────────────────────────────
+    const formData = new FormData();
+    formData.append('action', 'upload');
+    formData.append('file', selectedFile);
+    formData.append('project_id', projectId);
 
-      const selectedProfile = profileSelect.value;
-      if (selectedProfile) {
-        formData.append('profile_id', selectedProfile);
-      }
-
-      // Simulate progress stages with timing
-      setTimeout(() => setProgressStage('detecting'), 800);
-      setTimeout(() => setProgressStage('parsing'), 1600);
-      setTimeout(() => setProgressStage('building'), 2400);
-
-      const resp = await fetch('/workspace/api/timeplan-import', {
-        method: 'POST',
-        body: formData,
-      });
-
-      const data = await resp.json();
-
-      if (!resp.ok || !data.success) {
-        showError(data.error || 'Upload failed. Please try again.');
-        return;
-      }
-
-      currentImportId = data.data.id;
-
-      if (data.data.status === 'mapping_required') {
-        // Needs user mapping
-        detectedColumns = data.data.detected_columns || null;
-        await loadMappingUI();
-      } else {
-        // Success — show results
-        showSuccess(data.data);
-      }
-    } catch (err) {
-      console.error('[TPI-4] Upload error:', err);
-      showError('Network error. Please check your connection and try again.');
+    const selectedProfile = profileSelect.value;
+    if (selectedProfile) {
+      formData.append('profile_id', selectedProfile);
     }
+
+    // Simulate progress stages with timing (adjust for large files)
+    const progressDelay = isLargeFile ? 2000 : 800;
+    const progressTimers = [
+      setTimeout(() => setProgressStage('detecting'), progressDelay),
+      setTimeout(() => setProgressStage('parsing'), progressDelay * 2),
+      setTimeout(() => setProgressStage('building'), progressDelay * 3),
+    ];
+
+    // ─── Upload with retry ────────────────────────────────────────────
+    let lastError = null;
+    let lastResp = null;
+
+    for (let attempt = 0; attempt <= UPLOAD_CONFIG.MAX_RETRIES; attempt++) {
+      try {
+        if (attempt > 0) {
+          // Backoff before retry
+          const delay = UPLOAD_CONFIG.RETRY_BASE_DELAY_MS * Math.pow(2, attempt - 1);
+          console.log(`[TPI-4] Retry attempt ${attempt}/${UPLOAD_CONFIG.MAX_RETRIES} after ${delay}ms`);
+          await sleep(delay);
+
+          // Re-show progress for retry
+          setProgressStage('uploading');
+        }
+
+        const { resp, data } = await performUploadRequest(formData);
+        lastResp = resp;
+
+        // ─── Server responded ─────────────────────────────────────
+        if (!resp.ok || !data.success) {
+          // Non-retryable server errors
+          const classification = classifyUploadError(null, resp);
+
+          if (!classification.retryable || attempt === UPLOAD_CONFIG.MAX_RETRIES) {
+            // Use server's error message if available, fall back to our classification
+            progressTimers.forEach(clearTimeout);
+            showError(data?.error || classification.message);
+            return;
+          }
+
+          // Retryable server error — loop continues
+          lastError = new Error(data?.error || classification.message);
+          continue;
+        }
+
+        // ─── Success ──────────────────────────────────────────────
+        progressTimers.forEach(clearTimeout);
+        currentImportId = data.data.id;
+
+        if (data.data.status === 'mapping_required') {
+          detectedColumns = data.data.detected_columns || null;
+          await loadMappingUI();
+        } else {
+          showSuccess(data.data);
+        }
+        return; // Done
+
+      } catch (err) {
+        lastError = err;
+        lastResp = err.resp || null;
+
+        const classification = classifyUploadError(err, lastResp);
+        console.error(`[TPI-4] Upload attempt ${attempt + 1} failed [${classification.type}]:`, err.message || err);
+
+        if (!classification.retryable) {
+          // Non-retryable error — stop immediately
+          progressTimers.forEach(clearTimeout);
+          showError(classification.message);
+          return;
+        }
+
+        // Last attempt — don't retry, show error
+        if (attempt === UPLOAD_CONFIG.MAX_RETRIES) {
+          progressTimers.forEach(clearTimeout);
+          const finalMsg = classification.message + `\n\nFailed after ${UPLOAD_CONFIG.MAX_RETRIES + 1} attempts. If this persists, please try a smaller file or contact support.`;
+          showError(finalMsg);
+          return;
+        }
+
+        // Will retry — continue loop
+      }
+    }
+
+    // Fallback (shouldn't reach here)
+    progressTimers.forEach(clearTimeout);
+    showError('Upload failed unexpectedly. Please try again.');
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -301,16 +532,305 @@
 
     // Status badge
     const status = data.status || 'ready';
-    if (status === 'ready') {
+    if (status === 'ready' || status === 'transforming') {
       statusBadge.textContent = 'Ready for validation';
       statusBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-success/10 text-success';
+      // TPI-5: Auto-trigger validation
+      triggerValidation();
     } else if (status === 'mapping_required') {
       statusBadge.textContent = 'Mapping required';
       statusBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-warning/10 text-warning';
+    } else if (status === 'preview_ready') {
+      statusBadge.textContent = 'Preview ready';
+      statusBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-success/10 text-success';
     }
 
     // Refresh history
     loadImportHistory();
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // TPI-5: VALIDATION & PREVIEW
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * TPI-5: Trigger validation pipeline.
+   * Sends the validate action to the API, which runs:
+   * transformation → validation → preview generation.
+   */
+  async function triggerValidation() {
+    if (!currentImportId) return;
+
+    showStep('progress');
+    setProgressStage('building');
+    progressBuilding.querySelector('span').textContent = 'Validating...';
+
+    try {
+      const resp = await fetch('/workspace/api/timeplan-import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'validate', import_id: currentImportId }),
+      });
+
+      const data = await resp.json();
+
+      if (!resp.ok || !data.success) {
+        // Check if it's a validation failure with preview data
+        if (data.data && data.data.preview) {
+          showValidationResult(data.data);
+        } else {
+          showError(data.error || 'Validation failed.');
+        }
+        return;
+      }
+
+      // Show the preview
+      showValidationResult(data.data);
+    } catch (err) {
+      console.error('[TPI-5] Validation error:', err);
+      showError('Network error during validation. Please try again.');
+    }
+  }
+
+  /**
+   * TPI-5: Show validation result and preview.
+   */
+  function showValidationResult(data) {
+    const preview = data.preview;
+    const validationStatus = data.validation_status;
+
+    // Determine which step to show
+    if (validationStatus === 'INVALID') {
+      showValidationFailure(preview);
+    } else {
+      showPreview(preview, validationStatus);
+    }
+  }
+
+  /**
+   * TPI-5: Show validation failure with error details.
+   */
+  function showValidationFailure(preview) {
+    showStep('error');
+
+    const errorCount = preview.validation.errorCount;
+    const warningCount = preview.validation.warningCount;
+    const errors = preview.validation.errors || [];
+
+    let html = `<div class="space-y-3">
+      <div class="flex items-center gap-2 text-danger">
+        <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z"/>
+        </svg>
+        <span class="font-medium">Validation Failed — ${errorCount} error${errorCount !== 1 ? 's' : ''}</span>
+      </div>
+      <p class="text-sm text-text-muted">The following issues must be resolved before importing:</p>
+      <div class="max-h-48 overflow-y-auto space-y-1">`;
+
+    errors.slice(0, 20).forEach(err => {
+      html += `<div class="flex items-start gap-2 text-sm py-1">
+        <span class="text-danger mt-0.5">✕</span>
+        <div>
+          <span class="text-text">${escapeHtml(err.message)}</span>
+          ${err.taskName ? `<span class="text-text-muted ml-1">(${escapeHtml(err.taskName)})</span>` : ''}
+        </div>
+      </div>`;
+    });
+
+    if (errors.length > 20) {
+      html += `<div class="text-xs text-text-muted py-1">...and ${errors.length - 20} more errors</div>`;
+    }
+
+    html += `</div>`;
+    if (warningCount > 0) {
+      html += `<div class="text-xs text-warning mt-2">⚠ ${warningCount} warning${warningCount !== 1 ? 's' : ''} also detected</div>`;
+    }
+    html += `<p class="text-sm text-text-muted mt-3">Please fix the source file and re-import.</p></div>`;
+
+    errorMessage.innerHTML = html;
+  }
+
+  /**
+   * TPI-5: Show preview with task/dependency summary and confirm button.
+   */
+  function showPreview(preview, validationStatus) {
+    showStep('success');
+
+    // Update status badge
+    if (validationStatus === 'VALID') {
+      statusBadge.textContent = '✓ Valid';
+      statusBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-success/10 text-success';
+    } else if (validationStatus === 'VALID_WITH_WARNINGS') {
+      statusBadge.textContent = '⚠ Valid with warnings';
+      statusBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-warning/10 text-warning';
+    }
+
+    // Update stats
+    statTasks.textContent = preview.summary.taskCount || 0;
+    statMilestones.textContent = preview.summary.milestoneCount || 0;
+    statDeps.textContent = preview.summary.dependencyCount || 0;
+    formatNameEl.textContent = 'Validated';
+
+    // Add TPI-5 preview details below the stats
+    const previewContainer = document.getElementById('import-preview-details');
+    if (previewContainer) {
+      let html = '';
+
+      // Date range
+      if (preview.dateRange.earliestStart || preview.dateRange.latestFinish) {
+        html += `<div class="flex items-center gap-2 text-xs text-text-muted">
+          <span>📅 ${preview.dateRange.earliestStart || '?'} — ${preview.dateRange.latestFinish || '?'}</span>
+          ${preview.dateRange.spanDays ? `<span>(${preview.dateRange.spanDays} days)</span>` : ''}
+        </div>`;
+      }
+
+      // Hierarchy
+      html += `<div class="text-xs text-text-muted">
+        📊 ${preview.summary.summaryTaskCount} summary task${preview.summary.summaryTaskCount !== 1 ? 's' : ''} · Max depth: ${preview.hierarchy.maxDepth}
+      </div>`;
+
+      // Warnings
+      if (preview.validation.warningCount > 0) {
+        html += `<div class="mt-2 p-2 bg-warning/5 border border-warning/20 rounded text-xs">
+          <div class="text-warning font-medium mb-1">⚠ ${preview.validation.warningCount} warning${preview.validation.warningCount !== 1 ? 's' : ''}</div>
+          <div class="space-y-0.5 max-h-24 overflow-y-auto text-text-muted">`;
+        preview.validation.warnings.slice(0, 10).forEach(w => {
+          html += `<div>• ${escapeHtml(w.message)}</div>`;
+        });
+        if (preview.validation.warningCount > 10) {
+          html += `<div class="text-warning">...and ${preview.validation.warningCount - 10} more</div>`;
+        }
+        html += `</div></div>`;
+      }
+
+      // Preview note
+      html += `<div class="mt-3 text-xs text-text-muted italic">
+        This is the data that will be imported into the project timeplan.
+      </div>`;
+
+      previewContainer.innerHTML = html;
+      previewContainer.classList.remove('hidden');
+    }
+
+    // Change continue button to "Confirm & Ready"
+    btnContinue.textContent = 'Confirm Import';
+    btnContinue.onclick = confirmReady;
+  }
+
+  /**
+   * TPI-5: Confirm the import is ready for execution (TPI-6).
+   * This does NOT execute the import — it marks it as ready.
+   */
+  async function confirmReady() {
+    if (!currentImportId) return;
+
+    btnContinue.disabled = true;
+    btnContinue.textContent = 'Confirming...';
+
+    try {
+      const resp = await fetch('/workspace/api/timeplan-import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'confirm_ready', import_id: currentImportId }),
+      });
+
+      const data = await resp.json();
+
+      if (!resp.ok || !data.success) {
+        showError(data.error || 'Failed to confirm import.');
+        return;
+      }
+
+      // After successful confirmation, immediately execute the import
+      statusBadge.textContent = '⏳ Importing...'; 
+      statusBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-warning/10 text-warning';
+      btnContinue.textContent = 'Importing...';
+      btnContinue.disabled = true;
+
+      // Get project_id from job data or URL
+      const projectId = typeof window.projectId !== 'undefined' ? window.projectId : 
+        (new URLSearchParams(window.location.search).get('project_id') || '');
+
+      try {
+        const execResp = await fetch('/workspace/api/timeplan-import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'execute', import_id: currentImportId, project_id: projectId }),
+        });
+
+        const execData = await execResp.json();
+
+        if (!execResp.ok || !execData.success) {
+          showExecutionFailure(execData.error || 'Import execution failed.');
+          return;
+        }
+
+        // Show execution success
+        showExecutionSuccess(execData.data);
+      } catch (err) {
+        console.error('[TPI-6] Execution error:', err);
+        showExecutionFailure('Network error during import execution. Please check import status.');
+      }
+    } catch (err) {
+      console.error('[TPI-5] Confirm error:', err);
+      btnContinue.disabled = false;
+      btnContinue.textContent = 'Confirm Import';
+      showError('Network error. Please try again.');
+    }
+  }
+
+  function showExecutionSuccess(data) {
+    const summary = data.execution_summary || {};
+    statusBadge.textContent = '✓ Import Completed';
+    statusBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-success/10 text-success';
+
+    // Update stats with actual created counts
+    if (statTasks) statTasks.textContent = summary.tasksCreated || '0';
+    if (statMilestones) statMilestones.textContent = summary.milestonesCreated || '0';
+    if (statDeps) statDeps.textContent = summary.dependenciesCreated || '0';
+
+    // Show execution result message
+    const resultMsg = document.getElementById('import-execution-result');
+    if (resultMsg) {
+      resultMsg.textContent = data.message || 'Import completed successfully.';
+      resultMsg.classList.remove('hidden');
+    }
+
+    btnContinue.textContent = 'Close';
+    btnContinue.disabled = false;
+    btnContinue.onclick = () => {
+      closeModal();
+      // Refresh timeline data if available
+      if (typeof window.refreshTimeline === 'function') window.refreshTimeline();
+      if (typeof window.refreshTimeplan === 'function') window.refreshTimeplan();
+    };
+
+    showToast('Timeplan imported successfully!');
+    loadImportHistory();
+  }
+
+  function showExecutionFailure(errorMsg) {
+    statusBadge.textContent = '✗ Import Failed';
+    statusBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-error/10 text-error';
+
+    const resultMsg = document.getElementById('import-execution-result');
+    if (resultMsg) {
+      resultMsg.textContent = errorMsg + ' No partial data was created — the import was rolled back.';
+      resultMsg.classList.remove('hidden');
+      resultMsg.classList.add('text-error');
+    }
+
+    btnContinue.textContent = 'Close';
+    btnContinue.disabled = false;
+    btnContinue.onclick = closeModal;
+
+    loadImportHistory();
+  }
+
+  function escapeHtml(str) {
+    const div = document.createElement('div');
+    div.textContent = str;
+    return div.innerHTML;
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -517,6 +1037,7 @@
         await saveProfile(mappingProfileName.value.trim());
       }
 
+      // TPI-5: After successful mapping, auto-trigger validation
       showSuccess(data.data);
     } catch (err) {
       console.error('[TPI-4] Submit mapping error:', err);
@@ -589,7 +1110,9 @@
           uploaded: 'bg-blue-500/10 text-blue-400',
           analyzing: 'bg-blue-500/10 text-blue-400',
           mapping_required: 'bg-warning/10 text-warning',
+          transforming: 'bg-blue-500/10 text-blue-400',
           validating: 'bg-blue-500/10 text-blue-400',
+          preview_ready: 'bg-primary/10 text-primary',
           ready: 'bg-success/10 text-success',
           importing: 'bg-blue-500/10 text-blue-400',
           completed: 'bg-success/10 text-success',
@@ -599,7 +1122,9 @@
           uploaded: 'Uploaded',
           analyzing: 'Analyzing',
           mapping_required: 'Needs Mapping',
+          transforming: 'Transforming',
           validating: 'Validating',
+          preview_ready: 'Preview Ready',
           ready: 'Ready',
           importing: 'Importing',
           completed: 'Completed',

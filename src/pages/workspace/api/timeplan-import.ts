@@ -24,7 +24,7 @@
  *   - Company isolation enforced on all operations
  *   - Project ownership verified against company
  *   - File size limit: 50 MB
- *   - Allowed extensions: .xlsx, .xls, .xml
+ *   - Allowed extensions: .xlsx, .xls, .xml, .mpp
  */
 import { env } from 'cloudflare:workers';
 export const prerender = false;
@@ -38,6 +38,8 @@ import {
   storeCanonicalSnapshot,
   storeMappingState,
   cancelImportJob,
+  storeValidationResult,
+  storeTransformedSnapshot,
 } from '../../../lib/timeplan-import/import-job-service';
 import type { CreateImportJobInput } from '../../../lib/timeplan-import/import-job-service';
 import { detectFormat } from '../../../lib/timeplan-import/format-detection-service';
@@ -45,12 +47,22 @@ import { resolveAdapter, adapterRegistry } from '../../../lib/timeplan-import/ad
 import type { ColumnMapping, DetectedColumns } from '../../../lib/timeplan-import/adapters/adapter-registry';
 import { listProfiles, getProfile, createProfile } from '../../../lib/timeplan-import/import-profile-service';
 import type { CreateProfileInput } from '../../../lib/timeplan-import/import-profile-service';
+import { transformCanonicalTimeplan } from '../../../lib/timeplan-import/import-transformation-engine';
+import { validateCanonicalTimeplan } from '../../../lib/timeplan-import/import-validation-engine';
+import { generateFullImportPreview, determineValidationStatus } from '../../../lib/timeplan-import/import-preview-engine';
 import {
   IMPORT_FILE_LIMITS,
   ALL_ALLOWED_EXTENSIONS,
 } from '../../../lib/timeplan-import/types';
-import type { ImportSourceFormat, CanonicalTimeplan } from '../../../lib/timeplan-import/types';
+import type { ImportSourceFormat, CanonicalTimeplan, ValidationStatus } from '../../../lib/timeplan-import/types';
 import { logAudit, getClientIp } from '../../../lib/audit';
+import { executeTimeplanImport } from '../../../lib/timeplan-import/import-execution-service';
+import {
+  runReconciliation,
+  getReconciliation,
+  confirmReconciliation,
+  applyConfirmedReconciliation,
+} from '../../../lib/timeplan-import/reconciliation-service';
 
 // Ensure adapters are registered
 import '../../../lib/timeplan-import/adapters/register-excel-adapter';
@@ -62,8 +74,8 @@ const json = (data: any, status = 200) =>
     headers: { 'Content-Type': 'application/json' },
   });
 
-/** TPI-4 allowed extensions (no .mpp in this phase) */
-const TPI4_ALLOWED_EXTENSIONS = ['.xlsx', '.xls', '.xml'];
+/** TPI-8A: Allowed extensions (extends TPI-4 to include .mpp) */
+const TPI4_ALLOWED_EXTENSIONS = ['.xlsx', '.xls', '.xml', '.mpp'];
 
 /** Extract file extension (lowercase, with dot) */
 function extractExtension(fileName: string): string {
@@ -302,18 +314,80 @@ export const POST: APIRoute = async ({ locals, request }) => {
         }
         return handleSaveProfile(db, companyId, user, body);
 
+      case 'validate':
+        if (!can('timeplan_import', 'create')) {
+          return json({ error: 'Forbidden. Insufficient permissions.' }, 403);
+        }
+        return handleValidate(db, companyId, user, body, clientIp);
+
+      case 'get_preview':
+        if (!can('timeplan_import', 'view')) {
+          return json({ error: 'Forbidden. Insufficient permissions.' }, 403);
+        }
+        return handleGetPreview(db, companyId, user, body);
+
+      case 'confirm_ready':
+        if (!can('timeplan_import', 'create')) {
+          return json({ error: 'Forbidden. Insufficient permissions.' }, 403);
+        }
+        return handleConfirmReady(db, companyId, user, body, clientIp);
+
+      case 'execute':
+        if (!can('timeplan_import', 'create')) {
+          return json({ error: 'Forbidden. Insufficient permissions.' }, 403);
+        }
+        return handleExecute(db, companyId, user, body, clientIp);
+
       case 'cancel':
         if (!can('timeplan_import', 'create')) {
           return json({ error: 'Forbidden. Insufficient permissions.' }, 403);
         }
         return handleCancel(db, companyId, user, body, clientIp);
 
+      // TPI-7: Reconciliation actions
+      case 'reconcile':
+        if (!can('timeplan_import', 'create')) {
+          return json({ error: 'Forbidden. Insufficient permissions.' }, 403);
+        }
+        return handleReconcile(db, companyId, user, body, clientIp);
+
+      case 'get_reconciliation':
+        if (!can('timeplan_import', 'view')) {
+          return json({ error: 'Forbidden. Insufficient permissions.' }, 403);
+        }
+        return handleGetReconciliation(db, companyId, user, body);
+
+      case 'confirm_reconciliation':
+        if (!can('timeplan_import', 'create')) {
+          return json({ error: 'Forbidden. Insufficient permissions.' }, 403);
+        }
+        return handleConfirmReconciliation(db, companyId, user, body, clientIp);
+
+      case 'apply_reconciliation':
+        if (!can('timeplan_import', 'create')) {
+          return json({ error: 'Forbidden. Insufficient permissions.' }, 403);
+        }
+        return handleApplyReconciliation(db, companyId, user, body, clientIp);
+
       default:
         return json({ error: `Unknown action: ${action}` }, 400);
     }
   } catch (err: any) {
     console.error('[TPI-4] POST error:', err);
-    return json({ error: 'Internal server error' }, 500);
+
+    // Differentiate error types for the client
+    const message = err?.message || '';
+    if (message.includes('D1') || message.includes('database') || message.includes('SQL')) {
+      return json({ error: 'Database operation failed. Please try again in a moment.' }, 503);
+    }
+    if (message.includes('R2') || message.includes('storage') || message.includes('put')) {
+      return json({ error: 'File storage service unavailable. Please try again.' }, 503);
+    }
+    if (message.includes('timeout') || message.includes('Timeout')) {
+      return json({ error: 'Server processing timed out. Try uploading a smaller file.' }, 504);
+    }
+
+    return json({ error: 'Internal server error. Please try again or contact support if this persists.' }, 500);
   }
 };
 
@@ -363,7 +437,7 @@ async function handleUpload(
   }
   if (!TPI4_ALLOWED_EXTENSIONS.includes(extension)) {
     return json({
-      error: `Unsupported file type: ${extension}. Supported formats: .xlsx, .xls, .xml`,
+      error: `Unsupported file type: ${extension}. Supported formats: .xlsx, .xls, .xml, .mpp`,
     }, 415);
   }
 
@@ -377,7 +451,13 @@ async function handleUpload(
   }
 
   // ─── Read file content ──────────────────────────────────────────────
-  const fileBuffer = await file.arrayBuffer();
+  let fileBuffer: ArrayBuffer;
+  try {
+    fileBuffer = await file.arrayBuffer();
+  } catch (readErr: any) {
+    console.error('[TPI-4] Failed to read uploaded file buffer:', readErr);
+    return json({ error: 'Failed to read uploaded file. The file may be corrupted or the upload was interrupted.' }, 400);
+  }
 
   // ─── Detect format ──────────────────────────────────────────────────
   const formatResult = await detectFormat(fileName, fileBuffer);
@@ -386,13 +466,6 @@ async function handleUpload(
   }
 
   const detectedFormat = formatResult.data!.format;
-
-  // Check adapter is available (no .mpp support in TPI-4)
-  if (detectedFormat === 'microsoft_project_mpp') {
-    return json({
-      error: 'Microsoft Project (.mpp) files are not yet supported. Please export as .xml from Microsoft Project.',
-    }, 415);
-  }
 
   const adapterResult = resolveAdapter(detectedFormat);
   if (!adapterResult.success) {
@@ -403,15 +476,23 @@ async function handleUpload(
   const importId = generateId();
   const storageKey = generateStorageKey(companyId, projectId, importId, fileName);
 
-  await env.STORAGE.put(storageKey, fileBuffer, {
-    customMetadata: {
-      company_id: companyId,
-      project_id: projectId,
-      import_id: importId,
-      original_name: fileName,
-      uploaded_by: user.id,
-    },
-  });
+  try {
+    await env.STORAGE.put(storageKey, fileBuffer, {
+      customMetadata: {
+        company_id: companyId,
+        project_id: projectId,
+        import_id: importId,
+        original_name: fileName,
+        uploaded_by: user.id,
+      },
+    });
+  } catch (storageErr: any) {
+    console.error('[TPI-4] R2 storage put failed:', storageErr);
+    return json({
+      error: 'Failed to store uploaded file. Please try again in a moment.',
+      detail: 'Storage service temporarily unavailable.',
+    }, 503);
+  }
 
   // ─── Create import job ──────────────────────────────────────────────
   const createInput: CreateImportJobInput = {
@@ -424,33 +505,55 @@ async function handleUpload(
     uploaded_by: user.id,
   };
 
-  const jobResult = await createImportJob(db, companyId, createInput);
+  let jobResult;
+  try {
+    jobResult = await createImportJob(db, companyId, createInput);
+  } catch (dbErr: any) {
+    console.error('[TPI-4] D1 createImportJob crashed:', dbErr);
+    // Cleanup stored file
+    try { await env.STORAGE.delete(storageKey); } catch (_) {}
+    return json({
+      error: 'Failed to create import record. Please try again.',
+      detail: 'Database temporarily unavailable.',
+    }, 503);
+  }
+
   if (!jobResult.success) {
     // Cleanup stored file
-    await env.STORAGE.delete(storageKey);
+    try { await env.STORAGE.delete(storageKey); } catch (_) {}
     return json({ error: jobResult.error }, 500);
   }
 
   const job = jobResult.data!;
 
-  // ─── Audit: uploaded ────────────────────────────────────────────────
-  await logAudit(db, {
-    userId: user.id,
-    userEmail: user.email,
-    action: 'timeplan_import.uploaded',
-    entityType: 'timeplan_import',
-    entityId: job.id,
-    newValue: {
-      project_id: projectId,
-      file_name: fileName,
-      file_size: fileSize,
-      format: detectedFormat,
-    },
-    ipAddress: clientIp,
-  });
+  // ─── Audit: uploaded (non-blocking — failure here shouldn't stop import) ──
+  try {
+    await logAudit(db, {
+      userId: user.id,
+      userEmail: user.email,
+      action: 'timeplan_import.uploaded',
+      entityType: 'timeplan_import',
+      entityId: job.id,
+      newValue: {
+        project_id: projectId,
+        file_name: fileName,
+        file_size: fileSize,
+        format: detectedFormat,
+      },
+      ipAddress: clientIp,
+    });
+  } catch (auditErr: any) {
+    console.error('[TPI-4] Audit log failed (non-fatal):', auditErr.message);
+  }
 
   // ─── Transition to analyzing ───────────────────────────────────────
-  const transitionResult = await transitionImportStatus(db, companyId, job.id, 'analyzing');
+  let transitionResult;
+  try {
+    transitionResult = await transitionImportStatus(db, companyId, job.id, 'analyzing');
+  } catch (transErr: any) {
+    console.error('[TPI-4] Status transition crashed:', transErr);
+    return json({ error: 'Failed to initialize file analysis. Please try again.' }, 503);
+  }
   if (!transitionResult.success) {
     return json({ error: 'Failed to start analysis' }, 500);
   }
@@ -582,8 +685,8 @@ async function handleUpload(
 
     // Determine next state
     // For Excel with auto-mapping, go to mapping_required so user can verify
-    // For XML (structured), skip to ready (via validating)
-    let nextStatus: 'mapping_required' | 'validating';
+    // For XML (structured), skip to transforming (TPI-5 pipeline)
+    let nextStatus: 'mapping_required' | 'transforming';
     if (detectedFormat === 'excel') {
       nextStatus = 'mapping_required';
       // Store the auto-mapping for user verification
@@ -597,16 +700,11 @@ async function handleUpload(
         });
       }
     } else {
-      // XML/structured formats skip mapping entirely
-      nextStatus = 'validating';
+      // XML/structured formats skip mapping entirely — go to transforming
+      nextStatus = 'transforming';
     }
 
     await transitionImportStatus(db, companyId, job.id, nextStatus);
-
-    // If validating, immediately transition to ready (TPI-5 will add real validation)
-    if (nextStatus === 'validating') {
-      await transitionImportStatus(db, companyId, job.id, 'ready');
-    }
 
     // Get final job state
     const finalJob = await getImportJob(db, companyId, job.id);
@@ -738,11 +836,12 @@ async function handleAnalyze(
 
   await storeCanonicalSnapshot(db, companyId, job.id, canonical);
 
-  // Transition through validating → ready
+  // TPI-5: Transition to transforming (real validation pipeline)
   if (job.status === 'mapping_required') {
-    await transitionImportStatus(db, companyId, job.id, 'validating');
+    await transitionImportStatus(db, companyId, job.id, 'transforming');
+  } else {
+    await transitionImportStatus(db, companyId, job.id, 'transforming');
   }
-  await transitionImportStatus(db, companyId, job.id, 'ready');
 
   const finalJob = await getImportJob(db, companyId, job.id);
 
@@ -750,7 +849,7 @@ async function handleAnalyze(
     success: true,
     data: {
       id: job.id,
-      status: finalJob.success ? finalJob.data!.status : 'ready',
+      status: finalJob.success ? finalJob.data!.status : 'transforming',
       source_format: job.source_format,
       format_display_name: getFormatDisplayName(job.source_format),
       tasks_detected: taskCount,
@@ -857,20 +956,19 @@ async function handleSubmitMapping(
 
   await storeCanonicalSnapshot(db, companyId, job.id, canonical);
 
-  // Transition to validating → ready
-  await transitionImportStatus(db, companyId, job.id, 'validating');
-  await transitionImportStatus(db, companyId, job.id, 'ready');
+  // TPI-5: Transition to transforming (validation pipeline will be triggered by 'validate' action)
+  await transitionImportStatus(db, companyId, job.id, 'transforming');
 
   return json({
     success: true,
     data: {
       id: job.id,
-      status: 'ready',
+      status: 'transforming',
       tasks_detected: taskCount,
       milestones_detected: milestoneCount,
       dependencies_detected: depCount,
       records_detected: canonical.items.length,
-      message: 'Mapping applied successfully. Import is ready for validation.',
+      message: 'Mapping applied successfully. Ready for validation.',
     },
   });
 }
@@ -942,6 +1040,53 @@ async function handleSaveProfile(
 }
 
 /**
+ * TPI-6: Handle execute — execute the confirmed import.
+ * This is the production entry point for timeplan execution.
+ *
+ * Preconditions enforced:
+ * - Import exists and belongs to company
+ * - Import is in 'ready' state
+ * - transformed_snapshot exists and is valid
+ * - Project exists and belongs to company
+ * - Atomic state transition prevents concurrent execution
+ */
+async function handleExecute(
+  db: D1Database,
+  companyId: string,
+  user: any,
+  body: Record<string, any>,
+  clientIp: string
+): Promise<Response> {
+  const { import_id, project_id } = body;
+
+  if (!import_id) return json({ error: 'import_id is required' }, 400);
+  if (!project_id) return json({ error: 'project_id is required' }, 400);
+
+  const result = await executeTimeplanImport(db, {
+    importId: import_id,
+    companyId,
+    projectId: project_id,
+    userId: user.id,
+    userEmail: user.email,
+    ipAddress: clientIp,
+  });
+
+  if (!result.success) {
+    return json({ success: false, error: result.error }, 409);
+  }
+
+  return json({
+    success: true,
+    data: {
+      id: import_id,
+      status: 'completed',
+      execution_summary: result.data,
+      message: `Timeplan imported successfully: ${result.data!.tasksCreated} tasks, ${result.data!.dependenciesCreated} dependencies, ${result.data!.milestonesCreated} milestones created.`,
+    },
+  });
+}
+
+/**
  * Handle cancel — cancel an active import job.
  */
 async function handleCancel(
@@ -968,6 +1113,321 @@ async function handleCancel(
   });
 
   return json({ success: true, data: { id: import_id, status: 'failed', message: 'Import cancelled.' } });
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// TPI-5: VALIDATE, PREVIEW, CONFIRM READY HANDLERS
+// ═══════════════════════════════════════════════════════════════════════════════
+
+/**
+ * TPI-5: Handle validate — run transformation + validation pipeline.
+ * Transitions: transforming → validating → preview_ready (or failed)
+ *
+ * This is the core TPI-5 pipeline:
+ *   canonical_snapshot → transform → validate → store results → preview_ready
+ */
+async function handleValidate(
+  db: D1Database,
+  companyId: string,
+  user: any,
+  body: Record<string, any>,
+  clientIp: string
+): Promise<Response> {
+  const { import_id } = body;
+
+  if (!import_id) return json({ error: 'import_id is required' }, 400);
+
+  const jobResult = await getImportJob(db, companyId, import_id);
+  if (!jobResult.success) return json({ error: jobResult.error }, 404);
+
+  const job = jobResult.data!;
+
+  // Must be in transforming or mapping_required state
+  if (!['transforming', 'mapping_required', 'analyzing'].includes(job.status)) {
+    return json({ error: `Cannot validate import in state: ${job.status}. Expected: transforming, mapping_required, or analyzing.` }, 409);
+  }
+
+  // Retrieve canonical snapshot
+  if (!job.canonical_snapshot) {
+    return json({ error: 'No canonical snapshot available. File must be parsed first.' }, 400);
+  }
+
+  let canonical: CanonicalTimeplan;
+  try {
+    canonical = JSON.parse(job.canonical_snapshot);
+  } catch (err) {
+    return json({ error: 'Failed to parse canonical snapshot. File may need to be re-uploaded.' }, 500);
+  }
+
+  // ─── Step 1: Transition to transforming (if not already) ────────────────
+  if (job.status === 'mapping_required' || job.status === 'analyzing') {
+    const transResult = await transitionImportStatus(db, companyId, import_id, 'transforming');
+    if (!transResult.success) {
+      return json({ error: `State transition failed: ${transResult.error}` }, 409);
+    }
+  }
+
+  // ─── Step 2: Transform ──────────────────────────────────────────────────
+  const transformResult = transformCanonicalTimeplan(canonical);
+
+  if (!transformResult.success) {
+    await transitionImportStatus(db, companyId, import_id, 'failed', transformResult.error);
+    return json({
+      success: false,
+      error: `Transformation failed: ${transformResult.error}`,
+      data: { id: import_id, status: 'failed' },
+    }, 422);
+  }
+
+  // Store transformed snapshot
+  await storeTransformedSnapshot(db, companyId, import_id, transformResult.timeplan);
+
+  // Audit transformation
+  await logAudit(db, {
+    userId: user.id,
+    userEmail: user.email,
+    action: 'timeplan_import.transformation_completed',
+    entityType: 'timeplan_import',
+    entityId: import_id,
+    newValue: {
+      items_normalized: transformResult.summary.itemsNormalized,
+      duplicates_removed: transformResult.summary.duplicateDependenciesRemoved,
+      warnings: transformResult.warnings.length,
+    },
+    ipAddress: clientIp,
+  });
+
+  // ─── Step 3: Transition to validating ───────────────────────────────────
+  await transitionImportStatus(db, companyId, import_id, 'validating');
+
+  // ─── Step 4: Validate ───────────────────────────────────────────────────
+  const validationResult = validateCanonicalTimeplan(transformResult.timeplan);
+
+  // Store validation result
+  await storeValidationResult(db, companyId, import_id, {
+    valid: validationResult.valid,
+    errors: validationResult.errors,
+    warnings: validationResult.warnings,
+    summary: validationResult.summary,
+  });
+
+  // Update job error/warning counts
+  await db.prepare(`
+    UPDATE timeplan_imports SET error_count = ?, warning_count = ?, updated_at = ?
+    WHERE id = ? AND company_id = ?
+  `).bind(
+    validationResult.errors.length,
+    validationResult.warnings.length,
+    new Date().toISOString().replace('T', ' ').slice(0, 19),
+    import_id, companyId
+  ).run();
+
+  // ─── Step 5: Determine outcome ─────────────────────────────────────────
+  const validationStatus = determineValidationStatus(validationResult);
+
+  if (validationStatus === 'INVALID') {
+    // Validation failed — transition to failed
+    await transitionImportStatus(db, companyId, import_id, 'failed',
+      `Validation failed: ${validationResult.errors.length} blocking error(s)`);
+
+    await logAudit(db, {
+      userId: user.id,
+      userEmail: user.email,
+      action: 'timeplan_import.validation_failed',
+      entityType: 'timeplan_import',
+      entityId: import_id,
+      newValue: {
+        error_count: validationResult.errors.length,
+        warning_count: validationResult.warnings.length,
+        top_errors: validationResult.errors.slice(0, 5).map(e => e.code),
+      },
+      ipAddress: clientIp,
+    });
+
+    // Generate preview even for failed validation (so user can see what went wrong)
+    const preview = generateFullImportPreview(transformResult.timeplan, validationResult, transformResult);
+
+    return json({
+      success: true,
+      data: {
+        id: import_id,
+        status: 'failed',
+        validation_status: validationStatus,
+        preview,
+        message: `Validation failed with ${validationResult.errors.length} error(s). Please fix the issues and re-import.`,
+      },
+    });
+  }
+
+  // ─── Step 6: Transition to preview_ready ────────────────────────────────
+  await transitionImportStatus(db, companyId, import_id, 'preview_ready');
+
+  // Audit validation success
+  await logAudit(db, {
+    userId: user.id,
+    userEmail: user.email,
+    action: 'timeplan_import.validation_completed',
+    entityType: 'timeplan_import',
+    entityId: import_id,
+    newValue: {
+      validation_status: validationStatus,
+      error_count: 0,
+      warning_count: validationResult.warnings.length,
+    },
+    ipAddress: clientIp,
+  });
+
+  // Generate full preview
+  const preview = generateFullImportPreview(transformResult.timeplan, validationResult, transformResult);
+
+  // Audit preview generation
+  await logAudit(db, {
+    userId: user.id,
+    userEmail: user.email,
+    action: 'timeplan_import.preview_generated',
+    entityType: 'timeplan_import',
+    entityId: import_id,
+    newValue: {
+      total_tasks: preview.summary.totalItems,
+      total_dependencies: preview.summary.dependencyCount,
+    },
+    ipAddress: clientIp,
+  });
+
+  return json({
+    success: true,
+    data: {
+      id: import_id,
+      status: 'preview_ready',
+      validation_status: validationStatus,
+      preview,
+      message: validationStatus === 'VALID'
+        ? 'Validation successful. Review the preview and confirm when ready.'
+        : `Validation passed with ${validationResult.warnings.length} warning(s). Review and confirm.`,
+    },
+  });
+}
+
+/**
+ * TPI-5: Handle get_preview — retrieve the preview for an import job.
+ * Reads from stored transformed_snapshot and validation_result.
+ */
+async function handleGetPreview(
+  db: D1Database,
+  companyId: string,
+  user: any,
+  body: Record<string, any>
+): Promise<Response> {
+  const { import_id } = body;
+
+  if (!import_id) return json({ error: 'import_id is required' }, 400);
+
+  const jobResult = await getImportJob(db, companyId, import_id);
+  if (!jobResult.success) return json({ error: jobResult.error }, 404);
+
+  const job = jobResult.data!;
+
+  // Preview is available in preview_ready, ready, or failed states
+  if (!['preview_ready', 'ready', 'failed'].includes(job.status)) {
+    return json({ error: `Preview not available in state: ${job.status}. Run validation first.` }, 409);
+  }
+
+  // Retrieve transformed snapshot
+  const snapshotStr = job.transformed_snapshot || job.canonical_snapshot;
+  if (!snapshotStr) {
+    return json({ error: 'No data snapshot available.' }, 400);
+  }
+
+  let timeplan: CanonicalTimeplan;
+  try {
+    timeplan = JSON.parse(snapshotStr);
+  } catch (err) {
+    return json({ error: 'Failed to parse data snapshot.' }, 500);
+  }
+
+  // Retrieve validation result
+  let validationResult;
+  if (job.validation_result) {
+    try {
+      validationResult = JSON.parse(job.validation_result);
+    } catch {
+      validationResult = { valid: true, errors: [], warnings: [], summary: { totalItems: timeplan.items.length, validItems: timeplan.items.length, errorCount: 0, warningCount: 0 } };
+    }
+  } else {
+    // Re-validate if no stored result
+    validationResult = validateCanonicalTimeplan(timeplan);
+  }
+
+  const preview = generateFullImportPreview(timeplan, validationResult);
+
+  return json({
+    success: true,
+    data: {
+      id: import_id,
+      status: job.status,
+      validation_status: preview.validationStatus,
+      preview,
+    },
+  });
+}
+
+/**
+ * TPI-5: Handle confirm_ready — user confirms the preview and moves to ready state.
+ * This is the final TPI-5 gate before TPI-6 execution.
+ *
+ * HARD BOUNDARY: This does NOT execute the import. It only marks it as ready.
+ * Actual execution belongs exclusively to TPI-6.
+ */
+async function handleConfirmReady(
+  db: D1Database,
+  companyId: string,
+  user: any,
+  body: Record<string, any>,
+  clientIp: string
+): Promise<Response> {
+  const { import_id } = body;
+
+  if (!import_id) return json({ error: 'import_id is required' }, 400);
+
+  const jobResult = await getImportJob(db, companyId, import_id);
+  if (!jobResult.success) return json({ error: jobResult.error }, 404);
+
+  const job = jobResult.data!;
+
+  // Must be in preview_ready state
+  if (job.status !== 'preview_ready') {
+    return json({ error: `Cannot confirm import in state: ${job.status}. Expected: preview_ready.` }, 409);
+  }
+
+  // Transition to ready (for TPI-6 execution)
+  const transResult = await transitionImportStatus(db, companyId, import_id, 'ready');
+  if (!transResult.success) {
+    return json({ error: `State transition failed: ${transResult.error}` }, 409);
+  }
+
+  // Audit
+  await logAudit(db, {
+    userId: user.id,
+    userEmail: user.email,
+    action: 'timeplan_import.ready_for_execution',
+    entityType: 'timeplan_import',
+    entityId: import_id,
+    newValue: {
+      confirmed_by: user.email,
+      tasks_detected: job.tasks_detected,
+      dependencies_detected: job.dependencies_detected,
+    },
+    ipAddress: clientIp,
+  });
+
+  return json({
+    success: true,
+    data: {
+      id: import_id,
+      status: 'ready',
+      message: 'Import confirmed and ready for execution. The timeplan will be imported when you proceed.',
+    },
+  });
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1017,4 +1477,160 @@ function attemptAutoMapping(columns: string[]): { fieldMappings: Record<string, 
 
   if (Object.keys(mappings).length === 0) return null;
   return { fieldMappings: mappings };
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// TPI-7: RECONCILIATION HANDLERS
+// ═══════════════════════════════════════════════════════════════════════════════
+
+/**
+ * TPI-7: Handle reconcile — run reconciliation against existing project tasks.
+ *
+ * Prerequisites:
+ * - Import must be in 'completed' or 'reconciliation_ready' or 'update_failed' state
+ * - Import must have a transformed_snapshot
+ * - Project must have existing tasks
+ */
+async function handleReconcile(
+  db: D1Database,
+  companyId: string,
+  user: any,
+  body: Record<string, any>,
+  clientIp: string
+): Promise<Response> {
+  const { import_id, project_id } = body;
+
+  if (!import_id) return json({ error: 'import_id is required' }, 400);
+  if (!project_id) return json({ error: 'project_id is required' }, 400);
+
+  const result = await runReconciliation(db, {
+    importId: import_id,
+    projectId: project_id,
+    companyId,
+    userId: user.id,
+    userEmail: user.email,
+    ipAddress: clientIp,
+  });
+
+  if (!result.success) {
+    return json({ success: false, error: result.error }, 409);
+  }
+
+  return json({
+    success: true,
+    data: {
+      id: import_id,
+      status: 'reconciliation_ready',
+      reconciliation: result.data,
+      message: `Reconciliation complete: ${result.data!.summary.newTasks} new, ${result.data!.summary.modifiedTasks} modified, ${result.data!.summary.unchangedTasks} unchanged, ${result.data!.summary.removedCandidates} removed, ${result.data!.summary.conflicts} conflicts.`,
+    },
+  });
+}
+
+/**
+ * TPI-7: Handle get_reconciliation — retrieve stored reconciliation result.
+ */
+async function handleGetReconciliation(
+  db: D1Database,
+  companyId: string,
+  user: any,
+  body: Record<string, any>
+): Promise<Response> {
+  const { import_id } = body;
+
+  if (!import_id) return json({ error: 'import_id is required' }, 400);
+
+  const result = await getReconciliation(db, companyId, import_id);
+
+  if (!result.success) {
+    return json({ success: false, error: result.error }, 404);
+  }
+
+  return json({
+    success: true,
+    data: {
+      id: import_id,
+      reconciliation: result.data,
+    },
+  });
+}
+
+/**
+ * TPI-7: Handle confirm_reconciliation — user confirms the proposed changes.
+ * Blocks if there are unresolved conflicts.
+ */
+async function handleConfirmReconciliation(
+  db: D1Database,
+  companyId: string,
+  user: any,
+  body: Record<string, any>,
+  clientIp: string
+): Promise<Response> {
+  const { import_id } = body;
+
+  if (!import_id) return json({ error: 'import_id is required' }, 400);
+
+  const result = await confirmReconciliation(db, {
+    importId: import_id,
+    companyId,
+    userId: user.id,
+    userEmail: user.email,
+    ipAddress: clientIp,
+  });
+
+  if (!result.success) {
+    return json({ success: false, error: result.error }, 409);
+  }
+
+  return json({
+    success: true,
+    data: {
+      id: import_id,
+      status: 'reconciliation_confirmed',
+      message: 'Reconciliation confirmed. Ready to apply changes.',
+    },
+  });
+}
+
+/**
+ * TPI-7: Handle apply_reconciliation — atomically apply the confirmed changes.
+ *
+ * Concurrency: Only one apply request can succeed (state transition guard).
+ * Idempotency: Returns error if already applied.
+ */
+async function handleApplyReconciliation(
+  db: D1Database,
+  companyId: string,
+  user: any,
+  body: Record<string, any>,
+  clientIp: string
+): Promise<Response> {
+  const { import_id, project_id } = body;
+
+  if (!import_id) return json({ error: 'import_id is required' }, 400);
+  if (!project_id) return json({ error: 'project_id is required' }, 400);
+
+  const result = await applyConfirmedReconciliation(db, {
+    importId: import_id,
+    projectId: project_id,
+    companyId,
+    userId: user.id,
+    userEmail: user.email,
+    ipAddress: clientIp,
+  });
+
+  if (!result.success) {
+    return json({ success: false, error: result.error }, 409);
+  }
+
+  return json({
+    success: true,
+    data: {
+      id: import_id,
+      status: 'update_completed',
+      apply_result: result.data,
+      message: `Reconciliation applied successfully: ${result.data!.tasksCreated} created, ${result.data!.tasksUpdated} updated, ${result.data!.tasksRemoved} removed.`,
+    },
+  });
 }
