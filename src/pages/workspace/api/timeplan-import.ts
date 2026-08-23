@@ -47,26 +47,64 @@ import { resolveAdapter, adapterRegistry } from '../../../lib/timeplan-import/ad
 import type { ColumnMapping, DetectedColumns } from '../../../lib/timeplan-import/adapters/adapter-registry';
 import { listProfiles, getProfile, createProfile } from '../../../lib/timeplan-import/import-profile-service';
 import type { CreateProfileInput } from '../../../lib/timeplan-import/import-profile-service';
-import { transformCanonicalTimeplan } from '../../../lib/timeplan-import/import-transformation-engine';
-import { validateCanonicalTimeplan } from '../../../lib/timeplan-import/import-validation-engine';
-import { generateFullImportPreview, determineValidationStatus } from '../../../lib/timeplan-import/import-preview-engine';
 import {
   IMPORT_FILE_LIMITS,
   ALL_ALLOWED_EXTENSIONS,
 } from '../../../lib/timeplan-import/types';
 import type { ImportSourceFormat, CanonicalTimeplan, ValidationStatus } from '../../../lib/timeplan-import/types';
 import { logAudit, getClientIp } from '../../../lib/audit';
-import { executeTimeplanImport } from '../../../lib/timeplan-import/import-execution-service';
-import {
-  runReconciliation,
-  getReconciliation,
-  confirmReconciliation,
-  applyConfirmedReconciliation,
-} from '../../../lib/timeplan-import/reconciliation-service';
 
-// Ensure adapters are registered
-import '../../../lib/timeplan-import/adapters/register-excel-adapter';
-import '../../../lib/timeplan-import/adapters/register-ms-project-xml-adapter';
+// Heavy imports deferred — only loaded when needed
+let _transformCanonicalTimeplan: any = null;
+let _validateCanonicalTimeplan: any = null;
+let _generateFullImportPreview: any = null;
+let _determineValidationStatus: any = null;
+let _executeTimeplanImport: any = null;
+let _runReconciliation: any = null;
+let _getReconciliation: any = null;
+let _confirmReconciliation: any = null;
+let _applyConfirmedReconciliation: any = null;
+
+async function loadTransformationModules() {
+  if (!_transformCanonicalTimeplan) {
+    const mod = await import('../../../lib/timeplan-import/import-transformation-engine');
+    _transformCanonicalTimeplan = mod.transformCanonicalTimeplan;
+  }
+  if (!_validateCanonicalTimeplan) {
+    const mod = await import('../../../lib/timeplan-import/import-validation-engine');
+    _validateCanonicalTimeplan = mod.validateCanonicalTimeplan;
+  }
+  if (!_generateFullImportPreview) {
+    const mod = await import('../../../lib/timeplan-import/import-preview-engine');
+    _generateFullImportPreview = mod.generateFullImportPreview;
+    _determineValidationStatus = mod.determineValidationStatus;
+  }
+}
+
+async function loadExecutionModules() {
+  if (!_executeTimeplanImport) {
+    const mod = await import('../../../lib/timeplan-import/import-execution-service');
+    _executeTimeplanImport = mod.executeTimeplanImport;
+  }
+}
+
+async function loadReconciliationModules() {
+  if (!_runReconciliation) {
+    const mod = await import('../../../lib/timeplan-import/reconciliation-service');
+    _runReconciliation = mod.runReconciliation;
+    _getReconciliation = mod.getReconciliation;
+    _confirmReconciliation = mod.confirmReconciliation;
+    _applyConfirmedReconciliation = mod.applyConfirmedReconciliation;
+  }
+}
+
+async function loadAdapters() {
+  if (!adapterRegistry.hasAdapter('excel')) {
+    await import('../../../lib/timeplan-import/adapters/register-excel-adapter');
+    await import('../../../lib/timeplan-import/adapters/register-ms-project-xml-adapter');
+    await import('../../../lib/timeplan-import/adapters/register-ms-project-mpp-adapter');
+  }
+}
 
 const json = (data: any, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -263,12 +301,15 @@ export const GET: APIRoute = async ({ locals, url }) => {
 // ─── POST: Upload, analyze, submit mapping, save profile, cancel ──────────────
 
 export const POST: APIRoute = async ({ locals, request }) => {
+  try {
   const user = locals.user;
   if (!user) return json({ error: 'Unauthorized' }, 401);
   if (!user.company_id) return json({ error: 'No workspace' }, 403);
 
   const can = locals.can;
+  if (!can) return json({ error: 'Authorization not initialized' }, 500);
   const db = env.DB;
+  if (!db) return json({ error: 'Database binding not available' }, 503);
   const companyId = user.company_id;
   const clientIp = getClientIp(request);
 
@@ -281,7 +322,13 @@ export const POST: APIRoute = async ({ locals, request }) => {
         return json({ error: 'Forbidden. Insufficient permissions to create imports.' }, 403);
       }
 
-      const formData = await request.formData();
+      let formData: FormData;
+      try {
+        formData = await request.formData();
+      } catch (formErr: any) {
+        console.error('[TPI-4] FormData parse failed:', formErr?.message || formErr);
+        return json({ error: `Failed to parse upload: ${formErr?.message || 'Unknown parsing error'}. Please try again.` }, 400);
+      }
       const action = formData.get('action') as string;
 
       if (action !== 'upload') {
@@ -389,6 +436,10 @@ export const POST: APIRoute = async ({ locals, request }) => {
 
     return json({ error: 'Internal server error. Please try again or contact support if this persists.' }, 500);
   }
+  } catch (outerErr: any) {
+    console.error('[TPI-4] FATAL unhandled POST error:', outerErr?.message || outerErr, outerErr?.stack);
+    return json({ error: `Server error: ${outerErr?.message || 'Unknown error'}. Please try again.` }, 500);
+  }
 };
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -408,6 +459,8 @@ async function handleUpload(
   formData: FormData,
   clientIp: string
 ): Promise<Response> {
+  await loadAdapters();
+
   const file = formData.get('file') as File | null;
   const projectId = formData.get('project_id') as string | null;
   const profileId = formData.get('profile_id') as string | null;
@@ -443,8 +496,8 @@ async function handleUpload(
 
   // Verify project belongs to company
   const project = await db.prepare(
-    `SELECT id, name FROM projects WHERE id = ? AND company_id = ?`
-  ).bind(projectId, companyId).first<{ id: string; name: string }>();
+    `SELECT id, project_name FROM projects WHERE id = ? AND company_id = ?`
+  ).bind(projectId, companyId).first<{ id: string; project_name: string }>();
 
   if (!project) {
     return json({ error: 'Project not found or access denied' }, 404);
@@ -546,211 +599,23 @@ async function handleUpload(
     console.error('[TPI-4] Audit log failed (non-fatal):', auditErr.message);
   }
 
-  // ─── Transition to analyzing ───────────────────────────────────────
-  let transitionResult;
-  try {
-    transitionResult = await transitionImportStatus(db, companyId, job.id, 'analyzing');
-  } catch (transErr: any) {
-    console.error('[TPI-4] Status transition crashed:', transErr);
-    return json({ error: 'Failed to initialize file analysis. Please try again.' }, 503);
-  }
-  if (!transitionResult.success) {
-    return json({ error: 'Failed to start analysis' }, 500);
-  }
-
-  // ─── Parse file ─────────────────────────────────────────────────────
-  const adapter = adapterResult.data!;
-  let columnMapping: ColumnMapping | undefined;
-
-  // If a profile was specified, load its mapping
-  if (profileId) {
-    const profileResult = await getProfile(db, companyId, profileId);
-    if (profileResult.success && profileResult.data) {
-      const profile = profileResult.data;
-      if (profile.mappings.length > 0) {
-        const fieldMappings: Record<string, string> = {};
-        for (const m of profile.mappings) {
-          fieldMappings[m.source_column] = m.target_field;
-        }
-        columnMapping = {
-          fieldMappings,
-          headerRow: 0,
-          dataStartRow: 1,
-        };
-      }
-    }
-  }
-
-  // For Excel format without profile, check if mapping is needed
-  if (detectedFormat === 'excel' && !columnMapping) {
-    // Detect columns first to see if we need user mapping
-    if (adapter.detectColumns) {
-      const columnsResult = await adapter.detectColumns(fileBuffer);
-      if (columnsResult.success && columnsResult.data) {
-        const detected = columnsResult.data;
-        // Store detected columns in mapping state for the UI
-        await storeMappingState(db, companyId, job.id, {
-          detected_columns: detected,
-          auto_mapped: false,
-          needs_user_input: true,
-        });
-
-        // Try auto-mapping with common column names
-        const autoMapping = attemptAutoMapping(detected.columns);
-        if (autoMapping && Object.keys(autoMapping.fieldMappings).length >= 3) {
-          // Have at least name + start + finish — can try parsing
-          columnMapping = {
-            ...autoMapping,
-            headerRow: detected.headerRow,
-            dataStartRow: detected.headerRow + 1,
-          };
-
-          await storeMappingState(db, companyId, job.id, {
-            detected_columns: detected,
-            auto_mapped: true,
-            auto_mapping: autoMapping.fieldMappings,
-            needs_user_input: false,
-          });
-        } else {
-          // Insufficient auto-mapping — need user input
-          await transitionImportStatus(db, companyId, job.id, 'mapping_required');
-
-          return json({
-            success: true,
-            data: {
-              id: job.id,
-              status: 'mapping_required',
-              source_format: detectedFormat,
-              format_display_name: getFormatDisplayName(detectedFormat),
-              original_file_name: fileName,
-              message: 'Column mapping required. Please map your spreadsheet columns to timeplan fields.',
-              detected_columns: detected,
-            },
-          });
-        }
-      }
-    }
-  }
-
-  // ─── Full parse ─────────────────────────────────────────────────────
-  try {
-    const parseResult = await adapter.parse({
-      fileBuffer,
-      fileName,
-      importId: job.id,
-      columnMapping,
-    });
-
-    if (!parseResult.success) {
-      // Parse failed — transition to failed
-      await transitionImportStatus(db, companyId, job.id, 'failed', parseResult.error);
-
-      await logAudit(db, {
-        userId: user.id,
-        userEmail: user.email,
-        action: 'timeplan_import.failed',
-        entityType: 'timeplan_import',
-        entityId: job.id,
-        newValue: { reason: parseResult.error },
-        ipAddress: clientIp,
-      });
-
-      return json({
-        success: false,
-        error: `Failed to parse file: ${parseResult.error}`,
-        data: {
-          id: job.id,
-          status: 'failed',
-          failure_reason: parseResult.error,
-        },
-      }, 422);
-    }
-
-    const canonical: CanonicalTimeplan = parseResult.data!;
-
-    // Update analysis results
-    const taskCount = canonical.items.filter(i => i.itemType === 'TASK' || i.itemType === 'SUMMARY_TASK').length;
-    const milestoneCount = canonical.items.filter(i => i.itemType === 'MILESTONE').length;
-    const depCount = canonical.dependencies.length;
-
-    await updateAnalysisResults(db, companyId, job.id, {
-      records_detected: canonical.items.length,
-      tasks_detected: taskCount,
-      milestones_detected: milestoneCount,
-      dependencies_detected: depCount,
-    });
-
-    // Store canonical snapshot
-    await storeCanonicalSnapshot(db, companyId, job.id, canonical);
-
-    // Determine next state
-    // For Excel with auto-mapping, go to mapping_required so user can verify
-    // For XML (structured), skip to transforming (TPI-5 pipeline)
-    let nextStatus: 'mapping_required' | 'transforming';
-    if (detectedFormat === 'excel') {
-      nextStatus = 'mapping_required';
-      // Store the auto-mapping for user verification
-      if (columnMapping) {
-        await storeMappingState(db, companyId, job.id, {
-          detected_columns: null,
-          auto_mapped: true,
-          auto_mapping: columnMapping.fieldMappings,
-          needs_user_input: false,
-          parse_successful: true,
-        });
-      }
-    } else {
-      // XML/structured formats skip mapping entirely — go to transforming
-      nextStatus = 'transforming';
-    }
-
-    await transitionImportStatus(db, companyId, job.id, nextStatus);
-
-    // Get final job state
-    const finalJob = await getImportJob(db, companyId, job.id);
-    const finalData = finalJob.success ? finalJob.data! : job;
-
-    return json({
-      success: true,
-      data: {
-        id: finalData.id,
-        status: finalData.status,
-        source_format: detectedFormat,
-        format_display_name: getFormatDisplayName(detectedFormat),
-        original_file_name: fileName,
-        original_file_size: fileSize,
-        tasks_detected: taskCount,
-        milestones_detected: milestoneCount,
-        dependencies_detected: depCount,
-        records_detected: canonical.items.length,
-        message: nextStatus === 'mapping_required'
-          ? 'File parsed successfully. Please verify column mapping.'
-          : 'File parsed successfully. Ready for validation.',
-      },
-    });
-  } catch (parseError: any) {
-    // Unexpected parse error
-    await transitionImportStatus(db, companyId, job.id, 'failed', parseError.message || 'Unexpected parsing error');
-
-    await logAudit(db, {
-      userId: user.id,
-      userEmail: user.email,
-      action: 'timeplan_import.failed',
-      entityType: 'timeplan_import',
-      entityId: job.id,
-      newValue: { reason: parseError.message || 'Unexpected parsing error' },
-      ipAddress: clientIp,
-    });
-
-    return json({
-      success: false,
-      error: 'An unexpected error occurred while parsing the file. Please verify the file is not corrupted.',
-      data: {
-        id: job.id,
-        status: 'failed',
-      },
-    }, 500);
-  }
+  // ─── Return immediately — parsing is deferred to 'analyze' action ──
+  // This ensures the upload response is fast even for large Excel files.
+  // The client will call action:'analyze' as a separate request after
+  // receiving this response, which performs column detection and parsing.
+  return json({
+    success: true,
+    data: {
+      id: job.id,
+      status: 'uploaded',
+      source_format: detectedFormat,
+      format_display_name: getFormatDisplayName(detectedFormat),
+      original_file_name: fileName,
+      original_file_size: fileSize,
+      profile_id: profileId || null,
+      message: 'File uploaded successfully. Analyzing...',
+    },
+  });
 }
 
 /**
@@ -764,6 +629,8 @@ async function handleAnalyze(
   body: Record<string, any>,
   clientIp: string
 ): Promise<Response> {
+  await loadAdapters();
+
   const { import_id, profile_id } = body;
 
   if (!import_id) return json({ error: 'import_id is required' }, 400);
@@ -773,9 +640,14 @@ async function handleAnalyze(
 
   const job = jobResult.data!;
 
-  // Only allowed in mapping_required or analyzing state
-  if (!['mapping_required', 'analyzing'].includes(job.status)) {
-    return json({ error: `Cannot re-analyze import in state: ${job.status}` }, 409);
+  // Only allowed in uploaded, mapping_required or analyzing state
+  if (!['uploaded', 'mapping_required', 'analyzing'].includes(job.status)) {
+    return json({ error: `Cannot analyze import in state: ${job.status}` }, 409);
+  }
+
+  // Transition to analyzing if coming from uploaded state
+  if (job.status === 'uploaded') {
+    await transitionImportStatus(db, companyId, import_id, 'analyzing');
   }
 
   // Get file from storage
@@ -802,6 +674,54 @@ async function handleAnalyze(
         headerRow: 0,
         dataStartRow: 1,
       };
+    }
+  }
+
+  // For Excel format without profile, attempt column detection and auto-mapping
+  if (job.source_format === 'excel' && !columnMapping && adapter.detectColumns) {
+    const columnsResult = await adapter.detectColumns(fileBuffer);
+    if (columnsResult.success && columnsResult.data) {
+      const detected = columnsResult.data;
+
+      // Store detected columns
+      await storeMappingState(db, companyId, job.id, {
+        detected_columns: detected,
+        auto_mapped: false,
+        needs_user_input: true,
+      });
+
+      // Try auto-mapping
+      const autoMapping = attemptAutoMapping(detected.columns);
+      if (autoMapping && Object.keys(autoMapping.fieldMappings).length >= 3) {
+        columnMapping = {
+          ...autoMapping,
+          headerRow: detected.headerRow,
+          dataStartRow: detected.headerRow + 1,
+        };
+
+        await storeMappingState(db, companyId, job.id, {
+          detected_columns: detected,
+          auto_mapped: true,
+          auto_mapping: autoMapping.fieldMappings,
+          needs_user_input: false,
+        });
+      } else {
+        // Insufficient auto-mapping — need user input
+        await transitionImportStatus(db, companyId, job.id, 'mapping_required');
+
+        return json({
+          success: true,
+          data: {
+            id: job.id,
+            status: 'mapping_required',
+            source_format: job.source_format,
+            format_display_name: getFormatDisplayName(job.source_format),
+            original_file_name: job.original_file_name,
+            message: 'Column mapping required. Please map your spreadsheet columns to timeplan fields.',
+            detected_columns: detected,
+          },
+        });
+      }
     }
   }
 
@@ -1057,12 +977,13 @@ async function handleExecute(
   body: Record<string, any>,
   clientIp: string
 ): Promise<Response> {
+  await loadExecutionModules();
   const { import_id, project_id } = body;
 
   if (!import_id) return json({ error: 'import_id is required' }, 400);
   if (!project_id) return json({ error: 'project_id is required' }, 400);
 
-  const result = await executeTimeplanImport(db, {
+  const result = await _executeTimeplanImport(db, {
     importId: import_id,
     companyId,
     projectId: project_id,
@@ -1133,6 +1054,7 @@ async function handleValidate(
   body: Record<string, any>,
   clientIp: string
 ): Promise<Response> {
+  await loadTransformationModules();
   const { import_id } = body;
 
   if (!import_id) return json({ error: 'import_id is required' }, 400);
@@ -1168,7 +1090,7 @@ async function handleValidate(
   }
 
   // ─── Step 2: Transform ──────────────────────────────────────────────────
-  const transformResult = transformCanonicalTimeplan(canonical);
+  const transformResult = _transformCanonicalTimeplan(canonical);
 
   if (!transformResult.success) {
     await transitionImportStatus(db, companyId, import_id, 'failed', transformResult.error);
@@ -1201,7 +1123,7 @@ async function handleValidate(
   await transitionImportStatus(db, companyId, import_id, 'validating');
 
   // ─── Step 4: Validate ───────────────────────────────────────────────────
-  const validationResult = validateCanonicalTimeplan(transformResult.timeplan);
+  const validationResult = _validateCanonicalTimeplan(transformResult.timeplan);
 
   // Store validation result
   await storeValidationResult(db, companyId, import_id, {
@@ -1223,7 +1145,7 @@ async function handleValidate(
   ).run();
 
   // ─── Step 5: Determine outcome ─────────────────────────────────────────
-  const validationStatus = determineValidationStatus(validationResult);
+  const validationStatus = _determineValidationStatus(validationResult);
 
   if (validationStatus === 'INVALID') {
     // Validation failed — transition to failed
@@ -1245,7 +1167,7 @@ async function handleValidate(
     });
 
     // Generate preview even for failed validation (so user can see what went wrong)
-    const preview = generateFullImportPreview(transformResult.timeplan, validationResult, transformResult);
+    const preview = _generateFullImportPreview(transformResult.timeplan, validationResult, transformResult);
 
     return json({
       success: true,
@@ -1278,7 +1200,7 @@ async function handleValidate(
   });
 
   // Generate full preview
-  const preview = generateFullImportPreview(transformResult.timeplan, validationResult, transformResult);
+  const preview = _generateFullImportPreview(transformResult.timeplan, validationResult, transformResult);
 
   // Audit preview generation
   await logAudit(db, {
@@ -1318,6 +1240,7 @@ async function handleGetPreview(
   user: any,
   body: Record<string, any>
 ): Promise<Response> {
+  await loadTransformationModules();
   const { import_id } = body;
 
   if (!import_id) return json({ error: 'import_id is required' }, 400);
@@ -1355,10 +1278,10 @@ async function handleGetPreview(
     }
   } else {
     // Re-validate if no stored result
-    validationResult = validateCanonicalTimeplan(timeplan);
+    validationResult = _validateCanonicalTimeplan(timeplan);
   }
 
-  const preview = generateFullImportPreview(timeplan, validationResult);
+  const preview = _generateFullImportPreview(timeplan, validationResult);
 
   return json({
     success: true,
@@ -1499,12 +1422,13 @@ async function handleReconcile(
   body: Record<string, any>,
   clientIp: string
 ): Promise<Response> {
+  await loadReconciliationModules();
   const { import_id, project_id } = body;
 
   if (!import_id) return json({ error: 'import_id is required' }, 400);
   if (!project_id) return json({ error: 'project_id is required' }, 400);
 
-  const result = await runReconciliation(db, {
+  const result = await _runReconciliation(db, {
     importId: import_id,
     projectId: project_id,
     companyId,
@@ -1537,11 +1461,12 @@ async function handleGetReconciliation(
   user: any,
   body: Record<string, any>
 ): Promise<Response> {
+  await loadReconciliationModules();
   const { import_id } = body;
 
   if (!import_id) return json({ error: 'import_id is required' }, 400);
 
-  const result = await getReconciliation(db, companyId, import_id);
+  const result = await _getReconciliation(db, companyId, import_id);
 
   if (!result.success) {
     return json({ success: false, error: result.error }, 404);
@@ -1567,11 +1492,12 @@ async function handleConfirmReconciliation(
   body: Record<string, any>,
   clientIp: string
 ): Promise<Response> {
+  await loadReconciliationModules();
   const { import_id } = body;
 
   if (!import_id) return json({ error: 'import_id is required' }, 400);
 
-  const result = await confirmReconciliation(db, {
+  const result = await _confirmReconciliation(db, {
     importId: import_id,
     companyId,
     userId: user.id,
@@ -1606,12 +1532,13 @@ async function handleApplyReconciliation(
   body: Record<string, any>,
   clientIp: string
 ): Promise<Response> {
+  await loadReconciliationModules();
   const { import_id, project_id } = body;
 
   if (!import_id) return json({ error: 'import_id is required' }, 400);
   if (!project_id) return json({ error: 'project_id is required' }, 400);
 
-  const result = await applyConfirmedReconciliation(db, {
+  const result = await _applyConfirmedReconciliation(db, {
     importId: import_id,
     projectId: project_id,
     companyId,

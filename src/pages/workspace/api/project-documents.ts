@@ -60,7 +60,7 @@ const json = (data: any, status = 200) =>
 
 // ─── GET: List documents, counts, versions, comments ──────────────────────────
 
-export const GET: APIRoute = async ({ locals, url }) => {
+export const GET: APIRoute = async ({ locals, url, request }) => {
   const user = locals.user;
   if (!user) return json({ error: 'Unauthorized' }, 401);
   if (!user.company_id) return json({ error: 'No workspace' }, 403);
@@ -71,9 +71,31 @@ export const GET: APIRoute = async ({ locals, url }) => {
   }
 
   const db = env.DB;
+  const storage = env.STORAGE;
   const companyId = user.company_id;
 
   try {
+    // Handle file download (returns binary stream, not JSON)
+    const action = url.searchParams.get('action');
+    if (action === 'download') {
+      const documentId = url.searchParams.get('document_id') || url.searchParams.get('id');
+      if (!documentId) return json({ error: 'document_id required' }, 400);
+      const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+      const { resolveAccessType } = await import('../../../lib/rbac');
+      const userRole = resolveAccessType(user);
+      const versionParam = url.searchParams.get('version');
+      const version = versionParam ? parseInt(versionParam) : undefined;
+      const result = await downloadDocument(db, storage, documentId, user.id, userRole, companyId, ip, version);
+      if ('error' in result) return json({ error: result.error }, 403);
+      return new Response(result.stream as any, {
+        status: 200,
+        headers: {
+          'Content-Type': result.mimeType || 'application/octet-stream',
+          'Content-Disposition': `attachment; filename="${encodeURIComponent(result.fileName)}"`,
+        },
+      });
+    }
+
     const projectId = url.searchParams.get('project_id');
     const activityId = url.searchParams.get('activity_id');
     const documentId = url.searchParams.get('document_id');

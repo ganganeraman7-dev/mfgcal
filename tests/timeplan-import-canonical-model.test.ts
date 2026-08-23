@@ -151,8 +151,10 @@ describe('TPI-1: Constants and Valid Values', () => {
 
   it('VALID_IMPORT_STATUSES covers full state machine', () => {
     expect(VALID_IMPORT_STATUSES).toEqual([
-      'uploaded', 'analyzing', 'mapping_required', 'validating',
-      'ready', 'importing', 'completed', 'failed', 'rolled_back',
+      'uploaded', 'analyzing', 'mapping_required', 'transforming', 'validating',
+      'preview_ready', 'ready', 'importing', 'completed', 'failed', 'rolled_back',
+      'reconciling', 'reconciliation_ready', 'reconciliation_confirmed',
+      'updating', 'update_completed', 'update_failed',
     ]);
   });
 
@@ -1483,10 +1485,12 @@ describe('TPI-1: MfgCal Mapping Boundary', () => {
 describe('TPI-1: Import Job Status State Machine', () => {
   it('covers all defined states', () => {
     const states: ImportJobStatus[] = [
-      'uploaded', 'analyzing', 'mapping_required', 'validating',
-      'ready', 'importing', 'completed', 'failed', 'rolled_back',
+      'uploaded', 'analyzing', 'mapping_required', 'transforming', 'validating',
+      'preview_ready', 'ready', 'importing', 'completed', 'failed', 'rolled_back',
+      'reconciling', 'reconciliation_ready', 'reconciliation_confirmed',
+      'updating', 'update_completed', 'update_failed',
     ];
-    expect(states).toHaveLength(9);
+    expect(states).toHaveLength(17);
     expect(VALID_IMPORT_STATUSES).toEqual(states);
   });
 

@@ -20,7 +20,11 @@
  *   - Parsing source files (adapter responsibility)
  *   - Validation (validation engine responsibility)
  *   - User confirmation (API/UI layer responsibility)
- *   - Rollback (TPI-9 future phase)
+ *
+ * Rollback strategy:
+ *   Rollback is handled via db.batch() atomic transaction (no partial writes)
+ *   and failure handling in executeTimeplanImport(). If any statement in the
+ *   core batch fails, D1 rolls back the entire batch automatically.
  *
  * Company isolation enforced on all operations.
  */
@@ -35,6 +39,12 @@ import type {
 import type { GenerateScheduleInput, ScheduleTaskInput, ScheduleDependencyInput } from '../scheduling/types';
 import { generateSchedule } from '../scheduling/scheduling-engine';
 import { logAudit } from '../audit';
+import {
+  getImportJob,
+  transitionImportStatus,
+  updateImportResults,
+} from './import-job-service';
+import type { ValidationStatus } from './types';
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // TYPES
@@ -531,4 +541,247 @@ export async function executeImport(
   };
 
   return { success: true, data: result };
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// TPI-6: EXECUTION SUMMARY & PRODUCTION ENTRY POINT
+// ═══════════════════════════════════════════════════════════════════════════════
+
+/** Summary of a completed timeplan execution */
+export interface ExecutionSummary {
+  importId: string;
+  projectId: string;
+  companyId: string;
+  tasksCreated: number;
+  summaryTasksCreated: number;
+  milestonesCreated: number;
+  dependenciesCreated: number;
+  resourceCount: number;
+  executionDurationMs: number;
+  snapshotIdentity: string;
+  completedAt: string;
+  schedulingCompleted: boolean;
+  warnings: string[];
+}
+
+/**
+ * TPI-6: Execute a confirmed timeplan import — production entry point.
+ *
+ * This wrapper performs ALL precondition checks, acquires the concurrency lock
+ * via atomic state transition (ready → importing), then delegates to executeImport().
+ *
+ * Concurrency Safety:
+ *   The transitionImportStatus(db, companyId, importId, 'importing') call uses
+ *   optimistic concurrency (WHERE status = 'ready'). If another request already
+ *   moved the job to 'importing' or 'completed', the transition fails and this
+ *   function returns an error. This is the idempotency guard.
+ *
+ * Failure Handling:
+ *   If executeImport() throws or returns an error, the job is transitioned to 'failed'
+ *   and the failure reason is stored. Because executeImport() uses db.batch() for
+ *   core writes, a failure results in zero partial data (atomic rollback by D1).
+ */
+export async function executeTimeplanImport(
+  db: D1Database,
+  params: {
+    importId: string;
+    companyId: string;
+    projectId: string;
+    userId: string;
+    userEmail: string;
+    ipAddress: string;
+  }
+): Promise<ServiceResult<ExecutionSummary>> {
+  const { importId, companyId, projectId, userId, userEmail, ipAddress } = params;
+  const startTime = Date.now();
+
+  try {
+    // ─── Precondition 1: Import exists and belongs to company ───────────────
+    const jobResult = await getImportJob(db, companyId, importId);
+    if (!jobResult.success) {
+      return { success: false, error: `Import not found: ${jobResult.error}` };
+    }
+
+    const job = jobResult.data!;
+
+    // ─── Precondition 2: Import is in 'ready' state ────────────────────────
+    if (job.status !== 'ready') {
+      return {
+        success: false,
+        error: `Import is in '${job.status}' state, expected 'ready'. Cannot execute.`,
+      };
+    }
+
+    // ─── Precondition 3: Project exists and belongs to company ─────────────
+    const project = await db.prepare(
+      `SELECT id, calendar_id, planned_start_date, deadline FROM projects WHERE id = ? AND company_id = ?`
+    ).bind(projectId, companyId).first<{
+      id: string;
+      calendar_id: string | null;
+      planned_start_date: string | null;
+      deadline: string | null;
+    }>();
+
+    if (!project) {
+      return { success: false, error: 'Project not found or does not belong to this company.' };
+    }
+
+    // ─── Precondition 4: transformed_snapshot exists and is valid ──────────
+    if (!job.transformed_snapshot) {
+      return { success: false, error: 'No transformed snapshot available. Validation must be completed first.' };
+    }
+
+    let timeplan: CanonicalTimeplan;
+    try {
+      timeplan = JSON.parse(job.transformed_snapshot);
+    } catch {
+      return { success: false, error: 'Failed to parse transformed snapshot. Data may be corrupted.' };
+    }
+
+    // ─── Precondition 5: Validation status is VALID or VALID_WITH_WARNINGS ─
+    if (job.validation_result) {
+      try {
+        const valResult = JSON.parse(job.validation_result);
+        if (!valResult.valid && valResult.errors && valResult.errors.length > 0) {
+          return { success: false, error: `Import has validation errors (${valResult.errors.length} error(s)). Cannot execute an invalid import.` };
+        }
+      } catch {
+        // If we can't parse validation_result, allow execution if job reached 'ready' state
+      }
+    }
+
+    // ─── Atomic state transition: ready → importing (concurrency lock) ─────
+    const transitionResult = await transitionImportStatus(db, companyId, importId, 'importing');
+    if (!transitionResult.success) {
+      return {
+        success: false,
+        error: `Concurrent execution detected or state changed: ${transitionResult.error}`,
+      };
+    }
+
+    // ─── Audit: execution started ──────────────────────────────────────────
+    await logAudit(db, {
+      userId,
+      userEmail,
+      action: 'timeplan_import.execution_started',
+      entityType: 'timeplan_import',
+      entityId: importId,
+      newValue: {
+        project_id: projectId,
+        tasks_count: timeplan.items.length,
+        dependencies_count: timeplan.dependencies.length,
+      },
+      ipAddress,
+    });
+
+    // ─── Execute the import ────────────────────────────────────────────────
+    const calendarId = project.calendar_id || 'default';
+    const projectStartDate = project.planned_start_date || new Date().toISOString().slice(0, 10);
+
+    const execResult = await executeImport(db, timeplan, {
+      importId,
+      projectId,
+      companyId,
+      userId,
+      userEmail,
+      calendarId,
+      projectStartDate,
+      projectDeadline: project.deadline || undefined,
+      runScheduling: true,
+      ipAddress,
+    });
+
+    if (!execResult.success) {
+      // ─── Failure: transition to failed, audit, return error ─────────────
+      await transitionImportStatus(db, companyId, importId, 'failed', execResult.error);
+
+      await logAudit(db, {
+        userId,
+        userEmail,
+        action: 'timeplan_import.execution_failed',
+        entityType: 'timeplan_import',
+        entityId: importId,
+        newValue: { reason: execResult.error, duration_ms: Date.now() - startTime },
+        ipAddress,
+      });
+
+      return { success: false, error: execResult.error || 'Import execution failed.' };
+    }
+
+    // ─── Success: transition to completed, update results, audit ───────────
+    const executionData = execResult.data!;
+    const completedAt = new Date().toISOString();
+
+    await transitionImportStatus(db, companyId, importId, 'completed');
+
+    await updateImportResults(db, companyId, importId, {
+      records_created: executionData.tasksCreated + executionData.dependenciesCreated + executionData.milestonesCreated,
+      records_updated: 0,
+      records_skipped: executionData.itemsSkipped,
+      warning_count: executionData.warnings.length,
+      error_count: 0,
+    });
+
+    await logAudit(db, {
+      userId,
+      userEmail,
+      action: 'timeplan_import.execution_completed',
+      entityType: 'timeplan_import',
+      entityId: importId,
+      newValue: {
+        project_id: projectId,
+        tasks_created: executionData.tasksCreated,
+        dependencies_created: executionData.dependenciesCreated,
+        milestones_created: executionData.milestonesCreated,
+        scheduling_completed: executionData.schedulingCompleted,
+        duration_ms: Date.now() - startTime,
+      },
+      ipAddress,
+    });
+
+    // ─── Build ExecutionSummary ────────────────────────────────────────────
+    const summaryTasksCreated = timeplan.items.filter(i => i.itemType === 'SUMMARY_TASK').length;
+    const resourceCount = timeplan.resources ? timeplan.resources.length : 0;
+
+    const summary: ExecutionSummary = {
+      importId,
+      projectId,
+      companyId,
+      tasksCreated: executionData.tasksCreated,
+      summaryTasksCreated,
+      milestonesCreated: executionData.milestonesCreated,
+      dependenciesCreated: executionData.dependenciesCreated,
+      resourceCount,
+      executionDurationMs: Date.now() - startTime,
+      snapshotIdentity: `${timeplan.source.format}:${timeplan.source.fileName}`,
+      completedAt,
+      schedulingCompleted: executionData.schedulingCompleted,
+      warnings: executionData.warnings,
+    };
+
+    return { success: true, data: summary };
+  } catch (err: any) {
+    // ─── Top-level catch: any unhandled exception → fail the import ────────
+    const errorMessage = err.message || 'Unexpected error during import execution';
+
+    try {
+      await transitionImportStatus(db, companyId, importId, 'failed', errorMessage);
+
+      await logAudit(db, {
+        userId,
+        userEmail,
+        action: 'timeplan_import.execution_failed',
+        entityType: 'timeplan_import',
+        entityId: importId,
+        newValue: { reason: errorMessage, duration_ms: Date.now() - startTime, unexpected: true },
+        ipAddress,
+      });
+    } catch {
+      // If even the failure handling fails, we can't do much — log to console
+      console.error('[TPI-6] Critical: failed to record failure state for import', importId, err);
+    }
+
+    return { success: false, error: errorMessage };
+  }
 }

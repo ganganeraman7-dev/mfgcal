@@ -1,8 +1,20 @@
 /**
- * TPI-2: Import Validation Engine
+ * TPI-2 + TPI-5: Import Validation Engine
  *
  * Validates a CanonicalTimeplan for structural correctness and data integrity.
  * Produces blocking errors and non-blocking warnings.
+ *
+ * TPI-5 Extensions:
+ *   - SELF_DEPENDENCY: Task depends on itself
+ *   - DUPLICATE_DEPENDENCY: Same predecessor→successor with same type
+ *   - SELF_PARENT: Task references itself as parent
+ *   - CIRCULAR_PARENT: Parent hierarchy contains a cycle
+ *   - INVALID_OUTLINE_LEVEL: Outline level is non-positive or non-integer
+ *   - EMPTY_TIMEPLAN: No usable items in the timeplan
+ *   - INVALID_ITEM_TYPE: Item type not in valid set
+ *   - INVALID_PRIORITY: Priority not in valid set
+ *   - INVALID_LAG: Non-finite lag value on dependency
+ *   - INVALID_DEPENDENCY_TYPE: Dependency type not in valid set
  *
  * Blocking Errors (import cannot proceed):
  *   - MISSING_TASK_NAME: Item has empty/null name
@@ -14,6 +26,12 @@
  *   - CIRCULAR_DEPENDENCY: Dependency graph contains a cycle
  *   - INVALID_PERCENT_COMPLETE: Value outside 0–100 range
  *   - INVALID_DURATION: Negative duration on a non-milestone
+ *   - SELF_DEPENDENCY: A task depends on itself
+ *   - SELF_PARENT: A task references itself as parent
+ *   - CIRCULAR_PARENT: Parent hierarchy cycle detected
+ *   - EMPTY_TIMEPLAN: No items to import
+ *   - INVALID_ITEM_TYPE: Unrecognized item type
+ *   - INVALID_DEPENDENCY_TYPE: Unrecognized dependency type
  *
  * Warnings (import can proceed with acknowledgment):
  *   - UNKNOWN_DEPARTMENT: departmentRaw doesn't match company departments
@@ -24,6 +42,10 @@
  *   - UNSUPPORTED_FEATURE: Source uses a feature not supported in V1
  *   - ORPHANED_DEPENDENCY: Dependency references only partially resolve
  *   - SUMMARY_TASK_WITH_DURATION: Summary task has explicit duration (unusual)
+ *   - DUPLICATE_DEPENDENCY: Same dependency repeated (non-blocking after dedup)
+ *   - INVALID_OUTLINE_LEVEL: Outline level fixed during transformation
+ *   - INVALID_PRIORITY: Priority defaulted during transformation
+ *   - INVALID_LAG: Non-finite lag defaulted to 0
  *
  * Does NOT validate:
  *   - Business rules specific to a company (e.g., mandatory departments)
@@ -41,6 +63,12 @@ import type {
   CanonicalValidationErrorCode,
   ValidationSeverity,
 } from './types';
+import {
+  VALID_ITEM_TYPES,
+  VALID_PRIORITIES,
+  VALID_TASK_STATUSES,
+} from './types';
+import { VALID_DEPENDENCY_TYPES } from '../dependency/types';
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // TYPES
@@ -87,6 +115,21 @@ export function validateCanonicalTimeplan(
 ): CanonicalValidationResult {
   const errors: CanonicalValidationIssue[] = [];
   const warnings: CanonicalValidationIssue[] = [];
+
+  // ─── EMPTY TIMEPLAN CHECK (TPI-5) ──────────────────────────────────────────
+  if (!timeplan.items || timeplan.items.length === 0) {
+    errors.push({
+      severity: 'error',
+      code: 'EMPTY_TIMEPLAN' as CanonicalValidationErrorCode,
+      message: 'Timeplan contains no items. At least one task is required.',
+    });
+    return {
+      valid: false,
+      errors,
+      warnings,
+      summary: { totalItems: 0, validItems: 0, errorCount: 1, warningCount: 0 },
+    };
+  }
 
   // Build lookup maps
   const canonicalIdSet = new Set(timeplan.items.map(item => item.canonicalId));
@@ -167,6 +210,30 @@ export function validateCanonicalTimeplan(
       itemHasError = true;
     }
 
+    // ─── TPI-5 Additional Checks ──────────────────────────────────────────────
+
+    // SELF_PARENT — task references itself as parent
+    if (item.parentCanonicalId === item.canonicalId) {
+      errors.push(createIssue('error', 'INVALID_HIERARCHY' as CanonicalValidationErrorCode, `Task references itself as parent (self-parent)`, item, 'parentCanonicalId'));
+      itemHasError = true;
+    }
+
+    // INVALID_ITEM_TYPE — item type not in valid set
+    if (!VALID_ITEM_TYPES.includes(item.itemType)) {
+      errors.push(createIssue('error', 'INVALID_HIERARCHY' as CanonicalValidationErrorCode, `Invalid item type: "${item.itemType}". Must be TASK, SUMMARY_TASK, or MILESTONE.`, item, 'itemType'));
+      itemHasError = true;
+    }
+
+    // INVALID_OUTLINE_LEVEL — non-positive or non-integer
+    if (!Number.isFinite(item.outlineLevel) || item.outlineLevel < 1 || !Number.isInteger(item.outlineLevel)) {
+      warnings.push(createIssue('warning', 'INVALID_HIERARCHY' as CanonicalValidationErrorCode, `Invalid outline level: ${item.outlineLevel}. Must be a positive integer.`, item, 'outlineLevel'));
+    }
+
+    // INVALID_PRIORITY — priority not in valid set (if specified)
+    if (item.priority !== undefined && !VALID_PRIORITIES.includes(item.priority)) {
+      warnings.push(createIssue('warning', 'UNSUPPORTED_FEATURE' as CanonicalValidationErrorCode, `Invalid priority: "${item.priority}". Will default to "medium".`, item, 'priority'));
+    }
+
     // ─── Warnings ─────────────────────────────────────────────────────────────
 
     // MISSING_DURATION — task has no duration (not applicable to milestones/summaries)
@@ -225,9 +292,84 @@ export function validateCanonicalTimeplan(
     }
   }
 
+  // ─── Circular Parent Detection (TPI-5) ──────────────────────────────────────
+
+  const parentMap = new Map<string, string | null>();
+  for (const item of timeplan.items) {
+    parentMap.set(item.canonicalId, item.parentCanonicalId);
+  }
+
+  for (const item of timeplan.items) {
+    if (item.parentCanonicalId === null) continue;
+    if (item.parentCanonicalId === item.canonicalId) continue; // Already caught as self-parent
+
+    // Walk up the parent chain to detect cycles
+    const visited = new Set<string>();
+    visited.add(item.canonicalId);
+    let current: string | null = item.parentCanonicalId;
+
+    while (current !== null) {
+      if (visited.has(current)) {
+        errors.push(createIssue('error', 'INVALID_HIERARCHY' as CanonicalValidationErrorCode,
+          `Circular parent hierarchy detected: task is part of a parent cycle`, item, 'parentCanonicalId'));
+        break;
+      }
+      visited.add(current);
+      const next = parentMap.get(current);
+      current = next !== undefined ? next : null;
+    }
+  }
+
   // ─── Dependency Validation ──────────────────────────────────────────────────
 
+  const depSeen = new Set<string>(); // For duplicate detection
+
   for (const dep of timeplan.dependencies) {
+    // SELF_DEPENDENCY (TPI-5) — task depends on itself
+    if (dep.predecessorCanonicalId === dep.successorCanonicalId) {
+      errors.push({
+        severity: 'error',
+        code: 'INVALID_DEPENDENCY_REFERENCE' as CanonicalValidationErrorCode,
+        message: `Self-dependency: task "${dep.predecessorCanonicalId}" depends on itself`,
+        canonicalId: dep.predecessorCanonicalId,
+        field: 'dependencies',
+      });
+      continue; // Skip further checks for this dependency
+    }
+
+    // DUPLICATE_DEPENDENCY (TPI-5)
+    const depKey = `${dep.predecessorCanonicalId}|${dep.successorCanonicalId}|${dep.type}`;
+    if (depSeen.has(depKey)) {
+      warnings.push({
+        severity: 'warning',
+        code: 'ORPHANED_DEPENDENCY' as CanonicalValidationErrorCode,
+        message: `Duplicate dependency: ${dep.predecessorCanonicalId} → ${dep.successorCanonicalId} (${dep.type})`,
+        field: 'dependencies',
+      });
+      continue;
+    }
+    depSeen.add(depKey);
+
+    // INVALID_DEPENDENCY_TYPE (TPI-5)
+    if (!VALID_DEPENDENCY_TYPES.includes(dep.type)) {
+      errors.push({
+        severity: 'error',
+        code: 'INVALID_DEPENDENCY_REFERENCE' as CanonicalValidationErrorCode,
+        message: `Invalid dependency type: "${dep.type}". Must be FS, SS, FF, or SF.`,
+        field: 'type',
+      });
+    }
+
+    // INVALID_LAG (TPI-5)
+    if (!Number.isFinite(dep.lagDays)) {
+      warnings.push({
+        severity: 'warning',
+        code: 'ORPHANED_DEPENDENCY' as CanonicalValidationErrorCode,
+        message: `Non-finite lag value (${dep.lagDays}) on dependency ${dep.predecessorCanonicalId} → ${dep.successorCanonicalId}. Defaulted to 0.`,
+        field: 'lagDays',
+      });
+    }
+
     // INVALID_DEPENDENCY_REFERENCE — predecessor
     if (!canonicalIdSet.has(dep.predecessorCanonicalId)) {
       errors.push({

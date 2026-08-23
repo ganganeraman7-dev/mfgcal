@@ -375,8 +375,8 @@ describe('TPI-4: Import Job State Machine', () => {
       expect(isValidTransition('importing', 'completed')).toBe(true);
     });
 
-    it('completed is a terminal state', () => {
-      expect(isTerminalState('completed')).toBe(true);
+    it('completed can transition to reconciling (TPI-7)', () => {
+      expect(isTerminalState('completed')).toBe(false);
     });
 
     it('failed is a terminal state', () => {

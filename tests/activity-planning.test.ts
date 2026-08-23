@@ -105,8 +105,12 @@ describe('Schedule Editing — Deterministic Cases', () => {
     expect(serviceSource).toContain('finish_only');
   });
 
-  it('rejects all three fields provided simultaneously', () => {
-    expect(serviceSource).toContain('Cannot specify all three');
+  it('accepts all three fields when consistent (e.g., milestone with start=finish, duration=0)', () => {
+    // Changed behavior: all three are accepted when they don't contradict.
+    // This handles the common case where the UI sends all changed fields simultaneously.
+    expect(serviceSource).toContain('hasStart && hasDuration && hasFinish');
+    // Still validates: finish cannot be before start for non-milestones
+    expect(serviceSource).toContain("'Planned finish cannot be before planned start.'");
   });
 
   it('rejects no fields provided', () => {

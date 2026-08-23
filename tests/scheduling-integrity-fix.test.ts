@@ -470,52 +470,65 @@ describe('L. Auto-Mode Date Edit — Engine Enforces Dependency Constraints', ()
     expect(editFunc).toContain('schedule_mode');
   });
 
-  it('auto-mode tasks are NOT unconditionally excluded from recalculation', () => {
-    // THE CORE FIX: For auto-mode, the engine is authoritative
+  it('auto-mode tasks are automatically switched to manual on date edit', () => {
+    // THE MANUAL DATE OVERRIDE FIX: For auto-mode tasks that are manually edited,
+    // switch to manual mode so dates are preserved through recalculation.
     const editFunc = activityPlanningSource.slice(
       activityPlanningSource.indexOf('export async function editActivitySchedule'),
       activityPlanningSource.indexOf('// ─── Manual Activity Creation')
     );
-    // Should conditionally exclude only manual mode
-    expect(editFunc).toContain('isManualMode');
-    // The recalc options depend on isManualMode
-    expect(editFunc).toContain('isManualMode ?');
+    // Should detect auto mode
+    expect(editFunc).toContain('wasAutoMode');
+    // Should switch to manual mode
+    expect(editFunc).toContain("schedule_mode = 'manual'");
   });
 
-  it('manual-mode tasks ARE excluded from recalculation (existing behavior preserved)', () => {
+  it('manual-mode tasks ARE excluded from recalculation', () => {
     const editFunc = activityPlanningSource.slice(
       activityPlanningSource.indexOf('export async function editActivitySchedule'),
       activityPlanningSource.indexOf('// ─── Manual Activity Creation')
     );
-    expect(editFunc).toContain("isManualMode ? { exclude_task_ids: [task_id] } : {}");
+    // All tasks (auto switched to manual, or already manual) are excluded
+    expect(editFunc).toContain("exclude_task_ids: [task_id]");
   });
 
-  it('reads back final dates after recalculation for auto-mode tasks', () => {
+  it('computes working-day offsets for the manual mode switch', () => {
     const editFunc = activityPlanningSource.slice(
       activityPlanningSource.indexOf('export async function editActivitySchedule'),
       activityPlanningSource.indexOf('// ─── Manual Activity Creation')
     );
-    // After recalculation, reads from DB to get engine-determined dates
-    expect(editFunc).toContain('SELECT planned_start, planned_finish FROM project_tasks');
+    // After switching to manual, computes offsets from project start
+    expect(editFunc).toContain('countWorkingDays');
+    expect(editFunc).toContain('newStartOffset');
+    expect(editFunc).toContain('newFinishOffset');
   });
 
-  it('returns schedule_adjustment message when dates are moved', () => {
+  it('returns user-entered dates directly (manual mode preserves them)', () => {
+    const editFunc = activityPlanningSource.slice(
+      activityPlanningSource.indexOf('export async function editActivitySchedule'),
+      activityPlanningSource.indexOf('// ─── Manual Activity Creation')
+    );
+    // Manual mode means dates are preserved — return them directly
+    expect(editFunc).toContain('finalStart = newStart');
+    expect(editFunc).toContain('finalFinish = newFinish');
+  });
+
+  it('schedule_adjustment field is available in result type', () => {
     const editFunc = activityPlanningSource.slice(
       activityPlanningSource.indexOf('export async function editActivitySchedule'),
       activityPlanningSource.indexOf('// ─── Manual Activity Creation')
     );
     expect(editFunc).toContain('scheduleAdjustment');
-    expect(editFunc).toContain('Schedule adjusted:');
+    expect(editFunc).toContain('schedule_adjustment');
   });
 
-  it('schedule_adjustment explains blocking predecessor', () => {
+  it('persists early_start_offset and early_finish_offset for constrained engine', () => {
     const editFunc = activityPlanningSource.slice(
       activityPlanningSource.indexOf('export async function editActivitySchedule'),
       activityPlanningSource.indexOf('// ─── Manual Activity Creation')
     );
-    expect(editFunc).toContain('cannot start before');
-    expect(editFunc).toContain('pred_name');
-    expect(editFunc).toContain('pred_finish');
+    expect(editFunc).toContain('early_start_offset');
+    expect(editFunc).toContain('early_finish_offset');
   });
 
   it('does NOT expose CPM terminology (ES/EF/LS/LF) to users', () => {
@@ -921,7 +934,8 @@ describe('S. Manual Mode — Phase 11.3 TDD Compliance', () => {
       activityPlanningSource.indexOf('export async function editActivitySchedule'),
       activityPlanningSource.indexOf('// ─── Manual Activity Creation')
     );
-    expect(editFunc).toContain("isManualMode ? { exclude_task_ids: [task_id] } : {}");
+    // All edited tasks are excluded (they are switched to manual mode)
+    expect(editFunc).toContain("exclude_task_ids: [task_id]");
   });
 
   it('manual mode permits dependency violation (user takes responsibility)', () => {

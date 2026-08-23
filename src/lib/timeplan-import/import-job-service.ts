@@ -65,6 +65,8 @@ export interface ImportJobRecord {
   failure_reason: string | null;
   canonical_snapshot: string | null;
   mapping_state: string | null;
+  validation_result: string | null;
+  transformed_snapshot: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -112,21 +114,37 @@ export interface ListImportJobsOptions {
 /**
  * Defines all valid state transitions.
  * Key = current state, Value = array of states that can be transitioned TO.
+ *
+ * TPI-5 Extended Flow:
+ *   uploaded → analyzing → mapping_required → transforming → validating → preview_ready → ready → importing → completed
+ *   analyzing → transforming (skip mapping for MPP/XML)
+ *   mapping_required → transforming (after user mapping)
+ *   validating → failed (validation errors block)
+ *   Any non-terminal state → failed (via cancel)
  */
 const VALID_TRANSITIONS: Record<ImportJobStatus, ImportJobStatus[]> = {
   uploaded: ['analyzing', 'failed'],
-  analyzing: ['mapping_required', 'validating', 'failed'],
-  mapping_required: ['validating', 'failed'],
-  validating: ['ready', 'failed'],
+  analyzing: ['mapping_required', 'transforming', 'validating', 'failed'],
+  mapping_required: ['transforming', 'validating', 'failed'],
+  transforming: ['validating', 'failed'],
+  validating: ['preview_ready', 'ready', 'failed'],
+  preview_ready: ['ready', 'failed'],
   ready: ['importing', 'failed'],
   importing: ['completed', 'failed'],
-  completed: [],  // terminal
+  completed: ['reconciling'],  // TPI-7: completed imports can enter reconciliation
   failed: [],     // terminal
   rolled_back: [], // terminal
+  // TPI-7: Reconciliation states
+  reconciling: ['reconciliation_ready', 'failed'],
+  reconciliation_ready: ['reconciliation_confirmed', 'reconciling', 'failed'],
+  reconciliation_confirmed: ['updating', 'failed'],
+  updating: ['update_completed', 'update_failed'],
+  update_completed: ['reconciling'],  // Allow re-reconciliation
+  update_failed: ['reconciling', 'failed'],  // Allow retry
 };
 
 /** Terminal states — no further transitions allowed */
-const TERMINAL_STATES: ImportJobStatus[] = ['completed', 'failed', 'rolled_back'];
+const TERMINAL_STATES: ImportJobStatus[] = ['failed', 'rolled_back'];
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // INTERNAL UTILITIES
@@ -203,6 +221,8 @@ export async function createImportJob(
     failure_reason: null,
     canonical_snapshot: null,
     mapping_state: null,
+    validation_result: null,
+    transformed_snapshot: null,
     created_at: now,
     updated_at: now,
   };
@@ -467,6 +487,56 @@ export async function storeMappingState(
   await db.prepare(`
     UPDATE timeplan_imports SET mapping_state = ?, updated_at = ? WHERE id = ? AND company_id = ?
   `).bind(JSON.stringify(mappingState), nowISO(), importId, companyId).run();
+
+  return { success: true };
+}
+
+/**
+ * TPI-5: Store the validation result (serialized JSON) on the import job.
+ * Used to retrieve validation status without re-running validation.
+ */
+export async function storeValidationResult(
+  db: D1Database,
+  companyId: string,
+  importId: string,
+  validationResult: Record<string, unknown>
+): Promise<ServiceResult<void>> {
+  const existing = await db.prepare(
+    `SELECT id FROM timeplan_imports WHERE id = ? AND company_id = ?`
+  ).bind(importId, companyId).first();
+
+  if (!existing) {
+    return { success: false, error: 'Import job not found' };
+  }
+
+  await db.prepare(`
+    UPDATE timeplan_imports SET validation_result = ?, updated_at = ? WHERE id = ? AND company_id = ?
+  `).bind(JSON.stringify(validationResult), nowISO(), importId, companyId).run();
+
+  return { success: true };
+}
+
+/**
+ * TPI-5: Store the transformed canonical snapshot (serialized JSON).
+ * This is the normalized representation that both preview and execution use.
+ */
+export async function storeTransformedSnapshot(
+  db: D1Database,
+  companyId: string,
+  importId: string,
+  transformedCanonical: CanonicalTimeplan
+): Promise<ServiceResult<void>> {
+  const existing = await db.prepare(
+    `SELECT id FROM timeplan_imports WHERE id = ? AND company_id = ?`
+  ).bind(importId, companyId).first();
+
+  if (!existing) {
+    return { success: false, error: 'Import job not found' };
+  }
+
+  await db.prepare(`
+    UPDATE timeplan_imports SET transformed_snapshot = ?, updated_at = ? WHERE id = ? AND company_id = ?
+  `).bind(JSON.stringify(transformedCanonical), nowISO(), importId, companyId).run();
 
   return { success: true };
 }

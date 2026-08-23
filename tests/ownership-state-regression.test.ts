@@ -75,13 +75,6 @@ class OwnershipD1Mock {
       return this.departments.find(d => d.id === deptId && d.company_id === companyId) || null;
     }
 
-    // ── SELECT from team_members
-    if (s.includes('from team_members') && mode === 'first') {
-      const userId = params[0];
-      const companyId = params[1];
-      return this.teamMembers.find(m => m.id === userId && m.company_id === companyId) || null;
-    }
-
     // ── SELECT from project_team_mappings
     if (s.includes('from project_team_mappings') && mode === 'all') {
       const companyId = params[0];
@@ -104,11 +97,16 @@ class OwnershipD1Mock {
       return { id: 'hist-' + Math.random().toString(36).slice(2, 10) };
     }
 
-    // ── SELECT from users
+    // ── SELECT from users (canonical table for user lookup and existence validation)
+    // Handles: SELECT name FROM users WHERE id = ? AND company_id = ?
+    //      and: SELECT id FROM users WHERE id = ? AND company_id = ?
     if (s.includes('from users') && mode === 'first') {
       const userId = params[0];
-      const user = this.users.find(u => u.id === userId);
-      return user || null;
+      // Try users array first (preferred), fall back to teamMembers for legacy data
+      const user = this.users.find(u => u.id === userId) ||
+                   this.teamMembers.find(m => m.id === userId);
+      if (!user) return null;
+      return { id: user.id, name: user.name || user.email || 'Test User', company_id: user.company_id };
     }
 
     // ── INSERT INTO activity_assignment_history

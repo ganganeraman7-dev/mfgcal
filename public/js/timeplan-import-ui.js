@@ -4,7 +4,8 @@
  * Client-side logic for the Import Timeplan workflow.
  * Handles: file selection, upload, progress, success/error display, mapping UI, profiles.
  *
- * Requires: projectId variable defined via define:vars in parent page.
+ * Requires: projectId variable defined via define:vars in parent page,
+ *           OR extractable from the URL path /workspace/projects/{id}/.
  */
 (function initTimeplanImport() {
   'use strict';
@@ -12,6 +13,28 @@
   // Exit early if import section doesn't exist (permission-gated)
   const importSection = document.getElementById('timeplan-import-section');
   if (!importSection) return;
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // PROJECT ID RESOLUTION
+  // ═══════════════════════════════════════════════════════════════════════════
+  // Resolve projectId from: 1) global var (define:vars), 2) URL path, 3) data attribute
+  function resolveProjectId() {
+    // 1. From define:vars (global var set by Astro)
+    if (typeof projectId !== 'undefined' && projectId) return projectId;
+    // 2. From URL path: /workspace/projects/{uuid}/
+    const match = window.location.pathname.match(/\/workspace\/projects\/([^/]+)/);
+    if (match && match[1]) return match[1];
+    // 3. From data attribute on the import section
+    const dataId = importSection.dataset.projectId;
+    if (dataId) return dataId;
+    return null;
+  }
+
+  const _projectId = resolveProjectId();
+  if (!_projectId) {
+    console.error('[TimeplanImport] Cannot resolve projectId — import disabled');
+    return;
+  }
 
   // ═══════════════════════════════════════════════════════════════════════════
   // DOM REFERENCES
@@ -303,7 +326,7 @@
     const timeoutId = setTimeout(() => controller.abort(), UPLOAD_CONFIG.TIMEOUT_MS);
 
     try {
-      const resp = await fetch('/workspace/api/timeplan-import', {
+      const resp = await fetch('/workspace/api/upload-test/', {
         method: 'POST',
         body: formData,
         signal: controller.signal,
@@ -314,10 +337,18 @@
       // Try to parse JSON response
       let data = null;
       try {
-        data = await resp.json();
-      } catch (parseErr) {
-        // Server returned non-JSON (crash, HTML error page, etc.)
-        throw Object.assign(new Error('Server returned an invalid response (non-JSON). The server may have crashed while processing your file.'), { resp });
+        const text = await resp.text();
+        try {
+          data = JSON.parse(text);
+        } catch (parseErr) {
+          // Server returned non-JSON (crash, HTML error page, etc.)
+          const preview = text.substring(0, 200).replace(/<[^>]*>/g, '').trim();
+          console.error('[TPI-4] Non-JSON response:', resp.status, preview);
+          throw Object.assign(new Error(`Server error (${resp.status}): ${preview || 'Empty response'}`), { resp });
+        }
+      } catch (readErr) {
+        if (readErr.resp) throw readErr;
+        throw Object.assign(new Error('Failed to read server response'), { resp });
       }
 
       return { resp, data };
@@ -374,7 +405,8 @@
     const formData = new FormData();
     formData.append('action', 'upload');
     formData.append('file', selectedFile);
-    formData.append('project_id', projectId);
+    formData.append('project_id', _projectId);
+    console.log('[TimeplanImport] upload:start', { fileName: selectedFile.name, fileSize: selectedFile.size, projectId: _projectId });
 
     const selectedProfile = profileSelect.value;
     if (selectedProfile) {
@@ -425,16 +457,13 @@
           continue;
         }
 
-        // ─── Success ──────────────────────────────────────────────
+        // ─── Success — upload complete, now trigger analysis ──────
         progressTimers.forEach(clearTimeout);
         currentImportId = data.data.id;
 
-        if (data.data.status === 'mapping_required') {
-          detectedColumns = data.data.detected_columns || null;
-          await loadMappingUI();
-        } else {
-          showSuccess(data.data);
-        }
+        // Upload returned immediately — now call analyze for the heavy processing
+        setProgressStage('detecting');
+        await triggerAnalysis(data.data.id, data.data.profile_id);
         return; // Done
 
       } catch (err) {
@@ -447,15 +476,14 @@
         if (!classification.retryable) {
           // Non-retryable error — stop immediately
           progressTimers.forEach(clearTimeout);
-          showError(classification.message);
+          showError(err.message || classification.message);
           return;
         }
 
         // Last attempt — don't retry, show error
         if (attempt === UPLOAD_CONFIG.MAX_RETRIES) {
           progressTimers.forEach(clearTimeout);
-          const finalMsg = classification.message + `\n\nFailed after ${UPLOAD_CONFIG.MAX_RETRIES + 1} attempts. If this persists, please try a smaller file or contact support.`;
-          showError(finalMsg);
+          showError(err.message || classification.message);
           return;
         }
 
@@ -466,6 +494,67 @@
     // Fallback (shouldn't reach here)
     progressTimers.forEach(clearTimeout);
     showError('Upload failed unexpectedly. Please try again.');
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // ANALYZE (called after upload completes)
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * Trigger the analyze action as a separate request after upload succeeds.
+   * This performs the heavy processing (format detection, column detection, parsing)
+   * in its own request cycle, so the upload returns fast.
+   */
+  async function triggerAnalysis(importId, profileId) {
+    try {
+      setProgressStage('detecting');
+
+      const analyzeBody = { action: 'analyze', import_id: importId };
+      if (profileId) analyzeBody.profile_id = profileId;
+
+      const controller = new AbortController();
+      // Analysis can take longer for large files — give it 3 minutes
+      const timeoutId = setTimeout(() => controller.abort(), 180000);
+
+      const resp = await fetch('/workspace/api/timeplan-import/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(analyzeBody),
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeoutId);
+
+      let data;
+      try {
+        data = await resp.json();
+      } catch (e) {
+        showError('Server returned an invalid response during analysis. Please try again.');
+        return;
+      }
+
+      if (!resp.ok || !data.success) {
+        showError(data.error || 'File analysis failed. Please try again.');
+        return;
+      }
+
+      setProgressStage('building');
+
+      // Handle the analysis result
+      if (data.data.status === 'mapping_required') {
+        detectedColumns = data.data.detected_columns || null;
+        await loadMappingUI();
+      } else {
+        showSuccess(data.data);
+      }
+    } catch (err) {
+      if (err.name === 'AbortError') {
+        showError('File analysis timed out. The file may be too large or complex. Please try a simpler file.');
+      } else {
+        console.error('[TPI-4] Analysis error:', err);
+        showError('Analysis failed. Please try again.');
+      }
+    }
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -566,7 +655,7 @@
     progressBuilding.querySelector('span').textContent = 'Validating...';
 
     try {
-      const resp = await fetch('/workspace/api/timeplan-import', {
+      const resp = await fetch('/workspace/api/timeplan-import/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'validate', import_id: currentImportId }),
@@ -728,7 +817,7 @@
     btnContinue.textContent = 'Confirming...';
 
     try {
-      const resp = await fetch('/workspace/api/timeplan-import', {
+      const resp = await fetch('/workspace/api/timeplan-import/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'confirm_ready', import_id: currentImportId }),
@@ -747,15 +836,14 @@
       btnContinue.textContent = 'Importing...';
       btnContinue.disabled = true;
 
-      // Get project_id from job data or URL
-      const projectId = typeof window.projectId !== 'undefined' ? window.projectId : 
-        (new URLSearchParams(window.location.search).get('project_id') || '');
+      // Get project_id from resolved value
+      const execProjectId = _projectId;
 
       try {
-        const execResp = await fetch('/workspace/api/timeplan-import', {
+        const execResp = await fetch('/workspace/api/timeplan-import/', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'execute', import_id: currentImportId, project_id: projectId }),
+          body: JSON.stringify({ action: 'execute', import_id: currentImportId, project_id: execProjectId }),
         });
 
         const execData = await execResp.json();
@@ -852,7 +940,7 @@
     if (!detectedColumns) {
       // Fetch from API
       try {
-        const resp = await fetch(`/workspace/api/timeplan-import?import_id=${currentImportId}&mapping=true`);
+        const resp = await fetch(`/workspace/api/timeplan-import/?import_id=${currentImportId}&mapping=true`);
         const data = await resp.json();
         if (data.success && data.data.mapping_required) {
           detectedColumns = data.data.columns;
@@ -1019,7 +1107,7 @@
         data_start_row: (detectedColumns?.headerRow ?? 0) + 1,
       };
 
-      const resp = await fetch('/workspace/api/timeplan-import', {
+      const resp = await fetch('/workspace/api/timeplan-import/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -1051,7 +1139,7 @@
 
   async function loadProfiles() {
     try {
-      const resp = await fetch(`/workspace/api/timeplan-import?project_id=${projectId}&profiles=true`);
+      const resp = await fetch(`/workspace/api/timeplan-import/?project_id=${_projectId}&profiles=true`);
       const data = await resp.json();
       if (data.success && data.data) {
         // Clear existing options (keep first)
@@ -1072,7 +1160,7 @@
 
   async function saveProfile(name) {
     try {
-      const resp = await fetch('/workspace/api/timeplan-import', {
+      const resp = await fetch('/workspace/api/timeplan-import/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1096,7 +1184,7 @@
 
   async function loadImportHistory() {
     try {
-      const resp = await fetch(`/workspace/api/timeplan-import?project_id=${projectId}`);
+      const resp = await fetch(`/workspace/api/timeplan-import/?project_id=${_projectId}`);
       const data = await resp.json();
       if (!data.success || !data.data || data.data.length === 0) {
         historyList.innerHTML = '<div class="px-5 py-4 text-center text-sm text-text-muted">No imports yet.</div>';
@@ -1233,7 +1321,7 @@
       closeModal();
     } else if (currentImportId && currentStep !== 'error') {
       // Cancel the import job
-      fetch('/workspace/api/timeplan-import', {
+      fetch('/workspace/api/timeplan-import/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'cancel', import_id: currentImportId }),

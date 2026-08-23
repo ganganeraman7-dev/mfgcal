@@ -484,13 +484,6 @@ class D1Mock {
         });
     }
 
-    // ── SELECT from team_members
-    if (s.includes('from team_members') && mode === 'first') {
-      const userId = params[0];
-      const companyId = params[1];
-      return this.teamMembers.find(m => m.id === userId && m.company_id === companyId) || null;
-    }
-
     // ── SELECT from departments (for reassignActivity department resolution)
     if (s.includes('from departments') && mode === 'first') {
       // Return null — department not found (tests don't use department_id-based assignment)
@@ -505,14 +498,17 @@ class D1Mock {
       return { id: 'hist-mock-1' };
     }
 
-    // ── SELECT from users (for user existence validation and notification service)
+    // ── SELECT from users (canonical table for user lookup and existence validation)
+    // Handles both: SELECT name FROM users WHERE id = ? AND company_id = ?
+    //           and: SELECT id FROM users WHERE id = ? AND company_id = ?
     if (s.includes('from users') && mode === 'first') {
-      // User existence check: SELECT id FROM users WHERE id = ? AND company_id = ?
       if (params.length >= 2) {
         const userId = params[0];
         const compId = params[1];
         const found = this.teamMembers.find((m: any) => m.id === userId && m.company_id === compId);
-        return found ? { id: found.id } : null;
+        if (!found) return null;
+        // Return both id and name to satisfy name lookups and existence checks
+        return { id: found.id, name: found.name || found.email || 'Test User' };
       }
       return null;
     }

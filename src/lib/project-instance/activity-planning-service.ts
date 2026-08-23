@@ -260,13 +260,21 @@ export async function editActivitySchedule(
     newFinish = normalizedFinish!;
     if (newStart) {
       if (newFinish < newStart) {
-        return { success: false, error: 'Planned finish cannot be before planned start.' };
+        // Milestone special case: for zero-duration milestones, start always equals finish.
+        // Allow moving a milestone earlier by automatically adjusting start = finish.
+        if (task.estimated_duration_days === 0) {
+          newStart = newFinish;
+          newDuration = 0;
+        } else {
+          return { success: false, error: 'Planned finish cannot be before planned start.' };
+        }
+      } else {
+        const countResult = await countWorkingDays(db, calendarId, newStart, newFinish);
+        if (!countResult.success || countResult.data === undefined) {
+          return { success: false, error: countResult.error || 'Failed to count working days.' };
+        }
+        newDuration = countResult.data.working_days;
       }
-      const countResult = await countWorkingDays(db, calendarId, newStart, newFinish);
-      if (!countResult.success || countResult.data === undefined) {
-        return { success: false, error: countResult.error || 'Failed to count working days.' };
-      }
-      newDuration = countResult.data.working_days;
     }
   } else if (hasFinish && hasDuration && !hasStart) {
     // CASE E: Finish + Duration (no Start) → keep Start, apply new Finish and Duration
@@ -291,7 +299,26 @@ export async function editActivitySchedule(
       newFinish = newStart;
     }
   } else if (hasStart && hasDuration && hasFinish) {
-    return { success: false, error: 'Cannot specify all three: start, finish, and duration. Provide at most two.' };
+    // All three provided — accept if consistent, reject if contradictory.
+    // This commonly happens with milestones where start=finish and duration=0,
+    // or when the UI sends all fields because the user changed multiple inputs.
+    caseApplied = 'start_and_finish';
+    newStart = normalizedStart!;
+    newFinish = normalizedFinish!;
+    newDuration = estimated_duration_days!;
+    if (newDuration < 0) return { success: false, error: 'Duration cannot be negative.' };
+    if (newFinish < newStart) {
+      // Milestone special case: if duration=0, allow start=finish=newFinish
+      if (newDuration === 0) {
+        newStart = newFinish;
+      } else {
+        return { success: false, error: 'Planned finish cannot be before planned start.' };
+      }
+    }
+    // For milestones (duration=0), enforce start=finish regardless of input
+    if (newDuration === 0) {
+      newFinish = newStart;
+    }
   } else {
     return { success: false, error: 'Must provide at least one schedule field to edit (start, finish, or duration).' };
   }
@@ -321,12 +348,69 @@ export async function editActivitySchedule(
   });
 
   // 6. Trigger schedule propagation (recalculate dependent activities)
-  // SCHEDULING INTEGRITY FIX: For auto-mode tasks, the engine is authoritative.
-  // Do NOT exclude auto-mode tasks from recalculation — the engine must enforce
-  // dependency constraints. Only manual-mode tasks retain user-entered dates
-  // (manual mode is already excluded via manualTaskIds in project-scheduling-service).
-  const isManualMode = (task.schedule_mode || 'auto') === 'manual';
-  const recalcOptions = isManualMode ? { exclude_task_ids: [task_id] } : {};
+  //
+  // MANUAL DATE OVERRIDE FIX: When a user explicitly edits an activity's dates,
+  // the system must preserve those dates through subsequent scheduling passes.
+  // The existing architecture supports this via schedule_mode='manual':
+  //   - The constrained CPM engine treats manual tasks as fixed inputs
+  //   - Successors calculate from the manual task's finish offset
+  //   - The project-scheduling-service excludes manual tasks from batch date updates
+  //
+  // When an auto-mode task is manually edited, we automatically switch it to manual
+  // mode. This ensures:
+  //   1. The user's date change is never overwritten by recalculation
+  //   2. The constrained engine correctly propagates to successors
+  //   3. Unrelated activities remain unchanged
+  //   4. Project planned_start_date is NOT used as a reset anchor
+  //
+  // This is architecturally consistent with setScheduleMode() which states:
+  // "Preserves current planned_start/planned_finish as the manual dates"
+  const wasAutoMode = (task.schedule_mode || 'auto') === 'auto';
+
+  if (wasAutoMode && (newStart || newFinish)) {
+    // Switch to manual mode: compute working-day offsets from project start
+    // so the constrained CPM engine can use them as fixed inputs for propagation.
+    const projectForOffsets = await db.prepare(
+      `SELECT planned_start_date FROM projects WHERE id = ? AND company_id = ?`
+    ).bind(projectId, companyId).first<any>();
+
+    let newStartOffset = 0;
+    let newFinishOffset = 0;
+
+    if (projectForOffsets?.planned_start_date && newStart) {
+      const startCountResult = await countWorkingDays(db, calendarId, projectForOffsets.planned_start_date, newStart);
+      if (startCountResult.success && startCountResult.data) {
+        // countWorkingDays returns inclusive count, offset is 0-based
+        newStartOffset = Math.max(0, startCountResult.data.working_days - 1);
+      }
+    }
+
+    if (projectForOffsets?.planned_start_date && newFinish) {
+      const finishCountResult = await countWorkingDays(db, calendarId, projectForOffsets.planned_start_date, newFinish);
+      if (finishCountResult.success && finishCountResult.data) {
+        newFinishOffset = Math.max(0, finishCountResult.data.working_days - 1);
+      }
+    }
+
+    // For milestones (duration=0): finish offset equals start offset
+    if (newDuration === 0) {
+      newFinishOffset = newStartOffset;
+    }
+
+    // Persist: switch to manual mode + store computed offsets
+    await db.prepare(
+      `UPDATE project_tasks SET
+         schedule_mode = 'manual',
+         early_start_offset = ?,
+         early_finish_offset = ?,
+         updated_by = ?,
+         updated_at = ?
+       WHERE id = ? AND project_id = ? AND company_id = ?`
+    ).bind(newStartOffset, newFinishOffset, userId, nowStr, task_id, projectId, companyId).run();
+  }
+
+  // After switching to manual (or if already manual), exclude from recalculation
+  const recalcOptions = { exclude_task_ids: [task_id] };
 
   let tasksAffected = 0;
   let propagationTriggered = false;
@@ -337,45 +421,9 @@ export async function editActivitySchedule(
     tasksAffected = recalcResult.data.tasks_updated;
   }
 
-  // 7. For auto-mode tasks: read back persisted dates to detect dependency adjustments.
-  // If the engine moved dates to enforce a dependency constraint, report to user.
+  // 7. Read back final dates (manual mode tasks are excluded from overwrite, so dates are preserved)
   let finalStart = newStart;
   let finalFinish = newFinish;
-  if (!isManualMode) {
-    const updatedTask = await db.prepare(
-      `SELECT planned_start, planned_finish FROM project_tasks
-       WHERE id = ? AND project_id = ? AND company_id = ?`
-    ).bind(task_id, projectId, companyId).first<any>();
-
-    if (updatedTask) {
-      finalStart = updatedTask.planned_start;
-      finalFinish = updatedTask.planned_finish;
-
-      // Check if the engine adjusted the dates due to dependency constraints
-      if (finalStart !== newStart || finalFinish !== newFinish) {
-        // Determine which predecessor is the blocking constraint
-        const predecessorInfo = await db.prepare(
-          `SELECT d.dependency_type, d.lag_days,
-                  p.task_name as pred_name, p.planned_finish as pred_finish, p.planned_start as pred_start
-           FROM project_task_dependencies d
-           JOIN project_tasks p ON p.id = d.predecessor_task_id
-           WHERE d.successor_task_id = ? AND d.project_id = ? AND d.company_id = ? AND d.is_active = 1
-           ORDER BY p.planned_finish DESC
-           LIMIT 1`
-        ).bind(task_id, projectId, companyId).first<any>();
-
-        if (predecessorInfo) {
-          const blockingDate = predecessorInfo.dependency_type === 'FS' || predecessorInfo.dependency_type === 'SF'
-            ? predecessorInfo.pred_finish
-            : predecessorInfo.pred_start;
-
-          scheduleAdjustment = `Schedule adjusted: ${task.task_name} cannot start before ${predecessorInfo.pred_name} finishes on ${blockingDate}. Moved to ${finalStart}.`;
-        } else {
-          scheduleAdjustment = `Schedule adjusted: ${task.task_name} dates were moved to ${finalStart} → ${finalFinish} to respect dependency constraints.`;
-        }
-      }
-    }
-  }
 
   return {
     success: true,

@@ -233,16 +233,17 @@ describe('TPI-2: Import Job Service — State Machine', () => {
       expect(allowed).toHaveLength(2);
     });
 
-    it('analyzing has three valid transitions', () => {
+    it('analyzing has four valid transitions', () => {
       const allowed = getAllowedTransitions('analyzing');
       expect(allowed).toContain('mapping_required');
+      expect(allowed).toContain('transforming');
       expect(allowed).toContain('validating');
       expect(allowed).toContain('failed');
-      expect(allowed).toHaveLength(3);
+      expect(allowed).toHaveLength(4);
     });
 
-    it('completed has no valid transitions (terminal)', () => {
-      expect(getAllowedTransitions('completed')).toHaveLength(0);
+    it('completed transitions to reconciling (TPI-7)', () => {
+      expect(getAllowedTransitions('completed')).toEqual(['reconciling']);
     });
 
     it('failed has no valid transitions (terminal)', () => {
@@ -255,8 +256,8 @@ describe('TPI-2: Import Job Service — State Machine', () => {
   });
 
   describe('isTerminalState', () => {
-    it('completed is terminal', () => {
-      expect(isTerminalState('completed')).toBe(true);
+    it('completed is not terminal (TPI-7: can transition to reconciling)', () => {
+      expect(isTerminalState('completed')).toBe(false);
     });
 
     it('failed is terminal', () => {
@@ -1390,7 +1391,15 @@ describe('TPI-2: Constants & Type Contracts', () => {
     expect(VALID_IMPORT_STATUSES).toContain('completed');
     expect(VALID_IMPORT_STATUSES).toContain('failed');
     expect(VALID_IMPORT_STATUSES).toContain('rolled_back');
-    expect(VALID_IMPORT_STATUSES).toHaveLength(9);
+    expect(VALID_IMPORT_STATUSES).toContain('transforming');
+    expect(VALID_IMPORT_STATUSES).toContain('preview_ready');
+    expect(VALID_IMPORT_STATUSES).toContain('reconciling');
+    expect(VALID_IMPORT_STATUSES).toContain('reconciliation_ready');
+    expect(VALID_IMPORT_STATUSES).toContain('reconciliation_confirmed');
+    expect(VALID_IMPORT_STATUSES).toContain('updating');
+    expect(VALID_IMPORT_STATUSES).toContain('update_completed');
+    expect(VALID_IMPORT_STATUSES).toContain('update_failed');
+    expect(VALID_IMPORT_STATUSES).toHaveLength(17);
   });
 
   it('VALID_SOURCE_FORMATS contains V1 formats only', () => {

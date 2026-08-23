@@ -533,7 +533,7 @@ export type ValidationSeverity = 'error' | 'warning';
 
 /**
  * Canonical validation error codes.
- * The full validation engine (TPI-7) will implement checks against these.
+ * The full validation engine (TPI-5) implements checks against these.
  * Defined here as the canonical contract.
  */
 export type CanonicalValidationErrorCode =
@@ -547,6 +547,16 @@ export type CanonicalValidationErrorCode =
   | 'CIRCULAR_DEPENDENCY'
   | 'INVALID_PERCENT_COMPLETE'
   | 'INVALID_DURATION'
+  // TPI-5 additions
+  | 'SELF_DEPENDENCY'
+  | 'SELF_PARENT'
+  | 'CIRCULAR_PARENT'
+  | 'EMPTY_TIMEPLAN'
+  | 'INVALID_ITEM_TYPE'
+  | 'INVALID_DEPENDENCY_TYPE'
+  | 'INVALID_OUTLINE_LEVEL'
+  | 'INVALID_PRIORITY'
+  | 'INVALID_LAG'
   // Warnings
   | 'UNKNOWN_DEPARTMENT'
   | 'UNKNOWN_OWNER'
@@ -555,7 +565,14 @@ export type CanonicalValidationErrorCode =
   | 'MISSING_DEPENDENCY'
   | 'UNSUPPORTED_FEATURE'
   | 'ORPHANED_DEPENDENCY'
-  | 'SUMMARY_TASK_WITH_DURATION';
+  | 'SUMMARY_TASK_WITH_DURATION'
+  | 'DUPLICATE_DEPENDENCY';
+
+/**
+ * TPI-5: Validation status enum.
+ * Represents the overall validation outcome for the import.
+ */
+export type ValidationStatus = 'VALID' | 'VALID_WITH_WARNINGS' | 'INVALID';
 
 /**
  * A single validation issue detected in the canonical model.
@@ -765,17 +782,28 @@ export type ImportJobStatus =
   | 'uploaded'
   | 'analyzing'
   | 'mapping_required'
+  | 'transforming'
   | 'validating'
+  | 'preview_ready'
   | 'ready'
   | 'importing'
   | 'completed'
   | 'failed'
-  | 'rolled_back';
+  | 'rolled_back'
+  // TPI-7: Reconciliation states
+  | 'reconciling'
+  | 'reconciliation_ready'
+  | 'reconciliation_confirmed'
+  | 'updating'
+  | 'update_completed'
+  | 'update_failed';
 
 /** All valid import job statuses */
 export const VALID_IMPORT_STATUSES: readonly ImportJobStatus[] = [
-  'uploaded', 'analyzing', 'mapping_required', 'validating',
-  'ready', 'importing', 'completed', 'failed', 'rolled_back',
+  'uploaded', 'analyzing', 'mapping_required', 'transforming', 'validating',
+  'preview_ready', 'ready', 'importing', 'completed', 'failed', 'rolled_back',
+  'reconciling', 'reconciliation_ready', 'reconciliation_confirmed',
+  'updating', 'update_completed', 'update_failed',
 ] as const;
 
 // ═══════════════════════════════════════════════════════════════════════════════

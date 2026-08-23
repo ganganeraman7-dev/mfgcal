@@ -97,7 +97,7 @@ class MockD1Database {
       activity_approval_requests: [],
       projects: [],
       project_team_mappings: [],
-      team_members: [],
+      users: [],
       documents: [],
     };
   }
@@ -339,8 +339,8 @@ function seedTestData() {
   // Team mappings (for canUserApprove)
   db.addRow('project_team_mappings', { id: 'ptm-001', company_id: COMPANY_ID, project_id: PROJECT_ID, department_id: DEPT_QUALITY, user_id: USER_APPROVER, is_primary: 1 });
 
-  // Admin user
-  db.addRow('team_members', { id: ADMIN_USER, company_id: COMPANY_ID, access_type: 'admin' });
+  // Admin user (canonical users table)
+  db.addRow('users', { id: ADMIN_USER, company_id: COMPANY_ID, name: 'Admin User', access_type: 'admin' });
 }
 
 beforeEach(() => {

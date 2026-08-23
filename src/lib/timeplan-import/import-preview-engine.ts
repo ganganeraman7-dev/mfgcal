@@ -1,8 +1,16 @@
 /**
- * TPI-2: Import Preview Engine
+ * TPI-2 + TPI-5: Import Preview Engine
  *
  * Generates a preview from a validated CanonicalTimeplan.
  * The preview is shown to the user before they confirm the import.
+ *
+ * TPI-5 Extensions:
+ *   - Full task list (all items, not just samples)
+ *   - Full dependency list
+ *   - ValidationStatus enum (VALID / VALID_WITH_WARNINGS / INVALID)
+ *   - Structured validation issues in preview
+ *   - Full hierarchy representation
+ *   - Preview generated from SAME transformed data that TPI-6 will consume
  *
  * The preview provides:
  *   - Task/milestone/dependency counts
@@ -10,7 +18,9 @@
  *   - Date range overview
  *   - Resource/department summary
  *   - Validation summary (errors/warnings)
- *   - Sample of first N tasks for quick visual review
+ *   - Full task list for inspection
+ *   - Full dependency list
+ *   - ValidationStatus for UI gating
  *
  * Does NOT access the database — operates purely on the canonical model.
  * The UI uses this preview to display what will be imported.
@@ -431,4 +441,296 @@ function generateDependencyBreakdown(timeplan: CanonicalTimeplan): ImportPreview
   }
 
   return { fs, ss, ff, sf, withLag };
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// TPI-5: FULL PREVIEW (used for the validation/preview step)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+import type { ValidationStatus, CanonicalTimeplanDependency } from './types';
+import type { TransformationResult } from './import-transformation-engine';
+
+/**
+ * TPI-5: Full import preview with complete task list, dependencies,
+ * and structured validation results.
+ *
+ * This preview is generated from the SAME transformed/validated representation
+ * that TPI-6 will eventually consume, guaranteeing consistency.
+ */
+export interface FullImportPreview {
+  /** Overall validation status */
+  validationStatus: ValidationStatus;
+
+  /** Summary counts */
+  summary: ImportPreviewSummary;
+
+  /** Hierarchy overview */
+  hierarchy: ImportPreviewHierarchy;
+
+  /** Date range information */
+  dateRange: ImportPreviewDateRange;
+
+  /** Resource/department summary */
+  resources: ImportPreviewResources;
+
+  /** Validation details */
+  validation: FullPreviewValidation;
+
+  /** ALL tasks in deterministic order (hierarchy-aware) */
+  tasks: FullPreviewTask[];
+
+  /** ALL dependencies */
+  dependencies: FullPreviewDependency[];
+
+  /** Dependency type distribution */
+  dependencyBreakdown: ImportPreviewDependencies;
+
+  /** Transformation summary (what was normalized) */
+  transformationSummary?: TransformationResult['summary'];
+}
+
+/** Full validation info for the preview */
+export interface FullPreviewValidation {
+  /** Overall status */
+  status: ValidationStatus;
+
+  /** Whether the timeplan can proceed to execution */
+  canProceed: boolean;
+
+  /** Number of blocking errors */
+  errorCount: number;
+
+  /** Number of warnings */
+  warningCount: number;
+
+  /** All blocking errors */
+  errors: PreviewValidationIssue[];
+
+  /** All warnings */
+  warnings: PreviewValidationIssue[];
+}
+
+/** Simplified validation issue for preview display */
+export interface PreviewValidationIssue {
+  /** Error code */
+  code: string;
+
+  /** Severity */
+  severity: 'error' | 'warning';
+
+  /** Human-readable message */
+  message: string;
+
+  /** Affected task name (if applicable) */
+  taskName?: string;
+
+  /** Affected task canonical ID */
+  canonicalId?: string;
+
+  /** Field name */
+  field?: string;
+
+  /** Source row (1-based, for user display) */
+  sourceRow?: number;
+}
+
+/** Full task entry for the preview task list */
+export interface FullPreviewTask {
+  /** Canonical ID */
+  canonicalId: string;
+
+  /** External task ID */
+  externalTaskId: string;
+
+  /** Task name */
+  name: string;
+
+  /** Item type */
+  itemType: CanonicalItemType;
+
+  /** Outline level */
+  outlineLevel: number;
+
+  /** Parent canonical ID */
+  parentCanonicalId: string | null;
+
+  /** Start date */
+  startDate: string | null;
+
+  /** Finish date */
+  finishDate: string | null;
+
+  /** Duration in days */
+  durationDays: number | null;
+
+  /** Percent complete */
+  percentComplete: number | null;
+
+  /** Priority */
+  priority: string | null;
+
+  /** Status */
+  status: string | null;
+
+  /** WBS code */
+  wbs: string | null;
+
+  /** Department */
+  department: string | null;
+
+  /** Owner */
+  owner: string | null;
+
+  /** Whether this task has validation errors */
+  hasErrors: boolean;
+
+  /** Whether this task has validation warnings */
+  hasWarnings: boolean;
+}
+
+/** Full dependency entry for the preview */
+export interface FullPreviewDependency {
+  /** Predecessor canonical ID */
+  predecessorCanonicalId: string;
+
+  /** Predecessor task name */
+  predecessorName: string;
+
+  /** Successor canonical ID */
+  successorCanonicalId: string;
+
+  /** Successor task name */
+  successorName: string;
+
+  /** Dependency type (FS, SS, FF, SF) */
+  type: string;
+
+  /** Lag in days */
+  lagDays: number;
+}
+
+/**
+ * TPI-5: Generate a full import preview from transformed and validated data.
+ *
+ * CRITICAL CONSISTENCY RULE:
+ * This preview is generated from the EXACT same normalized canonical timeplan
+ * that TPI-6 will consume for execution. The preview and execution use the
+ * same source of truth — preventing the UI from showing one thing while
+ * execution does another.
+ *
+ * @param timeplan - The TRANSFORMED canonical timeplan (post-normalization)
+ * @param validationResult - The validation result from validateCanonicalTimeplan()
+ * @param transformationResult - Optional transformation result for summary display
+ * @returns FullImportPreview for display to the user
+ */
+export function generateFullImportPreview(
+  timeplan: CanonicalTimeplan,
+  validationResult: CanonicalValidationResult,
+  transformationResult?: TransformationResult
+): FullImportPreview {
+  // Determine validation status
+  const validationStatus = determineValidationStatus(validationResult);
+
+  // Generate standard summary sections (reuse existing functions)
+  const summary = generateSummary(timeplan);
+  const hierarchy = generateHierarchy(timeplan);
+  const dateRange = generateDateRange(timeplan);
+  const resources = generateResources(timeplan);
+  const dependencyBreakdown = generateDependencyBreakdown(timeplan);
+
+  // Build item lookup for quick name resolution
+  const itemMap = new Map<string, CanonicalTimeplanItem>();
+  for (const item of timeplan.items) {
+    itemMap.set(item.canonicalId, item);
+  }
+
+  // Build error/warning sets per item
+  const itemErrors = new Set<string>();
+  const itemWarnings = new Set<string>();
+  for (const err of validationResult.errors) {
+    if (err.canonicalId) itemErrors.add(err.canonicalId);
+  }
+  for (const warn of validationResult.warnings) {
+    if (warn.canonicalId) itemWarnings.add(warn.canonicalId);
+  }
+
+  // Generate full task list (in original order — maintains hierarchy)
+  const tasks: FullPreviewTask[] = timeplan.items.map(item => ({
+    canonicalId: item.canonicalId,
+    externalTaskId: item.externalTaskId,
+    name: item.name,
+    itemType: item.itemType,
+    outlineLevel: item.outlineLevel,
+    parentCanonicalId: item.parentCanonicalId,
+    startDate: item.startDate || null,
+    finishDate: item.finishDate || null,
+    durationDays: item.durationDays ?? null,
+    percentComplete: item.percentComplete ?? null,
+    priority: item.priority || null,
+    status: item.status || null,
+    wbs: item.wbs || null,
+    department: item.departmentRaw || null,
+    owner: item.ownerRaw || null,
+    hasErrors: itemErrors.has(item.canonicalId),
+    hasWarnings: itemWarnings.has(item.canonicalId),
+  }));
+
+  // Generate full dependency list
+  const dependencies: FullPreviewDependency[] = timeplan.dependencies.map(dep => ({
+    predecessorCanonicalId: dep.predecessorCanonicalId,
+    predecessorName: itemMap.get(dep.predecessorCanonicalId)?.name || dep.predecessorCanonicalId,
+    successorCanonicalId: dep.successorCanonicalId,
+    successorName: itemMap.get(dep.successorCanonicalId)?.name || dep.successorCanonicalId,
+    type: dep.type,
+    lagDays: dep.lagDays,
+  }));
+
+  // Build validation section
+  const validation: FullPreviewValidation = {
+    status: validationStatus,
+    canProceed: validationStatus !== 'INVALID',
+    errorCount: validationResult.errors.length,
+    warningCount: validationResult.warnings.length,
+    errors: validationResult.errors.map(err => ({
+      code: err.code,
+      severity: 'error' as const,
+      message: err.message,
+      taskName: err.canonicalId ? itemMap.get(err.canonicalId)?.name : undefined,
+      canonicalId: err.canonicalId,
+      field: err.field,
+      sourceRow: err.sourceRow,
+    })),
+    warnings: validationResult.warnings.map(warn => ({
+      code: warn.code,
+      severity: 'warning' as const,
+      message: warn.message,
+      taskName: warn.canonicalId ? itemMap.get(warn.canonicalId)?.name : undefined,
+      canonicalId: warn.canonicalId,
+      field: warn.field,
+      sourceRow: warn.sourceRow,
+    })),
+  };
+
+  return {
+    validationStatus,
+    summary,
+    hierarchy,
+    dateRange,
+    resources,
+    validation,
+    tasks,
+    dependencies,
+    dependencyBreakdown,
+    transformationSummary: transformationResult?.summary,
+  };
+}
+
+/**
+ * Determine the overall validation status from a validation result.
+ */
+export function determineValidationStatus(result: CanonicalValidationResult): ValidationStatus {
+  if (result.errors.length > 0) return 'INVALID';
+  if (result.warnings.length > 0) return 'VALID_WITH_WARNINGS';
+  return 'VALID';
 }

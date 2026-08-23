@@ -324,11 +324,12 @@ class E2EMockStatement {
       return mode === 'all' ? this.db.departments : this.db.departments[0] || null;
     }
 
-    // ─── USERS / TEAM MEMBERS ─────────────────────────────────────────
-    if ((s.includes('from users') || s.includes('from team_members')) && s.includes('select')) {
+    // ─── USERS ──────────────────────────────────────────────────────
+    // Canonical user lookup — uses `users` table only (team_members is deprecated)
+    if (s.includes('from users') && s.includes('select')) {
       if (s.includes('where id = ?')) {
         return mode === 'first'
-          ? this.db.users.find(u => u.id === this.params[0]) || { full_name: 'Test User', name: 'Test User' }
+          ? this.db.users.find(u => u.id === this.params[0]) || { name: 'Test User' }
           : this.db.users;
       }
       return mode === 'all' ? this.db.users : this.db.users[0] || null;

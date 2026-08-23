@@ -2,7 +2,7 @@ globalThis.process ??= {};
 globalThis.process.env ??= {};
 import { E as defineMiddleware, v as sequence } from "./chunks/render_gQtLnPpY.mjs";
 import { d as getSessionIdFromCookie, g as validateSession } from "./chunks/auth_n6bpWlei.mjs";
-import { i as can } from "./chunks/rbac_DWywGumT.mjs";
+import { i as can } from "./chunks/rbac_CgUbvr9g.mjs";
 import { n as getUserTier } from "./chunks/workspaces_m_0X52JV.mjs";
 //#region src/middleware.ts
 var DEPT_BLOCKED_ROUTES = [

@@ -12,7 +12,21 @@ export type AuditAction =
   | 'timeplan_import.failed' | 'timeplan_import.cancelled'
   | 'timeplan_import.rolled_back'
   | 'timeplan_import.profile_created' | 'timeplan_import.profile_updated'
-  | 'timeplan_import.profile_deleted';
+  | 'timeplan_import.profile_deleted'
+  | 'timeplan_import.transformation_completed'
+  | 'timeplan_import.validation_completed'
+  | 'timeplan_import.validation_failed'
+  | 'timeplan_import.preview_generated'
+  | 'timeplan_import.ready_for_execution'
+  | 'timeplan_import.execution_started'
+  | 'timeplan_import.execution_completed'
+  | 'timeplan_import.execution_failed'
+  | 'timeplan_import.execution_rolled_back'
+  | 'timeplan_import.reconciliation_started'
+  | 'timeplan_import.reconciliation_generated'
+  | 'timeplan_import.reconciliation_confirmed'
+  | 'timeplan_import.reconciliation_applied'
+  | 'timeplan_import.reconciliation_failed';
 
 export interface AuditEntry {
   userId: string;
