@@ -28,6 +28,7 @@ export function getUserTier(role: Role): UserTier {
 const NAV_ADMIN: NavItem[] = [
   { label: 'Dashboard', href: '/workspace/', icon: 'dashboard' },
   { label: 'My Work', href: '/workspace/my-work/', icon: 'my-work' },
+  { label: 'Approvals', href: '/workspace/approvals/', icon: 'approvals' },
   { label: 'Projects', href: '/workspace/projects/', icon: 'projects' },
   { label: 'RFQs', href: '/workspace/rfqs/', icon: 'rfqs' },
   { label: 'Customers', href: '/workspace/customers/', icon: 'customers' },
@@ -41,6 +42,7 @@ const NAV_ADMIN: NavItem[] = [
 const NAV_MANAGEMENT: NavItem[] = [
   { label: 'Dashboard', href: '/workspace/', icon: 'dashboard' },
   { label: 'My Work', href: '/workspace/my-work/', icon: 'my-work' },
+  { label: 'Approvals', href: '/workspace/approvals/', icon: 'approvals' },
   { label: 'Projects', href: '/workspace/projects/', icon: 'projects' },
   { label: 'RFQs', href: '/workspace/rfqs/', icon: 'rfqs' },
   { label: 'Customers', href: '/workspace/customers/', icon: 'customers' },
@@ -53,6 +55,7 @@ const NAV_MANAGEMENT: NavItem[] = [
 const NAV_DEPARTMENT: NavItem[] = [
   { label: 'Dashboard', href: '/workspace/', icon: 'dashboard' },
   { label: 'My Work', href: '/workspace/my-work/', icon: 'my-work' },
+  { label: 'Approvals', href: '/workspace/approvals/', icon: 'approvals' },
   { label: 'Projects', href: '/workspace/projects/', icon: 'projects' },
   { label: 'Completed Work', href: '/workspace/tasks/?status=completed', icon: 'calculations' },
   { label: 'Search', href: '/workspace/search/', icon: 'search' },
@@ -70,7 +73,9 @@ export function getNavForRole(role: Role): NavItem[] {
 }
 
 export function getActiveWorkspace(pathname: string, role?: Role): Workspace {
-  const navItems = role ? getNavForRole(role) : NAV_ADMIN;
+  // SECURITY: Never default to admin navigation when role is unknown.
+  // Use the most restrictive nav (department) if role cannot be resolved.
+  const navItems = role ? getNavForRole(role) : NAV_DEPARTMENT;
   return { id: 'rfq-tracker', name: 'RFQ Tracker', shortName: 'RFQ', basePath: '/workspace', navItems };
 }
 

@@ -26,6 +26,7 @@ import { env } from 'cloudflare:workers';
 import { WorkQueueEngine } from '../../../lib/work-queue/work-queue-engine';
 import { rfqProvider } from '../../../lib/work-queue/providers/rfq-provider';
 import { projectProvider } from '../../../lib/work-queue/providers/project-provider';
+import { approvalProvider } from '../../../lib/work-queue/providers/approval-provider';
 import { resolveAccessType } from '../../../lib/rbac';
 import type {
   WorkQueryContext,
@@ -179,6 +180,7 @@ function createEngine(): WorkQueueEngine {
   const engine = new WorkQueueEngine();
   engine.registerProvider(rfqProvider);
   engine.registerProvider(projectProvider);
+  engine.registerProvider(approvalProvider);
   return engine;
 }
 
@@ -234,8 +236,26 @@ export const GET: APIRoute = async ({ locals, url }) => {
   const db = env.DB;
   const accessType = resolveAccessType(user);
 
+  // ─── Scope Authorization ────────────────────────────────────────────
+  // Prevent department users from escalating scope to 'company' or
+  // unauthorized visibility. Admin/management can use all scopes.
+  const SCOPE_BY_ACCESS: Record<string, string[]> = {
+    admin: ['user', 'team', 'department', 'company'],
+    management: ['user', 'team', 'department', 'company'],
+    business_development: ['user', 'team', 'department', 'company'],
+    product_development: ['user', 'team', 'department'],
+    customer_pricing: ['user', 'team', 'department'],
+    manufacturing_engineering: ['user', 'team'],
+    tool_engineering: ['user', 'team'],
+    material: ['user', 'team'],
+    sourcing: ['user', 'team'],
+    read_only: ['user'],
+  };
+  const allowedScopes = SCOPE_BY_ACCESS[accessType] || ['user'];
+  const effectiveScope = allowedScopes.includes(scope) ? scope : 'user';
+
   const context: WorkQueryContext = {
-    scope: scope as WorkQueryContext['scope'],
+    scope: effectiveScope as WorkQueryContext['scope'],
     company_id: user.company_id,
     user_id: user.id,
     department_id: user.department || undefined,

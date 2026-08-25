@@ -2,10 +2,12 @@
 import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
+import { getUserTier } from '../../../lib/workspaces';
 
 const user = Astro.locals.user!;
 const db = env.DB;
 const q = Astro.url.searchParams.get('q') || '';
+const userTier = getUserTier(user.role);
 
 let results: { type: string; id: string; title: string; subtitle: string; href: string }[] = [];
 
@@ -13,7 +15,16 @@ if (q) {
   const like = `%${q}%`;
 
   const [projects, rfqs, customers, calcs] = await Promise.all([
-    db.prepare("SELECT id, project_name, status FROM projects WHERE company_id = ? AND (project_name LIKE ? OR description LIKE ?) LIMIT 5").bind(user.company_id, like, like).all<any>(),
+    // Security: department users only see projects they're assigned to
+    userTier === 'department'
+      ? db.prepare(`SELECT DISTINCT p.id, p.project_name, p.status FROM projects p
+          LEFT JOIN project_team_mappings ptm ON ptm.project_id = p.id AND (ptm.primary_owner_id = ? OR ptm.backup_owner_id = ?)
+          LEFT JOIN project_tasks pt ON pt.project_id = p.id AND pt.assigned_user_id = ?
+          WHERE p.company_id = ? AND (ptm.id IS NOT NULL OR pt.id IS NOT NULL OR p.created_by = ?)
+            AND (p.project_name LIKE ? OR p.description LIKE ?) LIMIT 5`)
+        .bind(user.id, user.id, user.id, user.company_id, user.id, like, like).all<any>()
+      : db.prepare("SELECT id, project_name, status FROM projects WHERE company_id = ? AND (project_name LIKE ? OR description LIKE ?) LIMIT 5")
+        .bind(user.company_id, like, like).all<any>(),
     db.prepare("SELECT id, rfq_number, part_name, status FROM rfqs WHERE user_id = ? AND (rfq_number LIKE ? OR part_name LIKE ?) LIMIT 5").bind(user.id, like, like).all<any>(),
     db.prepare("SELECT id, company_name, contact_person FROM customers WHERE user_id = ? AND (company_name LIKE ? OR contact_person LIKE ?) LIMIT 5").bind(user.id, like, like).all<any>(),
     db.prepare("SELECT id, name, calculator_type FROM saved_calculations WHERE user_id = ? AND (name LIKE ? OR calculator_type LIKE ?) LIMIT 5").bind(user.id, like, like).all<any>(),

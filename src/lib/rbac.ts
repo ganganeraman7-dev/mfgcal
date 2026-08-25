@@ -5,23 +5,23 @@ export type AccessType = 'admin' | 'management' | 'business_development' | 'prod
 
 // Legacy aliases for backward compat
 export type Role = 'super_admin' | 'owner' | 'admin' | 'management' | 'sales' | 'engineering' | 'costing' | 'procurement' | 'quality' | 'viewer';
-export type Permission = 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'export' | 'download';
-export type Resource = 'rfqs' | 'customers' | 'projects' | 'reports' | 'exports' | 'attachments' | 'audit_logs' | 'team' | 'settings' | 'timeplan_import';
+export type Permission = 'view' | 'view_all' | 'view_assigned' | 'create' | 'edit' | 'delete' | 'approve' | 'export' | 'download';
+export type Resource = 'rfqs' | 'customers' | 'projects' | 'reports' | 'exports' | 'attachments' | 'audit_logs' | 'team' | 'settings' | 'timeplan_import' | 'approvals' | 'analytics' | 'costing';
 
-const ALL_PERMS: Permission[] = ['view','create','edit','delete','approve','export','download'];
+const ALL_PERMS: Permission[] = ['view','view_all','view_assigned','create','edit','delete','approve','export','download'];
 
 const MATRIX: Record<Resource, Partial<Record<AccessType, Permission[]>>> = {
   rfqs: {
-    admin: ['view','edit','delete','approve','export','download'],
-    management: ['view','approve','export','download'],
+    admin: ['view','view_all','edit','delete','approve','export','download'],
+    management: ['view','view_all','approve','export','download'],
     business_development: ALL_PERMS,
-    product_development: ['view','edit','download'],
-    manufacturing_engineering: ['view','download'],
-    tool_engineering: ['view','download'],
-    material: ['view','download'],
-    sourcing: ['view','download'],
-    customer_pricing: ['view','edit','download'],
-    read_only: ['view'],
+    product_development: ['view','view_all','edit','download'],
+    manufacturing_engineering: ['view','view_assigned','download'],
+    tool_engineering: ['view','view_assigned','download'],
+    material: ['view','view_assigned','download'],
+    sourcing: ['view','view_assigned','download'],
+    customer_pricing: ['view','view_all','edit','download'],
+    read_only: ['view','view_assigned'],
   },
   customers: {
     admin: ALL_PERMS,
@@ -131,6 +131,42 @@ const MATRIX: Record<Resource, Partial<Record<AccessType, Permission[]>>> = {
     customer_pricing: [],
     read_only: [],
   },
+  approvals: {
+    admin: ['view','approve','edit'],
+    management: ['view','approve'],
+    business_development: ['view','approve','edit'],
+    product_development: ['view','approve'],
+    manufacturing_engineering: ['view','approve'],
+    tool_engineering: ['view','approve'],
+    material: ['view','approve'],
+    sourcing: ['view','approve'],
+    customer_pricing: ['view','approve'],
+    read_only: ['view'],
+  },
+  analytics: {
+    admin: ['view','export'],
+    management: ['view','export'],
+    business_development: ['view','export'],
+    product_development: [],
+    manufacturing_engineering: [],
+    tool_engineering: [],
+    material: [],
+    sourcing: [],
+    customer_pricing: ['view'],
+    read_only: [],
+  },
+  costing: {
+    admin: ['view','create','edit','approve','export','download'],
+    management: ['view','approve','export','download'],
+    business_development: ['view','create','edit','approve','export','download'],
+    product_development: [],
+    manufacturing_engineering: [],
+    tool_engineering: [],
+    material: [],
+    sourcing: [],
+    customer_pricing: ['view','create','edit','export','download'],
+    read_only: [],
+  },
 };
 
 // ============================================================
@@ -164,7 +200,7 @@ MATRIX.rfqs.business_development = [...(MATRIX.rfqs.business_development ?? []),
  * AccessType enum while preserving RBAC enforcement for system resources.
  */
 const DYNAMIC_DEPT_PERMISSIONS: Record<Resource, Permission[]> = {
-  rfqs: ['view', 'edit', 'download'],
+  rfqs: ['view', 'view_assigned', 'edit', 'download'],
   customers: ['view'],
   projects: ['view', 'edit'],
   reports: ['view'],
@@ -174,6 +210,9 @@ const DYNAMIC_DEPT_PERMISSIONS: Record<Resource, Permission[]> = {
   team: [],
   settings: [],
   timeplan_import: ['view'],
+  approvals: ['view', 'approve'],
+  analytics: [],
+  costing: [],
 };
 
 /**
@@ -313,8 +352,8 @@ export const ROLE_LABELS: Record<string, string> = {
 
 export const ALL_ROLES: Role[] = ['super_admin','owner','admin','management','sales','engineering','costing','procurement','quality','viewer'];
 export const ASSIGNABLE_ROLES: Role[] = ['admin','management','sales','engineering','costing','procurement','quality','viewer'];
-export const ALL_PERMISSIONS: Permission[] = ['view','create','edit','delete','approve','export','download'];
-export const ALL_RESOURCES: Resource[] = ['rfqs','customers','projects','reports','exports','attachments','audit_logs','team','settings','timeplan_import'];
+export const ALL_PERMISSIONS: Permission[] = ['view','view_all','view_assigned','create','edit','delete','approve','export','download'];
+export const ALL_RESOURCES: Resource[] = ['rfqs','customers','projects','reports','exports','attachments','audit_logs','team','settings','timeplan_import','approvals','analytics','costing'];
 
 export const DEPARTMENTS = [
   'Business Development','Product Development','Manufacturing Engineering',
@@ -368,3 +407,31 @@ export function canEditRfqHeader(at: AccessType): boolean {
 }
 
 export const WORKFLOW_ROLE_LABELS = ACCESS_TYPE_LABELS;
+
+// ============================================================
+// SECURITY AUTHORIZATION HELPERS
+// ============================================================
+
+/**
+ * Roles authorized to view ALL company RFQs (full listing/pipeline).
+ * Department reviewers only see assigned RFQs via view_assigned.
+ */
+export function canViewAllRfqs(roleOrAccess: Role | AccessType | string | undefined | null): boolean {
+  return can(roleOrAccess as any, 'rfqs', 'view_all');
+}
+
+/**
+ * Roles authorized to view financial data (estimated_value, total_quote_value,
+ * pipeline aggregates, won aggregates, margins, costing data).
+ */
+export const FINANCIAL_AUTHORIZED_ACCESS_TYPES: readonly string[] = [
+  'admin', 'management', 'business_development', 'customer_pricing',
+] as const;
+
+export function canViewFinancials(roleOrAccess: Role | AccessType | string | undefined | null): boolean {
+  if (!roleOrAccess) return false;
+  const resolved = ACCESS_TYPES.includes(roleOrAccess as AccessType)
+    ? roleOrAccess
+    : resolveAccessType({ role: roleOrAccess as string });
+  return FINANCIAL_AUTHORIZED_ACCESS_TYPES.includes(resolved);
+}

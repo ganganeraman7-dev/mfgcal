@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 export const prerender = false;
 import type { APIRoute } from 'astro';
 import { REPORT_CATALOG, generateReport, exportToCsv, exportToExcelXml, canAccessReport } from '../../../lib/reporting/engine';
-import { resolveAccessType } from '../../../lib/rbac';
+import { can, resolveAccessType } from '../../../lib/rbac';
 
 const json = (d: any, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json' } });
 
@@ -10,6 +10,12 @@ export const GET: APIRoute = async ({ locals }) => {
   const user = locals.user;
   if (!user) return json({ error: 'Unauthorized' }, 401);
   const accessType = resolveAccessType(user);
+
+  // Defense-in-depth: gate at API boundary before any report processing
+  if (!can(accessType, 'reports', 'view')) {
+    return json({ error: 'Forbidden' }, 403);
+  }
+
   return json(REPORT_CATALOG.filter(r => canAccessReport(accessType, r.category)));
 };
 
@@ -19,6 +25,12 @@ export const POST: APIRoute = async ({ locals, request }) => {
   if (!user.company_id) return json({ error: 'No workspace' }, 403);
   const db = env.DB;
   const accessType = resolveAccessType(user);
+
+  // Defense-in-depth: gate at API boundary before any report processing
+  if (!can(accessType, 'reports', 'view')) {
+    return json({ error: 'Forbidden' }, 403);
+  }
+
   const body = await request.json() as any;
 
   try {

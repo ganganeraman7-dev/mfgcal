@@ -38,7 +38,8 @@ async function isAuthorizedForActivityWorkspace(
 ): Promise<boolean> {
   const row = await db
     .prepare(
-      `SELECT pt.assigned_user_id, p.created_by as project_owner
+      `SELECT pt.assigned_user_id, p.created_by as project_owner,
+              pt.approval_department_id, pt.approval_user_id
        FROM project_tasks pt
        JOIN projects p ON p.id = pt.project_id
        WHERE pt.id = ? AND pt.company_id = ?`
@@ -48,8 +49,22 @@ async function isAuthorizedForActivityWorkspace(
 
   if (!row) return false;
 
-  // Authorized if user is the assignee OR the project owner
-  return row.assigned_user_id === userId || row.project_owner === userId;
+  // Authorized if user is the assignee, project owner, or configured approver
+  if (row.assigned_user_id === userId) return true;
+  if (row.project_owner === userId) return true;
+  if (row.approval_user_id === userId) return true;
+
+  // Also check if user is the approver on a pending approval request
+  const pendingApproval = await db
+    .prepare(
+      `SELECT 1 FROM activity_approval_requests
+       WHERE task_id = ? AND company_id = ? AND approver_user_id = ? AND status = 'pending'
+       LIMIT 1`
+    )
+    .bind(activityId, companyId, userId)
+    .first();
+
+  return !!pendingApproval;
 }
 
 export const onRequest = defineMiddleware(async (context, next) => {
@@ -68,11 +83,15 @@ export const onRequest = defineMiddleware(async (context, next) => {
   const db = env.DB;
   if (!db) return next();
 
+  // Helper: API routes should return JSON errors, not HTML redirects
+  const isApiRoute = pathname.startsWith('/workspace/api/');
+  const jsonUnauthorized = () => new Response(JSON.stringify({ success: false, error: 'Session expired. Please log in again.' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+
   const sessionId = getSessionIdFromCookie(context.request.headers.get('cookie'));
-  if (!sessionId) return context.redirect('/workspace/login/');
+  if (!sessionId) return isApiRoute ? jsonUnauthorized() : context.redirect('/workspace/login/');
 
   const result = await validateSession(db, sessionId);
-  if (!result) return context.redirect('/workspace/login/');
+  if (!result) return isApiRoute ? jsonUnauthorized() : context.redirect('/workspace/login/');
 
   context.locals.user = result.user;
   context.locals.session = result.session;
@@ -114,6 +133,10 @@ export const onRequest = defineMiddleware(async (context, next) => {
   return next();
   } catch (e: any) {
     console.error('Middleware error:', e?.message || e);
+    const { pathname } = context.url;
+    if (pathname.startsWith('/workspace/api/')) {
+      return new Response(JSON.stringify({ success: false, error: 'Internal server error' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+    }
     return context.redirect('/workspace/login/');
   }
 });

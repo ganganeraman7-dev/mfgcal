@@ -9,7 +9,7 @@ import { REVIEW_CATEGORIES, STATUS_LABELS, STATUS_COLORS, computeCompletion, can
 import { logAudit, getClientIp } from '../../../../lib/audit';
 import { getVisibleActionsDynamic, canPerformActionDynamic } from '../../../../lib/workflow/permissions';
 import { getStageLabel } from '../../../../lib/rfq-pipeline';
-import { resolveAccessType, canEditRfqHeader } from '../../../../lib/rbac';
+import { resolveAccessType, canEditRfqHeader, canViewFinancials, canViewAllRfqs } from '../../../../lib/rbac';
 import { calculateReminderStatus, canSendReminder, canEscalate, getReminderHistory, type ReminderStatus, type ReminderHistoryEntry } from '../../../../lib/reminders/service';
 import { canSendReminderV2, canEscalateToManager, canEscalateToManagement } from '../../../../lib/reminders/communication-service';
 import { getDepartmentLabelsMap, getParallelDepartments, buildOwnerMapFromTemplate, toDepartmentSlug, toDepartmentDomId, buildDeptCodeMapFromTemplate, getTemplateSteps, toAccessType, resolveCanonicalAccessType, resolveEffectiveStatus, resolveEffectiveAccessType, SCREEN_KEY_TO_LEGACY_STATUS } from '../../../../lib/workflow/template-service';
@@ -40,6 +40,26 @@ try {
 if (!rfq) {
   console.warn('[RFQ Detail] RFQ not found or not in company scope', JSON.stringify({ rfqId, companyId: user.company_id, userId: user.id }));
   return Astro.redirect('/workspace/rfqs/');
+}
+
+// --- Security: Field-level filtering ---
+const userAccessType = resolveAccessType(user);
+const hasFinancialAccess = canViewFinancials(userAccessType);
+const hasFullRfqAccess = canViewAllRfqs(userAccessType);
+
+// Redact customer PII for department-tier users (mfg eng, tool eng, material, sourcing)
+// Authorized PII viewers: admin, management, BD, customer_pricing, product_development
+const PII_AUTHORIZED = ['admin', 'management', 'business_development', 'product_development', 'customer_pricing'];
+if (!PII_AUTHORIZED.includes(userAccessType)) {
+  rfq.contact_person = null;
+  rfq.customer_email = null;
+  rfq.phone = null;
+}
+
+// Redact financial fields for unauthorized users
+if (!hasFinancialAccess) {
+  rfq.estimated_value = null;
+  rfq.total_quote_value = null;
 }
 
 let companyDepts: any[] = [];
@@ -1263,7 +1283,7 @@ if (!bottleneck && parallelReviews.length > 0) {
 }
 
 // Workflow action permissions — dynamic engine
-const userAccessType = resolveAccessType(user);
+// userAccessType already declared above (security field-level filtering section)
 const userCanEditHeader = canEditRfqHeader(userAccessType);
 
 // Dynamic workflow resolution: map dynamic department codes to legacy equivalents for UI rendering
