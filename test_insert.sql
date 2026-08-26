@@ -1,0 +1,1 @@
+INSERT INTO project_timeline_events (id, company_id, project_id, task_id, event_type, event_title, event_data, performed_by, performed_by_name, performed_at) VALUES ('test-del-me', 'demo_co', '6aee2f7e-44bf-45e6-a9fe-f91aee5ae527', '554ro734tr7711o6f3i3s', 'task_status_changed', 'Test Event', NULL, 'user_rahul', 'Rahul', '2026-08-24 16:00:00');

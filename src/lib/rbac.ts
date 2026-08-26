@@ -6,7 +6,7 @@ export type AccessType = 'admin' | 'management' | 'business_development' | 'prod
 // Legacy aliases for backward compat
 export type Role = 'super_admin' | 'owner' | 'admin' | 'management' | 'sales' | 'engineering' | 'costing' | 'procurement' | 'quality' | 'viewer';
 export type Permission = 'view' | 'view_all' | 'view_assigned' | 'create' | 'edit' | 'delete' | 'approve' | 'export' | 'download';
-export type Resource = 'rfqs' | 'customers' | 'projects' | 'reports' | 'exports' | 'attachments' | 'audit_logs' | 'team' | 'settings' | 'timeplan_import' | 'approvals' | 'analytics' | 'costing';
+export type Resource = 'rfqs' | 'customers' | 'projects' | 'reports' | 'exports' | 'attachments' | 'audit_logs' | 'team' | 'settings' | 'timeplan_import' | 'approvals' | 'analytics' | 'costing' | 'completed_work';
 
 const ALL_PERMS: Permission[] = ['view','view_all','view_assigned','create','edit','delete','approve','export','download'];
 
@@ -167,6 +167,18 @@ const MATRIX: Record<Resource, Partial<Record<AccessType, Permission[]>>> = {
     customer_pricing: ['view','create','edit','export','download'],
     read_only: [],
   },
+  completed_work: {
+    admin: ['view','view_all'],
+    management: ['view','view_all'],
+    business_development: ['view','view_all'],
+    product_development: [],
+    manufacturing_engineering: [],
+    tool_engineering: [],
+    material: [],
+    sourcing: [],
+    customer_pricing: [],
+    read_only: [],
+  },
 };
 
 // ============================================================
@@ -213,6 +225,7 @@ const DYNAMIC_DEPT_PERMISSIONS: Record<Resource, Permission[]> = {
   approvals: ['view', 'approve'],
   analytics: [],
   costing: [],
+  completed_work: [],
 };
 
 /**
@@ -353,7 +366,7 @@ export const ROLE_LABELS: Record<string, string> = {
 export const ALL_ROLES: Role[] = ['super_admin','owner','admin','management','sales','engineering','costing','procurement','quality','viewer'];
 export const ASSIGNABLE_ROLES: Role[] = ['admin','management','sales','engineering','costing','procurement','quality','viewer'];
 export const ALL_PERMISSIONS: Permission[] = ['view','view_all','view_assigned','create','edit','delete','approve','export','download'];
-export const ALL_RESOURCES: Resource[] = ['rfqs','customers','projects','reports','exports','attachments','audit_logs','team','settings','timeplan_import','approvals','analytics','costing'];
+export const ALL_RESOURCES: Resource[] = ['rfqs','customers','projects','reports','exports','attachments','audit_logs','team','settings','timeplan_import','approvals','analytics','costing','completed_work'];
 
 export const DEPARTMENTS = [
   'Business Development','Product Development','Manufacturing Engineering',

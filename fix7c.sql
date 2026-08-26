@@ -1,0 +1,10 @@
+PRAGMA foreign_keys = OFF;
+ALTER TABLE milestone_readiness_rules RENAME TO _mrl_old2;
+CREATE TABLE milestone_readiness_rules (id TEXT PRIMARY KEY, company_id TEXT NOT NULL, project_id TEXT NOT NULL, milestone_task_id TEXT NOT NULL, rule_type TEXT NOT NULL, rule_value TEXT, requirement_id TEXT, sort_order INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 1, created_by TEXT NOT NULL, updated_by TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')), FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE, FOREIGN KEY (milestone_task_id) REFERENCES project_tasks(id) ON DELETE CASCADE);
+INSERT INTO milestone_readiness_rules SELECT * FROM _mrl_old2;
+DROP TABLE _mrl_old2;
+ALTER TABLE milestone_readiness_state RENAME TO _mrs_old2;
+CREATE TABLE milestone_readiness_state (id TEXT PRIMARY KEY, company_id TEXT NOT NULL, project_id TEXT NOT NULL, milestone_task_id TEXT NOT NULL UNIQUE, readiness_percent INTEGER NOT NULL DEFAULT 0, is_ready INTEGER NOT NULL DEFAULT 0, required_total INTEGER NOT NULL DEFAULT 0, required_completed INTEGER NOT NULL DEFAULT 0, optional_total INTEGER NOT NULL DEFAULT 0, optional_completed INTEGER NOT NULL DEFAULT 0, configuration_state TEXT, last_notified_at TEXT, last_transition_type TEXT, last_evaluated_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')), FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE, FOREIGN KEY (milestone_task_id) REFERENCES project_tasks(id) ON DELETE CASCADE);
+INSERT INTO milestone_readiness_state SELECT * FROM _mrs_old2;
+DROP TABLE _mrs_old2;
+PRAGMA foreign_keys = ON;

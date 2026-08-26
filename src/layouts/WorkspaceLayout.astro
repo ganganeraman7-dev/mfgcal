@@ -5,14 +5,14 @@ import type { Role } from '../lib/rbac';
 
 interface Props {
   title: string;
-  user?: { name: string; email: string; role?: Role };
+  user?: { name: string; email: string; role?: Role; access_type?: string | null };
   fullWidth?: boolean;
 }
 
 const { title, user: userProp, fullWidth = false } = Astro.props;
-const user = userProp || { name: '', email: '', role: undefined as Role | undefined };
+const user = userProp || { name: '', email: '', role: undefined as Role | undefined, access_type: undefined as string | null | undefined };
 const currentPath = Astro.url.pathname;
-const activeWorkspace = getActiveWorkspace(currentPath, user.role);
+const activeWorkspace = getActiveWorkspace(currentPath, user.role, user.access_type);
 const navItems = activeWorkspace.navItems;
 
 function isActive(href: string) {

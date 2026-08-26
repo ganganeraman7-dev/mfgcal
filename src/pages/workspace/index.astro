@@ -17,9 +17,13 @@ const db = env.DB;
 import { getWorkflowRole } from '../../lib/rbac';
 import { getUserTier } from '../../lib/workspaces';
 import { getKpiProfile, getTemplateSteps } from '../../lib/workflow/template-service';
+import { getAuthorizedRfqScope } from '../../lib/rfq-scope';
 const wfRole = getWorkflowRole(user);
 const userTier = getUserTier(user.role);
 const isDeptUser = userTier === 'department';
+
+// --- Canonical RFQ Authorization Scope ---
+const rfqScope = getAuthorizedRfqScope(user);
 
 // P1-01/P1-03: Fetch template steps ONCE for the entire request.
 // Passed to getKpiProfile (saves 2 queries) and to child dashboards (saves 2+ queries each).
@@ -38,44 +42,44 @@ let roleData: any = {};
 
 if (wfRole === 'business_development') {
   const [created, awaitingPD, awaitingQuote, won, lost, pipeline] = await Promise.all([
-    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND created_at >= date('now','start of month')`).bind(user.company_id).first<{c:number}>(),
-    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'reviewing'`).bind(user.company_id).first<{c:number}>(),
-    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'quote_ready'`).bind(user.company_id).first<{c:number}>(),
-    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'won'`).bind(user.company_id).first<{c:number}>(),
-    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'lost'`).bind(user.company_id).first<{c:number}>(),
-    db.prepare(`SELECT COALESCE(SUM(COALESCE(total_quote_value, estimated_value)),0) as v FROM rfqs WHERE company_id = ? AND (status IN ('quote_sent','quote_submitted') OR (quote_submitted_at IS NOT NULL AND status NOT IN ('won','lost','archived','cancelled')))`).bind(user.company_id).first<{v:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND r.created_at >= date('now','start of month')`).bind(...rfqScope.params).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND r.status = 'reviewing'`).bind(...rfqScope.params).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND r.status = 'quote_ready'`).bind(...rfqScope.params).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND r.status = 'won'`).bind(...rfqScope.params).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND r.status = 'lost'`).bind(...rfqScope.params).first<{c:number}>(),
+    db.prepare(`SELECT COALESCE(SUM(COALESCE(r.total_quote_value, r.estimated_value)),0) as v FROM rfqs r WHERE ${rfqScope.whereClause} AND (r.status IN ('quote_sent','quote_submitted') OR (r.quote_submitted_at IS NOT NULL AND r.status NOT IN ('won','lost','archived','cancelled')))`).bind(...rfqScope.params).first<{v:number}>(),
   ]);
   const wonN = won?.c||0; const lostN = lost?.c||0;
   roleData = { created: created?.c||0, awaitingPD: awaitingPD?.c||0, awaitingQuote: awaitingQuote?.c||0, won: wonN, lost: lostN, winRate: (wonN+lostN)>0?Math.round((wonN/(wonN+lostN))*100):0, pipeline: pipeline?.v||0 };
 } else if (wfRole === 'product_development') {
   const [assigned, preparation, consolidation, clarifications, rejections, overdue] = await Promise.all([
-    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status IN ('reviewing','parallel_review','consolidation')`).bind(user.company_id).first<{c:number}>(),
-    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'reviewing'`).bind(user.company_id).first<{c:number}>(),
-    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'consolidation'`).bind(user.company_id).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND r.status IN ('reviewing','parallel_review','consolidation')`).bind(...rfqScope.params).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND r.status = 'reviewing'`).bind(...rfqScope.params).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND r.status = 'consolidation'`).bind(...rfqScope.params).first<{c:number}>(),
     db.prepare(`SELECT COUNT(*) as c FROM rfq_parallel_reviews WHERE company_id = ? AND status = 'clarification_requested'`).bind(user.company_id).first<{c:number}>().catch(()=>({c:0})),
     db.prepare(`SELECT COUNT(*) as c FROM rfq_parallel_reviews WHERE company_id = ? AND status = 'rejected'`).bind(user.company_id).first<{c:number}>().catch(()=>({c:0})),
-    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status IN ('reviewing','parallel_review','consolidation') AND quote_submission_due_date < ${DATE_NOW_IST}`).bind(user.company_id).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND r.status IN ('reviewing','parallel_review','consolidation') AND r.quote_submission_due_date < ${DATE_NOW_IST}`).bind(...rfqScope.params).first<{c:number}>(),
   ]);
   roleData = { assigned: assigned?.c||0, preparation: preparation?.c||0, consolidation: consolidation?.c||0, clarifications: clarifications?.c||0, rejections: rejections?.c||0, overdue: overdue?.c||0 };
 } else if (wfRole === 'customer_pricing') {
   const [awaitingCost, awaitingQuote, submitted] = await Promise.all([
-    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'costing'`).bind(user.company_id).first<{c:number}>(),
-    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND status = 'quote_ready'`).bind(user.company_id).first<{c:number}>(),
-    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND (status = 'quote_sent' OR EXISTS (SELECT 1 FROM workflow_instances wi JOIN workflow_template_steps wts ON wi.current_step_id = wts.id WHERE wi.rfq_id = rfqs.id AND wi.company_id = rfqs.company_id AND wi.status = 'active' AND wts.screen_key = 'submission'))`).bind(user.company_id).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND r.status = 'costing'`).bind(...rfqScope.params).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND r.status = 'quote_ready'`).bind(...rfqScope.params).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND (r.status = 'quote_sent' OR EXISTS (SELECT 1 FROM workflow_instances wi JOIN workflow_template_steps wts ON wi.current_step_id = wts.id WHERE wi.rfq_id = r.id AND wi.company_id = r.company_id AND wi.status = 'active' AND wts.screen_key = 'submission'))`).bind(...rfqScope.params).first<{c:number}>(),
   ]);
   roleData = { awaitingCost: awaitingCost?.c||0, awaitingQuote: awaitingQuote?.c||0, submitted: submitted?.c||0 };
 }
 
-// KPI queries — only for admin/management (department users see only their own work)
+// KPI queries — use canonical scope for ALL users (department users see only their authorized work)
 let totalRfqs: {c:number}|null = null, activeRfqs: {c:number}|null = null, dueThisWeek: {c:number}|null = null, overdueRfqs: {c:number}|null = null, wonRfqs: {c:number}|null = null, lostRfqs: {c:number}|null = null;
 if (!isDeptUser) {
   [totalRfqs, activeRfqs, dueThisWeek, overdueRfqs, wonRfqs, lostRfqs] = await Promise.all([
-    db.prepare("SELECT COUNT(*) as c FROM rfqs WHERE company_id = ?").bind(user.company_id).first<{c:number}>(),
-    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND ${SQL.active}`).bind(user.company_id).first<{c:number}>(),
-    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND ${SQL.dueThisWeek}`).bind(user.company_id).first<{c:number}>(),
-    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND ${SQL.overdue}`).bind(user.company_id).first<{c:number}>(),
-    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND ${SQL.won}`).bind(user.company_id).first<{c:number}>(),
-    db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id = ? AND ${SQL.lost}`).bind(user.company_id).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause}`).bind(...rfqScope.params).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND ${SQL.active}`).bind(...rfqScope.params).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND ${SQL.dueThisWeek}`).bind(...rfqScope.params).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND ${SQL.overdue}`).bind(...rfqScope.params).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND ${SQL.won}`).bind(...rfqScope.params).first<{c:number}>(),
+    db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND ${SQL.lost}`).bind(...rfqScope.params).first<{c:number}>(),
   ]);
 }
 

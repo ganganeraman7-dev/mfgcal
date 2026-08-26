@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build && npm run postbuild",
-    "postbuild": "node scripts/copy-css-to-client.mjs",
+    "postbuild": "node scripts/fix-cjs-require.mjs && node scripts/copy-css-to-client.mjs",
     "preview": "astro preview",
     "test": "vitest run",
     "deploy": "npm run postbuild && npm run predeploy && wrangler deploy",

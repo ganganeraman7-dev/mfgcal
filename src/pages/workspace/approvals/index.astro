@@ -60,7 +60,6 @@ try {
         </button>
         <button data-tab="approved" class="approval-tab pb-3 text-sm font-medium border-b-2 border-transparent text-text-muted hover:text-text" aria-selected="false">Approved</button>
         <button data-tab="rejected" class="approval-tab pb-3 text-sm font-medium border-b-2 border-transparent text-text-muted hover:text-text" aria-selected="false">Rejected</button>
-        <button data-tab="all" class="approval-tab pb-3 text-sm font-medium border-b-2 border-transparent text-text-muted hover:text-text" aria-selected="false">All</button>
       </nav>
     </div>
 
@@ -135,9 +134,8 @@ try {
             pending: 'No pending approvals. All caught up! ✓',
             approved: 'No approved activities to display.',
             rejected: 'No rejected activities to display.',
-            all: 'No approvals found.'
           };
-          list.innerHTML = `<div class="text-center py-12"><p class="text-text-muted text-sm">${emptyMessages[currentTab] || emptyMessages.all}</p></div>`;
+          list.innerHTML = `<div class="text-center py-12"><p class="text-text-muted text-sm">${emptyMessages[currentTab] || emptyMessages.pending}</p></div>`;
           return;
         }
 
@@ -279,27 +277,27 @@ try {
             <div class="grid grid-cols-2 gap-3">
               <div>
                 <span class="text-[11px] text-text-muted uppercase">Name</span>
-                <p class="text-sm font-medium text-text">${activity ? escHtml(activity.task_name || '') : '—'}${activity?.task_code ? ` (${escHtml(activity.task_code)})` : ''}</p>
+                <p class="text-sm font-medium text-text">${activity && activity.task ? escHtml(activity.task.task_name || '') : '—'}${activity && activity.task && activity.task.task_code ? ` (${escHtml(activity.task.task_code)})` : ''}</p>
               </div>
               <div>
                 <span class="text-[11px] text-text-muted uppercase">Department</span>
-                <p class="text-sm text-text">${activity?.department_name || activity?.assigned_department || '—'}</p>
+                <p class="text-sm text-text">${activity?.department_name || (activity && activity.task ? activity.task.assigned_department : null) || 'Not assigned'}</p>
               </div>
               <div>
                 <span class="text-[11px] text-text-muted uppercase">Assigned To</span>
-                <p class="text-sm text-text">${activity?.assigned_user_name || '—'}</p>
+                <p class="text-sm text-text">${activity?.assigned_user_name || 'Not assigned'}</p>
               </div>
               <div>
                 <span class="text-[11px] text-text-muted uppercase">Status</span>
-                <p class="text-sm text-text">${formatStatus(activity?.status || 'unknown')}</p>
+                <p class="text-sm text-text">${activity && activity.task ? formatStatus(activity.task.status) : '—'}</p>
               </div>
               <div>
                 <span class="text-[11px] text-text-muted uppercase">Planned Start</span>
-                <p class="text-sm text-text">${activity?.planned_start ? formatDate(activity.planned_start) : '—'}</p>
+                <p class="text-sm text-text">${activity && activity.task && activity.task.planned_start ? formatDate(activity.task.planned_start) : 'Not scheduled'}</p>
               </div>
               <div>
                 <span class="text-[11px] text-text-muted uppercase">Planned Finish</span>
-                <p class="text-sm text-text">${activity?.planned_finish ? formatDate(activity.planned_finish) : '—'}</p>
+                <p class="text-sm text-text">${activity && activity.task && activity.task.planned_finish ? formatDate(activity.task.planned_finish) : 'Not scheduled'}</p>
               </div>
             </div>
           </section>

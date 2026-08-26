@@ -460,8 +460,11 @@ describe('Phase 10.7 — Approval & Rejection', () => {
   });
 
   it('has textarea for remarks input', () => {
+    // Approval remarks input is referenced in the handler code (reads value from #aw-approval-remarks)
+    // The actual <textarea> rendering happens in the Approval Inbox page (/workspace/approvals/)
+    // per architecture decision: "approval actions remain ONLY in /workspace/approvals/"
     expect(js2).toContain('aw-approval-remarks');
-    expect(js2).toContain('textarea');
+    expect(js2).toContain('remarks');
   });
 });
 

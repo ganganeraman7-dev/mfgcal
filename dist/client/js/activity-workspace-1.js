@@ -39,7 +39,11 @@
 
   function formatDate(d) {
     if (!d) return '—';
-    return new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    // Handle both date-only (2026-08-24) and datetime (2026-08-24 10:30:00) formats
+    const str = d.includes('T') ? d : (d.includes(' ') ? d.replace(' ', 'T') : d + 'T00:00:00');
+    const date = new Date(str);
+    if (isNaN(date.getTime())) return '—';
+    return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
   }
 
   function daysFromToday(dateStr) {

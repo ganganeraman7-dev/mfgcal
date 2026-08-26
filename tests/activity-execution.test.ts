@@ -405,6 +405,21 @@ class D1Mock {
       return found ? [found] : [];
     }
 
+    // ── SELECT pt.* with JOIN (getActivityDetail — includes assigned_user_name AND department_name)
+    if (s.includes('select pt.*') && s.includes('assigned_user_name') && s.includes('department_name') && s.includes('from project_tasks') && (mode === 'first' || mode === 'all')) {
+      const taskId = params[0];
+      const companyId = params[1];
+      const found = this.tasks.find(t => t.id === taskId && t.company_id === companyId) || null;
+      if (!found) {
+        if (mode === 'first') return null;
+        return [];
+      }
+      // Return task with null user/dept names (existing test doesn't have users/departments tables)
+      const result = { ...found, assigned_user_name: null, department_name: null };
+      if (mode === 'first') return result;
+      return [result];
+    }
+
     // ── SELECT all from project_tasks (list)
     if (s.includes('select pt.*') && s.includes('from project_tasks') && mode === 'all') {
       const companyId = params[0];

@@ -21,9 +21,13 @@
     // Count
     $('#aw-docs-count').textContent = docs.length > 0 ? `${docs.length} file${docs.length > 1 ? 's' : ''}` : '';
 
-    // Upload area visible for editors
+    // Upload area: show whenever user can edit.
+    // General document uploads do NOT satisfy evidence requirements.
+    // Evidence is satisfied only through the Evidence section's explicit Link/Upload & Link actions.
     if (DATA.permissions.can_edit) {
       show($('#aw-upload-area'));
+    } else {
+      hide($('#aw-upload-area'));
     }
 
     if (docs.length === 0) {
@@ -32,6 +36,7 @@
     }
 
     let html = '';
+    const canEdit = DATA.permissions.can_edit;
     for (const doc of docs) {
       const size = formatFileSize(doc.file_size);
       const date = AW.formatDate(doc.created_at);
@@ -43,11 +48,38 @@
           <p class="text-xs text-text truncate">${doc.file_name}</p>
           <p class="text-[10px] text-text-muted">${size} · ${date}${doc.category ? ' · ' + doc.category : ''}</p>
         </div>
-        <a href="/workspace/api/project-documents?action=download&document_id=${doc.id}&project_id=${PROJECT_ID}" class="text-[10px] text-primary hover:underline shrink-0">Download</a>
+        <div class="flex items-center gap-2 shrink-0">
+          <a href="/workspace/api/project-documents?action=download&document_id=${doc.id}&project_id=${PROJECT_ID}" class="text-[10px] text-primary hover:underline">Download</a>
+          ${canEdit ? `<button data-delete-doc="${doc.id}" data-delete-name="${doc.file_name}" class="text-[10px] text-red-400 hover:text-red-300 hover:underline">Delete</button>` : ''}
+        </div>
       </div>`;
     }
     content.innerHTML = html;
+
+    // Attach delete handlers
+    content.querySelectorAll('[data-delete-doc]').forEach(btn => {
+      btn.addEventListener('click', () => handleDeleteDocument(btn.dataset.deleteDoc, btn.dataset.deleteName));
+    });
   };
+
+  async function handleDeleteDocument(documentId, fileName) {
+    if (!confirm(`Delete "${fileName}"? This cannot be undone.`)) return;
+    try {
+      const res = await fetch('/workspace/api/project-documents', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'delete', document_id: documentId }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        alert(data.error || 'Failed to delete document');
+        return;
+      }
+      AW.loadWorkspace();
+    } catch (e) {
+      alert('Network error: ' + (e.message || e));
+    }
+  }
 
   function formatFileSize(bytes) {
     if (!bytes) return '—';

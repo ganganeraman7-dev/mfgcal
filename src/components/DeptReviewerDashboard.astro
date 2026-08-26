@@ -6,6 +6,7 @@ import { WorkQueueEngine } from '../lib/work-queue/work-queue-engine';
 import { rfqProvider } from '../lib/work-queue/providers/rfq-provider';
 import { projectProvider } from '../lib/work-queue/providers/project-provider';
 import { resolveAccessType } from '../lib/rbac';
+import { scopedCount, getAuthorizedRfqScope } from '../lib/rfq-scope';
 
 interface Props { user: any; db: any; deptType: string; }
 const { user, db, deptType } = Astro.props;
@@ -13,18 +14,34 @@ const { user, db, deptType } = Astro.props;
 const DEPT_LABELS: Record<string,string> = { manufacturing_engineering:'Manufacturing Engineering', tool_engineering:'Tool Engineering', material:'Material', sourcing:'Sourcing' };
 const deptLabel = DEPT_LABELS[deptType] || deptType.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 
-// KPIs — must match exactly the same definitions used by the My Tasks page
-// to prevent any count discrepancies between Dashboard and My Tasks.
+// --- Canonical RFQ Scope for KPI consistency ---
+// Department users have view_assigned scope, so KPIs will only count their authorized work.
+const rfqScope = getAuthorizedRfqScope(user);
+
+// KPIs — must match exactly the same definitions used by the My Tasks page.
+// Each query is wrapped in try/catch for error resilience.
 // - Assigned: status = 'assigned' only (NOT including in_progress)
 // - In Progress: status = 'in_progress'
 // - Completed: status = 'completed'
 // - Overdue: target_date < today AND status NOT IN ('completed','rejected')
-const [assigned, inProgress, completed, overdue] = await Promise.all([
-  db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to=? AND status='assigned'`).bind(user.id).first().catch(()=>({c:0})),
-  db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to=? AND status='in_progress'`).bind(user.id).first().catch(()=>({c:0})),
-  db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to=? AND status='completed'`).bind(user.id).first().catch(()=>({c:0})),
-  db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to=? AND target_date < ${DATE_NOW_IST} AND status NOT IN ('completed','rejected')`).bind(user.id).first().catch(()=>({c:0})),
-]);
+// - Total Authorized RFQs: count from canonical scope (for KPI/list consistency)
+let assigned: any, inProgress: any, completed: any, overdue: any, totalAuthorizedRfqs: number;
+try {
+  [assigned, inProgress, completed, overdue, totalAuthorizedRfqs] = await Promise.all([
+    db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to=? AND status='assigned'`).bind(user.id).first().catch(()=>({c:0})),
+    db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to=? AND status='in_progress'`).bind(user.id).first().catch(()=>({c:0})),
+    db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to=? AND status='completed'`).bind(user.id).first().catch(()=>({c:0})),
+    db.prepare(`SELECT COUNT(*) as c FROM rfq_department_tasks WHERE assigned_to=? AND target_date < ${DATE_NOW_IST} AND status NOT IN ('completed','rejected')`).bind(user.id).first().catch(()=>({c:0})),
+    scopedCount(db, user, '', [], 'dept-total-rfqs'),
+  ]);
+} catch (e: any) {
+  console.error('[DeptReviewerDashboard] KPI load failed:', e?.message || e);
+  assigned = { c: 0 };
+  inProgress = { c: 0 };
+  completed = { c: 0 };
+  overdue = { c: 0 };
+  totalAuthorizedRfqs = 0;
+}
 
 console.info('[DeptReviewerDashboard] Tasks loaded', JSON.stringify({
   userId: user.id, deptType,

@@ -198,7 +198,19 @@ export const POST: APIRoute = async ({ locals, request }) => {
         // Activity-specific upload — authorize via activity assignment
         const authResult = await authorizeActivityExecution(db, user, activityId);
         if (authResult === null) return json({ error: 'Activity not found' }, 404);
-        if (!authResult.authorized) return json({ error: authResult.reason }, 403);
+        if (!authResult.authorized) {
+          // For approval_attachment category, also allow the designated approver
+          const category = (form.get('category') as string) || '';
+          if (category === 'approval_attachment') {
+            const { canUserApprove } = await import('../../../lib/project-instance/activity-approval-service');
+            const isApprover = await canUserApprove(db, companyId, activityId, user.id);
+            if (!isApprover) {
+              return json({ error: authResult.reason }, 403);
+            }
+          } else {
+            return json({ error: authResult.reason }, 403);
+          }
+        }
       } else {
         // Project-level upload — requires project edit permission
         if (!can('projects', 'edit')) {
@@ -222,11 +234,33 @@ export const POST: APIRoute = async ({ locals, request }) => {
 
     switch (action) {
       case 'delete': {
-        if (!can('projects', 'delete')) {
+        if (!body.document_id) return json({ error: 'document_id required' }, 400);
+
+        // Check if this is an activity-level document where the user is the assignee
+        const docToDelete = await db.prepare(
+          `SELECT activity_id, uploaded_by FROM documents WHERE id = ? AND company_id = ?`
+        ).bind(body.document_id, companyId).first<{ activity_id: string | null; uploaded_by: string | null }>();
+
+        if (!docToDelete) return json({ error: 'Document not found' }, 404);
+
+        let effectiveRole = user.access_type;
+
+        if (docToDelete.activity_id) {
+          // Activity-level document: allow if user is assignee or uploaded it
+          const authResult = await authorizeActivityExecution(db, user, docToDelete.activity_id);
+          const isUploader = docToDelete.uploaded_by === user.id;
+          if ((authResult && authResult.authorized) || isUploader) {
+            // Grant elevated role for deletion — user owns this activity/document
+            effectiveRole = 'admin';
+          }
+        }
+
+        // Fallback: standard permission check for non-activity docs
+        if (effectiveRole !== 'admin' && !can('projects', 'delete')) {
           return json({ error: 'Forbidden. Delete requires delete permission.' }, 403);
         }
-        if (!body.document_id) return json({ error: 'document_id required' }, 400);
-        const result = await deleteDocument(db, storage, body.document_id, user.id, user.access_type, companyId, ip);
+
+        const result = await deleteDocument(db, storage, body.document_id, user.id, effectiveRole, companyId, ip);
         return json({ success: result.success, error: result.error }, result.success ? 200 : 403);
       }
 

@@ -77,7 +77,7 @@ export async function getAgeingAnalytics(db: D1Database, f: AnalyticsFilters): P
 export async function getCustomerIntelligence(db: D1Database, f: AnalyticsFilters): Promise<CustomerIntelligence[]> {
   const yr = new Date().getFullYear();
   const customers = await db.prepare(`
-    SELECT c.id, c.customer_name,
+    SELECT c.id, c.company_name as customer_name,
       COUNT(r.id) as total_rfqs,
       SUM(CASE WHEN r.status NOT IN ('won','lost','cancelled','hold') THEN 1 ELSE 0 END) as open_rfqs,
       SUM(CASE WHEN o.outcome = 'won' THEN 1 ELSE 0 END) as won_rfqs,
@@ -157,7 +157,7 @@ export async function getWinLossAnalysis(db: D1Database, f: AnalyticsFilters): P
 
   const [totals, byCust, byInd, byProd, byOwner, lossReasons] = await Promise.all([
     db.prepare(`SELECT SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won, SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost ${base}`).bind(f.company_id, String(yr)).first<any>(),
-    db.prepare(`SELECT c.customer_name as name, SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won, SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost ${base} GROUP BY c.id ORDER BY won DESC LIMIT 10`).bind(f.company_id, String(yr)).all<any>(),
+    db.prepare(`SELECT c.company_name as name, SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won, SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost ${base} GROUP BY c.id ORDER BY won DESC LIMIT 10`).bind(f.company_id, String(yr)).all<any>(),
     db.prepare(`SELECT r.industry as name, SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won, SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost ${base} GROUP BY r.industry ORDER BY won DESC LIMIT 25`).bind(f.company_id, String(yr)).all<any>(),
     db.prepare(`SELECT r.product_type as name, SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won, SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost ${base} GROUP BY r.product_type ORDER BY won DESC LIMIT 25`).bind(f.company_id, String(yr)).all<any>(),
     db.prepare(`SELECT u.name, SUM(CASE WHEN o.outcome='won' THEN 1 ELSE 0 END) as won, SUM(CASE WHEN o.outcome='lost' THEN 1 ELSE 0 END) as lost ${base} GROUP BY u.id ORDER BY won DESC LIMIT 25`).bind(f.company_id, String(yr)).all<any>(),
@@ -193,7 +193,7 @@ export async function getPipelineBreakdown(db: D1Database, f: AnalyticsFilters):
     db.prepare(`SELECT r.status, COUNT(*) as count, COALESCE(SUM(COALESCE(r.total_quote_value, r.estimated_value)),0) as value FROM rfqs r WHERE company_id = ? GROUP BY r.status`).bind(f.company_id).all<any>(),
     db.prepare(`SELECT industry, COUNT(*) as count, COALESCE(SUM(COALESCE(r.total_quote_value, r.estimated_value)),0) as value FROM rfqs r WHERE company_id = ? ${active} GROUP BY industry`).bind(f.company_id).all<any>(),
     db.prepare(`SELECT product_type, COUNT(*) as count, COALESCE(SUM(COALESCE(r.total_quote_value, r.estimated_value)),0) as value FROM rfqs r WHERE company_id = ? ${active} GROUP BY product_type`).bind(f.company_id).all<any>(),
-    db.prepare(`SELECT c.customer_name as customer, COUNT(*) as count, COALESCE(SUM(COALESCE(r.total_quote_value, r.estimated_value)),0) as value FROM rfqs r JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? ${active} GROUP BY c.id ORDER BY count DESC LIMIT 10`).bind(f.company_id).all<any>(),
+    db.prepare(`SELECT c.company_name as customer, COUNT(*) as count, COALESCE(SUM(COALESCE(r.total_quote_value, r.estimated_value)),0) as value FROM rfqs r JOIN customers c ON r.customer_id = c.id WHERE r.company_id = ? ${active} GROUP BY c.id ORDER BY count DESC LIMIT 10`).bind(f.company_id).all<any>(),
     db.prepare(`SELECT priority, COUNT(*) as count FROM rfqs r WHERE company_id = ? ${active} GROUP BY priority`).bind(f.company_id).all<any>(),
   ]);
 
@@ -220,7 +220,7 @@ export async function getCycleTimeAnalytics(db: D1Database, f: AnalyticsFilters)
     db.prepare(`SELECT AVG(julianday(o.outcome_date)-julianday(r.created_at)) as avg_d, MIN(julianday(o.outcome_date)-julianday(r.created_at)) as min_d, MAX(julianday(o.outcome_date)-julianday(r.created_at)) as max_d ${base}`).bind(f.company_id).first<any>(),
     db.prepare(`SELECT r.industry, AVG(julianday(o.outcome_date)-julianday(r.created_at)) as avg_d ${base} GROUP BY r.industry`).bind(f.company_id).all<any>(),
     db.prepare(`SELECT r.product_type, AVG(julianday(o.outcome_date)-julianday(r.created_at)) as avg_d ${base} GROUP BY r.product_type`).bind(f.company_id).all<any>(),
-    db.prepare(`SELECT c.customer_name as customer, AVG(julianday(o.outcome_date)-julianday(r.created_at)) as avg_d ${base} GROUP BY c.id ORDER BY avg_d LIMIT 10`).bind(f.company_id).all<any>(),
+    db.prepare(`SELECT c.company_name as customer, AVG(julianday(o.outcome_date)-julianday(r.created_at)) as avg_d ${base} GROUP BY c.id ORDER BY avg_d LIMIT 10`).bind(f.company_id).all<any>(),
   ]);
 
   return {
@@ -390,7 +390,7 @@ export async function getWorkload(db: D1Database, f: AnalyticsFilters): Promise<
 export async function getRevisionAnalytics(db: D1Database, f: AnalyticsFilters): Promise<RevisionAnalytics> {
   const [total, byCust, byInd, mostRevised] = await Promise.all([
     db.prepare(`SELECT COUNT(*) as v, COALESCE(AVG(r.revision_count),0) as avg FROM rfq_revisions rv JOIN rfqs r ON rv.rfq_id = r.id WHERE rv.company_id = ?`).bind(f.company_id).first<any>(),
-    db.prepare(`SELECT c.customer_name as name, COUNT(*) as count FROM rfq_revisions rv JOIN rfqs r ON rv.rfq_id = r.id JOIN customers c ON r.customer_id = c.id WHERE rv.company_id = ? GROUP BY c.id ORDER BY count DESC LIMIT 5`).bind(f.company_id).all<any>(),
+    db.prepare(`SELECT c.company_name as name, COUNT(*) as count FROM rfq_revisions rv JOIN rfqs r ON rv.rfq_id = r.id JOIN customers c ON r.customer_id = c.id WHERE rv.company_id = ? GROUP BY c.id ORDER BY count DESC LIMIT 5`).bind(f.company_id).all<any>(),
     db.prepare(`SELECT r.industry as name, COUNT(*) as count FROM rfq_revisions rv JOIN rfqs r ON rv.rfq_id = r.id WHERE rv.company_id = ? GROUP BY r.industry ORDER BY count DESC LIMIT 25`).bind(f.company_id).all<any>(),
     db.prepare(`SELECT r.internal_rfq_number as rfq_number, r.revision_count as count FROM rfqs r WHERE r.company_id = ? AND r.revision_count > 0 ORDER BY r.revision_count DESC LIMIT 5`).bind(f.company_id).all<any>(),
   ]);
@@ -412,7 +412,7 @@ export async function getRejectionAnalytics(db: D1Database, f: AnalyticsFilters)
     db.prepare(`SELECT COUNT(*) as v FROM rfq_department_tasks WHERE company_id = ? AND status = 'rejected'`).bind(f.company_id).first<{v:number}>(),
     db.prepare(`SELECT d.department_name as name, COUNT(*) as count FROM rfq_department_tasks dt JOIN departments d ON dt.department_id = d.id WHERE dt.company_id = ? AND dt.status = 'rejected' GROUP BY d.id ORDER BY count DESC LIMIT 25`).bind(f.company_id).all<any>(),
     db.prepare(`SELECT dt.rejection_reason as reason, COUNT(*) as count FROM rfq_department_tasks dt WHERE dt.company_id = ? AND dt.status = 'rejected' AND dt.rejection_reason IS NOT NULL GROUP BY dt.rejection_reason ORDER BY count DESC LIMIT 25`).bind(f.company_id).all<any>(),
-    db.prepare(`SELECT c.customer_name as name, COUNT(*) as count FROM rfq_department_tasks dt JOIN rfqs r ON dt.rfq_id = r.id JOIN customers c ON r.customer_id = c.id WHERE dt.company_id = ? AND dt.status = 'rejected' GROUP BY c.id ORDER BY count DESC LIMIT 5`).bind(f.company_id).all<any>(),
+    db.prepare(`SELECT c.company_name as name, COUNT(*) as count FROM rfq_department_tasks dt JOIN rfqs r ON dt.rfq_id = r.id JOIN customers c ON r.customer_id = c.id WHERE dt.company_id = ? AND dt.status = 'rejected' GROUP BY c.id ORDER BY count DESC LIMIT 5`).bind(f.company_id).all<any>(),
   ]);
   const totalN = total?.v || 1;
   return { total: total?.v || 0, by_department: byDept.results || [], by_reason: (byReason.results || []).map((r: any) => ({ ...r, pct: Math.round((r.count / totalN) * 100) })), by_customer: byCust.results || [] };

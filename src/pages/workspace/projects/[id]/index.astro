@@ -212,6 +212,12 @@ function statusLabel(s: string): string {
         {project.description && <p class="text-sm text-text-muted mt-2 max-w-2xl">{project.description}</p>}
       </div>
       <div class="flex items-center gap-2 flex-shrink-0">
+        {can('exports', 'download') && (
+          <button id="download-project-report-btn" data-project-id={project.id} class="px-3 py-2 border border-border text-sm rounded-lg hover:bg-surface-card transition-colors inline-flex items-center gap-1.5 text-text">
+            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+            <span id="download-report-label">Download Project Report</span>
+          </button>
+        )}
         {canEdit && (
           <a href={`/workspace/rfqs/new/?project_id=${project.id}`} class="px-3 py-2 border border-border text-sm rounded-lg hover:bg-surface-card transition-colors inline-flex items-center gap-1.5">
             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
@@ -877,10 +883,22 @@ function statusLabel(s: string): string {
             )}
           </div>
           <div class="flex items-center gap-2">
+            {can('exports', 'download') && !isPlanning && (
+              <button id="export-timeplan-btn" data-project-id={project.id} class="px-3 py-1.5 text-xs font-medium bg-surface-elevated border border-border text-text-muted rounded-lg hover:bg-surface-elevated/80 hover:text-text transition-colors inline-flex items-center gap-1.5" title="Export full project timeplan to Excel">
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                <span id="export-timeplan-label">Export Timeplan</span>
+              </button>
+            )}
             {canEdit && !isPlanning && (
               <button id="add-activity-btn" class="px-3 py-1.5 text-xs font-medium bg-primary text-white rounded-lg hover:bg-primary/90 transition-colors inline-flex items-center gap-1">
                 <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 4v16m8-8H4"/></svg>
                 Add Activity
+              </button>
+            )}
+            {canEdit && !isPlanning && (
+              <button id="activity-config-btn" class="px-3 py-1.5 text-xs font-medium bg-surface-elevated border border-border text-text-muted rounded-lg hover:bg-surface-elevated/80 hover:text-text transition-colors inline-flex items-center gap-1.5" title="Configure evidence & approval requirements for activities">
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><circle cx="12" cy="12" r="3"/></svg>
+                Activity Configuration
               </button>
             )}
             <input
@@ -986,20 +1004,35 @@ function statusLabel(s: string): string {
                       <td class="px-2 py-2.5 text-center col-evidence">
                         {(() => {
                           const ev = evidenceStatus[activity.id];
-                          if (!ev) return <span class="text-xs text-text-muted">—</span>;
-                          if (ev.is_complete) return <span class="text-xs text-success" title={`Evidence: ${ev.required_satisfied}/${ev.required_total} Complete`}>✓</span>;
-                          return <span class="text-xs text-warning" title={`Evidence: ${ev.required_satisfied}/${ev.required_total} Missing`}>⚠</span>;
+                          if (ev && ev.is_complete && ev.required_total > 0) {
+                            return <button class="evidence-cell-btn text-xs text-success hover:bg-success/10 px-2 py-1 rounded transition-colors font-medium" data-task-id={activity.id} data-task-name={activity.task_name} title="Evidence complete — click to view">✓ {ev.required_satisfied}/{ev.required_total}</button>;
+                          }
+                          if (ev && !ev.is_complete) {
+                            return <button class="evidence-cell-btn text-xs text-warning hover:bg-warning/10 px-2 py-1 rounded transition-colors" data-task-id={activity.id} data-task-name={activity.task_name} title="Evidence incomplete — click to view">{ev.required_satisfied}/{ev.required_total}</button>;
+                          }
+                          return <span class="text-xs text-text-muted">—</span>;
                         })()}
                       </td>
                       <td class="px-2 py-2.5 text-center col-approval">
                         {(() => {
                           const task = activity as any;
-                          if (!task.requires_approval) return <span class="text-xs text-text-muted">—</span>;
                           const ap = approvalStatus[activity.id];
-                          if (!ap) return <span class="text-xs text-text-muted">⏳</span>;
-                          if (ap.current_status === 'approved') return <span class="text-xs text-success" title="Approved">✓</span>;
-                          if (ap.current_status === 'rejected') return <span class="text-xs text-danger" title="Rejected">✗</span>;
-                          if (ap.current_status === 'pending') return <span class="text-xs text-amber-400" title="Pending Approval">⏳</span>;
+                          if (ap && ap.current_status === 'approved') {
+                            return <button class="approval-cell-btn text-xs text-success hover:bg-success/10 px-2 py-1 rounded transition-colors font-medium" data-task-id={activity.id} data-task-name={activity.task_name} title="Approved — click for details">✓ Approved</button>;
+                          }
+                          if (ap && ap.current_status === 'rejected') {
+                            return <button class="approval-cell-btn text-xs text-danger hover:bg-danger/10 px-2 py-1 rounded transition-colors font-medium" data-task-id={activity.id} data-task-name={activity.task_name} title="Rejected — click for details">✗ Rejected</button>;
+                          }
+                          if (ap && ap.current_status === 'pending') {
+                            return <button class="approval-cell-btn text-xs text-amber-400 hover:bg-amber-400/10 px-2 py-1 rounded transition-colors font-medium" data-task-id={activity.id} data-task-name={activity.task_name} title="Pending approval — click for details">⏳ Pending</button>;
+                          }
+                          if (task.requires_approval) {
+                            const approverName = ap?.configured_approver_name;
+                            return <span class="text-xs text-text-muted" title={approverName ? `Approver: ${approverName}` : "Approval required — awaiting submission"}>
+                              <span class="block">✓ Required</span>
+                              {approverName && <span class="block text-[10px] text-primary/80 truncate max-w-[80px]" title={approverName}>{approverName}</span>}
+                            </span>;
+                          }
                           return <span class="text-xs text-text-muted">—</span>;
                         })()}
                       </td>
@@ -1480,6 +1513,43 @@ function statusLabel(s: string): string {
   <!-- FIXED OVERLAYS: Drawers (outside all tab panels)                          -->
   <!-- ═══════════════════════════════════════════════════════════════════════════ -->
 
+  <!-- ─── Activity Configuration Sidebar ───────────────────────────────────── -->
+  {canEdit && !isPlanning && (
+  <div id="activity-config-sidebar" class="fixed inset-y-0 right-0 w-full sm:w-[520px] bg-surface-card border-l border-border shadow-2xl transform translate-x-full transition-transform duration-300 ease-in-out z-50 overflow-hidden" aria-hidden="true">
+    <div class="h-full flex flex-col">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-border flex-shrink-0">
+        <div class="flex items-center gap-2">
+          <svg class="w-4 h-4 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><circle cx="12" cy="12" r="3"/></svg>
+          <h3 class="text-sm font-semibold text-text">Activity Configuration</h3>
+        </div>
+        <button id="config-sidebar-close" class="text-text-muted hover:text-text p-1 rounded-lg hover:bg-surface-elevated transition-colors">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
+        </button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto">
+        <!-- Activity Selector -->
+        <div class="px-5 py-4 border-b border-border/50">
+          <label class="block text-xs font-medium text-text-muted mb-1.5">Select Activity</label>
+          <select id="config-activity-select" class="w-full px-3 py-2 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary">
+            <option value="">— Choose an activity —</option>
+          </select>
+        </div>
+
+        <!-- Configuration Content (loads after selection) -->
+        <div id="config-sidebar-body" class="px-5 py-4">
+          <div class="text-center py-12">
+            <svg class="w-8 h-8 text-text-muted/50 mx-auto mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><circle cx="12" cy="12" r="3"/></svg>
+            <p class="text-sm text-text-muted">Select an activity above to configure evidence and approval requirements.</p>
+            <p class="text-xs text-text-muted mt-2">Only Project Engineers, PMs, and Administrators can modify configuration.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="config-sidebar-backdrop" class="fixed inset-0 bg-black/40 z-40 hidden" aria-hidden="true"></div>
+  )}
+
   <!-- ─── Activity Detail Drawer ─────────────────────────────────────────── -->
   <div id="activity-drawer" class="fixed inset-y-0 right-0 w-full sm:w-[600px] bg-surface-card border-l border-border shadow-2xl transform translate-x-full transition-transform duration-300 ease-in-out z-50 overflow-hidden" aria-hidden="true">
     <div class="h-full flex flex-col">
@@ -1673,7 +1743,7 @@ function statusLabel(s: string): string {
   <!-- ─── Client-side JavaScript ───────────────────────────────────────────── -->
   <script src="/js/milestone-readiness-ui.js" is:inline></script>
   <script src="/js/timeplan-import-ui.js" is:inline></script>
-  <script define:vars={{ projectId, canEdit, canDelete, canImportTimeplan, isPlanning, progressTrend, velocity, schedule_variance, evidenceStatus, approvalStatus, userId: user.id, readinessMilestones: milestones.milestones.map((m: any) => ({ id: m.task_id, task_name: m.milestone_name, status: m.status })), readinessActivities: activities.map((a: any) => ({ id: a.id, task_name: a.task_name, status: a.status, is_milestone: a.is_milestone === 1 })), isAdmin: isOwnerOrAdmin(user.access_type || user.role) }}>
+  <script define:vars={{ projectId, canEdit, canDelete, canImportTimeplan, isPlanning, progressTrend, velocity, schedule_variance, evidenceStatus, approvalStatus, userId: user.id, readinessMilestones: milestones.milestones.map((m: any) => ({ id: m.task_id, task_name: m.milestone_name, status: m.status })), readinessActivities: activities.map((a: any) => ({ id: a.id, task_name: a.task_name, status: a.status, is_milestone: a.is_milestone === 1 })), isAdmin: isOwnerOrAdmin(user.access_type || user.role), configActivities: activities.map((a: any) => ({ id: a.id, task_name: a.task_name, task_code: a.task_code, source_milestone_id: a.source_milestone_id || null, activity_source: a.activity_source || null })) }}>
     // ─── Inject drag-and-drop styles ─────────────────────────────────────────
     (function injectDragStyles() {
       const style = document.createElement('style');
@@ -2200,9 +2270,14 @@ function statusLabel(s: string): string {
           detail._canApprove = approvalRes.success ? approvalRes.data.can_approve : false;
           // Also attach to task for execution controls
           detail.task._evidenceData = detail._evidenceData;
-          renderDrawerContent(detail);
+          try {
+            renderDrawerContent(detail);
+          } catch (renderErr) {
+            drawerBody.innerHTML = `<p class="text-danger text-sm">Render error: ${renderErr.message || renderErr}</p>`;
+            console.error('[Drawer] Render error:', renderErr);
+          }
         })
-        .catch(() => { drawerBody.innerHTML = '<p class="text-danger text-sm">Network error</p>'; });
+        .catch((err) => { drawerBody.innerHTML = `<p class="text-danger text-sm">Network error: ${err.message || err}</p>`; console.error('[Drawer] Fetch error:', err); });
     }
 
     function closeDrawer() {
@@ -2358,25 +2433,13 @@ function statusLabel(s: string): string {
         </div>
         ${statusDetail}`;
 
-      // Approve/Reject controls (only for authorized approvers when pending)
-      if (canApprove && task.status === 'submitted' && latestApproval && latestApproval.status === 'pending') {
-        html += `<div class="mt-3 p-3 rounded-lg border border-border bg-surface-elevated/30 space-y-2" id="approval-controls">
-          <div class="flex items-center gap-2">
-            <button id="drawer-approve-btn" class="px-3 py-2 text-xs font-medium bg-success/90 text-white rounded-lg hover:bg-success transition-colors inline-flex items-center gap-1.5" data-approval-id="${latestApproval.id}">
-              ✓ Approve
-            </button>
-            <button id="drawer-reject-btn" class="px-3 py-2 text-xs font-medium bg-danger/90 text-white rounded-lg hover:bg-danger transition-colors inline-flex items-center gap-1.5" data-approval-id="${latestApproval.id}">
-              ✗ Reject
-            </button>
-          </div>
-          <div id="approval-remarks-field" class="hidden">
-            <input type="text" id="approval-remarks-input" placeholder="Reason for decision (required for rejection, min 10 chars)" class="w-full px-3 py-2 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary" />
-            <div class="flex items-center gap-2 mt-2">
-              <button id="approval-confirm-btn" class="px-3 py-1.5 text-xs font-medium bg-primary text-white rounded-lg hover:bg-primary/90 transition-colors">Confirm</button>
-              <button id="approval-cancel-btn" class="px-3 py-1.5 text-xs font-medium border border-border rounded-lg hover:bg-surface-elevated transition-colors">Cancel</button>
-            </div>
-            <div id="approval-action-error" class="hidden mt-2 text-xs text-danger"></div>
-          </div>
+      // Link to Approval Inbox for approvers (no approve/reject actions in execution drawer)
+      if (latestApproval && latestApproval.status === 'pending') {
+        html += `<div class="mt-3">
+          <a href="/workspace/approvals/" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-surface-elevated border border-border rounded-lg hover:bg-surface-elevated/80 hover:text-primary transition-colors">
+            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
+            View in Approval Inbox
+          </a>
         </div>`;
       }
 
@@ -2807,80 +2870,6 @@ function statusLabel(s: string): string {
         });
       }
 
-      // Approval approve/reject buttons
-      const approveBtn = document.getElementById('drawer-approve-btn');
-      const rejectBtn = document.getElementById('drawer-reject-btn');
-      const remarksField = document.getElementById('approval-remarks-field');
-      const remarksInput = document.getElementById('approval-remarks-input');
-      const confirmBtn = document.getElementById('approval-confirm-btn');
-      const cancelBtn = document.getElementById('approval-cancel-btn');
-      const actionError = document.getElementById('approval-action-error');
-      let pendingApprovalAction = null;
-
-      if (approveBtn) {
-        approveBtn.addEventListener('click', () => {
-          pendingApprovalAction = 'approve';
-          if (remarksField) remarksField.classList.remove('hidden');
-          if (remarksInput) remarksInput.placeholder = 'Remarks (optional for approval)';
-          if (actionError) actionError.classList.add('hidden');
-        });
-      }
-
-      if (rejectBtn) {
-        rejectBtn.addEventListener('click', () => {
-          pendingApprovalAction = 'reject';
-          if (remarksField) remarksField.classList.remove('hidden');
-          if (remarksInput) remarksInput.placeholder = 'Reason for rejection (required, min 10 chars)';
-          if (actionError) actionError.classList.add('hidden');
-        });
-      }
-
-      if (cancelBtn) {
-        cancelBtn.addEventListener('click', () => {
-          pendingApprovalAction = null;
-          if (remarksField) remarksField.classList.add('hidden');
-          if (remarksInput) remarksInput.value = '';
-          if (actionError) actionError.classList.add('hidden');
-        });
-      }
-
-      if (confirmBtn) {
-        confirmBtn.addEventListener('click', async () => {
-          if (!pendingApprovalAction) return;
-          const approvalId = (approveBtn || rejectBtn)?.dataset.approvalId;
-          const remarks = remarksInput?.value?.trim() || '';
-
-          // Validate rejection reason
-          if (pendingApprovalAction === 'reject' && remarks.length < 10) {
-            if (actionError) { actionError.textContent = 'Rejection reason is required (minimum 10 characters)'; actionError.classList.remove('hidden'); }
-            return;
-          }
-
-          confirmBtn.disabled = true;
-          confirmBtn.textContent = '...';
-          if (actionError) actionError.classList.add('hidden');
-
-          try {
-            const res = await fetch('/workspace/api/activity-approvals', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ action: pendingApprovalAction, approval_id: approvalId, remarks: remarks || undefined }),
-            });
-            const data = await res.json();
-            if (data.success) {
-              await refreshDrawerAndRow(task.id);
-            } else {
-              if (actionError) { actionError.textContent = data.error || 'Operation failed'; actionError.classList.remove('hidden'); }
-              confirmBtn.disabled = false;
-              confirmBtn.textContent = 'Confirm';
-            }
-          } catch {
-            if (actionError) { actionError.textContent = 'Network error'; actionError.classList.remove('hidden'); }
-            confirmBtn.disabled = false;
-            confirmBtn.textContent = 'Confirm';
-          }
-        });
-      }
     }
 
     // ─── Lazy Document Count Loader ─────────────────────────────────────────
@@ -5493,5 +5482,535 @@ function statusLabel(s: string): string {
       });
     })();
 
+    // ═══════════════════════════════════════════════════════════════════════════
+    // EVIDENCE & APPROVAL CELL CLICK HANDLERS (Status → Drawer)
+    // ═══════════════════════════════════════════════════════════════════════════
+    // Evidence cells open the Activity Detail Drawer (execution view)
+    document.querySelectorAll(".evidence-cell-btn").forEach(btn => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openDrawer(btn.dataset.taskId);
+      });
+    });
+
+    // Approval cells open the Activity Detail Drawer (execution/approval view)
+    document.querySelectorAll(".approval-cell-btn").forEach(btn => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openDrawer(btn.dataset.taskId);
+      });
+    });
+
+    // Helper: Dispatch custom event when activities are mutated (for refresh hints)
+    // (Uses existing dispatchActivityMutated defined above)
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // ACTIVITY CONFIGURATION SIDEBAR
+    // ═══════════════════════════════════════════════════════════════════════════
+    (function initActivityConfigSidebar() {
+      const sidebar = document.getElementById('activity-config-sidebar');
+      const sidebarBackdrop = document.getElementById('config-sidebar-backdrop');
+      const sidebarBody = document.getElementById('config-sidebar-body');
+      const activitySelect = document.getElementById('config-activity-select');
+      const closeBtn = document.getElementById('config-sidebar-close');
+      const openBtn = document.getElementById('activity-config-btn');
+
+      if (!sidebar || !canEdit || isPlanning) return;
+
+      let cachedDepartments = null;
+      let cachedUsers = null;
+      let currentActivityId = null;
+
+      // ─── Populate activity selector ─────────────────────────────────────
+      if (activitySelect && typeof configActivities !== 'undefined') {
+        configActivities.forEach(a => {
+          const opt = document.createElement('option');
+          opt.value = a.id;
+          opt.textContent = `${a.task_code ? a.task_code + ' — ' : ''}${a.task_name}`;
+          activitySelect.appendChild(opt);
+        });
+      }
+
+      // ─── Open / Close ───────────────────────────────────────────────────
+      function openConfigSidebar(preselectedTaskId) {
+        if (!sidebar || !sidebarBackdrop) return;
+        sidebar.classList.remove('translate-x-full');
+        sidebar.setAttribute('aria-hidden', 'false');
+        sidebarBackdrop.classList.remove('hidden');
+        if (preselectedTaskId && activitySelect) {
+          activitySelect.value = preselectedTaskId;
+          loadActivityConfig(preselectedTaskId);
+        }
+      }
+
+      function closeConfigSidebar() {
+        if (!sidebar || !sidebarBackdrop) return;
+        sidebar.classList.add('translate-x-full');
+        sidebar.setAttribute('aria-hidden', 'true');
+        sidebarBackdrop.classList.add('hidden');
+        currentActivityId = null;
+      }
+
+      // ─── Event Listeners ────────────────────────────────────────────────
+      openBtn?.addEventListener('click', () => openConfigSidebar(null));
+      closeBtn?.addEventListener('click', closeConfigSidebar);
+      sidebarBackdrop?.addEventListener('click', closeConfigSidebar);
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && sidebar && !sidebar.classList.contains('translate-x-full')) closeConfigSidebar();
+      });
+
+      activitySelect?.addEventListener('change', () => {
+        const taskId = activitySelect.value;
+        if (taskId) {
+          loadActivityConfig(taskId);
+        } else {
+          renderEmptyState();
+        }
+      });
+
+      // ─── Load Activity Configuration ────────────────────────────────────
+      async function loadActivityConfig(taskId) {
+        currentActivityId = taskId;
+        sidebarBody.innerHTML = '<div class="text-center py-8 text-text-muted text-sm">Loading configuration...</div>';
+
+        try {
+          const [evidenceRes, approvalRes, teamRes] = await Promise.all([
+            fetch(`/workspace/api/activity-evidence?task_id=${taskId}`).then(r => r.json()),
+            fetch(`/workspace/api/activity-approvals?task_id=${taskId}&include_can_approve=true`).then(r => r.json()),
+            cachedDepartments ? Promise.resolve({ success: true, data: { departments: cachedDepartments, users: cachedUsers } })
+              : fetch(`/workspace/api/project-team?project_id=${projectId}&available=true`).then(r => r.json()),
+          ]);
+
+          // Cache team data
+          if (teamRes.success && teamRes.data) {
+            cachedDepartments = teamRes.data.departments || [];
+            cachedUsers = teamRes.data.users || [];
+          }
+
+          const requirements = evidenceRes.success ? (evidenceRes.data?.requirements || []) : [];
+          const taskInfo = approvalRes.success ? (approvalRes.data?.task || {}) : {};
+          const approvals = approvalRes.success ? (approvalRes.data?.approvals || []) : [];
+
+          // Determine template inheritance
+          const activityMeta = configActivities.find(a => a.id === taskId);
+          const isFromTemplate = activityMeta && (activityMeta.source_milestone_id || activityMeta.activity_source === 'template');
+
+          renderConfigContent(taskId, requirements, taskInfo, isFromTemplate);
+        } catch (e) {
+          sidebarBody.innerHTML = '<p class="text-danger text-sm p-4">Failed to load configuration.</p>';
+        }
+      }
+
+      // ─── Render Empty State ─────────────────────────────────────────────
+      function renderEmptyState() {
+        sidebarBody.innerHTML = `<div class="text-center py-12">
+          <svg class="w-8 h-8 text-text-muted/50 mx-auto mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><circle cx="12" cy="12" r="3"/></svg>
+          <p class="text-sm text-text-muted">Select an activity above to configure evidence and approval requirements.</p>
+          <p class="text-xs text-text-muted mt-2">Only Project Engineers, PMs, and Administrators can modify configuration.</p>
+        </div>`;
+      }
+
+      // ─── Render Configuration Content ───────────────────────────────────
+      function renderConfigContent(taskId, requirements, taskInfo, isFromTemplate) {
+        const hasEvidence = requirements.length > 0;
+        const requiresApproval = taskInfo.requires_approval === 1 || taskInfo.requires_approval === true;
+        const departments = cachedDepartments || [];
+        const users = cachedUsers || [];
+
+        let html = '';
+
+        // ─── Template Inheritance Banner ──────────────────────────────────
+        if (isFromTemplate) {
+          html += `<div class="mb-5 p-3 rounded-lg bg-blue-500/5 border border-blue-500/20">
+            <div class="flex items-center gap-2 mb-1">
+              <svg class="w-3.5 h-3.5 text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+              <span class="text-xs font-medium text-blue-400">Configured from Project Template</span>
+            </div>
+            <p class="text-[11px] text-text-muted">This activity was inherited from the project template. Configuration values below reflect the template defaults.</p>
+            <div class="mt-2" id="config-override-container">
+              <button id="config-override-btn" class="text-xs px-3 py-1.5 border border-blue-500/30 text-blue-400 rounded-lg hover:bg-blue-500/10 transition-colors">Override at Project Level</button>
+              <span id="config-override-active" class="hidden text-xs text-amber-400 inline-flex items-center gap-1"><svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M13 10V3L4 14h7v7l9-11h-7z"/></svg> Override Active — Editable</span>
+            </div>
+          </div>`;
+        }
+
+        // ─── Evidence Configuration ───────────────────────────────────────
+        html += `<div class="mb-6">
+          <div class="flex items-center gap-2 mb-3 pb-2 border-b border-border/50">
+            <span class="text-xs font-semibold text-text uppercase tracking-wide">📋 Evidence</span>
+          </div>
+          <div id="config-evidence-section" class="${isFromTemplate ? 'opacity-60 pointer-events-none' : ''}">
+            <p class="text-xs text-text-muted font-medium mb-2">Evidence Required?</p>
+            <div class="flex items-center gap-6 mb-3">
+              <label class="flex items-center gap-2 cursor-pointer">
+                <input type="radio" name="config-evidence-required" value="0" ${!hasEvidence ? 'checked' : ''} class="text-primary focus:ring-primary" />
+                <span class="text-sm">No</span>
+              </label>
+              <label class="flex items-center gap-2 cursor-pointer">
+                <input type="radio" name="config-evidence-required" value="1" ${hasEvidence ? 'checked' : ''} class="text-primary focus:ring-primary" />
+                <span class="text-sm">Yes</span>
+              </label>
+            </div>
+            <div id="config-evidence-details" class="${hasEvidence ? '' : 'hidden'}">
+              <p class="text-xs text-text-muted mb-2">Define documents the assigned user must upload before submission:</p>
+              <div id="config-evidence-reqs-list" class="space-y-2 mb-3">
+                ${requirements.map((r, i) => `<div class="flex items-center gap-2 p-2 bg-surface-elevated/50 border border-border/50 rounded-lg config-evidence-row" data-index="${i}">
+                  <span class="text-xs text-text-muted font-mono w-5 shrink-0">${i + 1}.</span>
+                  <input type="text" value="${(r.requirement_label || '').replace(/"/g, '&quot;')}" placeholder="Label *" class="flex-1 px-2 py-1.5 text-xs bg-surface-elevated border border-border rounded focus:outline-none focus:border-primary config-ev-label" />
+                  <input type="text" value="${(r.document_category || '').replace(/"/g, '&quot;')}" placeholder="Category *" class="w-28 px-2 py-1.5 text-xs bg-surface-elevated border border-border rounded focus:outline-none focus:border-primary config-ev-category" />
+                  <label class="flex items-center gap-1 shrink-0 cursor-pointer"><input type="checkbox" ${r.is_required ? 'checked' : ''} class="rounded border-border text-primary focus:ring-primary config-ev-required" /><span class="text-[11px]">Req</span></label>
+                  <button type="button" class="config-ev-remove text-danger/70 hover:text-danger text-xs px-1" title="Remove">✕</button>
+                </div>`).join('')}
+              </div>
+              <button type="button" id="config-add-evidence-req" class="text-xs px-3 py-1.5 border border-primary/30 text-primary rounded hover:bg-primary/10 transition-colors">+ Add Requirement</button>
+            </div>
+          </div>
+        </div>`;
+
+        // ─── Approval Configuration ───────────────────────────────────────
+        html += `<div class="mb-6">
+          <div class="flex items-center gap-2 mb-3 pb-2 border-b border-border/50">
+            <span class="text-xs font-semibold text-text uppercase tracking-wide">✓ Approval</span>
+          </div>`;
+
+        // ─── Current Approver Summary (read-only) ───────────────────────
+        if (requiresApproval) {
+          const approverDeptDisplay = taskInfo.approval_department_name || (taskInfo.approval_department_id ? 'Department ' + taskInfo.approval_department_id.slice(0,8) : 'Not configured');
+          const approverPersonDisplay = taskInfo.approval_user_name || (taskInfo.approval_user_id ? taskInfo.approval_user_id.slice(0,8) : 'Department Primary Owner (default)');
+          html += `<div class="mb-4 p-3 rounded-lg bg-success/5 border border-success/20">
+            <p class="text-[11px] font-semibold text-success uppercase tracking-wide mb-2">Current Approver</p>
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between">
+                <span class="text-xs text-text-muted">Approval Required</span>
+                <span class="text-xs font-medium text-success">Yes</span>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="text-xs text-text-muted">Department</span>
+                <span class="text-xs font-medium text-text">${approverDeptDisplay}</span>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="text-xs text-text-muted">Person</span>
+                <span class="text-xs font-medium text-text">${approverPersonDisplay}</span>
+              </div>
+            </div>
+          </div>`;
+        }
+
+        html += `<div id="config-approval-section" class="${isFromTemplate ? 'opacity-60 pointer-events-none' : ''}">
+            <p class="text-xs text-text-muted font-medium mb-2">Approval Required?</p>
+            <div class="flex items-center gap-6 mb-3">
+              <label class="flex items-center gap-2 cursor-pointer">
+                <input type="radio" name="config-approval-required" value="0" ${!requiresApproval ? 'checked' : ''} class="text-primary focus:ring-primary" />
+                <span class="text-sm">No</span>
+              </label>
+              <label class="flex items-center gap-2 cursor-pointer">
+                <input type="radio" name="config-approval-required" value="1" ${requiresApproval ? 'checked' : ''} class="text-primary focus:ring-primary" />
+                <span class="text-sm">Yes</span>
+              </label>
+            </div>
+            <div id="config-approval-details" class="${requiresApproval ? '' : 'hidden'} space-y-3">
+              <div>
+                <label class="block text-xs font-medium text-text-muted mb-1">Approval Department</label>
+                <select id="config-approval-dept" class="w-full px-3 py-2 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary">
+                  <option value="">— Select Department —</option>
+                  ${departments.map(d => `<option value="${d.id}" ${taskInfo.approval_department_id === d.id ? 'selected' : ''}>${d.department_name}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-text-muted mb-1">Approval Person</label>
+                <select id="config-approval-user" class="w-full px-3 py-2 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary">
+                  <option value="">— Department Primary Owner (default) —</option>
+                  ${users.filter(u => !taskInfo.approval_department_id || u.department_id === taskInfo.approval_department_id).map(u => `<option value="${u.id}" ${taskInfo.approval_user_id === u.id ? 'selected' : ''}>${u.name} (${u.email})</option>`).join('')}
+                </select>
+                <p class="text-[11px] text-text-muted mt-1">If blank, uses department primary owner.</p>
+              </div>
+            </div>
+          </div>
+        </div>`;
+
+        // ─── Save / Status ────────────────────────────────────────────────
+        html += `<div class="pt-4 border-t border-border">
+          <div class="flex items-center gap-3">
+            <button id="config-save-btn" class="px-4 py-2 text-xs font-medium bg-primary text-white rounded-lg hover:bg-primary/90 transition-colors ${isFromTemplate ? 'opacity-50 pointer-events-none' : ''}">Save Changes</button>
+            <span id="config-save-status" class="text-xs text-success hidden">✓ Saved</span>
+            <span id="config-save-error" class="text-xs text-danger hidden"></span>
+          </div>
+        </div>`;
+
+        sidebarBody.innerHTML = html;
+        bindConfigActions(taskId, isFromTemplate);
+      }
+
+      // ─── Bind Configuration Actions ─────────────────────────────────────
+      function bindConfigActions(taskId, isFromTemplate) {
+        // Override button for template-inherited activities
+        const overrideBtn = document.getElementById('config-override-btn');
+        const overrideActive = document.getElementById('config-override-active');
+        const evidenceSection = document.getElementById('config-evidence-section');
+        const approvalSection = document.getElementById('config-approval-section');
+        const saveBtn = document.getElementById('config-save-btn');
+
+        overrideBtn?.addEventListener('click', () => {
+          // Enable editing
+          overrideBtn.classList.add('hidden');
+          overrideActive?.classList.remove('hidden');
+          evidenceSection?.classList.remove('opacity-60', 'pointer-events-none');
+          approvalSection?.classList.remove('opacity-60', 'pointer-events-none');
+          saveBtn?.classList.remove('opacity-50', 'pointer-events-none');
+        });
+
+        // Evidence toggle
+        const evidenceRadios = document.querySelectorAll('[name="config-evidence-required"]');
+        const evidenceDetails = document.getElementById('config-evidence-details');
+        evidenceRadios.forEach(r => r.addEventListener('change', () => {
+          const yes = document.querySelector('[name="config-evidence-required"][value="1"]');
+          if (evidenceDetails) evidenceDetails.classList.toggle('hidden', !yes?.checked);
+        }));
+
+        // Add evidence requirement row
+        const addReqBtn = document.getElementById('config-add-evidence-req');
+        const reqsList = document.getElementById('config-evidence-reqs-list');
+        addReqBtn?.addEventListener('click', () => {
+          const rows = reqsList?.querySelectorAll('.config-evidence-row') || [];
+          if (rows.length >= 20) { alert('Maximum 20 evidence requirements.'); return; }
+          const idx = rows.length;
+          const row = document.createElement('div');
+          row.className = 'flex items-center gap-2 p-2 bg-surface-elevated/50 border border-border/50 rounded-lg config-evidence-row';
+          row.dataset.index = idx;
+          row.innerHTML = `
+            <span class="text-xs text-text-muted font-mono w-5 shrink-0">${idx + 1}.</span>
+            <input type="text" value="" placeholder="Label *" class="flex-1 px-2 py-1.5 text-xs bg-surface-elevated border border-border rounded focus:outline-none focus:border-primary config-ev-label" />
+            <input type="text" value="" placeholder="Category *" class="w-28 px-2 py-1.5 text-xs bg-surface-elevated border border-border rounded focus:outline-none focus:border-primary config-ev-category" />
+            <label class="flex items-center gap-1 shrink-0 cursor-pointer"><input type="checkbox" checked class="rounded border-border text-primary focus:ring-primary config-ev-required" /><span class="text-[11px]">Req</span></label>
+            <button type="button" class="config-ev-remove text-danger/70 hover:text-danger text-xs px-1" title="Remove">✕</button>`;
+          reqsList?.appendChild(row);
+        });
+
+        // Remove evidence requirement rows
+        reqsList?.addEventListener('click', (e) => {
+          if (e.target.classList.contains('config-ev-remove')) {
+            e.target.closest('.config-evidence-row')?.remove();
+            reqsList.querySelectorAll('.config-evidence-row').forEach((r, i) => {
+              const seq = r.querySelector('.font-mono');
+              if (seq) seq.textContent = `${i + 1}.`;
+            });
+          }
+        });
+
+        // Approval toggle
+        const approvalRadios = document.querySelectorAll('[name="config-approval-required"]');
+        const approvalDetails = document.getElementById('config-approval-details');
+        approvalRadios.forEach(r => r.addEventListener('change', () => {
+          const yes = document.querySelector('[name="config-approval-required"][value="1"]');
+          if (approvalDetails) approvalDetails.classList.toggle('hidden', !yes?.checked);
+        }));
+
+        // Filter users by department
+        const deptSelect = document.getElementById('config-approval-dept');
+        const userSelect = document.getElementById('config-approval-user');
+        deptSelect?.addEventListener('change', () => {
+          const selectedDeptId = deptSelect.value;
+          if (!userSelect) return;
+          const allUsers = cachedUsers || [];
+          const filtered = selectedDeptId ? allUsers.filter(u => u.department_id === selectedDeptId) : allUsers;
+          userSelect.innerHTML = '<option value="">— Department Primary Owner (default) —</option>' +
+            filtered.map(u => `<option value="${u.id}">${u.name} (${u.email})</option>`).join('');
+        });
+
+        // Save all configuration
+        saveBtn?.addEventListener('click', async () => {
+          const saveStatus = document.getElementById('config-save-status');
+          const saveError = document.getElementById('config-save-error');
+          saveStatus?.classList.add('hidden');
+          saveError?.classList.add('hidden');
+          saveBtn.disabled = true;
+          saveBtn.textContent = 'Saving...';
+
+          try {
+            // ─── Save Evidence Configuration ────────────────────────────
+            const evidenceYes = document.querySelector('[name="config-evidence-required"][value="1"]');
+            const evidenceRequired = evidenceYes?.checked || false;
+            let evidenceRequirements = [];
+
+            if (evidenceRequired && reqsList) {
+              const rows = reqsList.querySelectorAll('.config-evidence-row');
+              for (const row of rows) {
+                const label = row.querySelector('.config-ev-label')?.value?.trim() || '';
+                const category = row.querySelector('.config-ev-category')?.value?.trim() || '';
+                const required = row.querySelector('.config-ev-required')?.checked || false;
+                if (label || category) evidenceRequirements.push({ label, category, required });
+              }
+              if (evidenceRequirements.length === 0) {
+                saveError.textContent = 'Add at least one evidence requirement when Evidence Required is Yes.';
+                saveError?.classList.remove('hidden');
+                saveBtn.disabled = false;
+                saveBtn.textContent = 'Save Changes';
+                return;
+              }
+            }
+
+            const evidenceRes = await fetch('/workspace/api/activity-evidence', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'configure_evidence',
+                task_id: taskId,
+                evidence_required: evidenceRequired,
+                requirements: evidenceRequirements,
+              }),
+            }).then(r => r.json());
+
+            if (!evidenceRes.success) {
+              saveError.textContent = evidenceRes.error || 'Failed to save evidence config';
+              saveError?.classList.remove('hidden');
+              saveBtn.disabled = false;
+              saveBtn.textContent = 'Save Changes';
+              return;
+            }
+
+            // ─── Save Approval Configuration ────────────────────────────
+            const approvalYes = document.querySelector('[name="config-approval-required"][value="1"]');
+            const requiresApproval = approvalYes?.checked || false;
+            const approvalDeptId = deptSelect?.value || null;
+            const approvalUserId = userSelect?.value || null;
+
+            const approvalRes = await fetch('/workspace/api/activity-approvals', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'configure_approval',
+                task_id: taskId,
+                requires_approval: requiresApproval,
+                approval_department_id: approvalDeptId,
+                approval_user_id: approvalUserId,
+              }),
+            }).then(r => r.json());
+
+            if (!approvalRes.success) {
+              saveError.textContent = approvalRes.error || 'Failed to save approval config';
+              saveError?.classList.remove('hidden');
+              saveBtn.disabled = false;
+              saveBtn.textContent = 'Save Changes';
+              return;
+            }
+
+            // Success
+            saveStatus?.classList.remove('hidden');
+            saveBtn.textContent = '✓ Saved';
+            dispatchActivityMutated();
+            setTimeout(() => { closeConfigSidebar(); location.reload(); }, 800);
+          } catch (e) {
+            saveError.textContent = 'Network error';
+            saveError?.classList.remove('hidden');
+          } finally {
+            saveBtn.disabled = false;
+            if (saveBtn.textContent === 'Saving...') saveBtn.textContent = 'Save Changes';
+          }
+        });
+      }
+
+      // Expose for external access (e.g., from grid row context menu)
+      window.__openConfigSidebar = openConfigSidebar;
+    })();
+
+  </script>
+
+  <!-- ─── Download Project Report ─────────────────────────────────────────── -->
+  <script is:inline>
+    (function() {
+      // ─── Download Project Report button ─────────────────────
+      const btn = document.getElementById('download-project-report-btn');
+      if (btn) {
+        const label = document.getElementById('download-report-label');
+        let downloading = false;
+
+        btn.addEventListener('click', async function() {
+          if (downloading) return;
+          downloading = true;
+          const originalText = label.textContent;
+          label.textContent = 'Downloading...';
+          btn.disabled = true;
+          btn.classList.add('opacity-60', 'cursor-wait');
+
+          try {
+            const projectId = btn.getAttribute('data-project-id');
+            const response = await fetch('/workspace/api/project-report-export?project_id=' + encodeURIComponent(projectId));
+
+            if (!response.ok) {
+              const err = await response.json().catch(() => ({ error: 'Export failed' }));
+              throw new Error(err.error || 'Export failed');
+            }
+
+            const blob = await response.blob();
+            const disposition = response.headers.get('Content-Disposition') || '';
+            const filenameMatch = disposition.match(/filename="([^"]+)"/);
+            const filename = filenameMatch ? filenameMatch[1] : 'project-report.xlsx';
+
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+          } catch (e) {
+            alert('Export failed: ' + (e.message || 'Unknown error'));
+          } finally {
+            downloading = false;
+            label.textContent = originalText;
+            btn.disabled = false;
+            btn.classList.remove('opacity-60', 'cursor-wait');
+          }
+        });
+      }
+
+      // ─── Export Timeplan button (same API, just a shortcut) ──
+      const tpBtn = document.getElementById('export-timeplan-btn');
+      if (tpBtn) {
+        const tpLabel = document.getElementById('export-timeplan-label');
+        let tpDownloading = false;
+
+        tpBtn.addEventListener('click', async function() {
+          if (tpDownloading) return;
+          tpDownloading = true;
+          const originalText = tpLabel.textContent;
+          tpLabel.textContent = 'Exporting...';
+          tpBtn.disabled = true;
+          tpBtn.classList.add('opacity-60', 'cursor-wait');
+
+          try {
+            const projectId = tpBtn.getAttribute('data-project-id');
+            const response = await fetch('/workspace/api/project-report-export?project_id=' + encodeURIComponent(projectId));
+
+            if (!response.ok) {
+              const err = await response.json().catch(() => ({ error: 'Export failed' }));
+              throw new Error(err.error || 'Export failed');
+            }
+
+            const blob = await response.blob();
+            const disposition = response.headers.get('Content-Disposition') || '';
+            const filenameMatch = disposition.match(/filename="([^"]+)"/);
+            const filename = filenameMatch ? filenameMatch[1] : 'project-report.xlsx';
+
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+          } catch (e) {
+            alert('Export failed: ' + (e.message || 'Unknown error'));
+          } finally {
+            tpDownloading = false;
+            tpLabel.textContent = originalText;
+            tpBtn.disabled = false;
+            tpBtn.classList.remove('opacity-60', 'cursor-wait');
+          }
+        });
+      }
+    })();
   </script>
 </WorkspaceLayout>

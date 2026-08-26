@@ -423,8 +423,8 @@ export async function createMilestone(
   const id = crypto.randomUUID();
 
   await db.prepare(
-    `INSERT INTO project_template_milestones (id, company_id, project_template_id, sequence_no, milestone_code, milestone_name, description, category, is_required, estimated_duration_days, sort_order, is_active, responsible_department_id, responsible_role, auto_assign, notify_assignee, reminder_before_due_days, escalation_after_due_days, requires_approval, approval_department_id, evidence_config, created_by, updated_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO project_template_milestones (id, company_id, project_template_id, sequence_no, milestone_code, milestone_name, description, category, is_required, estimated_duration_days, sort_order, is_active, responsible_department_id, responsible_role, auto_assign, notify_assignee, reminder_before_due_days, escalation_after_due_days, requires_approval, approval_department_id, approval_user_id, evidence_config, created_by, updated_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(
     id,
     companyId,
@@ -445,6 +445,7 @@ export async function createMilestone(
     input.escalation_after_due_days ?? null,
     input.requires_approval ? 1 : 0,
     input.approval_department_id?.trim() || null,
+    input.approval_user_id?.trim() || null,
     input.evidence_config?.trim() || null,
     userId,
     userId,
@@ -671,6 +672,10 @@ export async function updateMilestone(
   if (input.approval_department_id !== undefined) {
     setClauses.push('approval_department_id = ?');
     setParams.push(input.approval_department_id?.trim() || null);
+  }
+  if (input.approval_user_id !== undefined) {
+    setClauses.push('approval_user_id = ?');
+    setParams.push(input.approval_user_id?.trim() || null);
   }
   if (input.evidence_config !== undefined) {
     setClauses.push('evidence_config = ?');

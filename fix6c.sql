@@ -1,0 +1,14 @@
+PRAGMA foreign_keys = OFF;
+ALTER TABLE milestone_readiness_requirements RENAME TO _mrr_old;
+CREATE TABLE milestone_readiness_requirements (id TEXT PRIMARY KEY, company_id TEXT NOT NULL, project_id TEXT NOT NULL, milestone_task_id TEXT NOT NULL, required_task_id TEXT NOT NULL, requirement_type TEXT NOT NULL DEFAULT 'task_completion', is_satisfied INTEGER NOT NULL DEFAULT 0, satisfied_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE, FOREIGN KEY (milestone_task_id) REFERENCES project_tasks(id) ON DELETE CASCADE, FOREIGN KEY (required_task_id) REFERENCES project_tasks(id) ON DELETE CASCADE);
+INSERT INTO milestone_readiness_requirements SELECT * FROM _mrr_old;
+DROP TABLE _mrr_old;
+ALTER TABLE milestone_readiness_rules RENAME TO _mrl_old;
+CREATE TABLE milestone_readiness_rules (id TEXT PRIMARY KEY, company_id TEXT NOT NULL, project_id TEXT NOT NULL, milestone_task_id TEXT NOT NULL, rule_type TEXT NOT NULL, rule_config TEXT, is_satisfied INTEGER NOT NULL DEFAULT 0, satisfied_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')), FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE, FOREIGN KEY (milestone_task_id) REFERENCES project_tasks(id) ON DELETE CASCADE);
+INSERT INTO milestone_readiness_rules SELECT * FROM _mrl_old;
+DROP TABLE _mrl_old;
+ALTER TABLE milestone_readiness_state RENAME TO _mrs_old;
+CREATE TABLE milestone_readiness_state (id TEXT PRIMARY KEY, company_id TEXT NOT NULL, project_id TEXT NOT NULL, milestone_task_id TEXT NOT NULL UNIQUE, is_ready INTEGER NOT NULL DEFAULT 0, readiness_percentage INTEGER NOT NULL DEFAULT 0, last_evaluated_at TEXT, became_ready_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')), FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE, FOREIGN KEY (milestone_task_id) REFERENCES project_tasks(id) ON DELETE CASCADE);
+INSERT INTO milestone_readiness_state SELECT * FROM _mrs_old;
+DROP TABLE _mrs_old;
+PRAGMA foreign_keys = ON;

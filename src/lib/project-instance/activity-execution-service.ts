@@ -95,6 +95,8 @@ export interface ActivityDetail {
   project_name: string;
   project_number: string;
   project_status: string;
+  assigned_user_name: string | null;
+  department_name: string | null;
   predecessors: DependencyInfo[];
   successors: DependencyInfo[];
   is_overdue: boolean;
@@ -490,10 +492,14 @@ export async function getActivityDetail(
   taskId: string
 ): Promise<ServiceResult<ActivityDetail>> {
   // Single batch: merge task query + all secondary queries into ONE D1 round-trip
-  // [0] task, [1] project info (uses subquery for project_id), [2] predecessors, [3] successors, [4] active predecessors
+  // [0] task + joined user/dept names, [1] project info (uses subquery for project_id), [2] predecessors, [3] successors, [4] active predecessors
   const [taskResult, projectResult, predsResult, succsResult, activePredsResult] = await db.batch([
     db.prepare(
-      `SELECT * FROM project_tasks WHERE id = ? AND company_id = ?`
+      `SELECT pt.*, u.name as assigned_user_name, d.department_name as department_name
+       FROM project_tasks pt
+       LEFT JOIN users u ON u.id = pt.assigned_user_id AND u.company_id = pt.company_id
+       LEFT JOIN departments d ON d.id = pt.assigned_department_id AND d.company_id = pt.company_id
+       WHERE pt.id = ? AND pt.company_id = ?`
     ).bind(taskId, companyId),
     db.prepare(
       `SELECT p.project_name, p.project_number, p.status
@@ -522,10 +528,17 @@ export async function getActivityDetail(
     ).bind(taskId, companyId),
   ]);
 
-  const task = taskResult.results?.[0] as ActivityTask | undefined;
+  const task = taskResult.results?.[0] as (ActivityTask & { assigned_user_name?: string; department_name?: string }) | undefined;
   if (!task) {
     return { success: false, error: 'Activity not found' };
   }
+
+  // Extract joined names before cleaning task object
+  const assignedUserName = task.assigned_user_name || null;
+  const departmentName = task.department_name || task.assigned_department || null;
+  // Remove joined fields from task to keep its shape clean
+  delete task.assigned_user_name;
+  delete task.department_name;
 
   const project = projectResult.results?.[0] as { project_name: string; project_number: string; status: string } | undefined;
   if (!project) {
@@ -673,6 +686,8 @@ export async function getActivityDetail(
       project_name: project.project_name,
       project_number: project.project_number,
       project_status: project.status,
+      assigned_user_name: assignedUserName,
+      department_name: departmentName,
       predecessors,
       successors,
       is_overdue: isOverdue,
@@ -957,6 +972,32 @@ export async function updateActivityStatus(
           : 'task_status_change',
       })
     ).catch((e: any) => console.error(`[ActivityExecution] Risk evaluation failed: ${e.message}`));
+  }
+
+  // ── AUTOMATIC APPROVAL REQUEST CREATION (Phase 9.3) ──────────────────────────
+  // When an activity transitions to 'submitted' AND requires_approval = 1,
+  // automatically create an approval request. This is the NORMAL template-driven
+  // approval workflow — no manual "Request Approval" action is required.
+  // The approval request MUST be created synchronously so the user sees the
+  // approval state immediately. Failure is logged but does NOT revert the submission.
+  // NOTE: createApprovalRequest internally dispatches approver notifications
+  // (in-app + email) via waitUntil, so notification is non-blocking.
+  if (input.new_status === 'submitted' && (task as any).requires_approval === 1) {
+    try {
+      const { createApprovalRequest } = await import('./activity-approval-service');
+      const approvalResult = await createApprovalRequest(db, companyId, {
+        project_id: task.project_id,
+        task_id: input.task_id,
+        requested_by: userId,
+      });
+      if (!approvalResult.success) {
+        // Log but don't fail — the submission is already committed.
+        // Common benign case: duplicate (already has a pending approval).
+        console.error(`[ActivityExecution] Automatic approval creation returned error: ${approvalResult.error}`);
+      }
+    } catch (approvalErr: any) {
+      console.error(`[ActivityExecution] Automatic approval creation failed: ${approvalErr.message}`);
+    }
   }
 
   // Return updated task

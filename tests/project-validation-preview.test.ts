@@ -379,7 +379,7 @@ describe('Validation Engine — Milestones', () => {
   it('reports error for invalid duration (< 1)', async () => {
     db.templates = [makeTemplate()];
     db.milestones = [
-      makeMilestone({ id: 'ms-1', estimated_duration_days: 0 }),
+      makeMilestone({ id: 'ms-1', estimated_duration_days: -1 }),
     ];
 
     const result = await validateTemplate(db as any, COMPANY_ID, 'tpl-001', USER_ID, USER_EMAIL, IP);

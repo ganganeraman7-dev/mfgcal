@@ -116,6 +116,8 @@ export interface ApprovalStatusInfo {
   has_active_request: boolean;
   current_status: ApprovalStatus | null;
   latest_decided_at: string | null;
+  /** Configured approver name (from task config, for grid display) */
+  configured_approver_name: string | null;
 }
 
 // ─── Internal Utility ─────────────────────────────────────────────────────────
@@ -162,7 +164,7 @@ export async function createApprovalRequest(
 ): Promise<ServiceResult<ApprovalRequest>> {
   // Validate activity exists and is in correct state
   const task = await db.prepare(
-    `SELECT id, project_id, status, requires_approval, approval_department_id, task_name
+    `SELECT id, project_id, status, requires_approval, approval_department_id, approval_user_id, task_name
      FROM project_tasks
      WHERE id = ? AND company_id = ?`
   ).bind(input.task_id, companyId).first<any>();
@@ -189,15 +191,25 @@ export async function createApprovalRequest(
     return { success: false, error: 'An active approval request already exists for this activity' };
   }
 
-  // Resolve approver from department
-  let approverUserId: string | null = null;
+  // Detect resubmission: if there's a prior rejected approval for this task,
+  // this is a resubmission cycle (not a first-time approval request).
+  const priorRejected = await db.prepare(
+    `SELECT id FROM activity_approval_requests
+     WHERE task_id = ? AND company_id = ? AND status = 'rejected'
+     ORDER BY decided_at DESC LIMIT 1`
+  ).bind(input.task_id, companyId).first<{ id: string }>();
+
+  const isResubmission = !!priorRejected;
+
+  // Resolve approver — priority: approval_user_id (explicit) > department primary owner
+  let approverUserId: string | null = task.approval_user_id || null;
   const approverDepartmentId = task.approval_department_id || null;
 
-  if (approverDepartmentId) {
+  if (!approverUserId && approverDepartmentId) {
     // Resolve primary owner of the approval department in this project's team
     const primaryOwner = await db.prepare(
-      `SELECT user_id FROM project_team_mappings
-       WHERE project_id = ? AND company_id = ? AND department_id = ? AND is_primary = 1
+      `SELECT primary_owner_id as user_id FROM project_team_mappings
+       WHERE project_id = ? AND company_id = ? AND department_id = ?
        LIMIT 1`
     ).bind(input.project_id, companyId, approverDepartmentId).first<{ user_id: string }>();
 
@@ -238,6 +250,30 @@ export async function createApprovalRequest(
     created_at: now,
     updated_at: now,
   };
+
+  // ── APPROVAL NOTIFICATION (Phase 9.5) ───────────────────────────────────────
+  // Notify the approver that an activity requires their approval.
+  // Uses 'approval_resubmitted' when this is a resubmission after rejection.
+  // Notification failure NEVER blocks or rolls back the approval request.
+  if (approverUserId) {
+    const notifEventType = isResubmission ? 'approval_resubmitted' : 'approval_requested';
+    try {
+      const { waitUntil } = await import('cloudflare:workers');
+      const notifPromise = (async () => {
+        try {
+          const { dispatchApprovalNotification } = await import('./activity-approval-notification-service');
+          await dispatchApprovalNotification(db, companyId, id, input.task_id, input.project_id, notifEventType);
+        } catch (notifErr: any) {
+          console.error(`[ApprovalService] Approval notification failed: ${notifErr.message}`);
+        }
+      })();
+      waitUntil(notifPromise);
+    } catch {
+      import('./activity-approval-notification-service').then(
+        ({ dispatchApprovalNotification }) => dispatchApprovalNotification(db, companyId, id, input.task_id, input.project_id, notifEventType)
+      ).catch((e: any) => console.error(`[ApprovalService] Approval notification failed: ${e.message}`));
+    }
+  }
 
   return { success: true, data: approvalRequest };
 }
@@ -369,6 +405,59 @@ export async function approveActivity(
     updated_at: now,
   };
 
+  // ── TIMELINE EVENT (Approval Decision) ──────────────────────────────────────
+  // Record the approval decision in the project timeline for visibility.
+  // Timeline failure NEVER blocks the approval.
+  try {
+    const [taskInfo, approverInfo] = await Promise.all([
+      db.prepare(`SELECT task_name FROM project_tasks WHERE id = ? AND company_id = ?`)
+        .bind(approval.task_id, companyId).first<{ task_name: string }>(),
+      db.prepare(`SELECT name FROM users WHERE id = ? AND company_id = ?`)
+        .bind(input.approver_user_id, companyId).first<{ name: string }>(),
+    ]);
+    const taskName = taskInfo?.task_name || 'Activity';
+    const approverName = approverInfo?.name || 'Unknown';
+    const { recordTimelineEvent } = await import('./project-timeline-service');
+    await recordTimelineEvent(db, companyId, {
+      project_id: approval.project_id,
+      task_id: approval.task_id,
+      event_type: 'task_completed',
+      event_title: `${taskName}: Approved`,
+      event_description: input.remarks ? `Approval Remark: ${input.remarks}` : 'Activity approved.',
+      event_data: {
+        decision: 'approved',
+        approval_id: input.approval_id,
+        approver_name: approverName,
+        remarks: input.remarks || null,
+        attachment_document_id: (input as any).attachment_document_id || null,
+      },
+      performed_by: input.approver_user_id,
+      performed_by_name: approverName,
+    });
+  } catch (timelineErr: any) {
+    console.error(`[ApprovalService] Timeline event recording failed: ${timelineErr.message}`);
+  }
+
+  // ── APPROVAL DECISION NOTIFICATION (Phase 9.5) ──────────────────────────────
+  // Notify requester/assignee that their activity was approved.
+  // Notification failure NEVER blocks or rolls back the approval.
+  try {
+    const { waitUntil: waitUntilNotif } = await import('cloudflare:workers');
+    const decisionNotifPromise = (async () => {
+      try {
+        const { dispatchApprovalNotification } = await import('./activity-approval-notification-service');
+        await dispatchApprovalNotification(db, companyId, input.approval_id, approval.task_id, approval.project_id, 'approval_approved');
+      } catch (notifErr: any) {
+        console.error(`[ApprovalService] Approval decision notification failed: ${notifErr.message}`);
+      }
+    })();
+    waitUntilNotif(decisionNotifPromise);
+  } catch {
+    import('./activity-approval-notification-service').then(
+      ({ dispatchApprovalNotification }) => dispatchApprovalNotification(db, companyId, input.approval_id, approval.task_id, approval.project_id, 'approval_approved')
+    ).catch((e: any) => console.error(`[ApprovalService] Approval decision notification failed: ${e.message}`));
+  }
+
   return {
     success: true,
     data: {
@@ -468,6 +557,59 @@ export async function rejectActivity(
     updated_at: now,
   };
 
+  // ── TIMELINE EVENT (Rejection Decision) ─────────────────────────────────────
+  // Record the rejection decision in the project timeline for visibility.
+  // Timeline failure NEVER blocks the rejection.
+  try {
+    const [taskInfo, approverInfo] = await Promise.all([
+      db.prepare(`SELECT task_name FROM project_tasks WHERE id = ? AND company_id = ?`)
+        .bind(approval.task_id, companyId).first<{ task_name: string }>(),
+      db.prepare(`SELECT name FROM users WHERE id = ? AND company_id = ?`)
+        .bind(input.approver_user_id, companyId).first<{ name: string }>(),
+    ]);
+    const taskName = taskInfo?.task_name || 'Activity';
+    const approverName = approverInfo?.name || 'Unknown';
+    const { recordTimelineEvent } = await import('./project-timeline-service');
+    await recordTimelineEvent(db, companyId, {
+      project_id: approval.project_id,
+      task_id: approval.task_id,
+      event_type: 'task_status_changed',
+      event_title: `${taskName}: Rejected`,
+      event_description: `Rejection Remark: ${input.remarks.trim()}`,
+      event_data: {
+        decision: 'rejected',
+        approval_id: input.approval_id,
+        approver_name: approverName,
+        remarks: input.remarks.trim(),
+        attachment_document_id: (input as any).attachment_document_id || null,
+      },
+      performed_by: input.approver_user_id,
+      performed_by_name: approverName,
+    });
+  } catch (timelineErr: any) {
+    console.error(`[ApprovalService] Timeline event recording failed: ${timelineErr.message}`);
+  }
+
+  // ── REJECTION NOTIFICATION (Phase 9.5) ──────────────────────────────────────
+  // Notify requester/assignee that their activity was rejected.
+  // Includes the rejection reason. Notification failure NEVER blocks.
+  try {
+    const { waitUntil: waitUntilNotif } = await import('cloudflare:workers');
+    const rejectNotifPromise = (async () => {
+      try {
+        const { dispatchApprovalNotification } = await import('./activity-approval-notification-service');
+        await dispatchApprovalNotification(db, companyId, input.approval_id, approval.task_id, approval.project_id, 'approval_rejected');
+      } catch (notifErr: any) {
+        console.error(`[ApprovalService] Rejection notification failed: ${notifErr.message}`);
+      }
+    })();
+    waitUntilNotif(rejectNotifPromise);
+  } catch {
+    import('./activity-approval-notification-service').then(
+      ({ dispatchApprovalNotification }) => dispatchApprovalNotification(db, companyId, input.approval_id, approval.task_id, approval.project_id, 'approval_rejected')
+    ).catch((e: any) => console.error(`[ApprovalService] Rejection notification failed: ${e.message}`));
+  }
+
   return {
     success: true,
     data: {
@@ -518,8 +660,8 @@ export async function canUserApprove(
     task.approval_department_id
       ? db.prepare(
           `SELECT id FROM project_team_mappings
-           WHERE project_id = ? AND company_id = ? AND department_id = ? AND user_id = ? LIMIT 1`
-        ).bind(task.project_id, companyId, task.approval_department_id, userId).first<{ id: string }>()
+           WHERE project_id = ? AND company_id = ? AND department_id = ? AND (primary_owner_id = ? OR backup_owner_id = ?) LIMIT 1`
+        ).bind(task.project_id, companyId, task.approval_department_id, userId, userId).first<{ id: string }>()
       : Promise.resolve(null),
     // Check 3: Is user the project owner?
     db.prepare(
@@ -548,12 +690,31 @@ export async function getApprovalHistory(
   taskId: string
 ): Promise<ServiceResult<ApprovalRequest[]>> {
   const result = await db.prepare(
-    `SELECT * FROM activity_approval_requests
-     WHERE task_id = ? AND company_id = ?
-     ORDER BY requested_at ASC`
+    `SELECT aar.*,
+            u1.name as requested_by_name,
+            u2.name as approver_name,
+            d.department_name as approver_department_name
+     FROM activity_approval_requests aar
+     LEFT JOIN users u1 ON aar.requested_by = u1.id AND u1.company_id = aar.company_id
+     LEFT JOIN users u2 ON aar.approver_user_id = u2.id AND u2.company_id = aar.company_id
+     LEFT JOIN departments d ON aar.approver_department_id = d.id
+     WHERE aar.task_id = ? AND aar.company_id = ?
+     ORDER BY aar.requested_at ASC`
   ).bind(taskId, companyId).all<ApprovalRequest>();
 
-  return { success: true, data: result.results || [] };
+  // Also fetch approval attachment documents for this activity
+  const attachmentResult = await db.prepare(
+    `SELECT id, original_name, file_extension, mime_type, file_size, uploaded_by, created_at
+     FROM documents
+     WHERE activity_id = ? AND company_id = ? AND category = 'approval_attachment'
+     ORDER BY created_at ASC`
+  ).bind(taskId, companyId).all<any>();
+
+  const approvals = result.results || [];
+  const attachments = attachmentResult.results || [];
+
+  // Attach document info to the response (extra field for UI consumption)
+  return { success: true, data: approvals, attachments } as any;
 }
 
 /**
@@ -589,8 +750,15 @@ export async function getPendingApprovals(
   }
 
   if (options.approver_user_id) {
-    conditions.push('aar.approver_user_id = ?');
-    params.push(options.approver_user_id);
+    // Match both directly-assigned approvals AND department-based approvals
+    // This ensures department-level approvers also see their pending items
+    conditions.push(
+      `(aar.approver_user_id = ? OR aar.approver_department_id IN (
+        SELECT department_id FROM project_team_mappings
+        WHERE (primary_owner_id = ? OR backup_owner_id = ?) AND company_id = ?
+      ))`
+    );
+    params.push(options.approver_user_id, options.approver_user_id, options.approver_user_id, companyId);
   }
 
   if (options.approver_department_id) {
@@ -623,6 +791,7 @@ export async function getPendingApprovals(
       aar.requested_by,
       COALESCE(tm.name, aar.requested_by) as requested_by_name,
       aar.requested_at,
+      aar.status,
       pt.category as activity_category,
       pt.priority as activity_priority,
       aar.approver_user_id,
@@ -674,7 +843,9 @@ export async function getApprovalByActivity(
  * Batch approval status query for multiple tasks (for activities grid display).
  *
  * Returns a Map of task_id → ApprovalStatusInfo.
- * Tasks with no approval requests are NOT included in the result map.
+ * Tasks with no approval requests are NOT included in the result map
+ * UNLESS they have requires_approval = 1 (then they are included with null status
+ * but with the configured_approver_name populated).
  */
 export async function getApprovalStatusBatch(
   db: D1Database,
@@ -688,6 +859,8 @@ export async function getApprovalStatusBatch(
   }
 
   const placeholders = taskIds.map(() => '?').join(',');
+
+  // Query 1: Approval requests (existing logic)
   const query = `
     SELECT task_id, status, decided_at,
            ROW_NUMBER() OVER (PARTITION BY task_id ORDER BY requested_at DESC) as rn
@@ -695,21 +868,208 @@ export async function getApprovalStatusBatch(
     WHERE company_id = ? AND task_id IN (${placeholders})
   `;
 
-  const result = await db.prepare(query).bind(companyId, ...taskIds).all<any>();
+  // Query 2: Task-level approval config with resolved approver name
+  const configQuery = `
+    SELECT pt.id as task_id, pt.requires_approval, pt.approval_user_id, pt.approval_department_id,
+           COALESCE(u.name, d.department_name) as configured_approver_name,
+           u.name as approval_user_name,
+           d.department_name as approval_department_name
+    FROM project_tasks pt
+    LEFT JOIN users u ON pt.approval_user_id = u.id AND u.company_id = pt.company_id
+    LEFT JOIN departments d ON pt.approval_department_id = d.id
+    WHERE pt.company_id = ? AND pt.id IN (${placeholders}) AND pt.requires_approval = 1
+  `;
 
-  // Only take the latest request per task (rn = 1)
+  const [result, configResult] = await Promise.all([
+    db.prepare(query).bind(companyId, ...taskIds).all<any>(),
+    db.prepare(configQuery).bind(companyId, ...taskIds).all<any>(),
+  ]);
+
+  // Process config results first — add entries for tasks that require approval
+  for (const row of (configResult.results || [])) {
+    // Determine display name: explicit user > department name > null
+    const approverDisplay = row.approval_user_name || (row.approval_department_name ? `${row.approval_department_name} (Primary Owner)` : null);
+    statusMap.set(row.task_id, {
+      task_id: row.task_id,
+      has_active_request: false,
+      current_status: null,
+      latest_decided_at: null,
+      configured_approver_name: approverDisplay,
+    });
+  }
+
+  // Process approval request results — override/enrich config entries
   for (const row of (result.results || [])) {
     if (row.rn === 1) {
+      const existing = statusMap.get(row.task_id);
       statusMap.set(row.task_id, {
         task_id: row.task_id,
         has_active_request: row.status === 'pending',
         current_status: row.status,
         latest_decided_at: row.decided_at,
+        configured_approver_name: existing?.configured_approver_name || null,
       });
     }
   }
 
   return statusMap;
+}
+
+/**
+ * Request manual approval for an activity.
+ *
+ * Unlike createApprovalRequest (which requires submitted status + requires_approval=1),
+ * this function allows a user to manually request approval for any activity that is
+ * in_progress, submitted, or not_started — enabling the "Request Approval" workflow
+ * from the Activities table UI.
+ *
+ * Validation:
+ *   - Activity must exist and belong to the company
+ *   - Activity must NOT already have a pending approval request
+ *   - Activity must NOT be completed/skipped/blocked
+ *
+ * If requires_approval is 0, this function sets it to 1 (enabling the approval gate).
+ *
+ * Approver resolution:
+ *   - If task.approval_user_id is set, use it directly
+ *   - Else if task.approval_department_id is set, resolve primary owner
+ *   - Else leave approver_user_id NULL (any admin/project owner can approve)
+ */
+export async function requestManualApproval(
+  db: D1Database,
+  companyId: string,
+  input: CreateApprovalInput
+): Promise<ServiceResult<ApprovalRequest>> {
+  // Validate activity exists
+  const task = await db.prepare(
+    `SELECT id, project_id, status, requires_approval, approval_department_id, approval_user_id, task_name
+     FROM project_tasks
+     WHERE id = ? AND company_id = ?`
+  ).bind(input.task_id, companyId).first<any>();
+
+  if (!task) {
+    return { success: false, error: 'Activity not found' };
+  }
+
+  // Cannot request approval for terminal states
+  const blockedStatuses = ['completed', 'skipped', 'blocked'];
+  if (blockedStatuses.includes(task.status)) {
+    return { success: false, error: `Cannot request approval for activity in '${task.status}' status` };
+  }
+
+  // Check for existing pending approval
+  const existingPending = await db.prepare(
+    `SELECT id FROM activity_approval_requests
+     WHERE task_id = ? AND company_id = ? AND status = 'pending'`
+  ).bind(input.task_id, companyId).first<{ id: string }>();
+
+  if (existingPending) {
+    return { success: false, error: 'An active approval request already exists for this activity' };
+  }
+
+  // ── EVIDENCE VALIDATION GATE ────────────────────────────────────────────────
+  // If the activity has evidence requirements, all required evidence must be
+  // satisfied before an approval request can be created. This ensures manual
+  // approval cannot bypass the evidence prerequisite defined in the architecture
+  // (Phase 9 TDD §7: "evidence check must work before approval can be triggered").
+  const { validateEvidenceCompletion } = await import('./activity-evidence-service');
+  const evidenceResult = await validateEvidenceCompletion(db, companyId, input.task_id);
+  if (!evidenceResult.is_complete) {
+    return {
+      success: false,
+      error: `Cannot request approval: ${evidenceResult.missing.length} required evidence item(s) missing`,
+    };
+  }
+
+  // Enable requires_approval if not already set
+  if (task.requires_approval !== 1) {
+    await db.prepare(
+      `UPDATE project_tasks SET requires_approval = 1, updated_at = ? WHERE id = ? AND company_id = ?`
+    ).bind(nowISO(), input.task_id, companyId).run();
+  }
+
+  // Resolve approver
+  let approverUserId: string | null = task.approval_user_id || null;
+  const approverDepartmentId = task.approval_department_id || null;
+
+  if (!approverUserId && approverDepartmentId) {
+    const primaryOwner = await db.prepare(
+      `SELECT primary_owner_id as user_id FROM project_team_mappings
+       WHERE project_id = ? AND company_id = ? AND department_id = ?
+       LIMIT 1`
+    ).bind(task.project_id, companyId, approverDepartmentId).first<{ user_id: string }>();
+
+    if (primaryOwner) {
+      approverUserId = primaryOwner.user_id;
+    }
+  }
+
+  // Create the approval request
+  const now = nowISO();
+  const id = generateId();
+
+  await db.prepare(
+    `INSERT INTO activity_approval_requests (
+       id, company_id, project_id, task_id, requested_by,
+       approver_user_id, approver_department_id,
+       status, requested_at, decided_at, decision_remarks,
+       created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL, NULL, ?, ?)`
+  ).bind(
+    id, companyId, task.project_id, input.task_id, input.requested_by,
+    approverUserId, approverDepartmentId,
+    now, now, now
+  ).run();
+
+  const approvalRequest: ApprovalRequest = {
+    id,
+    company_id: companyId,
+    project_id: task.project_id,
+    task_id: input.task_id,
+    requested_by: input.requested_by,
+    approver_user_id: approverUserId,
+    approver_department_id: approverDepartmentId,
+    status: 'pending',
+    requested_at: now,
+    decided_at: null,
+    decision_remarks: null,
+    created_at: now,
+    updated_at: now,
+  };
+
+  // ── APPROVAL/RESUBMISSION NOTIFICATION (Phase 9.5) ──────────────────────────
+  // Determine whether this is a fresh request or a resubmission (previous rejection exists).
+  // Notification failure NEVER blocks or rolls back the approval request.
+  if (approverUserId) {
+    try {
+      const { waitUntil } = await import('cloudflare:workers');
+
+      // Check if there's a previous rejection for this task (= resubmission)
+      const previousRejection = await db.prepare(
+        `SELECT id FROM activity_approval_requests
+         WHERE task_id = ? AND company_id = ? AND status = 'rejected' AND id != ?
+         LIMIT 1`
+      ).bind(input.task_id, companyId, id).first<{ id: string }>();
+
+      const eventType = previousRejection ? 'approval_resubmitted' : 'approval_requested';
+
+      const notifPromise = (async () => {
+        try {
+          const { dispatchApprovalNotification } = await import('./activity-approval-notification-service');
+          await dispatchApprovalNotification(db, companyId, id, input.task_id, task.project_id, eventType);
+        } catch (notifErr: any) {
+          console.error(`[ApprovalService] ${eventType} notification failed: ${notifErr.message}`);
+        }
+      })();
+      waitUntil(notifPromise);
+    } catch {
+      import('./activity-approval-notification-service').then(
+        ({ dispatchApprovalNotification }) => dispatchApprovalNotification(db, companyId, id, input.task_id, task.project_id, 'approval_requested')
+      ).catch((e: any) => console.error(`[ApprovalService] Approval notification failed: ${e.message}`));
+    }
+  }
+
+  return { success: true, data: approvalRequest };
 }
 
 /**

@@ -219,8 +219,9 @@ class MockD1PreparedStatement {
       return (found ? { id: found.id } : null) as T;
     }
 
-    // SELECT primary owner from project_team_mappings
-    if (this.sql.includes('FROM project_team_mappings') && this.sql.includes('is_primary = 1')) {
+    // SELECT primary owner from project_team_mappings (supports both old is_primary and new primary_owner_id AS patterns)
+    // Must check for SELECT alias pattern to distinguish from canUserApprove check
+    if (this.sql.includes('FROM project_team_mappings') && (this.sql.includes('is_primary = 1') || this.sql.includes('primary_owner_id as user_id')) && !this.sql.includes('backup_owner_id')) {
       const projectId = this.binds[0];
       const compId = this.binds[1];
       const deptId = this.binds[2];
@@ -232,7 +233,8 @@ class MockD1PreparedStatement {
     }
 
     // SELECT department member from project_team_mappings (canUserApprove check 2)
-    if (this.sql.includes('FROM project_team_mappings') && this.sql.includes('user_id = ?') && !this.sql.includes('is_primary')) {
+    // Supports both old pattern (user_id = ?) and new pattern (primary_owner_id = ? OR backup_owner_id = ?)
+    if (this.sql.includes('FROM project_team_mappings') && (this.sql.includes('backup_owner_id') || (this.sql.includes('user_id = ?') && !this.sql.includes('is_primary') && !this.sql.includes('primary_owner_id as')))) {
       const projectId = this.binds[0];
       const compId = this.binds[1];
       const deptId = this.binds[2];
@@ -290,8 +292,8 @@ class MockD1PreparedStatement {
   async all<T>(): Promise<{ results: T[] }> {
     this.db.executedStatements.push({ sql: this.sql, binds: [...this.binds] });
 
-    // SELECT approval history for task
-    if (this.sql.includes('FROM activity_approval_requests') && this.sql.includes('WHERE task_id = ?') && this.sql.includes('ORDER BY requested_at ASC')) {
+    // SELECT approval history for task (supports both aliased and non-aliased queries)
+    if (this.sql.includes('FROM activity_approval_requests') && this.sql.includes('task_id = ?') && this.sql.includes('ORDER BY') && this.sql.includes('requested_at ASC')) {
       const taskId = this.binds[0];
       const compId = this.binds[1];
       const results = this.db.approvalRequests

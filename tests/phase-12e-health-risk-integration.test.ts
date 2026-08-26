@@ -21,6 +21,7 @@ import { readFileSync } from 'fs';
 // ─── Source Code Verification (no duplicate engines) ──────────────────────────
 
 const EXECUTION_SERVICE = readFileSync('src/lib/project-instance/project-execution-service.ts', 'utf-8').replace(/\r\n/g, '\n');
+const HEALTH_MODULE = readFileSync('src/lib/health.ts', 'utf-8').replace(/\r\n/g, '\n');
 const RISK_ENGINE = readFileSync('src/lib/project-instance/risk-engine.ts', 'utf-8').replace(/\r\n/g, '\n');
 const RISK_TYPES = readFileSync('src/lib/project-instance/risk-types.ts', 'utf-8').replace(/\r\n/g, '\n');
 const MILESTONE_RISK_ENGINE = readFileSync('src/lib/project-instance/milestone-risk-engine.ts', 'utf-8').replace(/\r\n/g, '\n');
@@ -71,38 +72,42 @@ describe('Phase 12E — ProjectDetailData Extension', () => {
 
 describe('Phase 12E — calculateHealth Risk Escalation', () => {
   it('accepts optional riskLevel parameter', () => {
-    // The function signature now includes riskLevel?: RiskLevel
-    expect(EXECUTION_SERVICE).toContain('riskLevel?: RiskLevel');
+    // The function signature now includes riskLevel?: string (in shared health module)
+    expect(HEALTH_MODULE).toContain('riskLevel?: string');
   });
 
   it('escalates on_track to at_risk when risk level is high', () => {
     // If risk engine says high and heuristic says on_track → at_risk
-    expect(EXECUTION_SERVICE).toContain("if (health === 'on_track') health = 'at_risk'");
+    expect(HEALTH_MODULE).toContain("if (health === 'on_track') health = 'at_risk'");
   });
 
   it('escalates at_risk to delayed when risk level is critical', () => {
     // If risk engine says critical and heuristic says at_risk → delayed
-    expect(EXECUTION_SERVICE).toContain("if (health === 'at_risk' && riskLevel === 'critical') health = 'delayed'");
+    expect(HEALTH_MODULE).toContain("if (health === 'at_risk' && riskLevel === 'critical') health = 'delayed'");
   });
 
   it('never downgrades health (only escalates)', () => {
     // The escalation logic only triggers for high/critical
-    // It uses `if` not `else` — it doesn't touch 'delayed' or 'completed' states
-    expect(EXECUTION_SERVICE).toContain("riskLevel === 'high' || riskLevel === 'critical'");
+    expect(HEALTH_MODULE).toContain("riskLevel === 'high' || riskLevel === 'critical'");
     // Verify no downgrade logic exists
-    expect(EXECUTION_SERVICE).not.toContain("if (health === 'delayed') health = 'at_risk'");
-    expect(EXECUTION_SERVICE).not.toContain("if (health === 'at_risk') health = 'on_track'");
+    expect(HEALTH_MODULE).not.toContain("if (health === 'delayed') health = 'at_risk'");
+    expect(HEALTH_MODULE).not.toContain("if (health === 'at_risk') health = 'on_track'");
   });
 
   it('preserves existing health logic for completed/on_hold projects', () => {
-    expect(EXECUTION_SERVICE).toContain("if (project.status === 'completed' || project.status === 'archived') return 'completed'");
-    expect(EXECUTION_SERVICE).toContain("if (project.status === 'on_hold') return 'on_hold'");
+    expect(HEALTH_MODULE).toContain("if (status === 'completed' || status === 'archived') return 'completed'");
+    expect(HEALTH_MODULE).toContain("if (status === 'on_hold') return 'on_hold'");
   });
 
   it('preserves existing health thresholds (overdueRatio, onTimePercentage)', () => {
-    expect(EXECUTION_SERVICE).toContain('overdueRatio > 0.2');
-    expect(EXECUTION_SERVICE).toContain('onTimePercentage < 50');
-    expect(EXECUTION_SERVICE).toContain('onTimePercentage < 75');
+    expect(HEALTH_MODULE).toContain('overdueRatio > 0.2');
+    expect(HEALTH_MODULE).toContain('onTimePercentage < 50');
+    expect(HEALTH_MODULE).toContain('onTimePercentage < 75');
+  });
+
+  it('project-execution-service delegates health to shared module', () => {
+    expect(EXECUTION_SERVICE).toContain("from '../health'");
+    expect(EXECUTION_SERVICE).toContain('calculateProjectHealth');
   });
 });
 
@@ -436,10 +441,10 @@ describe('Phase 12E — Frozen Architecture Integrity', () => {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 describe('Phase 12E — calculateHealth() Functional Behavior', () => {
-  // Extract just the calculateHealth function for these structural tests
-  const fnStart = EXECUTION_SERVICE.indexOf('function calculateHealth(');
-  const fnEnd = EXECUTION_SERVICE.indexOf('\n\n// ─── Schedule Variance', fnStart);
-  const healthFn = EXECUTION_SERVICE.slice(fnStart, fnEnd > fnStart ? fnEnd : fnStart + 2000);
+  // Extract just the calculateProjectHealth function from the shared health module
+  const fnStart = HEALTH_MODULE.indexOf('function calculateProjectHealth(');
+  const fnEnd = HEALTH_MODULE.indexOf('\n\n/**\n * Calculate health for a single task', fnStart);
+  const healthFn = HEALTH_MODULE.slice(fnStart, fnEnd > fnStart ? fnEnd : fnStart + 2000);
 
   it('completed projects always return completed regardless of risk', () => {
     // The function returns 'completed' before any risk check

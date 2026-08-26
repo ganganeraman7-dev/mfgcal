@@ -64,6 +64,7 @@ beforeEach(() => {
   for (const f of readdirSync(join(root, 'migrations')).filter(f => f.endsWith('.sql')).sort()) {
     applyTolerant(raw, readFileSync(join(root, 'migrations', f), 'utf8'));
   }
+  raw.exec('PRAGMA foreign_keys = OFF;');
   db = new D1Adapter(raw);
 
   // Seed test data

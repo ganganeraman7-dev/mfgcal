@@ -35,6 +35,7 @@ import type { ProjectRiskSummary } from './risk-types';
 import type { ProjectReadinessSummary } from './milestone-readiness-integration-service';
 import { getProjectRiskSummary as getProjectRiskSummaryInternal } from './risk-engine';
 import { getMilestoneReadinessSummary as getMilestoneReadinessSummaryInternal } from './milestone-readiness-integration-service';
+import { calculateProjectHealth } from '../health';
 
 // ─── Type Definitions ─────────────────────────────────────────────────────────
 
@@ -283,7 +284,7 @@ export async function calculateProjectKpis(
  * If the risk engine reports 'high' or 'critical' risk but the heuristic says 'on_track',
  * the risk engine's assessment takes precedence (escalation only — never downgrades).
  */
-function calculateHealth(
+export function calculateHealth(
   project: Project,
   overdueTasks: number,
   totalTasks: number,
@@ -291,41 +292,15 @@ function calculateHealth(
   onTimePercentage: number,
   riskLevel?: RiskLevel
 ): ProjectHealth {
-  // Completed or on-hold projects have explicit health states
-  if (project.status === 'completed' || project.status === 'archived') return 'completed';
-  if (project.status === 'on_hold') return 'on_hold';
-  if (project.status === 'cancelled') return 'on_hold';
-
-  // No tasks = planning phase
-  if (totalTasks === 0) return 'on_track';
-
-  const overdueRatio = overdueTasks / totalTasks;
-
-  // Heuristic-based health (existing logic preserved)
-  let health: ProjectHealth = 'on_track';
-
-  // Delayed: > 20% tasks overdue OR on-time < 50%
-  if (overdueRatio > 0.2 || onTimePercentage < 50) {
-    health = 'delayed';
-  }
-  // At risk: any overdue tasks OR deadline within 3 days with work remaining OR on-time < 75%
-  else if (overdueTasks > 0) {
-    health = 'at_risk';
-  } else if (daysToDeadline !== null && daysToDeadline <= 3 && project.progress_percentage < 100) {
-    health = 'at_risk';
-  } else if (onTimePercentage < 75) {
-    health = 'at_risk';
-  }
-
-  // Phase 12E: Risk engine escalation (never downgrades, only escalates)
-  // If risk engine says high/critical and heuristic says on_track → escalate to at_risk
-  // If risk engine says high/critical and heuristic says at_risk → escalate to delayed
-  if (riskLevel && (riskLevel === 'high' || riskLevel === 'critical')) {
-    if (health === 'on_track') health = 'at_risk';
-    else if (health === 'at_risk' && riskLevel === 'critical') health = 'delayed';
-  }
-
-  return health;
+  return calculateProjectHealth(
+    project.status,
+    project.progress_percentage,
+    totalTasks,
+    overdueTasks,
+    onTimePercentage,
+    daysToDeadline,
+    riskLevel
+  );
 }
 
 // ─── Schedule Variance ────────────────────────────────────────────────────────

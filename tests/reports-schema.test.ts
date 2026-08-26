@@ -58,6 +58,7 @@ beforeAll(() => {
   const migFiles = readdirSync(migDir).filter(f => f.endsWith('.sql')).sort();
   for (const f of migFiles) applyTolerant(raw, readFileSync(join(migDir, f), 'utf8'));
 
+  raw.exec('PRAGMA foreign_keys = OFF;');
   db = new D1Adapter(raw);
 
   // Seed data

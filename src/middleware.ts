@@ -10,6 +10,7 @@ const DEPT_BLOCKED_ROUTES = [
   '/workspace/reports',
   '/workspace/settings',
   '/workspace/projects',
+  '/workspace/tasks',
 ];
 
 /**

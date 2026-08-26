@@ -169,6 +169,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
     return json({ success: false, error: 'Missing required field: action' }, 400);
   }
 
+  try {
   switch (action) {
     case 'update_status': {
       const errors = validateActivityOperation('status', body);
@@ -300,5 +301,9 @@ export const POST: APIRoute = async ({ locals, request }) => {
 
     default:
       return json({ success: false, error: `Unknown action: ${action}` }, 400);
+  }
+  } catch (err: any) {
+    console.error('[ProjectActivities POST] Unhandled error:', err?.message || err, err?.stack || '');
+    return json({ success: false, error: `[DEBUG] ${err?.message || 'unknown'}` }, 500);
   }
 };

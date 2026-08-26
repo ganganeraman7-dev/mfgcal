@@ -236,13 +236,16 @@ function validateMilestones(milestones: ProjectTemplateMilestone[]): ValidationI
     }
 
     // Duration validation
+    // Duration = 0 is valid: it represents a true milestone (zero-duration marker event).
+    // The scheduling engine and project instance generator both handle duration=0 correctly
+    // (is_milestone = 1 in project_tasks). Only negative durations are invalid.
     if (milestone.estimated_duration_days !== null && milestone.estimated_duration_days !== undefined) {
-      if (milestone.estimated_duration_days < 1) {
+      if (milestone.estimated_duration_days < 0) {
         items.push({
           level: 'error',
           category: 'milestones',
           field: 'estimated_duration_days',
-          message: `Milestone "${milestone.milestone_code}" has an invalid duration (${milestone.estimated_duration_days}). Duration must be at least 1 day.`,
+          message: `Milestone "${milestone.milestone_code}" has an invalid duration (${milestone.estimated_duration_days}). Duration must be at least 0 days.`,
           code: 'milestones.invalid_duration',
         });
       }

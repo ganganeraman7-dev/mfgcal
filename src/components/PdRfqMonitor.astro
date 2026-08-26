@@ -47,8 +47,31 @@ const PD_STATUS_SQL = "('reviewing','parallel_review','consolidation')";
 // pd : all | reviewing | parallel_review | consolidation | clarifications
 // due: today | overdue | week
 // q  : free-text search
-const pdFilter = Astro.url.searchParams.get('pd') || 'all';
-const dueFilter = Astro.url.searchParams.get('due') || '';
+// Also recognize status= and status_in= params for backward compatibility
+// (e.g. dashboard KPI links may use ?pd=reviewing or legacy ?status=reviewing)
+let pdFilter = Astro.url.searchParams.get('pd') || '';
+if (!pdFilter) {
+  // Map status/status_in to pd filter for backward compat
+  const statusParam = Astro.url.searchParams.get('status') || '';
+  const statusInParam = Astro.url.searchParams.get('status_in') || '';
+  if (statusParam === 'reviewing') pdFilter = 'reviewing';
+  else if (statusParam === 'parallel_review') pdFilter = 'parallel_review';
+  else if (statusParam === 'consolidation') pdFilter = 'consolidation';
+  else if (statusInParam) {
+    const statuses = statusInParam.split(',').map(s => s.trim());
+    // If status_in contains all PD statuses, show all
+    if (statuses.includes('reviewing') && statuses.includes('parallel_review') && statuses.includes('consolidation')) {
+      pdFilter = 'all';
+    } else if (statuses.length === 1 && ['reviewing', 'parallel_review', 'consolidation'].includes(statuses[0])) {
+      pdFilter = statuses[0];
+    } else {
+      pdFilter = 'all';
+    }
+  } else {
+    pdFilter = 'all';
+  }
+}
+const dueFilter = Astro.url.searchParams.get('due') || (Astro.url.searchParams.get('due_date') === 'overdue' ? 'overdue' : Astro.url.searchParams.get('due_date') === 'due_today' ? 'today' : '');
 const search = (Astro.url.searchParams.get('q') || '').trim();
 
 // ---- KPIs ----------------------------------------------------------------

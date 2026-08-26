@@ -136,22 +136,40 @@ export const GET: APIRoute = async ({ locals, url }) => {
           }
         })(),
 
-        // Query 4 — Documents
+        // Query 4 — Documents (activity-level + project-level for evidence linking)
         (async () => {
           try {
-            const rows = await db
-              .prepare(
-                `SELECT id, file_name, file_size, mime_type, category, uploaded_by, created_at
-                 FROM documents
-                 WHERE activity_id = ? AND company_id = ?
-                 ORDER BY created_at DESC
-                 LIMIT 50`
-              )
-              .bind(taskId, companyId)
-              .all();
-            return { success: true, data: rows.results || [] };
+            const [activityDocs, projectDocs] = await Promise.all([
+              db
+                .prepare(
+                  `SELECT id, file_name, file_size, mime_type, category, uploaded_by, created_at
+                   FROM documents
+                   WHERE activity_id = ? AND company_id = ?
+                   ORDER BY created_at DESC
+                   LIMIT 50`
+                )
+                .bind(taskId, companyId)
+                .all(),
+              db
+                .prepare(
+                  `SELECT id, file_name, file_size, mime_type, category, uploaded_by, created_at
+                   FROM documents
+                   WHERE project_id = ? AND company_id = ?
+                   ORDER BY created_at DESC
+                   LIMIT 100`
+                )
+                .bind((activity as any).project_id, companyId)
+                .all(),
+            ]);
+            return {
+              success: true,
+              data: {
+                activity_documents: activityDocs.results || [],
+                project_documents: projectDocs.results || [],
+              },
+            };
           } catch {
-            return { success: true, data: [] };
+            return { success: true, data: { activity_documents: [], project_documents: [] } };
           }
         })(),
 
@@ -245,11 +263,14 @@ export const GET: APIRoute = async ({ locals, url }) => {
 
     const isAdmin = (user as any).access_type === 'admin';
     const isProjectOwner = (activity as any).project_owner === user.id;
+    const isConfiguredApprover =
+      currentRequest && currentRequest.approver_user_id === user.id;
     const isApprovalDepartmentMatch =
+      !isConfiguredApprover &&
       (activity as any).approval_department_id &&
       (activity as any).approval_department_id === (user as any).department_id;
 
-    const canApprove = isAdmin || isProjectOwner || isApprovalDepartmentMatch;
+    const canApprove = isAdmin || isConfiguredApprover || isApprovalDepartmentMatch;
 
     // ─── Compute Permissions & Allowed Transitions ────────────────────────────
 
@@ -332,6 +353,7 @@ export const GET: APIRoute = async ({ locals, url }) => {
     // ─── Build Response ───────────────────────────────────────────────────────
 
     const dependencies = dependenciesResult.data as { predecessors: any[]; successors: any[] };
+    const documentsData = documentsResult.data as { activity_documents: any[]; project_documents: any[] };
 
     return json({
       success: true,
@@ -356,7 +378,8 @@ export const GET: APIRoute = async ({ locals, url }) => {
           history: approvalHistory,
           can_approve: canApprove,
         },
-        documents: documentsResult.data,
+        documents: documentsData.activity_documents,
+        project_documents: documentsData.project_documents,
         timeline: timelineResult.data,
         dependencies: {
           predecessors: dependencies.predecessors,

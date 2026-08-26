@@ -435,12 +435,12 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
             <div class="grid sm:grid-cols-2 gap-4">
               <div>
                 <label class="block text-sm font-medium mb-1">Template Code *</label>
-                <input type="text" name="template_code" required maxlength="50" placeholder="e.g. PROG-TOOL-DEV" class={inputClass} />
+                <input type="text" name="template_code" id="create-template-code" required maxlength="50" placeholder="Auto-generated from name" readonly class={inputClass + ' bg-surface-alt cursor-not-allowed'} />
                 <p class="text-xs text-text-muted mt-1">Unique identifier. Alphanumeric, hyphens, underscores.</p>
               </div>
               <div>
                 <label class="block text-sm font-medium mb-1">Template Name *</label>
-                <input type="text" name="template_name" required maxlength="200" placeholder="e.g. Progressive Tool Development" class={inputClass} />
+                <input type="text" name="template_name" id="create-template-name" required maxlength="200" placeholder="e.g. Progressive Tool Development" class={inputClass} />
               </div>
             </div>
 
@@ -489,3 +489,21 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
     </div>
   </div>
 </WorkspaceLayout>
+
+<script>
+  // Auto-generate Template Code from Template Name (code field is readonly)
+  const nameInput = document.getElementById('create-template-name') as HTMLInputElement;
+  const codeInput = document.getElementById('create-template-code') as HTMLInputElement;
+
+  if (nameInput && codeInput) {
+    nameInput.addEventListener('input', () => {
+      const code = nameInput.value
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .replace(/-{2,}/g, '-')
+        .slice(0, 50);
+      codeInput.value = code;
+    });
+  }
+</script>

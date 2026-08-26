@@ -125,6 +125,7 @@ export interface ProjectTemplateMilestone {
   // Phase 9.1: Approval & Evidence config (frozen at template level)
   requires_approval: number; // 0 or 1
   approval_department_id: string | null;
+  approval_user_id: string | null;
   evidence_config: string | null; // JSON string — parsed by activity-evidence-service
   created_by: string;
   updated_by: string;
@@ -151,6 +152,7 @@ export interface CreateMilestoneInput {
   // Phase 9.4: Approval & Evidence configuration
   requires_approval?: boolean;
   approval_department_id?: string | null;
+  approval_user_id?: string | null;
   evidence_config?: string | null; // JSON string: { version: 1, requirements: [...] }
 }
 
@@ -173,6 +175,7 @@ export interface UpdateMilestoneInput {
   // Phase 9.4: Approval & Evidence configuration
   requires_approval?: boolean;
   approval_department_id?: string | null;
+  approval_user_id?: string | null;
   evidence_config?: string | null; // JSON string: { version: 1, requirements: [...] }
 }
 

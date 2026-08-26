@@ -10,6 +10,7 @@ import { WorkQueueEngine } from '../lib/work-queue/work-queue-engine';
 import { rfqProvider } from '../lib/work-queue/providers/rfq-provider';
 import { projectProvider } from '../lib/work-queue/providers/project-provider';
 import { resolveAccessType } from '../lib/rbac';
+import { getAuthorizedRfqScope } from '../lib/rfq-scope';
 
 interface Props { user: any; db: any; templateSteps?: TemplateStep[]; }
 const { user, db, templateSteps: parentSteps } = Astro.props;
@@ -30,22 +31,25 @@ function daysLeft(dueDate: string | null): number | null {
   return Math.ceil((due.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
 }
 
-// KPIs — all independent COUNT queries, run in parallel
-const [assigned, inPrep, parallelReview, consolidation, dueToday, overdue, completedToday] = await Promise.all([
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('reviewing','parallel_review','consolidation')`).bind(companyId).first(),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status='reviewing'`).bind(companyId).first(),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status='parallel_review'`).bind(companyId).first(),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status='consolidation'`).bind(companyId).first(),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('reviewing','parallel_review','consolidation') AND quote_submission_due_date=?`).bind(companyId, today).first(),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('reviewing','parallel_review','consolidation') AND quote_submission_due_date<?`).bind(companyId, today).first(),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND DATE(updated_at)=? AND status NOT IN ('reviewing','parallel_review','consolidation')`).bind(companyId, today).first(),
+// --- Canonical RFQ Authorization Scope ---
+// PD has view_all, so this returns all company RFQs (same behavior as before).
+// If PD ever loses view_all, the scope automatically restricts correctly.
+const rfqScope = getAuthorizedRfqScope(user);
+
+// KPIs — all use the canonical authorized scope
+const [assigned, inPrep, parallelReview, consolidation, dueToday, overdue, dueThisWeekKpi, completedYear] = await Promise.all([
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND r.status IN ('reviewing','parallel_review','consolidation')`).bind(...rfqScope.params).first().catch(()=>({c:0})),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND r.status='reviewing'`).bind(...rfqScope.params).first().catch(()=>({c:0})),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND r.status='parallel_review'`).bind(...rfqScope.params).first().catch(()=>({c:0})),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND r.status='consolidation'`).bind(...rfqScope.params).first().catch(()=>({c:0})),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND r.status IN ('reviewing','parallel_review','consolidation') AND r.quote_submission_due_date=?`).bind(...rfqScope.params, today).first().catch(()=>({c:0})),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND r.status IN ('reviewing','parallel_review','consolidation') AND r.quote_submission_due_date<?`).bind(...rfqScope.params, today).first().catch(()=>({c:0})),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND r.status IN ('reviewing','parallel_review','consolidation') AND r.quote_submission_due_date>? AND r.quote_submission_due_date<=DATE(?,'+7 days')`).bind(...rfqScope.params, today, today).first().catch(()=>({c:0})),
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs r WHERE ${rfqScope.whereClause} AND r.status NOT IN ('reviewing','parallel_review','consolidation','new','rfq_received') AND strftime('%Y', r.updated_at) = ? AND r.id IN (SELECT DISTINCT rfq_id FROM rfq_department_tasks WHERE company_id = ?)`).bind(...rfqScope.params, today.slice(0, 4), user.company_id).first().catch(()=>({c:0})),
 ]);
 
 // Department Review Status (uses pre-fetched template steps — zero additional template queries)
 const parallelDeptKpis = await getParallelDeptKpis(db, companyId, templateSteps);
-
-// Upcoming Deadlines
-const dueThisWeek = await db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE company_id=? AND status IN ('reviewing','parallel_review','consolidation') AND quote_submission_due_date>? AND quote_submission_due_date<=DATE(?,'+7 days')`).bind(companyId, today, today).first();
 
 // Recent Activity
 const activities = await db.prepare(`SELECT * FROM activity WHERE user_id=? ORDER BY created_at DESC LIMIT 15`).bind(user.id).all().catch(() => ({ results: [] }));
@@ -54,13 +58,14 @@ const activities = await db.prepare(`SELECT * FROM activity WHERE user_id=? ORDE
 const personalNotifs = await db.prepare("SELECT id, type, title, message, link, created_at FROM notifications WHERE user_id=? AND is_read=0 ORDER BY created_at DESC LIMIT 10").bind(user.id).all().catch(()=>({results:[]}));
 
 const kpis = [
-  { label: 'My Assigned RFQs', value: assigned?.c ?? 0, href: '/workspace/rfqs/?status_in=reviewing,parallel_review,consolidation', color: 'text-primary' },
-  { label: 'In Preparation', value: inPrep?.c ?? 0, href: '/workspace/rfqs/?status=reviewing', color: 'text-primary' },
-  { label: 'Parallel Review', value: parallelReview?.c ?? 0, href: '/workspace/rfqs/?status=parallel_review', color: 'text-primary' },
-  { label: 'Consolidation', value: consolidation?.c ?? 0, href: '/workspace/rfqs/?status=consolidation', color: 'text-primary' },
-  { label: 'Due Today', value: dueToday?.c ?? 0, href: '/workspace/rfqs/?status_in=reviewing,parallel_review,consolidation&due_date=due_today', color: 'text-warning' },
-  { label: 'Overdue', value: overdue?.c ?? 0, href: '/workspace/rfqs/?status_in=reviewing,parallel_review,consolidation&due_date=overdue', color: 'text-danger' },
-  { label: 'Completed Today', value: completedToday?.c ?? 0, href: '/workspace/rfqs/?status_in=reviewing,parallel_review,consolidation', color: 'text-success' },
+  { label: 'My Assigned RFQs', value: assigned?.c ?? 0, href: '/workspace/rfqs/?pd=all', color: 'text-primary' },
+  { label: 'In Preparation', value: inPrep?.c ?? 0, href: '/workspace/rfqs/?pd=reviewing', color: 'text-primary' },
+  { label: 'Parallel Review', value: parallelReview?.c ?? 0, href: '/workspace/rfqs/?pd=parallel_review', color: 'text-primary' },
+  { label: 'Consolidation', value: consolidation?.c ?? 0, href: '/workspace/rfqs/?pd=consolidation', color: 'text-primary' },
+  { label: 'Due Today', value: dueToday?.c ?? 0, href: '/workspace/rfqs/?pd=all&due=today', color: 'text-warning' },
+  { label: 'Overdue', value: overdue?.c ?? 0, href: '/workspace/rfqs/?pd=all&due=overdue', color: 'text-danger' },
+  { label: 'Due This Week', value: dueThisWeekKpi?.c ?? 0, href: '/workspace/rfqs/?pd=all&due=week', color: 'text-warning' },
+  { label: `Completed (${today.slice(0, 4)})`, value: completedYear?.c ?? 0, href: '', color: 'text-success' },
 ];
 
 const quickActions = [
@@ -90,11 +95,16 @@ try {
 <div class="space-y-6">
   <!-- Section 1: KPIs -->
   <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-    {kpis.map(kpi => (
+    {kpis.map(kpi => kpi.href ? (
       <a href={kpi.href} class="bg-surface-card border border-border rounded-lg p-4 hover:border-primary/50 hover:bg-surface-elevated transition-colors block">
         <p class="text-text-muted text-sm">{kpi.label}</p>
         <p class={`text-2xl font-bold ${kpi.color}`}>{kpi.value}</p>
       </a>
+    ) : (
+      <div class="bg-surface-card border border-border rounded-lg p-4">
+        <p class="text-text-muted text-sm">{kpi.label}</p>
+        <p class={`text-2xl font-bold ${kpi.color}`}>{kpi.value}</p>
+      </div>
     ))}
   </div>
 
@@ -125,7 +135,7 @@ try {
           <span class="text-warning">Due Today</span><span class="font-medium text-warning">{dueToday?.c ?? 0}</span>
         </a>
         <a href="/workspace/rfqs/?status_in=reviewing,parallel_review,consolidation&due_date=due_this_week" class="flex justify-between hover:bg-surface-elevated transition-colors rounded p-1">
-          <span class="text-text-muted">Due This Week</span><span class="font-medium">{dueThisWeek?.c ?? 0}</span>
+          <span class="text-text-muted">Due This Week</span><span class="font-medium">{dueThisWeekKpi?.c ?? 0}</span>
         </a>
       </div>
     </div>

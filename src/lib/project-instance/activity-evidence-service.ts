@@ -313,12 +313,14 @@ export async function validateEvidenceCompletion(
  *   - The requirement must exist
  *   - The document must exist and belong to the same activity (or project)
  *   - The document's category must match the requirement's document_category
+ *     (skipped when skipCategoryCheck=true, i.e. user explicitly chose this document)
  */
 export async function satisfyEvidenceRequirement(
   db: D1Database,
   companyId: string,
   requirementId: string,
-  documentId: string
+  documentId: string,
+  options?: { skipCategoryCheck?: boolean }
 ): Promise<ServiceResult<void>> {
   // Verify requirement exists
   const requirement = await db.prepare(`
@@ -340,8 +342,8 @@ export async function satisfyEvidenceRequirement(
     return { success: false, error: 'Document not found' };
   }
 
-  // Verify category match
-  if (document.category !== requirement.document_category) {
+  // Verify category match (skipped for explicit manual linking)
+  if (!options?.skipCategoryCheck && document.category !== requirement.document_category) {
     return { success: false, error: `Document category '${document.category}' does not match requirement category '${requirement.document_category}'` };
   }
 

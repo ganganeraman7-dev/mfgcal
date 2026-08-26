@@ -189,7 +189,7 @@ async function processReminders(db: D1Database, env: Env): Promise<number> {
            dt.workflow_step_id,
            u.email, u.name,
            r.internal_rfq_number, r.status as rfq_status,
-           c.customer_name, d.department_name
+           c.company_name as customer_name, d.department_name
     FROM rfq_department_tasks dt
     JOIN users u ON dt.assigned_to = u.id
     JOIN rfqs r ON dt.rfq_id = r.id
@@ -287,7 +287,7 @@ async function processEscalations(db: D1Database, env: Env): Promise<number> {
            u.email as user_email, u.name as user_name,
            r.internal_rfq_number, r.status as rfq_status,
            d.department_code, d.department_name, d.manager_id,
-           c.customer_name
+           c.company_name as customer_name
     FROM rfq_department_tasks dt
     JOIN users u ON dt.assigned_to = u.id
     JOIN rfqs r ON dt.rfq_id = r.id
@@ -439,7 +439,7 @@ async function processEscalations(db: D1Database, env: Env): Promise<number> {
 async function processRfqOverdue(db: D1Database, env: Env): Promise<void> {
   const overdueRfqs = await db.prepare(`
     SELECT r.id, r.company_id, r.internal_rfq_number, r.rfq_owner_id, r.quote_due_date,
-           u.email, u.name, c.customer_name
+           u.email, u.name, c.company_name as customer_name
     FROM rfqs r JOIN users u ON r.rfq_owner_id = u.id LEFT JOIN customers c ON r.customer_id = c.id
     WHERE r.quote_due_date = date('now','+5 hours','+30 minutes', '-1 day')
     AND r.status NOT IN ('won','lost','cancelled','quote_submitted')

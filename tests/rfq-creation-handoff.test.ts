@@ -59,6 +59,7 @@ beforeEach(() => {
   for (const f of readdirSync(join(root, 'migrations')).filter(f => f.endsWith('.sql')).sort()) {
     applyTolerant(raw, readFileSync(join(root, 'migrations', f), 'utf8'));
   }
+  raw.exec('PRAGMA foreign_keys = OFF;');
   db = new D1Adapter(raw);
 
   raw.exec(`INSERT INTO users (id,email,password_hash,name,department,status,company_id,created_at) VALUES

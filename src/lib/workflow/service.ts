@@ -66,7 +66,7 @@ export async function transitionRfqStatus(
   await db.batch(stmts);
 
   // --- DISPATCH NOTIFICATIONS (fire-and-forget, don't block transition) ---
-  const customer = await db.prepare(`SELECT customer_name FROM customers WHERE id = ?`).bind(rfq.customer_id).first<{ customer_name: string }>();
+  const customer = await db.prepare(`SELECT company_name as customer_name FROM customers WHERE id = ?`).bind(rfq.customer_id).first<{ customer_name: string }>();
   const baseVars = {
     rfq_number: rfq.internal_rfq_number,
     customer_name: customer?.customer_name || '',
@@ -303,7 +303,7 @@ export async function transitionTaskStatus(
   const task = await db.prepare(
     `SELECT dt.id, dt.rfq_id, dt.status, dt.assigned_by, dt.assigned_to, dt.department_id,
             d.department_name, d.department_code,
-            r.internal_rfq_number, c.customer_name
+            r.internal_rfq_number, c.company_name as customer_name
      FROM rfq_department_tasks dt
      JOIN departments d ON dt.department_id = d.id
      JOIN rfqs r ON dt.rfq_id = r.id
@@ -455,7 +455,7 @@ export async function createRevision(
       `SELECT department_code FROM departments WHERE id IN (${data.affected_department_ids.map(() => '?').join(',')}) AND company_id = ?`
     ).bind(...data.affected_department_ids, companyId).all<{ department_code: string }>();
 
-    const customer = await db.prepare(`SELECT customer_name FROM customers WHERE id = ?`).bind(rfq.customer_id).first<{ customer_name: string }>();
+    const customer = await db.prepare(`SELECT company_name as customer_name FROM customers WHERE id = ?`).bind(rfq.customer_id).first<{ customer_name: string }>();
     await notifyRevisionCreated(db, env, companyId, rfqId, (deptCodes.results || []).map(d => d.department_code), {
       rfq_number: rfq.internal_rfq_number,
       customer_name: customer?.customer_name || '',

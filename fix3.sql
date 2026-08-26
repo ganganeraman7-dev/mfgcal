@@ -1,0 +1,6 @@
+PRAGMA foreign_keys = OFF;
+ALTER TABLE documents RENAME TO _docs_old;
+CREATE TABLE documents (id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE, rfq_id TEXT REFERENCES rfqs(id) ON DELETE SET NULL, revision_id TEXT REFERENCES rfq_revisions(id) ON DELETE SET NULL, department_id TEXT REFERENCES departments(id) ON DELETE SET NULL, category TEXT NOT NULL, file_name TEXT NOT NULL, original_name TEXT NOT NULL, file_extension TEXT NOT NULL, mime_type TEXT NOT NULL, file_size INTEGER NOT NULL, checksum TEXT NOT NULL, storage_path TEXT NOT NULL, current_version INTEGER NOT NULL DEFAULT 1, approval_status TEXT NOT NULL DEFAULT 'none', is_locked INTEGER NOT NULL DEFAULT 0, uploaded_by TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')), source_type TEXT NOT NULL DEFAULT 'customer', child_part_id TEXT, document_name TEXT, remarks TEXT, project_id TEXT REFERENCES projects(id) ON DELETE SET NULL, activity_id TEXT REFERENCES project_tasks(id) ON DELETE SET NULL);
+INSERT INTO documents SELECT * FROM _docs_old;
+DROP TABLE _docs_old;
+PRAGMA foreign_keys = ON;

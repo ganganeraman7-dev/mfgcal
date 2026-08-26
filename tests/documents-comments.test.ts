@@ -134,7 +134,7 @@ describe('Document Engine — Types & Categories', () => {
   });
 
   it('FILE_CATEGORIES has expected count', () => {
-    expect(FILE_CATEGORIES.length).toBe(18);
+    expect(FILE_CATEGORIES.length).toBe(19);
   });
 
   it('FILE_CATEGORIES contains no duplicates', () => {

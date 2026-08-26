@@ -252,12 +252,30 @@ class MockD1Database {
       for (const rows2 of Object.values(grouped)) {
         // Sort by requested_at DESC
         rows2.sort((a, b) => (b.requested_at || '').localeCompare(a.requested_at || ''));
-        rows2.forEach((r, i) => result.push({ ...r, rn: i + 1 }));
+        rows2.forEach((r, i) => result.push({ ...this.applyAliases(sql, r), rn: i + 1 }));
       }
       return result;
     }
 
-    return filtered;
+    return filtered.map(row => this.applyAliases(sql, row));
+  }
+
+  private applyAliases(sql: string, row: MockRow): MockRow {
+    // Handle "column AS alias" patterns in SELECT clause
+    const selectMatch = sql.match(/SELECT\s+(.+?)\s+FROM/is);
+    if (!selectMatch) return row;
+    const selectClause = selectMatch[1];
+    const aliasMatches = [...selectClause.matchAll(/(\w+(?:\.\w+)?)\s+as\s+(\w+)/gi)];
+    if (aliasMatches.length === 0) return row;
+    const result = { ...row };
+    for (const m of aliasMatches) {
+      const srcCol = m[1].includes('.') ? m[1].split('.')[1] : m[1];
+      const alias = m[2];
+      if (result[srcCol] !== undefined && result[alias] === undefined) {
+        result[alias] = result[srcCol];
+      }
+    }
+    return result;
   }
 
   private matchesSelectWhere(sql: string, binds: any[], row: MockRow): boolean {
@@ -267,7 +285,7 @@ class MockD1Database {
     const whereClause = whereMatch[1];
     let bindIdx = 0;
 
-    // Simple equality checks
+    // Simple equality checks with bind params
     const eqMatches = [...whereClause.matchAll(/(\w+(?:\.\w+)?)\s*=\s*\?/g)];
     for (const m of eqMatches) {
       const col = m[1].includes('.') ? m[1].split('.')[1] : m[1];
@@ -275,6 +293,22 @@ class MockD1Database {
         if (String(row[col]) !== String(binds[bindIdx])) return false;
       }
       bindIdx++;
+    }
+
+    // Literal string equality checks (e.g., status = 'pending', access_type = 'admin')
+    const literalStrMatches = [...whereClause.matchAll(/(\w+(?:\.\w+)?)\s*=\s*'([^']+)'/g)];
+    for (const m of literalStrMatches) {
+      const col = m[1].includes('.') ? m[1].split('.')[1] : m[1];
+      const literalVal = m[2];
+      if (row[col] !== undefined && String(row[col]) !== literalVal) return false;
+    }
+
+    // Literal integer equality checks (e.g., requires_approval = 1)
+    const literalIntMatches = [...whereClause.matchAll(/(\w+(?:\.\w+)?)\s*=\s*(\d+)(?!\w)/g)];
+    for (const m of literalIntMatches) {
+      const col = m[1].includes('.') ? m[1].split('.')[1] : m[1];
+      const literalVal = Number(m[2]);
+      if (row[col] !== undefined && Number(row[col]) !== literalVal) return false;
     }
 
     // IN clause
@@ -337,7 +371,7 @@ function seedTestData() {
   db.addRow('activity_approval_requests', { id: 'apr-001', company_id: COMPANY_ID, project_id: PROJECT_ID, task_id: TASK_WITH_APPROVAL, requested_by: USER_ASSIGNEE, approver_user_id: USER_APPROVER, approver_department_id: DEPT_QUALITY, status: 'pending', requested_at: '2026-08-07 10:00:00', decided_at: null, decision_remarks: null, created_at: '2026-08-07 10:00:00', updated_at: '2026-08-07 10:00:00' });
 
   // Team mappings (for canUserApprove)
-  db.addRow('project_team_mappings', { id: 'ptm-001', company_id: COMPANY_ID, project_id: PROJECT_ID, department_id: DEPT_QUALITY, user_id: USER_APPROVER, is_primary: 1 });
+  db.addRow('project_team_mappings', { id: 'ptm-001', company_id: COMPANY_ID, project_id: PROJECT_ID, department_id: DEPT_QUALITY, primary_owner_id: USER_APPROVER, backup_owner_id: null });
 
   // Admin user (canonical users table)
   db.addRow('users', { id: ADMIN_USER, company_id: COMPANY_ID, name: 'Admin User', access_type: 'admin' });

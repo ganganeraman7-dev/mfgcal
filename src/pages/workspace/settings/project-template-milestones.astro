@@ -46,6 +46,12 @@ const departmentsResult = await db.prepare(
 ).bind(companyId).all<{ id: string; department_name: string }>();
 const departments = departmentsResult.results || [];
 
+// Load team members for approval person dropdown
+const teamMembersResult = await db.prepare(
+  `SELECT id, name, email, department_id FROM users WHERE company_id = ? AND status = 'active' ORDER BY name ASC`
+).bind(companyId).all<{ id: string; name: string; email: string; department_id: string | null }>();
+const teamMembers = teamMembersResult.results || [];
+
 // Template ID from query string
 const templateId = Astro.url.searchParams.get('template_id') || '';
 if (!templateId) return Astro.redirect('/workspace/settings/project-templates/');
@@ -68,6 +74,7 @@ if (Astro.request.method === 'POST') {
     const escalationStr = form.get('escalation_after_due_days')?.toString();
     const requiresApproval = form.get('requires_approval') === '1';
     const approvalDeptId = form.get('approval_department_id')?.toString() || null;
+    const approvalUserId = form.get('approval_user_id')?.toString() || null;
     const evidenceConfigRaw = form.get('evidence_config')?.toString() || null;
     const result = await createMilestone(db, companyId, templateId, {
       milestone_code: form.get('milestone_code')?.toString().trim() || '',
@@ -85,6 +92,7 @@ if (Astro.request.method === 'POST') {
       escalation_after_due_days: escalationStr ? parseInt(escalationStr) : null,
       requires_approval: requiresApproval,
       approval_department_id: requiresApproval ? approvalDeptId : null,
+      approval_user_id: requiresApproval ? approvalUserId : null,
       evidence_config: evidenceConfigRaw || null,
     }, user.id, user.email, ip);
 
@@ -138,6 +146,10 @@ if (Astro.request.method === 'POST') {
       const approvalDeptId = form.get('approval_department_id');
       if (approvalDeptId !== null) {
         input.approval_department_id = input.requires_approval ? (approvalDeptId?.toString() || null) : null;
+      }
+      const approvalUserId = form.get('approval_user_id');
+      if (approvalUserId !== null) {
+        input.approval_user_id = input.requires_approval ? (approvalUserId?.toString() || null) : null;
       }
       const evidenceConfigVal = form.get('evidence_config');
       if (evidenceConfigVal !== null) {
@@ -569,32 +581,66 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
           <!-- Phase 9.4: Approval Configuration -->
           <div class="border-t border-border pt-4 mt-4">
             <h3 class="text-sm font-semibold mb-3 text-text">Approval</h3>
-            <label class="flex items-center gap-2 cursor-pointer">
-              <input type="hidden" name="requires_approval" value="0" />
-              <input type="checkbox" name="requires_approval" value="1" checked={editMilestone.requires_approval === 1} class="rounded border-border text-primary focus:ring-primary edit-requires-approval-checkbox" />
-              <span class="text-sm">Requires Approval</span>
-            </label>
-            <div class="mt-3 edit-approval-dept-row" style={editMilestone.requires_approval === 1 ? '' : 'display:none'}>
+            <div class="mb-3">
+              <span class="block text-sm font-medium mb-2">Approval Required?</span>
+              <div class="flex items-center gap-6">
+                <label class="flex items-center gap-2 cursor-pointer">
+                  <input type="radio" name="requires_approval" value="0" checked={editMilestone.requires_approval !== 1} class="text-primary focus:ring-primary edit-requires-approval-radio" />
+                  <span class="text-sm">No</span>
+                </label>
+                <label class="flex items-center gap-2 cursor-pointer">
+                  <input type="radio" name="requires_approval" value="1" checked={editMilestone.requires_approval === 1} class="text-primary focus:ring-primary edit-requires-approval-radio" />
+                  <span class="text-sm">Yes</span>
+                </label>
+              </div>
+            </div>
+            <div class="edit-approval-dept-row" style={editMilestone.requires_approval === 1 ? '' : 'display:none'}>
               <label class="block text-sm font-medium mb-1">Approval Department *</label>
-              <select name="approval_department_id" class={inputClass}>
+              <select name="approval_department_id" class={inputClass + ' edit-approval-dept-select'}>
                 <option value="">— Select Approval Department —</option>
                 {departments.map(d => (
                   <option value={d.id} selected={editMilestone.approval_department_id === d.id}>{d.department_name}</option>
                 ))}
               </select>
               <p class="text-xs text-text-muted mt-1">Which department approves completed work for this activity</p>
+
+              <div class="mt-3">
+                <label class="block text-sm font-medium mb-1">Approval Person</label>
+                <select name="approval_user_id" class={inputClass + ' edit-approval-user-select'}>
+                  <option value="">— Department Primary Owner (default) —</option>
+                  {teamMembers.filter(m => !editMilestone.approval_department_id || m.department_id === editMilestone.approval_department_id).map(m => (
+                    <option value={m.id} selected={editMilestone.approval_user_id === m.id} data-dept={m.department_id || ''}>{m.name} ({m.email})</option>
+                  ))}
+                </select>
+                <p class="text-xs text-text-muted mt-1">Specific person who approves. If blank, uses department owner.</p>
+              </div>
             </div>
           </div>
 
           <!-- Phase 9.4: Evidence Requirements Configuration -->
           <div class="border-t border-border pt-4 mt-4">
-            <h3 class="text-sm font-semibold mb-3 text-text">Evidence Requirements</h3>
-            <p class="text-xs text-text-muted mb-3">Define documents that must be uploaded before this activity can be submitted.</p>
-            <input type="hidden" name="evidence_config" id="edit-evidence-config-input" value={editMilestone.evidence_config || ''} />
-            <div id="edit-evidence-list" class="space-y-2 mb-3">
-              <!-- Evidence rows injected by JS -->
+            <h3 class="text-sm font-semibold mb-3 text-text">Evidence</h3>
+            <div class="mb-3">
+              <span class="block text-sm font-medium mb-2">Evidence Required?</span>
+              <div class="flex items-center gap-6">
+                <label class="flex items-center gap-2 cursor-pointer">
+                  <input type="radio" name="evidence_required" value="0" checked={!editMilestone.evidence_config} class="text-primary focus:ring-primary edit-evidence-required-radio" />
+                  <span class="text-sm">No</span>
+                </label>
+                <label class="flex items-center gap-2 cursor-pointer">
+                  <input type="radio" name="evidence_required" value="1" checked={!!editMilestone.evidence_config} class="text-primary focus:ring-primary edit-evidence-required-radio" />
+                  <span class="text-sm">Yes</span>
+                </label>
+              </div>
             </div>
-            <button type="button" id="edit-add-evidence-btn" class="px-3 py-1.5 text-xs border border-primary/30 text-primary rounded hover:bg-primary/10 transition-colors">+ Add Evidence Requirement</button>
+            <div class="edit-evidence-detail-row" style={editMilestone.evidence_config ? '' : 'display:none'}>
+              <p class="text-xs text-text-muted mb-3">Define documents that must be uploaded before this activity can be submitted.</p>
+              <input type="hidden" name="evidence_config" id="edit-evidence-config-input" value={editMilestone.evidence_config || ''} />
+              <div id="edit-evidence-list" class="space-y-2 mb-3">
+                <!-- Evidence rows injected by JS -->
+              </div>
+              <button type="button" id="edit-add-evidence-btn" class="px-3 py-1.5 text-xs border border-primary/30 text-primary rounded hover:bg-primary/10 transition-colors">+ Add Evidence Requirement</button>
+            </div>
           </div>
 
           <div class="flex gap-3">
@@ -635,12 +681,12 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
             <div class="grid sm:grid-cols-2 gap-4">
               <div>
                 <label class="block text-sm font-medium mb-1">Milestone Code *</label>
-                <input type="text" name="milestone_code" required maxlength="50" placeholder="e.g. DESIGN-REVIEW" class={inputClass} />
+                <input type="text" name="milestone_code" id="create-milestone-code" required maxlength="50" placeholder="Auto-generated from name" readonly class={inputClass + ' bg-surface-alt cursor-not-allowed'} />
                 <p class="text-xs text-text-muted mt-1">Unique within this template. Letters, numbers, hyphens.</p>
               </div>
               <div>
                 <label class="block text-sm font-medium mb-1">Milestone Name *</label>
-                <input type="text" name="milestone_name" required maxlength="200" placeholder="e.g. Design Review" class={inputClass} />
+                <input type="text" name="milestone_name" id="create-milestone-name" required maxlength="200" placeholder="e.g. Design Review" class={inputClass} />
               </div>
             </div>
 
@@ -716,32 +762,63 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
             <!-- Phase 9.4: Approval Configuration -->
             <div class="border-t border-border pt-4 mt-4">
               <h3 class="text-sm font-semibold mb-3 text-text">Approval</h3>
-              <label class="flex items-center gap-2 cursor-pointer">
-                <input type="hidden" name="requires_approval" value="0" />
-                <input type="checkbox" name="requires_approval" value="1" class="rounded border-border text-primary focus:ring-primary create-requires-approval-checkbox" />
-                <span class="text-sm">Requires Approval</span>
-              </label>
-              <div class="mt-3 create-approval-dept-row" style="display:none">
+              <div class="mb-3">
+                <span class="block text-sm font-medium mb-2">Approval Required?</span>
+                <div class="flex items-center gap-6">
+                  <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="radio" name="requires_approval" value="0" checked class="text-primary focus:ring-primary create-requires-approval-radio" />
+                    <span class="text-sm">No</span>
+                  </label>
+                  <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="radio" name="requires_approval" value="1" class="text-primary focus:ring-primary create-requires-approval-radio" />
+                    <span class="text-sm">Yes</span>
+                  </label>
+                </div>
+              </div>
+              <div class="create-approval-dept-row" style="display:none">
                 <label class="block text-sm font-medium mb-1">Approval Department *</label>
-                <select name="approval_department_id" class={inputClass}>
+                <select name="approval_department_id" class={inputClass + ' create-approval-dept-select'}>
                   <option value="">— Select Approval Department —</option>
                   {departments.map(d => (
                     <option value={d.id}>{d.department_name}</option>
                   ))}
                 </select>
                 <p class="text-xs text-text-muted mt-1">Which department approves completed work for this activity</p>
+
+                <div class="mt-3">
+                  <label class="block text-sm font-medium mb-1">Approval Person</label>
+                  <select name="approval_user_id" class={inputClass + ' create-approval-user-select'}>
+                    <option value="">— Department Primary Owner (default) —</option>
+                  </select>
+                  <p class="text-xs text-text-muted mt-1">Specific person who approves. If blank, uses department owner.</p>
+                </div>
               </div>
             </div>
 
             <!-- Phase 9.4: Evidence Requirements Configuration -->
             <div class="border-t border-border pt-4 mt-4">
-              <h3 class="text-sm font-semibold mb-3 text-text">Evidence Requirements</h3>
-              <p class="text-xs text-text-muted mb-3">Define documents that must be uploaded before this activity can be submitted.</p>
-              <input type="hidden" name="evidence_config" id="create-evidence-config-input" value="" />
-              <div id="create-evidence-list" class="space-y-2 mb-3">
-                <!-- Evidence rows injected by JS -->
+              <h3 class="text-sm font-semibold mb-3 text-text">Evidence</h3>
+              <div class="mb-3">
+                <span class="block text-sm font-medium mb-2">Evidence Required?</span>
+                <div class="flex items-center gap-6">
+                  <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="radio" name="evidence_required" value="0" checked class="text-primary focus:ring-primary create-evidence-required-radio" />
+                    <span class="text-sm">No</span>
+                  </label>
+                  <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="radio" name="evidence_required" value="1" class="text-primary focus:ring-primary create-evidence-required-radio" />
+                    <span class="text-sm">Yes</span>
+                  </label>
+                </div>
               </div>
-              <button type="button" id="create-add-evidence-btn" class="px-3 py-1.5 text-xs border border-primary/30 text-primary rounded hover:bg-primary/10 transition-colors">+ Add Evidence Requirement</button>
+              <div class="create-evidence-detail-row" style="display:none">
+                <p class="text-xs text-text-muted mb-3">Define documents that must be uploaded before this activity can be submitted.</p>
+                <input type="hidden" name="evidence_config" id="create-evidence-config-input" value="" />
+                <div id="create-evidence-list" class="space-y-2 mb-3">
+                  <!-- Evidence rows injected by JS -->
+                </div>
+                <button type="button" id="create-add-evidence-btn" class="px-3 py-1.5 text-xs border border-primary/30 text-primary rounded hover:bg-primary/10 transition-colors">+ Add Evidence Requirement</button>
+              </div>
             </div>
 
             <button type="submit" class="px-6 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Add Milestone</button>
@@ -763,12 +840,15 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
         <li><strong>Responsible Department</strong> — Owner department. Activities auto-assign to team member from this department</li>
         <li><strong>Auto Assign</strong> — When enabled, activity is automatically assigned to the department's team member at execution start</li>
         <li><strong>Reminder / Escalation</strong> — Future notification settings (days before/after due date)</li>
-        <li><strong>Requires Approval</strong> — When enabled, activity must be approved by the specified department before completion</li>
-        <li><strong>Evidence Requirements</strong> — Documents that must be uploaded before the activity can be submitted (Label, Category, Required)</li>
+        <li><strong>Requires Approval</strong> — When set to Yes, activity must be approved by the specified department before completion</li>
+        <li><strong>Evidence Requirements</strong> — When Evidence Required is Yes, documents must be uploaded before the activity can be submitted (Label, Category, Required)</li>
         <li><strong>Archive</strong> — Soft-deletes a milestone (can be restored later)</li>
       </ul>
     </div>
   </div>
+
+  <!-- Team members data for approval person filtering -->
+  <script type="application/json" id="team-members-data" set:html={JSON.stringify(teamMembers.map(m => ({ id: m.id, name: m.name, email: m.email, department_id: m.department_id })))}></script>
 
   <!-- Bulk Selection Script -->
   <script>
@@ -803,20 +883,69 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
       c.addEventListener('change', updateBulkBar);
     });
 
-    // ─── Phase 9.4: Approval Checkbox Toggle ────────────────────────────────────
+    // ─── Phase 9.4: Approval Radio Button Toggle ──────────────────────────────
 
-    function setupApprovalToggle(checkboxSelector: string, deptRowSelector: string) {
-      const checkbox = document.querySelector(checkboxSelector) as HTMLInputElement | null;
+    function setupApprovalRadioToggle(radioSelector: string, deptRowSelector: string) {
+      const radios = document.querySelectorAll(radioSelector) as NodeListOf<HTMLInputElement>;
       const deptRow = document.querySelector(deptRowSelector) as HTMLElement | null;
-      if (checkbox && deptRow) {
-        checkbox.addEventListener('change', () => {
-          deptRow.style.display = checkbox.checked ? '' : 'none';
+      if (!radios.length || !deptRow) return;
+      radios.forEach(radio => {
+        radio.addEventListener('change', () => {
+          const yesRadio = Array.from(radios).find(r => r.value === '1');
+          deptRow.style.display = yesRadio?.checked ? '' : 'none';
         });
-      }
+      });
     }
 
-    setupApprovalToggle('.edit-requires-approval-checkbox', '.edit-approval-dept-row');
-    setupApprovalToggle('.create-requires-approval-checkbox', '.create-approval-dept-row');
+    setupApprovalRadioToggle('.edit-requires-approval-radio', '.edit-approval-dept-row');
+    setupApprovalRadioToggle('.create-requires-approval-radio', '.create-approval-dept-row');
+
+    // ─── Phase 9.4: Evidence Radio Button Toggle ────────────────────────────────
+
+    function setupEvidenceRadioToggle(radioSelector: string, detailRowSelector: string) {
+      const radios = document.querySelectorAll(radioSelector) as NodeListOf<HTMLInputElement>;
+      const detailRow = document.querySelector(detailRowSelector) as HTMLElement | null;
+      if (!radios.length || !detailRow) return;
+      radios.forEach(radio => {
+        radio.addEventListener('change', () => {
+          const yesRadio = Array.from(radios).find(r => r.value === '1');
+          detailRow.style.display = yesRadio?.checked ? '' : 'none';
+        });
+      });
+    }
+
+    setupEvidenceRadioToggle('.edit-evidence-required-radio', '.edit-evidence-detail-row');
+    setupEvidenceRadioToggle('.create-evidence-required-radio', '.create-evidence-detail-row');
+
+    // ─── Approval Person: Filter by Department ──────────────────────────────────
+
+    const allTeamMembers: Array<{ id: string; name: string; email: string; department_id: string | null }> = JSON.parse(
+      document.getElementById('team-members-data')?.textContent || '[]'
+    );
+
+    function filterUsersByDept(deptSelectSelector: string, userSelectSelector: string, currentUserId?: string) {
+      const deptSelect = document.querySelector(deptSelectSelector) as HTMLSelectElement | null;
+      const userSelect = document.querySelector(userSelectSelector) as HTMLSelectElement | null;
+      if (!deptSelect || !userSelect) return;
+
+      deptSelect.addEventListener('change', () => {
+        const selectedDeptId = deptSelect.value;
+        userSelect.innerHTML = '<option value="">— Department Primary Owner (default) —</option>';
+        const filtered = selectedDeptId
+          ? allTeamMembers.filter(m => m.department_id === selectedDeptId)
+          : allTeamMembers;
+        for (const m of filtered) {
+          const opt = document.createElement('option');
+          opt.value = m.id;
+          opt.textContent = `${m.name} (${m.email})`;
+          if (m.id === currentUserId) opt.selected = true;
+          userSelect.appendChild(opt);
+        }
+      });
+    }
+
+    filterUsersByDept('.edit-approval-dept-select', '.edit-approval-user-select');
+    filterUsersByDept('.create-approval-dept-select', '.create-approval-user-select');
 
     // ─── Phase 9.4: Evidence Requirements Dynamic List ──────────────────────────
 
@@ -956,5 +1085,40 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
 
     setupEvidenceList('edit-evidence-list', 'edit-evidence-config-input', 'edit-add-evidence-btn');
     setupEvidenceList('create-evidence-list', 'create-evidence-config-input', 'create-add-evidence-btn');
+
+    // ─── Evidence Required Radio: Clear evidence_config when No is selected ─────
+
+    function setupEvidenceClearOnNo(radioSelector: string, hiddenInputId: string) {
+      const radios = document.querySelectorAll(radioSelector) as NodeListOf<HTMLInputElement>;
+      const hiddenInput = document.getElementById(hiddenInputId) as HTMLInputElement | null;
+      if (!radios.length || !hiddenInput) return;
+      radios.forEach(radio => {
+        radio.addEventListener('change', () => {
+          const noRadio = Array.from(radios).find(r => r.value === '0');
+          if (noRadio?.checked) {
+            hiddenInput.value = '';
+          }
+        });
+      });
+    }
+
+    setupEvidenceClearOnNo('.edit-evidence-required-radio', 'edit-evidence-config-input');
+    setupEvidenceClearOnNo('.create-evidence-required-radio', 'create-evidence-config-input');
+
+    // Auto-generate Milestone Code from Milestone Name (code field is readonly)
+    const msNameInput = document.getElementById('create-milestone-name') as HTMLInputElement;
+    const msCodeInput = document.getElementById('create-milestone-code') as HTMLInputElement;
+
+    if (msNameInput && msCodeInput) {
+      msNameInput.addEventListener('input', () => {
+        const code = msNameInput.value
+          .toUpperCase()
+          .replace(/[^A-Z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .replace(/-{2,}/g, '-')
+          .slice(0, 50);
+        msCodeInput.value = code;
+      });
+    }
   </script>
 </WorkspaceLayout>

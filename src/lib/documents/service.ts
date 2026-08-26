@@ -12,7 +12,7 @@ export const FILE_CATEGORIES = [
   'customer_specification', 'technical_requirement', 'material_specification',
   'manufacturing_feasibility', 'tool_feasibility', 'material_feasibility',
   'supplier_quote', 'cost_sheet', 'management_approval', 'customer_quotation',
-  'contract', 'nda', 'other',
+  'contract', 'nda', 'approval_attachment', 'other',
 ] as const;
 
 export type FileCategory = typeof FILE_CATEGORIES[number];

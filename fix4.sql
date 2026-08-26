@@ -1,0 +1,14 @@
+PRAGMA foreign_keys = OFF;
+ALTER TABLE activity_approval_requests RENAME TO _aar_old;
+CREATE TABLE activity_approval_requests (id TEXT PRIMARY KEY, company_id TEXT NOT NULL, project_id TEXT NOT NULL, task_id TEXT NOT NULL, requested_by TEXT NOT NULL, approver_user_id TEXT, approver_department_id TEXT, status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')), requested_at TEXT NOT NULL DEFAULT (datetime('now')), decided_at TEXT, decision_remarks TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')), FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE, FOREIGN KEY (task_id) REFERENCES project_tasks(id) ON DELETE CASCADE, FOREIGN KEY (requested_by) REFERENCES users(id), FOREIGN KEY (approver_user_id) REFERENCES users(id), FOREIGN KEY (approver_department_id) REFERENCES departments(id) ON DELETE SET NULL);
+INSERT INTO activity_approval_requests SELECT * FROM _aar_old;
+DROP TABLE _aar_old;
+ALTER TABLE activity_evidence_requirements RENAME TO _aer_old;
+CREATE TABLE activity_evidence_requirements (id TEXT PRIMARY KEY, company_id TEXT NOT NULL, project_id TEXT NOT NULL, task_id TEXT NOT NULL, requirement_label TEXT NOT NULL, document_category TEXT NOT NULL, is_required INTEGER NOT NULL DEFAULT 1, is_satisfied INTEGER NOT NULL DEFAULT 0, satisfied_document_id TEXT, sort_order INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')), FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE, FOREIGN KEY (task_id) REFERENCES project_tasks(id) ON DELETE CASCADE, FOREIGN KEY (satisfied_document_id) REFERENCES documents(id) ON DELETE SET NULL);
+INSERT INTO activity_evidence_requirements SELECT * FROM _aer_old;
+DROP TABLE _aer_old;
+ALTER TABLE activity_communications RENAME TO _ac_old;
+CREATE TABLE activity_communications (id TEXT PRIMARY KEY, company_id TEXT NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, task_id TEXT NOT NULL REFERENCES project_tasks(id) ON DELETE CASCADE, communication_type TEXT NOT NULL CHECK(communication_type IN ('reminder', 'escalation', 'update', 'assignment', 'reassignment', 'unassignment', 'dependency_ready', 'approval_requested', 'approval_approved', 'approval_rejected', 'approval_resubmitted')), communication_source TEXT NOT NULL CHECK(communication_source IN ('automatic', 'manual')), subject TEXT NOT NULL, message TEXT NOT NULL, send_in_app INTEGER NOT NULL DEFAULT 1, send_email INTEGER NOT NULL DEFAULT 0, delivery_status TEXT NOT NULL DEFAULT 'pending' CHECK(delivery_status IN ('pending', 'partial', 'sent', 'failed')), idempotency_key TEXT, effective_due_date TEXT, sent_by TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(idempotency_key));
+INSERT INTO activity_communications SELECT * FROM _ac_old;
+DROP TABLE _ac_old;
+PRAGMA foreign_keys = ON;
