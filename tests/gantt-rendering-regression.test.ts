@@ -99,8 +99,8 @@ describe('Gantt Normal Bar Rendering Pipeline', () => {
     expect(projectPageSource).toContain('const widthPx = Math.max(');
   });
 
-  it('render() assigns row.innerHTML with bar HTML', () => {
-    expect(projectPageSource).toContain('row.innerHTML = rowHtml');
+  it('render() assigns barCell.innerHTML with bar HTML (unified row architecture)', () => {
+    expect(projectPageSource).toContain('barCell.innerHTML = rowHtml');
   });
 
   it('planned bar uses bg-primary class', () => {
@@ -159,7 +159,7 @@ describe('Baseline and Constraint Rendering — Additive Layers', () => {
     // Within a single forEach iteration, baseline code comes after the main bar div
     const renderSection = projectPageSource.slice(
       projectPageSource.indexOf('ganttRows.forEach('),
-      projectPageSource.indexOf('row.innerHTML = rowHtml')
+      projectPageSource.indexOf('barCell.innerHTML = rowHtml')
     );
     const mainBarIndex = renderSection.indexOf('gantt-bar');
     const baselineIndex = renderSection.indexOf('gantt-baseline-bar');
@@ -232,14 +232,15 @@ describe('Horizontal Overflow Containment', () => {
     expect(projectPageSource).toMatch(/\.activities-table-wrapper\s*\{\s*\n?\s*overflow-x:\s*auto/);
   });
 
-  it('gantt-container has overflow-hidden', () => {
+  it('gantt-container has overflow-x-auto and overflow-y-auto (unified scroll architecture)', () => {
     expect(projectPageSource).toContain('id="gantt-container"');
-    // Check that gantt-container element has overflow-hidden class
+    // In the unified architecture, gantt-container IS the scroll container (both axes)
     const ganttContainerLine = projectPageSource.slice(
-      projectPageSource.indexOf('id="gantt-container"') - 100,
-      projectPageSource.indexOf('id="gantt-container"') + 50
+      projectPageSource.indexOf('id="gantt-container"') - 50,
+      projectPageSource.indexOf('id="gantt-container"') + 150
     );
-    expect(ganttContainerLine).toContain('overflow-hidden');
+    expect(ganttContainerLine).toContain('overflow-x-auto');
+    expect(ganttContainerLine).toContain('overflow-y-auto');
   });
 
   it('timeline-section has overflow-hidden', () => {
@@ -250,13 +251,16 @@ describe('Horizontal Overflow Containment', () => {
     expect(timelineSectionLine).toContain('overflow-hidden');
   });
 
-  it('gantt-timeline-scroll has overflow-x-auto for intentional internal scroll', () => {
-    expect(projectPageSource).toContain('id="gantt-timeline-scroll"');
-    const scrollLine = projectPageSource.slice(
-      projectPageSource.indexOf('id="gantt-timeline-scroll"') - 150,
-      projectPageSource.indexOf('id="gantt-timeline-scroll"') + 50
+  it('unified scroll: gantt-container handles both horizontal and vertical scroll (no separate gantt-timeline-scroll)', () => {
+    // The old dual-scroll architecture has been removed
+    expect(projectPageSource).not.toContain('id="gantt-timeline-scroll"');
+    // The unified container handles all scrolling
+    const ganttContainerLine = projectPageSource.slice(
+      projectPageSource.indexOf('id="gantt-container"') - 50,
+      projectPageSource.indexOf('id="gantt-container"') + 150
     );
-    expect(scrollLine).toContain('overflow-x-auto');
+    expect(ganttContainerLine).toContain('overflow-x-auto');
+    expect(ganttContainerLine).toContain('overflow-y-auto');
   });
 });
 

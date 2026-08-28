@@ -139,12 +139,13 @@ describe('Drag/reorder — sort_order persists and is used on reload', () => {
 describe('Gantt and activity list — same ordering source', () => {
   const projectPage = readSource('src/pages/workspace/projects/[id]/index.astro');
 
-  it('Gantt label rows iterate the same activities array', () => {
-    // Both the label rows and bar rows use activities.filter(...)
-    const ganttLabelMatch = projectPage.match(/activities\.filter\(a => a\.planned_start && a\.planned_finish\)\.map/g);
-    expect(ganttLabelMatch).not.toBeNull();
-    // At least 2 occurrences: label rows + bar rows
-    expect(ganttLabelMatch!.length).toBeGreaterThanOrEqual(2);
+  it('Gantt rows iterate the activities array (unified: each row has label + bar)', () => {
+    // In the unified scroll architecture, each gantt-row contains BOTH the activity label
+    // and the bar cell — so only ONE activities.filter(...).map is needed
+    const ganttRowMatch = projectPage.match(/activities\.filter\(a => a\.planned_start && a\.planned_finish\)\.map/g);
+    expect(ganttRowMatch).not.toBeNull();
+    // At least 1 occurrence in the unified architecture
+    expect(ganttRowMatch!.length).toBeGreaterThanOrEqual(1);
   });
 
   it('activities array comes from listActivities (shared source)', () => {

@@ -1,11 +1,12 @@
 -- Migration 118b: Fix broken FK references to project_tasks_old
 -- The table recreation in 118 caused SQLite to update FK references
 -- in dependent tables to point to the renamed "project_tasks_old" table.
--- This migration fixes all affected tables.
+-- This migration fixes all affected tables by recreating them with correct FKs.
+-- IMPORTANT: Table schemas must match the ACTUAL remote schema (not an older version).
 
 PRAGMA foreign_keys = OFF;
 
--- Fix project_timeline_events (causes INSERT failure on status change)
+-- Fix project_timeline_events (11 columns)
 ALTER TABLE project_timeline_events RENAME TO project_timeline_events_broken;
 CREATE TABLE project_timeline_events (
     id TEXT PRIMARY KEY,
@@ -28,7 +29,7 @@ CREATE INDEX IF NOT EXISTS idx_timeline_events_project ON project_timeline_event
 CREATE INDEX IF NOT EXISTS idx_timeline_events_company ON project_timeline_events(company_id);
 CREATE INDEX IF NOT EXISTS idx_timeline_events_task ON project_timeline_events(task_id) WHERE task_id IS NOT NULL;
 
--- Fix project_task_dependencies
+-- Fix project_task_dependencies (13 columns)
 ALTER TABLE project_task_dependencies RENAME TO project_task_dependencies_broken;
 CREATE TABLE project_task_dependencies (
     id TEXT PRIMARY KEY,
@@ -57,7 +58,7 @@ CREATE INDEX IF NOT EXISTS idx_task_deps_predecessor ON project_task_dependencie
 CREATE INDEX IF NOT EXISTS idx_task_deps_successor ON project_task_dependencies(successor_task_id);
 CREATE INDEX IF NOT EXISTS idx_task_deps_company ON project_task_dependencies(company_id);
 
--- Fix documents
+-- Fix documents (26 columns — includes message_id from project_chat)
 ALTER TABLE documents RENAME TO documents_broken;
 CREATE TABLE documents (
     id TEXT PRIMARY KEY,
@@ -84,7 +85,8 @@ CREATE TABLE documents (
     document_name TEXT,
     remarks TEXT,
     project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
-    activity_id TEXT REFERENCES project_tasks(id) ON DELETE SET NULL
+    activity_id TEXT REFERENCES project_tasks(id) ON DELETE SET NULL,
+    message_id TEXT
 );
 INSERT INTO documents SELECT * FROM documents_broken;
 DROP TABLE documents_broken;
@@ -92,8 +94,9 @@ CREATE INDEX IF NOT EXISTS idx_documents_company ON documents(company_id);
 CREATE INDEX IF NOT EXISTS idx_documents_rfq ON documents(rfq_id);
 CREATE INDEX IF NOT EXISTS idx_documents_project ON documents(project_id);
 CREATE INDEX IF NOT EXISTS idx_documents_activity ON documents(activity_id) WHERE activity_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_documents_message_id ON documents(message_id);
 
--- Fix project_milestones
+-- Fix project_milestones (11 columns)
 ALTER TABLE project_milestones RENAME TO project_milestones_broken;
 CREATE TABLE project_milestones (
     id TEXT PRIMARY KEY,
@@ -113,28 +116,31 @@ CREATE TABLE project_milestones (
 INSERT INTO project_milestones SELECT * FROM project_milestones_broken;
 DROP TABLE project_milestones_broken;
 
--- Fix project_comments
+-- Fix project_comments (14 columns — new schema from 090_documents_comments)
 ALTER TABLE project_comments RENAME TO project_comments_broken;
 CREATE TABLE project_comments (
     id TEXT PRIMARY KEY,
     company_id TEXT NOT NULL,
     project_id TEXT NOT NULL,
-    task_id TEXT,
-    comment_text TEXT NOT NULL,
-    comment_type TEXT NOT NULL DEFAULT 'general',
-    author_id TEXT NOT NULL,
-    author_name TEXT,
+    activity_id TEXT,
     parent_comment_id TEXT,
+    author_id TEXT NOT NULL,
+    content TEXT NOT NULL,
+    content_format TEXT DEFAULT 'plain',
+    is_edited INTEGER NOT NULL DEFAULT 0,
+    edited_at TEXT,
+    is_deleted INTEGER NOT NULL DEFAULT 0,
+    deleted_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
-    FOREIGN KEY (task_id) REFERENCES project_tasks(id) ON DELETE SET NULL,
+    FOREIGN KEY (activity_id) REFERENCES project_tasks(id) ON DELETE SET NULL,
     FOREIGN KEY (author_id) REFERENCES users(id) ON DELETE CASCADE
 );
 INSERT INTO project_comments SELECT * FROM project_comments_broken;
 DROP TABLE project_comments_broken;
 
--- Fix activity_assignment_history
+-- Fix activity_assignment_history (16 columns)
 ALTER TABLE activity_assignment_history RENAME TO activity_assignment_history_broken;
 CREATE TABLE activity_assignment_history (
     id TEXT PRIMARY KEY,
@@ -161,7 +167,7 @@ CREATE TABLE activity_assignment_history (
 INSERT INTO activity_assignment_history SELECT * FROM activity_assignment_history_broken;
 DROP TABLE activity_assignment_history_broken;
 
--- Fix activity_approval_requests
+-- Fix activity_approval_requests (13 columns)
 ALTER TABLE activity_approval_requests RENAME TO activity_approval_requests_broken;
 CREATE TABLE activity_approval_requests (
     id TEXT PRIMARY KEY,
@@ -191,7 +197,7 @@ CREATE INDEX IF NOT EXISTS idx_approval_requests_approver_status ON activity_app
 CREATE INDEX IF NOT EXISTS idx_approval_requests_dept_status ON activity_approval_requests(approver_department_id, status);
 CREATE INDEX IF NOT EXISTS idx_approval_requests_company_status ON activity_approval_requests(company_id, status);
 
--- Fix activity_evidence_requirements
+-- Fix activity_evidence_requirements (12 columns)
 ALTER TABLE activity_evidence_requirements RENAME TO activity_evidence_requirements_broken;
 CREATE TABLE activity_evidence_requirements (
     id TEXT PRIMARY KEY,
@@ -215,7 +221,7 @@ DROP TABLE activity_evidence_requirements_broken;
 CREATE INDEX IF NOT EXISTS idx_evidence_requirements_task ON activity_evidence_requirements(task_id);
 CREATE INDEX IF NOT EXISTS idx_evidence_requirements_company_project ON activity_evidence_requirements(company_id, project_id);
 
--- Fix activity_communications
+-- Fix activity_communications (15 columns)
 ALTER TABLE activity_communications RENAME TO activity_communications_broken;
 CREATE TABLE activity_communications (
     id TEXT PRIMARY KEY,
@@ -241,7 +247,7 @@ CREATE INDEX IF NOT EXISTS idx_activity_comms_project ON activity_communications
 CREATE INDEX IF NOT EXISTS idx_activity_comms_task ON activity_communications(task_id);
 CREATE INDEX IF NOT EXISTS idx_activity_comms_company ON activity_communications(company_id);
 
--- Fix milestone_readiness_requirements
+-- Fix milestone_readiness_requirements (14 columns — new schema)
 ALTER TABLE milestone_readiness_requirements RENAME TO milestone_readiness_requirements_broken;
 CREATE TABLE milestone_readiness_requirements (
     id TEXT PRIMARY KEY,
@@ -250,9 +256,14 @@ CREATE TABLE milestone_readiness_requirements (
     milestone_task_id TEXT NOT NULL,
     required_task_id TEXT NOT NULL,
     requirement_type TEXT NOT NULL DEFAULT 'task_completion',
-    is_satisfied INTEGER NOT NULL DEFAULT 0,
-    satisfied_at TEXT,
+    completion_criteria TEXT,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    notes TEXT,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_by TEXT NOT NULL,
+    updated_by TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
     FOREIGN KEY (milestone_task_id) REFERENCES project_tasks(id) ON DELETE CASCADE,
     FOREIGN KEY (required_task_id) REFERENCES project_tasks(id) ON DELETE CASCADE
@@ -260,7 +271,7 @@ CREATE TABLE milestone_readiness_requirements (
 INSERT INTO milestone_readiness_requirements SELECT * FROM milestone_readiness_requirements_broken;
 DROP TABLE milestone_readiness_requirements_broken;
 
--- Fix milestone_readiness_rules
+-- Fix milestone_readiness_rules (13 columns — new schema)
 ALTER TABLE milestone_readiness_rules RENAME TO milestone_readiness_rules_broken;
 CREATE TABLE milestone_readiness_rules (
     id TEXT PRIMARY KEY,
@@ -268,9 +279,12 @@ CREATE TABLE milestone_readiness_rules (
     project_id TEXT NOT NULL,
     milestone_task_id TEXT NOT NULL,
     rule_type TEXT NOT NULL,
-    rule_config TEXT,
-    is_satisfied INTEGER NOT NULL DEFAULT 0,
-    satisfied_at TEXT,
+    rule_value TEXT,
+    requirement_id TEXT,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_by TEXT NOT NULL,
+    updated_by TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
@@ -279,17 +293,23 @@ CREATE TABLE milestone_readiness_rules (
 INSERT INTO milestone_readiness_rules SELECT * FROM milestone_readiness_rules_broken;
 DROP TABLE milestone_readiness_rules_broken;
 
--- Fix milestone_readiness_state
+-- Fix milestone_readiness_state (16 columns — new schema)
 ALTER TABLE milestone_readiness_state RENAME TO milestone_readiness_state_broken;
 CREATE TABLE milestone_readiness_state (
     id TEXT PRIMARY KEY,
     company_id TEXT NOT NULL,
     project_id TEXT NOT NULL,
     milestone_task_id TEXT NOT NULL UNIQUE,
+    readiness_percent INTEGER NOT NULL DEFAULT 0,
     is_ready INTEGER NOT NULL DEFAULT 0,
-    readiness_percentage INTEGER NOT NULL DEFAULT 0,
+    required_total INTEGER NOT NULL DEFAULT 0,
+    required_completed INTEGER NOT NULL DEFAULT 0,
+    optional_total INTEGER NOT NULL DEFAULT 0,
+    optional_completed INTEGER NOT NULL DEFAULT 0,
+    configuration_state TEXT,
+    last_notified_at TEXT,
+    last_transition_type TEXT,
     last_evaluated_at TEXT,
-    became_ready_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,

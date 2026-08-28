@@ -658,11 +658,11 @@ describe('Phase 11.3C-2 — G. Responsive & Accessibility', () => {
 
   describe('Keyboard interaction', () => {
     it('tooltip is shown on focusin event', () => {
-      expect(page).toContain("container.addEventListener('focusin'");
+      expect(page).toContain("ganttBody.addEventListener('focusin'");
     });
 
     it('tooltip is removed on focusout event', () => {
-      expect(page).toContain("container.addEventListener('focusout'");
+      expect(page).toContain("ganttBody.addEventListener('focusout'");
     });
 
     it('tooltip is dismissed on Escape key', () => {
@@ -677,11 +677,11 @@ describe('Phase 11.3C-2 — G. Responsive & Accessibility', () => {
 
     it('does NOT break horizontal scrolling', () => {
       expect(page).toContain('overflow-x-auto');
-      expect(page).toContain('gantt-timeline-scroll');
+      expect(page).toContain('gantt-container');
     });
 
     it('tooltip removed on scroll to prevent orphaned tooltips', () => {
-      expect(page).toContain("scrollPane?.addEventListener('scroll', removeTooltip)");
+      expect(page).toContain("ganttContainer?.addEventListener('scroll', removeTooltip)");
     });
 
     it('tooltip position accounts for viewport overflow', () => {

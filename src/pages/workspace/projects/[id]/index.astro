@@ -307,6 +307,25 @@ function statusLabel(s: string): string {
       </div>
     )}
 
+    <!-- ─── Schedule Calculation Modal ─────────────────────────────────────── -->
+    <div id="schedule-calc-modal" class="fixed inset-0 z-50 hidden" role="dialog" aria-modal="true">
+      <div class="absolute inset-0 bg-black/60 backdrop-blur-sm" id="sched-modal-backdrop"></div>
+      <div class="absolute inset-0 flex items-center justify-center p-4">
+        <div class="bg-surface-card border border-border rounded-2xl shadow-xl w-full max-w-sm p-6 relative">
+          <h3 class="text-lg font-semibold mb-1">Calculate Project Schedule</h3>
+          <p class="text-sm text-text-muted mb-4">A start date is required for schedule calculation.</p>
+          <div>
+            <label for="sched-start-date" class="block text-sm font-medium mb-1.5">Project Start Date *</label>
+            <input type="date" id="sched-start-date" required class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+          </div>
+          <div id="sched-modal-error" class="hidden mt-3 p-2.5 bg-danger/10 border border-danger/30 rounded-lg text-sm text-danger"></div>
+          <div class="flex gap-3 mt-5">
+            <button id="sched-modal-confirm" class="flex-1 px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors">Calculate</button>
+            <button id="sched-modal-cancel" class="px-4 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-elevated transition-colors">Cancel</button>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <!-- ─── Tab Navigation Bar ─────────────────────────────────────────────── -->
     <div class="sticky top-0 z-30 bg-surface-card border border-border rounded-xl -mx-1 px-1" id="project-tab-bar">
@@ -338,6 +357,11 @@ function statusLabel(s: string): string {
         <button role="tab" aria-selected="false" aria-controls="tab-panel-readiness" id="tab-readiness" data-tab="readiness" class="project-tab flex items-center gap-1.5 px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 border-transparent text-text-muted hover:text-text transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 rounded-t">
           <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
           Readiness
+        </button>
+        <button role="tab" aria-selected="false" aria-controls="tab-panel-chat" id="tab-chat" data-tab="chat" class="project-tab flex items-center gap-1.5 px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 border-transparent text-text-muted hover:text-text transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 rounded-t">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>
+          Chat
+          <span id="chat-unread-badge" class="hidden ml-1 px-1.5 py-0.5 text-xs rounded-full bg-primary text-white font-bold">0</span>
         </button>
       </nav>
     </div>
@@ -883,12 +907,7 @@ function statusLabel(s: string): string {
             )}
           </div>
           <div class="flex items-center gap-2">
-            {can('exports', 'download') && !isPlanning && (
-              <button id="export-timeplan-btn" data-project-id={project.id} class="px-3 py-1.5 text-xs font-medium bg-surface-elevated border border-border text-text-muted rounded-lg hover:bg-surface-elevated/80 hover:text-text transition-colors inline-flex items-center gap-1.5" title="Export full project timeplan to Excel">
-                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-                <span id="export-timeplan-label">Export Timeplan</span>
-              </button>
-            )}
+
             {canEdit && !isPlanning && (
               <button id="add-activity-btn" class="px-3 py-1.5 text-xs font-medium bg-primary text-white rounded-lg hover:bg-primary/90 transition-colors inline-flex items-center gap-1">
                 <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 4v16m8-8H4"/></svg>
@@ -899,6 +918,12 @@ function statusLabel(s: string): string {
               <button id="activity-config-btn" class="px-3 py-1.5 text-xs font-medium bg-surface-elevated border border-border text-text-muted rounded-lg hover:bg-surface-elevated/80 hover:text-text transition-colors inline-flex items-center gap-1.5" title="Configure evidence & approval requirements for activities">
                 <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><circle cx="12" cy="12" r="3"/></svg>
                 Activity Configuration
+              </button>
+            )}
+            {canEdit && (
+              <button id="calculate-schedule-btn" class="px-3 py-1.5 text-xs bg-primary/10 text-primary border border-primary/30 rounded-lg hover:bg-primary/20 transition-colors inline-flex items-center gap-1.5" title="Calculate or recalculate project schedule based on dependencies, durations, and calendar">
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
+                Calculate Schedule
               </button>
             )}
             <input
@@ -1128,65 +1153,71 @@ function statusLabel(s: string): string {
           </div>
         </div>
 
-        <!-- Gantt Chart Container -->
+        <!-- Gantt Chart Container — Unified Scroll Architecture -->
+        <!-- ONE vertical scroll for both activity labels and Gantt bars.
+             Horizontal scroll only affects the timeline area.
+             Activity column is sticky-left during horizontal scroll.
+             Each row contains BOTH the label and bar from the same activity record. -->
         <script type="application/json" id="gantt-deps-data" set:html={JSON.stringify(ganttDeps)}></script>
-        <div class="relative overflow-hidden" id="gantt-container" style="min-height: 300px;">
-          <div class="absolute left-0 top-0 bottom-0 w-[200px] bg-surface-card border-r border-border z-10 overflow-y-auto" id="gantt-labels">
-            <div class="h-8 border-b border-border bg-surface-elevated/50 flex items-center px-3">
+        <div id="gantt-container" class="relative overflow-x-auto overflow-y-auto" style="min-height: 300px; max-height: 500px;">
+          <!-- Sticky header row: Activity label header + Timescale -->
+          <div class="flex sticky top-0 z-20 bg-surface-card" id="gantt-header-row">
+            <div class="w-[200px] min-w-[200px] h-8 border-b border-r border-border bg-surface-elevated/50 flex items-center px-3 sticky left-0 z-30">
               <span class="text-xs text-text-muted font-medium">Activity</span>
             </div>
-            <div id="gantt-label-rows">
-              {activities.filter(a => a.planned_start && a.planned_finish).map((activity: ActivityTask) => (
-                <div class:list={["h-7 flex items-center px-3 border-b border-border/30 text-xs", activity.is_critical === 1 ? 'font-medium' : 'text-text-muted']} title={activity.task_name}>
-                  {activity.is_milestone === 1 && <span class="text-primary mr-1" aria-label="Milestone">◆</span>}
-                  {(activity as any).schedule_mode === 'manual' && <span class="text-amber-400 mr-1 flex-shrink-0" title="Manual schedule" aria-label="Manual schedule">⊙</span>}
-                  {(activity as any).constraint_conflict_status === 'conflict' && <span class="text-danger mr-1 flex-shrink-0" title="Scheduling conflict" aria-label="Scheduling conflict">▲</span>}
-                  {(activity as any).constraint_conflict_status === 'warning' && <span class="text-warning mr-1 flex-shrink-0" title="Scheduling warning" aria-label="Scheduling warning">△</span>}
-                  <span class="truncate">{activity.task_name}</span>
-                  {(activity as any).constraint_type && (activity as any).constraint_type !== 'none' && <span class="text-purple-400 ml-1 flex-shrink-0 text-[10px]" title={`${(activity as any).constraint_type} constraint`} aria-label={`${(activity as any).constraint_type} constraint`}>⧫</span>}
-                </div>
-              ))}
-            </div>
+            <div class="h-8 bg-surface-elevated/50 border-b border-border flex-shrink-0" id="gantt-timescale"></div>
           </div>
 
-          <div class="ml-[200px] overflow-x-auto overflow-y-auto" id="gantt-timeline-scroll" style="max-height: 500px;">
-            <div class="h-8 bg-surface-elevated/50 border-b border-border sticky top-0 z-5" id="gantt-timescale"></div>
-            <div class="relative" id="gantt-bars-container">
-              <div id="gantt-today-marker" class="absolute top-0 bottom-0 w-px bg-primary/60 z-5 hidden" style="left: 0;">
-                <div class="absolute -top-0 -left-2.5 text-[9px] text-primary font-medium bg-primary/10 px-1 rounded">Today</div>
-              </div>
-              <!-- Dependency arrows SVG overlay -->
-              <svg id="gantt-dependencies-svg" class="absolute top-0 left-0 w-full h-full pointer-events-none z-[3]" style="overflow:visible;"></svg>
-              {activities.filter(a => a.planned_start && a.planned_finish).map((activity: ActivityTask) => {
-                const isCrit = activity.is_critical === 1;
-                const isMilestone = activity.is_milestone === 1;
-                const progress = activity.progress_percentage || 0;
-                return (
-                  <div
-                    class="h-7 flex items-center border-b border-border/30 relative gantt-row"
-                    data-task-id={activity.id}
-                    data-start={activity.planned_start}
-                    data-finish={activity.planned_finish}
-                    data-actual-start={activity.actual_start || ''}
-                    data-actual-finish={activity.actual_finish || ''}
-                    data-progress={progress}
-                    data-critical={isCrit ? '1' : '0'}
-                    data-milestone={isMilestone ? '1' : '0'}
-                    data-status={activity.status}
-                    data-float={activity.total_float}
-                    data-constraint-type={activity.constraint_type || 'none'}
-                    data-constraint-date={activity.constraint_date || ''}
-                    data-schedule-mode={activity.schedule_mode || 'auto'}
-                    data-conflict-status={activity.constraint_conflict_status || 'none'}
-                    data-conflict-details={activity.constraint_conflict_details || ''}
-                    data-baseline-start={activity.baseline_start || ''}
-                    data-baseline-finish={activity.baseline_finish || ''}
-                    data-baseline-duration={activity.baseline_duration || ''}
-                  >
-                  </div>
-                );
-              })}
+          <!-- Body: unified rows — each row = label (sticky left) + bar area -->
+          <div class="relative" id="gantt-body">
+            <!-- Today marker spans the full body height in the timeline area -->
+            <div id="gantt-today-marker" class="absolute top-0 bottom-0 w-px bg-primary/60 z-[5] hidden" style="left: 0;">
+              <div class="absolute -top-0 -left-2.5 text-[9px] text-primary font-medium bg-primary/10 px-1 rounded">Today</div>
             </div>
+            <!-- Dependency arrows SVG overlay — size set by JS -->
+            <svg id="gantt-dependencies-svg" class="absolute top-0 left-0 pointer-events-none z-[3]" style="overflow:visible;"></svg>
+
+            {activities.filter(a => a.planned_start && a.planned_finish).map((activity: ActivityTask) => {
+              const isCrit = activity.is_critical === 1;
+              const isMilestone = activity.is_milestone === 1;
+              const progress = activity.progress_percentage || 0;
+              return (
+                <div
+                  class="flex h-7 border-b border-border/30 gantt-row"
+                  data-task-id={activity.id}
+                  data-start={activity.planned_start}
+                  data-finish={activity.planned_finish}
+                  data-actual-start={activity.actual_start || ''}
+                  data-actual-finish={activity.actual_finish || ''}
+                  data-progress={progress}
+                  data-critical={isCrit ? '1' : '0'}
+                  data-milestone={isMilestone ? '1' : '0'}
+                  data-status={activity.status}
+                  data-float={activity.total_float}
+                  data-constraint-type={activity.constraint_type || 'none'}
+                  data-constraint-date={activity.constraint_date || ''}
+                  data-schedule-mode={activity.schedule_mode || 'auto'}
+                  data-conflict-status={activity.constraint_conflict_status || 'none'}
+                  data-conflict-details={activity.constraint_conflict_details || ''}
+                  data-baseline-start={activity.baseline_start || ''}
+                  data-baseline-finish={activity.baseline_finish || ''}
+                  data-baseline-duration={activity.baseline_duration || ''}
+                >
+                  {/* Activity label — sticky left, never scrolls horizontally */}
+                  <div class:list={["w-[200px] min-w-[200px] flex items-center px-3 border-r border-border/30 bg-surface-card text-xs sticky left-0 z-10", isCrit ? 'font-medium' : 'text-text-muted']} title={activity.task_name}>
+                    {isMilestone && <span class="text-primary mr-1" aria-label="Milestone">◆</span>}
+                    {(activity as any).schedule_mode === 'manual' && <span class="text-amber-400 mr-1 flex-shrink-0" title="Manual schedule" aria-label="Manual schedule">⊙</span>}
+                    {(activity as any).constraint_conflict_status === 'conflict' && <span class="text-danger mr-1 flex-shrink-0" title="Scheduling conflict" aria-label="Scheduling conflict">▲</span>}
+                    {(activity as any).constraint_conflict_status === 'warning' && <span class="text-warning mr-1 flex-shrink-0" title="Scheduling warning" aria-label="Scheduling warning">△</span>}
+                    <span class="truncate">{activity.task_name}</span>
+                    {(activity as any).constraint_type && (activity as any).constraint_type !== 'none' && <span class="text-purple-400 ml-1 flex-shrink-0 text-[10px]" title={`${(activity as any).constraint_type} constraint`} aria-label={`${(activity as any).constraint_type} constraint`}>⧫</span>}
+                  </div>
+                  {/* Gantt bar area — scrolls with the timeline */}
+                  <div class="flex-shrink-0 relative flex items-center gantt-bar-cell">
+                  </div>
+                </div>
+              );
+            })}
           </div>
 
           {activities.filter(a => a.planned_start && a.planned_finish).length === 0 && (
@@ -1739,11 +1770,103 @@ function statusLabel(s: string): string {
       <div id="readiness-detail-container"></div>
     </div>
 
+    <!-- ═══════════════════════════════════════════════════════════════════════ -->
+    <!-- TAB PANEL: Chat                                                         -->
+    <!-- ═══════════════════════════════════════════════════════════════════════ -->
+    <div id="tab-panel-chat" role="tabpanel" aria-labelledby="tab-chat" data-tab-panel="chat" class="hidden">
+      <div class="bg-surface-card border border-border rounded-xl overflow-hidden flex flex-row" style="height: calc(100vh - 260px); min-height: 400px;">
+        <!-- Left: Chat Conversation Column -->
+        <div class="flex-1 flex flex-col min-w-0">
+          <!-- Chat Header -->
+          <div class="flex items-center justify-between px-4 py-3 border-b border-border bg-surface-alt/30">
+            <div class="flex items-center gap-2">
+              <svg class="w-5 h-5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/>
+              </svg>
+              <h3 class="font-semibold text-sm text-text">Project Chat</h3>
+            </div>
+            <!-- Attachments button: only functional on mobile (<1024px) -->
+            <button id="chat-attachments-btn" class="lg:hidden text-xs text-primary hover:text-primary/80 flex items-center gap-1 transition-colors" title="View Chat Attachments">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/></svg>
+              Attachments
+            </button>
+          </div>
+
+          <!-- Error Banner -->
+          <div id="chat-error" class="hidden px-4 py-2 bg-danger/10 text-danger text-sm border-b border-danger/20"></div>
+
+          <!-- Messages Container -->
+          <div id="chat-messages-container" class="flex-1 overflow-y-auto px-2 py-4 space-y-1">
+            <div class="flex items-center justify-center h-full text-text-muted">
+              <p class="text-sm">Loading messages...</p>
+            </div>
+          </div>
+
+          <!-- Mention Dropdown -->
+          <div id="chat-mention-dropdown" class="hidden absolute bottom-24 left-4 right-4 max-h-48 overflow-y-auto bg-surface-card border border-border rounded-lg shadow-lg z-50"></div>
+
+          <!-- Task Reference Selector -->
+          <div class="border-t border-border px-4 py-2 bg-surface-alt/20" id="chat-task-row">
+            <select id="chat-task-select" class="w-full text-xs bg-transparent text-text-muted border-0 outline-none cursor-pointer p-0">
+              <option value="">Link to task (optional)</option>
+            </select>
+          </div>
+
+          <!-- Message Composer -->
+          <div class="border-t border-border px-4 py-3 bg-surface-card">
+            <div class="flex items-end gap-2">
+              <button id="chat-attach-btn" type="button" class="shrink-0 p-2 text-text-muted hover:text-primary transition-colors rounded-lg hover:bg-primary/10" title="Attach file">
+                <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/></svg>
+              </button>
+              <input type="file" id="chat-file-input" class="hidden" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.zip" />
+              <textarea id="chat-message-input" rows="1" placeholder="Type a message... (@mention to notify)" class="flex-1 resize-none border border-border rounded-lg px-3 py-2 text-sm bg-surface-elevated text-text placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary transition-all max-h-24 overflow-y-auto" style="field-sizing: content;"></textarea>
+              <button id="chat-send-btn" type="button" class="shrink-0 p-2 bg-primary text-white rounded-lg hover:bg-primary/90 transition-colors disabled:opacity-50" title="Send message">
+                <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Attachments Sidebar (visible on desktop, drawer on mobile) -->
+        <!-- Mobile overlay backdrop -->
+        <div id="chat-sidebar-overlay" class="hidden fixed inset-0 bg-black/50 z-40 lg:hidden"></div>
+
+        <aside id="chat-sidebar" class="hidden lg:flex flex-col w-[280px] border-l border-border bg-surface-card shrink-0 fixed lg:relative right-0 top-0 h-full lg:h-auto z-50 lg:z-auto">
+          <!-- Sidebar Header -->
+          <div class="flex items-center justify-between px-4 py-3 border-b border-border bg-surface-alt/30">
+            <div class="flex items-center gap-2">
+              <svg class="w-4 h-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/></svg>
+              <span class="text-sm font-semibold text-text">Chat Attachments</span>
+              <span id="chat-sidebar-count" class="hidden text-[10px] font-bold bg-primary/20 text-primary px-1.5 py-0.5 rounded-full">0</span>
+            </div>
+            <!-- Close button: only visible on mobile -->
+            <button id="chat-sidebar-close" class="lg:hidden text-text-muted hover:text-text p-1 rounded transition-colors" title="Close">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+          </div>
+
+          <!-- Search -->
+          <div class="px-3 py-2 border-b border-border">
+            <div class="relative">
+              <svg class="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path stroke-linecap="round" d="m21 21-4.35-4.35"/></svg>
+              <input id="chat-sidebar-search" type="text" placeholder="Search attachments..." class="w-full pl-8 pr-3 py-1.5 text-xs bg-surface-elevated border border-border rounded-lg text-text placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-primary/50 focus:border-primary transition-all" />
+            </div>
+          </div>
+
+          <!-- Attachment List (independently scrollable) -->
+          <div id="chat-sidebar-list" class="flex-1 overflow-y-auto px-3 py-2 space-y-2">
+            <p class="text-xs text-text-muted text-center py-4">Loading attachments...</p>
+          </div>
+        </aside>
+      </div>
+    </div>
+
 
   <!-- ─── Client-side JavaScript ───────────────────────────────────────────── -->
+  <script src="/js/project-chat.js" is:inline></script>
   <script src="/js/milestone-readiness-ui.js" is:inline></script>
   <script src="/js/timeplan-import-ui.js" is:inline></script>
-  <script define:vars={{ projectId, canEdit, canDelete, canImportTimeplan, isPlanning, progressTrend, velocity, schedule_variance, evidenceStatus, approvalStatus, userId: user.id, readinessMilestones: milestones.milestones.map((m: any) => ({ id: m.task_id, task_name: m.milestone_name, status: m.status })), readinessActivities: activities.map((a: any) => ({ id: a.id, task_name: a.task_name, status: a.status, is_milestone: a.is_milestone === 1 })), isAdmin: isOwnerOrAdmin(user.access_type || user.role), configActivities: activities.map((a: any) => ({ id: a.id, task_name: a.task_name, task_code: a.task_code, source_milestone_id: a.source_milestone_id || null, activity_source: a.activity_source || null })) }}>
+  <script define:vars={{ projectId, canEdit, canDelete, canImportTimeplan, isPlanning, progressTrend, velocity, schedule_variance, evidenceStatus, approvalStatus, userId: user.id, projectPlannedStartDate: project.planned_start_date || '', readinessMilestones: milestones.milestones.map((m: any) => ({ id: m.task_id, task_name: m.milestone_name, status: m.status })), readinessActivities: activities.map((a: any) => ({ id: a.id, task_name: a.task_name, status: a.status, is_milestone: a.is_milestone === 1 })), isAdmin: isOwnerOrAdmin(user.access_type || user.role), configActivities: activities.map((a: any) => ({ id: a.id, task_name: a.task_name, task_code: a.task_code, source_milestone_id: a.source_milestone_id || null, activity_source: a.activity_source || null })) }}>
     // ─── Inject drag-and-drop styles ─────────────────────────────────────────
     (function injectDragStyles() {
       const style = document.createElement('style');
@@ -1826,9 +1949,10 @@ function statusLabel(s: string): string {
     (function initTabs() {
       const tabs = document.querySelectorAll('.project-tab');
       const panels = document.querySelectorAll('[data-tab-panel]');
-      const validTabs = ['overview', 'rfqs', 'activities', 'timeline', 'documents', 'team', 'readiness'];
+      const validTabs = ['overview', 'rfqs', 'activities', 'timeline', 'documents', 'team', 'readiness', 'chat'];
       let teamLoaded = false;
       let readinessLoaded = false;
+      let chatLoaded = false;
 
       function activateTab(tabName, pushHistory = true) {
         // Redirect old #dashboard URLs to #overview
@@ -1880,6 +2004,28 @@ function statusLabel(s: string): string {
             });
           }
         }
+
+        // Lazy load chat
+        if (tabName === 'chat' && !chatLoaded) {
+          chatLoaded = true;
+          window._chatCurrentUserId = userId;
+          if (window._chatInit) {
+            window._chatInit(projectId);
+          }
+          // Load task options for task reference selector
+          loadChatTaskOptions();
+          // Setup attachments sidebar
+          setupChatSidebar();
+        }
+        // Mark chat as read when switching to chat tab
+        if (tabName === 'chat' && chatLoaded && window._chatSend) {
+          // Re-mark as read on re-visit
+          fetch('/workspace/api/project-chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'mark_read', project_id: projectId }),
+          });
+        }
       }
 
       // Tab click handlers
@@ -1917,6 +2063,192 @@ function statusLabel(s: string): string {
       // Initialize from hash on page load
       const initialHash = window.location.hash.slice(1);
       activateTab(initialHash || 'overview', false);
+
+      // Also handle ?tab=chat URL parameter (from notification links)
+      const urlParams = new URLSearchParams(window.location.search);
+      const tabParam = urlParams.get('tab');
+      if (tabParam && validTabs.includes(tabParam)) {
+        activateTab(tabParam, false);
+      }
+    })();
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // CHAT: Helper functions for task selector and attachments panel
+    // ═══════════════════════════════════════════════════════════════════════════
+    function loadChatTaskOptions() {
+      const select = document.getElementById('chat-task-select');
+      if (!select) return;
+      // Use the already-loaded activities data
+      const tasks = configActivities || [];
+      tasks.forEach(function(t) {
+        const opt = document.createElement('option');
+        opt.value = t.id;
+        opt.textContent = (t.task_code ? t.task_code + ' — ' : '') + t.task_name;
+        select.appendChild(opt);
+      });
+    }
+
+    // ─── Chat Sidebar (Attachments) ─────────────────────────────────────────
+    var _chatSidebarAttachments = [];
+
+    function setupChatSidebar() {
+      const btn = document.getElementById('chat-attachments-btn');
+      const sidebar = document.getElementById('chat-sidebar');
+      const overlay = document.getElementById('chat-sidebar-overlay');
+      const closeBtn = document.getElementById('chat-sidebar-close');
+      const searchInput = document.getElementById('chat-sidebar-search');
+
+      // Mobile toggle: open sidebar as drawer
+      if (btn && sidebar && overlay) {
+        btn.addEventListener('click', function() {
+          sidebar.classList.remove('hidden');
+          sidebar.classList.add('flex');
+          overlay.classList.remove('hidden');
+          document.body.style.overflow = 'hidden';
+        });
+      }
+
+      // Close sidebar on mobile
+      function closeMobileSidebar() {
+        if (sidebar && overlay) {
+          sidebar.classList.add('hidden');
+          sidebar.classList.remove('flex');
+          overlay.classList.add('hidden');
+          document.body.style.overflow = '';
+        }
+      }
+
+      if (closeBtn) closeBtn.addEventListener('click', closeMobileSidebar);
+      if (overlay) overlay.addEventListener('click', closeMobileSidebar);
+
+      // Search filter
+      if (searchInput) {
+        searchInput.addEventListener('input', function() {
+          filterChatAttachments(searchInput.value.trim().toLowerCase());
+        });
+      }
+
+      // Load attachments into sidebar on init
+      loadChatSidebarAttachments();
+      // Expose refresh for after upload
+      window._refreshChatSidebarAttachments = loadChatSidebarAttachments;
+    }
+
+    async function loadChatSidebarAttachments() {
+      const list = document.getElementById('chat-sidebar-list');
+      const countBadge = document.getElementById('chat-sidebar-count');
+      if (!list) return;
+      list.innerHTML = '<p class="text-xs text-text-muted text-center py-4">Loading attachments...</p>';
+
+      try {
+        const res = await fetch('/workspace/api/project-chat?project_id=' + encodeURIComponent(projectId) + '&attachments=true');
+        const data = await res.json();
+        if (data.success && data.data.attachments && data.data.attachments.length > 0) {
+          _chatSidebarAttachments = data.data.attachments;
+          // Update count badge
+          if (countBadge) {
+            countBadge.textContent = _chatSidebarAttachments.length;
+            countBadge.classList.remove('hidden');
+          }
+          renderChatSidebarCards(_chatSidebarAttachments);
+        } else {
+          _chatSidebarAttachments = [];
+          if (countBadge) countBadge.classList.add('hidden');
+          list.innerHTML = '<p class="text-xs text-text-muted text-center py-4">No chat attachments yet.</p>';
+        }
+      } catch (e) {
+        list.innerHTML = '<p class="text-xs text-danger text-center py-4">Failed to load attachments.</p>';
+      }
+    }
+
+    function renderChatSidebarCards(attachments) {
+      const list = document.getElementById('chat-sidebar-list');
+      if (!list) return;
+
+      if (attachments.length === 0) {
+        list.innerHTML = '<p class="text-xs text-text-muted text-center py-4">No matching attachments.</p>';
+        return;
+      }
+
+      list.innerHTML = attachments.map(function(att) {
+        const downloadUrl = '/workspace/api/project-documents?action=download&document_id=' + att.id;
+        const sizeKb = att.file_size < 1048576
+          ? (att.file_size / 1024).toFixed(1) + ' KB'
+          : (att.file_size / 1048576).toFixed(1) + ' MB';
+        const date = new Date(att.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+        const fileName = escapeHtmlChat(att.original_name || att.file_name);
+        const mime = (att.mime_type || '').toLowerCase();
+        const isImage = mime.startsWith('image/');
+
+        var iconHtml = '';
+        if (isImage) {
+          iconHtml = '<img src="' + downloadUrl + '" alt="" class="w-10 h-10 rounded object-cover border border-border shrink-0" loading="lazy" />';
+        } else {
+          var iconColor = 'text-text-muted';
+          var iconPath = 'M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z';
+          if (mime.includes('pdf')) {
+            iconColor = 'text-red-400';
+          } else if (mime.includes('sheet') || mime.includes('excel') || mime.includes('csv')) {
+            iconColor = 'text-green-400';
+          } else if (mime.includes('word') || mime.includes('document')) {
+            iconColor = 'text-blue-400';
+          } else if (mime.includes('zip') || mime.includes('archive') || mime.includes('compressed')) {
+            iconColor = 'text-yellow-400';
+          } else if (mime.includes('text')) {
+            iconColor = 'text-gray-400';
+          }
+          iconHtml = '<div class="w-10 h-10 rounded bg-surface-elevated border border-border flex items-center justify-center shrink-0">' +
+            '<svg class="w-5 h-5 ' + iconColor + '" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="' + iconPath + '"/></svg>' +
+          '</div>';
+        }
+
+        return '<a href="' + downloadUrl + '" download class="block p-2.5 border border-border rounded-lg hover:bg-surface-alt/50 hover:border-primary/30 transition-all group">' +
+          '<div class="flex items-start gap-2.5">' +
+            iconHtml +
+            '<div class="flex-1 min-w-0">' +
+              '<p class="text-xs font-medium text-text truncate group-hover:text-primary transition-colors">' + fileName + '</p>' +
+              '<p class="text-[10px] text-text-muted mt-0.5">' + sizeKb + '</p>' +
+              '<div class="flex items-center gap-2 mt-1">' +
+                (att.uploaded_by_name ? '<span class="text-[10px] text-text-muted truncate">' + escapeHtmlChat(att.uploaded_by_name) + '</span>' : '') +
+                '<span class="text-[10px] text-text-muted">' + date + '</span>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</a>';
+      }).join('');
+    }
+
+    function filterChatAttachments(query) {
+      if (!query) {
+        renderChatSidebarCards(_chatSidebarAttachments);
+        return;
+      }
+      var filtered = _chatSidebarAttachments.filter(function(att) {
+        var name = (att.original_name || att.file_name || '').toLowerCase();
+        var uploader = (att.uploaded_by_name || '').toLowerCase();
+        return name.indexOf(query) !== -1 || uploader.indexOf(query) !== -1;
+      });
+      renderChatSidebarCards(filtered);
+    }
+
+    function escapeHtmlChat(str) {
+      if (!str) return '';
+      return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    // Load unread count on page load for the chat badge
+    (async function loadChatUnread() {
+      try {
+        const res = await fetch('/workspace/api/project-chat?project_id=' + encodeURIComponent(projectId) + '&unread=true');
+        const data = await res.json();
+        if (data.success && data.data.unread_count > 0) {
+          const badge = document.getElementById('chat-unread-badge');
+          if (badge) {
+            badge.textContent = data.data.unread_count > 99 ? '99+' : data.data.unread_count;
+            badge.classList.remove('hidden');
+          }
+        }
+      } catch (e) { /* silent */ }
     })();
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -4214,16 +4546,19 @@ function statusLabel(s: string): string {
 
 
     // ═══════════════════════════════════════════════════════════════════════════
-    // GANTT CHART
+    // GANTT CHART — Unified scroll architecture
+    // ONE vertical scroll (the container), ONE horizontal scroll (the container).
+    // Activity labels are sticky-left, timescale is sticky-top.
+    // Each row contains both the label and bar from the same activity record.
     // ═══════════════════════════════════════════════════════════════════════════
     (function initGanttChart() {
       const ganttRows = document.querySelectorAll('.gantt-row');
       const timescale = document.getElementById('gantt-timescale');
       const todayMarker = document.getElementById('gantt-today-marker');
-      const container = document.getElementById('gantt-bars-container');
-      const scrollPane = document.getElementById('gantt-timeline-scroll');
+      const ganttBody = document.getElementById('gantt-body');
+      const ganttContainer = document.getElementById('gantt-container');
 
-      if (!ganttRows.length || !timescale || !container) return;
+      if (!ganttRows.length || !timescale || !ganttBody || !ganttContainer) return;
 
       let minDate = null, maxDate = null;
       ganttRows.forEach(row => {
@@ -4248,6 +4583,7 @@ function statusLabel(s: string): string {
         const totalDays = Math.ceil(totalMs / 86400000);
         const totalWidth = totalDays * dayWidth;
 
+        // ─── Timescale header ──────────────────────────────────────────────
         let tsHtml = '';
         if (zoomIndex === 0) {
           for (let i = 0; i < totalDays && i < 365; i++) {
@@ -4276,8 +4612,16 @@ function statusLabel(s: string): string {
           }
         }
         timescale.innerHTML = `<div class="flex whitespace-nowrap" style="width:${totalWidth}px;">${tsHtml}</div>`;
+        timescale.style.width = `${totalWidth}px`;
 
+        // ─── Render bars inside each row's .gantt-bar-cell ─────────────────
         ganttRows.forEach(row => {
+          const barCell = row.querySelector('.gantt-bar-cell');
+          if (!barCell) return;
+
+          // Set the bar cell width to match the timescale
+          barCell.style.width = `${totalWidth}px`;
+
           const start = new Date(row.dataset.start).getTime();
           const finish = new Date(row.dataset.finish).getTime();
           const isCrit = row.dataset.critical === '1';
@@ -4378,19 +4722,24 @@ function statusLabel(s: string): string {
             rowHtml += `<div class="absolute text-[8px] text-text-muted/60 italic" style="left:${nibLeftPx}px; top: 80%;" title="Not in baseline">⊘</div>`;
           }
 
-          row.innerHTML = rowHtml;
+          barCell.innerHTML = rowHtml;
         });
 
+        // ─── Today marker (offset by label column width) ───────────────────
         const today = new Date().getTime();
         if (today >= msStart && today <= msEnd) {
-          const todayLeft = Math.round(((today - msStart) / 86400000) * dayWidth);
+          const todayLeft = Math.round(((today - msStart) / 86400000) * dayWidth) + 200; // offset by label column
           todayMarker.style.left = `${todayLeft}px`;
           todayMarker.classList.remove('hidden');
         } else {
           todayMarker.classList.add('hidden');
         }
 
-        container.style.width = `${totalWidth}px`;
+        // Set the body min-width so horizontal scroll covers the full timeline
+        ganttBody.style.minWidth = `${totalWidth + 200}px`;
+        // Also set the header row to match
+        const headerRow = document.getElementById('gantt-header-row');
+        if (headerRow) headerRow.style.minWidth = `${totalWidth + 200}px`;
 
         const zoomLabel = document.getElementById('gantt-zoom-label');
         if (zoomLabel) zoomLabel.textContent = zoomLevels[zoomIndex];
@@ -4409,14 +4758,25 @@ function statusLabel(s: string): string {
 
         const dayWidth = dayWidths[zoomIndex];
         const rowHeight = 28; // h-7 = 28px
+        const labelOffset = 200; // width of the sticky label column
+        const totalDays = Math.ceil(totalMs / 86400000);
+        const totalWidth = totalDays * dayWidth;
 
-        // Build a map of task_id → row index and bar positions
+        // Set explicit SVG dimensions so it covers the full gantt area
+        const svgWidth = totalWidth + labelOffset;
+        const svgHeight = ganttRows.length * rowHeight;
+        svg.setAttribute('width', svgWidth);
+        svg.setAttribute('height', svgHeight);
+        svg.style.width = svgWidth + 'px';
+        svg.style.height = svgHeight + 'px';
+
+        // Build a map of task_id → row index and bar positions (offset by label column)
         const rowMap = {};
         ganttRows.forEach((row, idx) => {
           const taskId = row.dataset.taskId;
           const start = new Date(row.dataset.start).getTime();
           const finish = new Date(row.dataset.finish).getTime();
-          const leftPx = Math.round(((start - msStart) / 86400000) * dayWidth);
+          const leftPx = labelOffset + Math.round(((start - msStart) / 86400000) * dayWidth);
           const widthPx = Math.max(4, Math.round(((finish - start) / 86400000) * dayWidth));
           rowMap[taskId] = { idx, left: leftPx, right: leftPx + widthPx, midY: idx * rowHeight + rowHeight / 2 };
         });
@@ -4463,8 +4823,8 @@ function statusLabel(s: string): string {
         }
       }
 
-      render();
-      renderDependencies();
+      try { render(); } catch(e) { console.error('Gantt render error:', e); }
+      try { renderDependencies(); } catch(e) { console.error('Gantt deps render error:', e); }
 
       document.getElementById('gantt-zoom-in')?.addEventListener('click', () => { if (zoomIndex > 0) { zoomIndex--; render(); renderDependencies(); } });
       document.getElementById('gantt-zoom-out')?.addEventListener('click', () => { if (zoomIndex < zoomLevels.length - 1) { zoomIndex++; render(); renderDependencies(); } });
@@ -4473,7 +4833,7 @@ function statusLabel(s: string): string {
         const today = new Date().getTime();
         const dayWidth = dayWidths[zoomIndex];
         const todayLeft = Math.round(((today - msStart) / 86400000) * dayWidth);
-        if (scrollPane) scrollPane.scrollLeft = Math.max(0, todayLeft - 200);
+        if (ganttContainer) ganttContainer.scrollLeft = Math.max(0, todayLeft - 200);
       });
       document.getElementById('gantt-toggle-critical')?.addEventListener('click', () => {
         criticalHighlight = !criticalHighlight;
@@ -4630,9 +4990,9 @@ function statusLabel(s: string): string {
           tooltip.style.left = Math.max(4, left) + 'px';
         }
 
-        // Delegated event handlers on the gantt-bars-container
-        if (container) {
-          container.addEventListener('mouseenter', (e) => {
+        // Delegated event handlers on the gantt-body (unified container)
+        if (ganttBody) {
+          ganttBody.addEventListener('mouseenter', (e) => {
             const marker = e.target.closest('.gantt-constraint-marker');
             if (marker) {
               const row = marker.closest('.gantt-row');
@@ -4646,14 +5006,14 @@ function statusLabel(s: string): string {
             }
           }, true);
 
-          container.addEventListener('mouseleave', (e) => {
+          ganttBody.addEventListener('mouseleave', (e) => {
             const marker = e.target.closest('.gantt-constraint-marker');
             const conflict = e.target.closest('.gantt-conflict-indicator');
             if (marker || conflict) removeTooltip();
           }, true);
 
           // Keyboard focus support
-          container.addEventListener('focusin', (e) => {
+          ganttBody.addEventListener('focusin', (e) => {
             const marker = e.target.closest('.gantt-constraint-marker');
             if (marker) {
               const row = marker.closest('.gantt-row');
@@ -4667,12 +5027,12 @@ function statusLabel(s: string): string {
             }
           });
 
-          container.addEventListener('focusout', (e) => {
+          ganttBody.addEventListener('focusout', (e) => {
             removeTooltip();
           });
 
           // Click on constraint marker opens activity drawer
-          container.addEventListener('click', (e) => {
+          ganttBody.addEventListener('click', (e) => {
             const marker = e.target.closest('.gantt-constraint-marker');
             if (marker) {
               const taskId = marker.dataset.taskId;
@@ -4690,7 +5050,7 @@ function statusLabel(s: string): string {
         }
 
         // Close tooltip on scroll
-        scrollPane?.addEventListener('scroll', removeTooltip);
+        ganttContainer?.addEventListener('scroll', removeTooltip);
         document.addEventListener('keydown', (e) => { if (e.key === 'Escape') removeTooltip(); });
       })();
     })();
@@ -5913,6 +6273,62 @@ function statusLabel(s: string): string {
       window.__openConfigSidebar = openConfigSidebar;
     })();
 
+    // ─── Calculate Schedule Button ────────────────────────────────────────────
+    document.getElementById('calculate-schedule-btn')?.addEventListener('click', async () => {
+      const projectStartDate = projectPlannedStartDate;
+      if (!projectStartDate) {
+        // No start date — show modal to collect it
+        document.getElementById('schedule-calc-modal')?.classList.remove('hidden');
+        return;
+      }
+      // Has start date — recalculate directly
+      await runScheduleCalculation(null);
+    });
+
+    async function runScheduleCalculation(newStartDate) {
+      const btn = document.getElementById('calculate-schedule-btn');
+      if (btn) { btn.disabled = true; btn.textContent = 'Calculating...'; }
+      try {
+        const payload = { action: 'recalculate', project_id: projectId };
+        if (newStartDate) payload.action = 'update_start_date';
+        if (newStartDate) payload.planned_start_date = newStartDate;
+        const res = await fetch('/workspace/api/project-scheduling', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (data.success) {
+          window.location.reload();
+        } else {
+          alert(data.error || 'Schedule calculation failed.');
+        }
+      } catch (e) {
+        alert('Request failed. Please try again.');
+      } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = '<svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg> Calculate Schedule'; }
+      }
+    }
+
+    // Schedule modal handlers
+    document.getElementById('sched-modal-backdrop')?.addEventListener('click', () => {
+      document.getElementById('schedule-calc-modal')?.classList.add('hidden');
+    });
+    document.getElementById('sched-modal-cancel')?.addEventListener('click', () => {
+      document.getElementById('schedule-calc-modal')?.classList.add('hidden');
+    });
+    document.getElementById('sched-modal-confirm')?.addEventListener('click', async () => {
+      const dateInput = document.getElementById('sched-start-date');
+      const startDate = dateInput?.value;
+      if (!startDate) {
+        const errEl = document.getElementById('sched-modal-error');
+        if (errEl) { errEl.textContent = 'Start date is required.'; errEl.classList.remove('hidden'); }
+        return;
+      }
+      document.getElementById('schedule-calc-modal')?.classList.add('hidden');
+      await runScheduleCalculation(startDate);
+    });
+
   </script>
 
   <!-- ─── Download Project Report ─────────────────────────────────────────── -->
@@ -5965,52 +6381,7 @@ function statusLabel(s: string): string {
         });
       }
 
-      // ─── Export Timeplan button (same API, just a shortcut) ──
-      const tpBtn = document.getElementById('export-timeplan-btn');
-      if (tpBtn) {
-        const tpLabel = document.getElementById('export-timeplan-label');
-        let tpDownloading = false;
 
-        tpBtn.addEventListener('click', async function() {
-          if (tpDownloading) return;
-          tpDownloading = true;
-          const originalText = tpLabel.textContent;
-          tpLabel.textContent = 'Exporting...';
-          tpBtn.disabled = true;
-          tpBtn.classList.add('opacity-60', 'cursor-wait');
-
-          try {
-            const projectId = tpBtn.getAttribute('data-project-id');
-            const response = await fetch('/workspace/api/project-report-export?project_id=' + encodeURIComponent(projectId));
-
-            if (!response.ok) {
-              const err = await response.json().catch(() => ({ error: 'Export failed' }));
-              throw new Error(err.error || 'Export failed');
-            }
-
-            const blob = await response.blob();
-            const disposition = response.headers.get('Content-Disposition') || '';
-            const filenameMatch = disposition.match(/filename="([^"]+)"/);
-            const filename = filenameMatch ? filenameMatch[1] : 'project-report.xlsx';
-
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = filename;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            URL.revokeObjectURL(url);
-          } catch (e) {
-            alert('Export failed: ' + (e.message || 'Unknown error'));
-          } finally {
-            tpDownloading = false;
-            tpLabel.textContent = originalText;
-            tpBtn.disabled = false;
-            tpBtn.classList.remove('opacity-60', 'cursor-wait');
-          }
-        });
-      }
     })();
   </script>
 </WorkspaceLayout>
