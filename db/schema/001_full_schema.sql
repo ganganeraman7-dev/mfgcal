@@ -221,6 +221,16 @@ CREATE TABLE IF NOT EXISTS rfq_department_tasks (
   clarification_reason TEXT,
   revision_required INTEGER NOT NULL DEFAULT 0,
   attachment_count INTEGER NOT NULL DEFAULT 0,
+  -- Structured findings (Phase B4, migration 123). Nullable & additive:
+  -- the department's recorded conclusion. Documents remain supporting evidence.
+  feasibility TEXT CHECK (feasibility IS NULL OR feasibility IN ('yes','no','conditional')),
+  risk_level TEXT CHECK (risk_level IS NULL OR risk_level IN ('low','medium','high')),
+  recommendation TEXT,
+  -- Department-specialized findings (Phase B5, migration 124). Nullable & additive.
+  -- WHICH step requires these is declared by workflow-step config, not department identity.
+  tooling_required TEXT CHECK (tooling_required IS NULL OR tooling_required IN ('yes','no')),
+  lead_time_risk TEXT CHECK (lead_time_risk IS NULL OR lead_time_risk IN ('low','medium','high')),
+  sourcing_cost_risk TEXT CHECK (sourcing_cost_risk IS NULL OR sourcing_cost_risk IN ('low','medium','high')),
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );

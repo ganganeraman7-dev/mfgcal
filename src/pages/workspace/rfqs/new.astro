@@ -228,6 +228,15 @@ if (Astro.request.method === 'POST') {
       try {
         const { initializeWorkflow, advanceWorkflowStep } = await import('../../../lib/workflow/engine');
         const wfInstance = await initializeWorkflow(db, id, user.company_id);
+        // Phase B2 — freeze an immutable per-RFQ workflow snapshot from the template
+        // the engine actually resolved. Additive and non-fatal: a snapshot failure
+        // must never block RFQ creation or alter the existing workflow execution.
+        try {
+          const { snapshotRfqWorkflowStages } = await import('../../../lib/workflow/rfq-workflow-stages');
+          await snapshotRfqWorkflowStages(db, user.company_id, id, wfInstance?.template_id);
+        } catch (snapErr: any) {
+          console.error('[RFQ Create] Workflow snapshot failed (non-fatal):', snapErr?.message, { rfqId: id });
+        }
         // Advance from BD (step 1) to PD (step 2)
         await advanceWorkflowStep(db, id, user.company_id, user.id);
         // Update rfq.status to 'reviewing' (advanceWorkflowStep sets it to the step UUID;
@@ -452,6 +461,10 @@ const checkboxClass = "w-4 h-4 rounded border-border text-primary focus:ring-pri
               <p class="text-xs text-text-muted mt-1">Every RFQ must belong to a Project. <a href="/workspace/projects/new/" class="text-primary hover:underline">Create a Project</a></p>
             </div>
           </div>
+
+          <!-- Project Driver is no longer captured on the RFQ. It is now the
+               "Project Lead", set on the Project (at project creation or
+               confirmed at Start Execution). RFQs remain purely commercial. -->
         </div>
       </details>
 

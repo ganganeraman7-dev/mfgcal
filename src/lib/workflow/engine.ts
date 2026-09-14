@@ -13,6 +13,7 @@
  */
 
 import { CANONICAL_ACCESS_TYPE_MAP } from './template-service';
+import { getRfqWorkflowStageSteps } from './rfq-workflow-stages';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -197,6 +198,45 @@ export async function getWorkflowState(
     .first<WorkflowInstance>();
 
   if (!instance) return null;
+
+  // ─── B3: SNAPSHOT-AUTHORITATIVE PATH (per-RFQ strangler-fig) ────────────────
+  // If this RFQ has a frozen workflow snapshot (rfq_workflow_stages), the snapshot
+  // is the AUTHORITATIVE definition of the workflow: stage sequence, name, owning
+  // department, duration, parallel group and mandatory flag ALL come from the
+  // snapshot — NOT from the live (mutable) workflow_template_steps. This guarantees
+  // that editing a Workflow Template later can never change a previously-created
+  // RFQ's workflow behavior.
+  //
+  // The workflow_instances cursor (current_step_id / current_sequence) is preserved
+  // as the runtime position; we map that cursor onto the corresponding snapshot stage
+  // via the snapshot's template-step provenance (falling back to current_sequence).
+  //
+  // RFQs WITHOUT a snapshot fall through to the existing live-template path below,
+  // exactly as before — no behavior change for legacy / non-snapshotted RFQs.
+  const projection = await getRfqWorkflowStageSteps(db, companyId, rfqId);
+  if (projection && projection.steps.length > 0) {
+    const snapSteps = projection.steps as unknown as WorkflowStep[];
+    const mappedCurrentId = projection.mapCurrentStepId(
+      instance.current_step_id,
+      instance.current_sequence,
+    );
+    const currentStepSnap = mappedCurrentId
+      ? snapSteps.find((s) => s.id === mappedCurrentId) || null
+      : null;
+
+    const isTerminalSnap = TERMINAL_STATES.includes(instance.status as TerminalState);
+    const isParallelActiveSnap = currentStepSnap?.is_parallel === 1;
+    const activeParallelGroupSnap = currentStepSnap?.parallel_group ?? null;
+
+    return {
+      instance,
+      currentStep: currentStepSnap,
+      allSteps: snapSteps,
+      isTerminal: isTerminalSnap,
+      isParallelActive: isParallelActiveSnap,
+      activeParallelGroup: activeParallelGroupSnap,
+    };
+  }
 
   const allSteps = await db
     .prepare(`SELECT * FROM workflow_template_steps WHERE template_id = ? ORDER BY sequence ASC`)

@@ -670,6 +670,37 @@ export async function createManualActivity(
     dependencyCreated = true;
   }
 
+  // 9b. Implicit hierarchy scheduling: If activity has a parent but NO explicit predecessor,
+  // auto-create an SS (Start-to-Start) dependency from parent → child.
+  // This ensures sub-activities don't independently jump to project start date.
+  // Explicit dependencies always take precedence — this only fires when no predecessor was specified.
+  let implicitHierarchyDependencyCreated = false;
+  if (parent_task_id && !predecessor_task_id) {
+    // Verify no existing dependency already links this child to the parent
+    const existingParentDep = await db.prepare(
+      `SELECT id FROM project_task_dependencies
+       WHERE project_id = ? AND company_id = ? AND predecessor_task_id = ? AND successor_task_id = ? AND is_active = 1`
+    ).bind(projectId, companyId, parent_task_id, taskId).first<any>();
+
+    if (!existingParentDep) {
+      const implicitDepId = generateId();
+      await db.prepare(
+        `INSERT INTO project_task_dependencies (
+           id, company_id, project_id, predecessor_task_id, successor_task_id,
+           dependency_type, lag_days, is_active, created_by, updated_by, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, 'SS', 0, 1, ?, ?, ?, ?)`
+      ).bind(
+        implicitDepId, companyId, projectId, parent_task_id, taskId,
+        userId, userId, nowStr, nowStr,
+      ).run();
+      implicitHierarchyDependencyCreated = true;
+      // Update dependencyCreated flag so scheduling is triggered
+      if (!dependencyCreated) {
+        dependencyCreated = true;
+      }
+    }
+  }
+
   // 10. Update project task count
   await db.prepare(
     `UPDATE projects SET total_tasks = total_tasks + 1, updated_by = ?, updated_at = ?

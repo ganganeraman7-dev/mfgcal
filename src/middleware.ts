@@ -1,6 +1,6 @@
 import { defineMiddleware } from 'astro:middleware';
 import { validateSession, getSessionIdFromCookie } from './lib/auth';
-import { can, type Resource, type Permission } from './lib/rbac';
+import { can, resolveAccessType, type Resource, type Permission } from './lib/rbac';
 import { getUserTier } from './lib/workspaces';
 
 // Routes blocked for department-tier users
@@ -19,6 +19,21 @@ const DEPT_BLOCKED_ROUTES = [
  * Used to exempt assigned activity users from the /workspace/projects block.
  */
 const ACTIVITY_WORKSPACE_PATTERN = /^\/workspace\/projects\/([^/]+)\/activities\/([^/]+)\/?$/;
+
+/**
+ * Project Chat API pattern.
+ * Matches: /workspace/api/project-chat
+ * Used to exempt project chat participants from the /workspace/projects block.
+ * Authorization is enforced by the API endpoint itself (canAccessProjectChat).
+ */
+const PROJECT_CHAT_API_PATTERN = /^\/workspace\/api\/project-chat\/?$/;
+
+/**
+ * Project Chat page pattern.
+ * Matches: /workspace/projects/{projectId}/chat/
+ * Used to exempt project chat participants from the /workspace/projects block.
+ */
+const PROJECT_CHAT_PAGE_PATTERN = /^\/workspace\/projects\/([^/]+)\/chat\/?$/;
 
 /**
  * Verify that a user is authorized to access an activity workspace.
@@ -96,7 +111,10 @@ export const onRequest = defineMiddleware(async (context, next) => {
 
   context.locals.user = result.user;
   context.locals.session = result.session;
-  context.locals.can = (resource: Resource, permission: Permission) => can(result.user.access_type || result.user.role, resource, permission);
+  // RBAC identity: prefer access_type (canonical), fall back to role resolution.
+  // resolveAccessType handles both access_type passthrough and legacy role mapping.
+  const rbacIdentity = resolveAccessType(result.user);
+  context.locals.can = (resource: Resource, permission: Permission) => can(rbacIdentity, resource, permission);
 
   // Redirect to onboarding if not completed (allow onboarding pages themselves)
   if (!pathname.startsWith('/workspace/onboarding') && !pathname.startsWith('/workspace/logout')) {
@@ -127,6 +145,51 @@ export const onRequest = defineMiddleware(async (context, next) => {
           }
         }
       }
+
+      // EXEMPTION: Project Chat API — department-tier users who are project chat
+      // participants may access the chat API. Authorization is enforced by the
+      // API endpoint itself (canAccessProjectChat checks task assignment, team
+      // membership, etc.)
+      if (pathname.match(PROJECT_CHAT_API_PATTERN)) {
+        return next(); // Allow — API enforces its own authorization
+      }
+
+      // EXEMPTION: Project Documents API — needed for chat attachment downloads.
+      // The API enforces its own company_id + permission checks.
+      if (pathname === '/workspace/api/project-documents') {
+        return next(); // Allow — API enforces its own authorization
+      }
+
+      // EXEMPTION: Project Chat Page — department-tier users who are assigned to
+      // a task in a project may access the Project Chat page for that project.
+      const chatPageMatch = pathname.match(PROJECT_CHAT_PAGE_PATTERN);
+      if (chatPageMatch) {
+        const chatProjectId = chatPageMatch[1];
+        const companyId = result.user.company_id;
+        if (companyId && chatProjectId) {
+          // Check if user has any task assignment in this project
+          const hasAccess = await db
+            .prepare(
+              `SELECT 1 FROM project_tasks WHERE project_id = ? AND company_id = ? AND assigned_user_id = ? LIMIT 1`
+            )
+            .bind(chatProjectId, companyId, result.user.id)
+            .first();
+          if (hasAccess) {
+            return next(); // Allow — user is a project participant
+          }
+          // Also check project_team_mappings
+          const isTeamMember = await db
+            .prepare(
+              `SELECT 1 FROM project_team_mappings WHERE project_id = ? AND company_id = ? AND (primary_owner_id = ? OR backup_owner_id = ?) LIMIT 1`
+            )
+            .bind(chatProjectId, companyId, result.user.id, result.user.id)
+            .first();
+          if (isTeamMember) {
+            return next(); // Allow — user is a team member
+          }
+        }
+      }
+
       return context.redirect('/workspace/403/');
     }
   }

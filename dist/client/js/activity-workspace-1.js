@@ -84,6 +84,7 @@
     renderExecution();
     renderEvidence();
     renderApproval();
+    if (window.renderActivityFormat) window.renderActivityFormat();
     renderDocuments();
     renderScheduling();
     renderHistory();

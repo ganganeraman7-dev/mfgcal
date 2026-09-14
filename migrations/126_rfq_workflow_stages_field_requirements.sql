@@ -1,0 +1,37 @@
+-- Migration 126: Freeze Step Field Requirements into the RFQ Snapshot (Phase B5, Part 4)
+-- =====================================================================================
+--
+-- PURPOSE
+-- -------
+-- Extend the per-RFQ workflow snapshot (rfq_workflow_stages, migration 122) with the
+-- B5 field-requirement configuration so that WHAT an RFQ's step requires is FROZEN at
+-- RFQ creation — exactly like the rest of the stage definition (B3 boundary).
+--
+--   required_fields   TEXT     -- frozen JSON array copied from the template step at creation
+--   require_document  INTEGER NOT NULL DEFAULT 1  -- frozen completion criterion
+--
+-- WHY THIS MATTERS (B3 immutability boundary):
+-- Without freezing, a later edit to workflow_template_steps.required_fields would
+-- silently change what an ALREADY-CREATED RFQ must complete. By copying the config
+-- into the snapshot at creation, the execution requirements follow the same immutable
+-- snapshot principle as stage name/sequence/owner/duration/parallel/mandatory:
+--
+--   RFQ1 created from Template A  → snapshot freezes config A
+--   Template A edited to config B → RFQ1 STILL requires config A
+--   RFQ2 created afterward        → snapshot freezes config B
+--
+-- The application snapshot builder (buildRfqWorkflowStages / persistRfqWorkflowStages)
+-- copies workflow_template_steps.required_fields + require_document into these columns.
+--
+-- BACKWARD COMPATIBILITY:
+--   - required_fields is nullable. A snapshot row with NULL required_fields (older
+--     snapshots created before B5, or steps with no explicit config) → B4 default gate.
+--   - require_document defaults to 1 so existing snapshot rows keep the document rule.
+--   - No existing column altered; no data mutated; existing RFQs are NOT backfilled.
+--
+-- POST-MIGRATION VALIDATION (manual):
+--   PRAGMA foreign_key_check;
+--   PRAGMA table_info(rfq_workflow_stages);
+
+ALTER TABLE rfq_workflow_stages ADD COLUMN required_fields TEXT;
+ALTER TABLE rfq_workflow_stages ADD COLUMN require_document INTEGER NOT NULL DEFAULT 1;

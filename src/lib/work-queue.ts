@@ -362,21 +362,36 @@ async function loadTemplateSequentialQueue(
 
   // Find RFQs where workflow_instances.current_step matches this department.
   // Resolution: JOIN workflow_template_steps and match by department_name.
+  //
+  // B3 SNAPSHOT-AUTHORITATIVE OWNERSHIP (per-RFQ strangler-fig):
+  // When an RFQ has a frozen rfq_workflow_stages snapshot, the CURRENT stage's
+  // owning department must come from the snapshot — NOT from the (mutable) live
+  // template step the cursor references. Otherwise renaming a template department
+  // after RFQ creation would move a snapshotted RFQ into the wrong sequential
+  // queue. We resolve the current snapshot stage by mapping the cursor's
+  // current_step_id → snapshot row via workflow_template_step_id provenance,
+  // falling back to the cursor's current_sequence. The department NAME comparison
+  // uses the frozen snapshot stage_name. RFQs WITHOUT a snapshot keep using the
+  // live template step exactly as before (rs.rfq_id IS NULL branch).
   const sql = `
     SELECT r.id, r.rfq_number, r.part_name, r.priority, r.status,
            COALESCE(r.total_quote_value, r.estimated_value) as estimated_value, r.currency_code,
            r.quote_submission_due_date, r.updated_at, r.created_at,
            c.company_name as customer_name, p.project_name as project_name,
-           wts.department_name as step_department
+           COALESCE(rs.stage_name, wts.department_name) as step_department
     FROM workflow_instances wi
     JOIN workflow_template_steps wts ON wi.current_step_id = wts.id
     JOIN rfqs r ON wi.rfq_id = r.id
     LEFT JOIN customers c ON r.customer_id = c.id
     LEFT JOIN projects p ON r.project_id = p.id
+    LEFT JOIN rfq_workflow_stages rs
+      ON rs.rfq_id = wi.rfq_id AND rs.company_id = wi.company_id
+      AND (rs.workflow_template_step_id = wi.current_step_id OR rs.stage_sequence = wi.current_sequence)
     WHERE wi.company_id = ? AND wi.status = 'active'
-      AND LOWER(REPLACE(wts.department_name, ' ', '_')) = ?
+      AND LOWER(REPLACE(COALESCE(rs.stage_name, wts.department_name), ' ', '_')) = ?
       AND r.status NOT IN ('won','lost','cancelled','archived','completed')
       AND COALESCE(r.is_draft, 0) = 0
+    GROUP BY r.id
     ORDER BY r.updated_at DESC
     LIMIT 100`;
 

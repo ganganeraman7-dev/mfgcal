@@ -35,6 +35,12 @@ interface GatedNavItem extends NavItem {
 }
 
 const NAV_ADMIN: GatedNavItem[] = [
+  // Phase 5 (Dashboard Consolidation): dashboard FUNCTIONALITY was consolidated
+  // into the generic "My Work" workspace (/workspace/my-work/) as dynamic,
+  // permission-gated compositions (Commercial / Management / Reviewer / Project
+  // Driver / Executor). The legacy "Dashboard" (/workspace/) remains a DISTINCT,
+  // fully-functional page — it carries Recent Activity, alerts, and the familiar
+  // role view — so both destinations are preserved and nothing was removed.
   { label: 'Dashboard', href: '/workspace/', icon: 'dashboard' },
   { label: 'My Work', href: '/workspace/my-work/', icon: 'my-work' },
   { label: 'Approvals', href: '/workspace/approvals/', icon: 'approvals' },
@@ -98,7 +104,23 @@ export function getNavForAccessType(accessType: string | null | undefined, role?
   // The effective identity for can() checks: prefer access_type, fallback to role
   const identity = accessType || role || undefined;
 
-  return candidates.filter(item => {
+  // Department-tier candidates intentionally omit RFQs from the raw list
+  // (getNavForRole must stay RFQ-free). Surface an RBAC-gated RFQs item here for
+  // department users who can view RFQs (e.g. parallel_review, quality,
+  // manufacturing_engineering). Admin/management tiers already include RFQs.
+  let gated: GatedNavItem[] = candidates;
+  if (tier === 'department' && can(identity as any, 'rfqs', 'view')) {
+    gated = [];
+    for (const item of candidates) {
+      gated.push(item);
+      // Insert RFQs immediately after Projects to match admin/management ordering.
+      if (item.href === '/workspace/projects/') {
+        gated.push({ label: 'RFQs', href: '/workspace/rfqs/', icon: 'rfqs', requiredResource: 'rfqs', requiredPermission: 'view' });
+      }
+    }
+  }
+
+  return gated.filter(item => {
     if (!item.requiredResource || !item.requiredPermission) return true;
     return can(identity as any, item.requiredResource, item.requiredPermission);
   });

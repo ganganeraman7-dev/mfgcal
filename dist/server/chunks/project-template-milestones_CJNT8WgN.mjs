@@ -1,0 +1,260 @@
+globalThis.process ??= {};
+globalThis.process.env ??= {};
+import { n as __exportAll } from "./rolldown-runtime_Upwk45wU.mjs";
+import { d as isOwnerOrAdmin } from "./rbac_CovylN5n.mjs";
+import { n as getClientIp } from "./audit_BpYC0cKo.mjs";
+import { a as bulkDeleteMilestones, c as deleteMilestone, d as listMilestones, f as reorderMilestones, i as bulkArchiveMilestones, l as duplicateMilestone, m as updateMilestone, n as archiveMilestone, o as copyMilestones, p as restoreMilestone, r as bulkActivateMilestones, s as createMilestone, t as activateMilestone, u as getMilestone } from "./milestone-engine_DsxaR03p.mjs";
+import { env } from "cloudflare:workers";
+//#region src/pages/workspace/api/project-template-milestones.ts
+/**
+* Project Template Milestones — REST API Endpoint
+*
+* Phase 2.2: Milestone Template Engine API.
+* Supports GET, POST, PUT, PATCH, DELETE operations.
+* All operations require admin permissions (settings resource).
+* Company-scoped — all queries are isolated by company_id.
+*
+* Follows the same pattern as /workspace/api/project-templates.ts
+*/
+var project_template_milestones_exports = /* @__PURE__ */ __exportAll({
+	DELETE: () => DELETE,
+	GET: () => GET,
+	PATCH: () => PATCH,
+	POST: () => POST,
+	PUT: () => PUT,
+	prerender: () => false
+});
+var json = (data, status = 200) => new Response(JSON.stringify(data), {
+	status,
+	headers: { "Content-Type": "application/json" }
+});
+var GET = async ({ locals, url }) => {
+	const user = locals.user;
+	if (!user) return json({ error: "Unauthorized" }, 401);
+	if (!user.company_id) return json({ error: "No workspace" }, 403);
+	if (!isOwnerOrAdmin(user.access_type || user.role)) return json({ error: "Forbidden. Admin access required." }, 403);
+	const db = env.DB;
+	const companyId = user.company_id;
+	const milestoneId = url.searchParams.get("id");
+	if (milestoneId) {
+		const milestone = await getMilestone(db, companyId, milestoneId);
+		if (!milestone) return json({ error: "Milestone not found." }, 404);
+		return json({
+			success: true,
+			data: milestone
+		});
+	}
+	const templateId = url.searchParams.get("template_id");
+	if (!templateId) return json({ error: "template_id is required." }, 400);
+	const options = {};
+	const search = url.searchParams.get("search") || url.searchParams.get("q");
+	if (search) options.search = search;
+	const isActive = url.searchParams.get("is_active");
+	if (isActive === "true") options.is_active = true;
+	else if (isActive === "false") options.is_active = false;
+	const isRequired = url.searchParams.get("is_required");
+	if (isRequired === "true") options.is_required = true;
+	else if (isRequired === "false") options.is_required = false;
+	const category = url.searchParams.get("category");
+	if (category) options.category = category;
+	const sortBy = url.searchParams.get("sort_by");
+	if (sortBy) options.sort_by = sortBy;
+	const sortDir = url.searchParams.get("sort_dir");
+	if (sortDir) options.sort_dir = sortDir;
+	const page = url.searchParams.get("page");
+	if (page) options.page = parseInt(page, 10);
+	const perPage = url.searchParams.get("per_page");
+	if (perPage) options.per_page = parseInt(perPage, 10);
+	return json({
+		success: true,
+		data: await listMilestones(db, companyId, templateId, options)
+	});
+};
+var POST = async ({ locals, request }) => {
+	const user = locals.user;
+	if (!user) return json({ error: "Unauthorized" }, 401);
+	if (!user.company_id) return json({ error: "No workspace" }, 403);
+	if (!isOwnerOrAdmin(user.access_type || user.role)) return json({ error: "Forbidden. Admin access required." }, 403);
+	const db = env.DB;
+	const companyId = user.company_id;
+	const ip = getClientIp(request);
+	let body;
+	try {
+		body = await request.json();
+	} catch {
+		return json({ error: "Invalid JSON body." }, 400);
+	}
+	const { action } = body;
+	if (action) switch (action) {
+		case "archive": {
+			const id = body.milestone_id || body.id;
+			if (!id) return json({ error: "milestone_id is required." }, 400);
+			const result = await archiveMilestone(db, companyId, id, user.id, user.email, ip);
+			return json(result, result.success ? 200 : 400);
+		}
+		case "activate": {
+			const id = body.milestone_id || body.id;
+			if (!id) return json({ error: "milestone_id is required." }, 400);
+			const result = await activateMilestone(db, companyId, id, user.id, user.email, ip);
+			return json(result, result.success ? 200 : 400);
+		}
+		case "restore": {
+			const id = body.milestone_id || body.id;
+			if (!id) return json({ error: "milestone_id is required." }, 400);
+			const result = await restoreMilestone(db, companyId, id, user.id, user.email, ip);
+			return json(result, result.success ? 200 : 400);
+		}
+		case "delete": {
+			const id = body.milestone_id || body.id;
+			if (!id) return json({ error: "milestone_id is required." }, 400);
+			const result = await deleteMilestone(db, companyId, id, user.id, user.email, ip);
+			return json(result, result.success ? 200 : 400);
+		}
+		case "reorder": {
+			const templateId = body.template_id;
+			if (!templateId) return json({ error: "template_id is required." }, 400);
+			if (!body.items || !Array.isArray(body.items)) return json({ error: "items array is required." }, 400);
+			const result = await reorderMilestones(db, companyId, templateId, body.items, user.id, user.email, ip);
+			return json(result, result.success ? 200 : 400);
+		}
+		case "duplicate": {
+			const templateId = body.template_id;
+			if (!templateId) return json({ error: "template_id is required." }, 400);
+			if (!body.source_id) return json({ error: "source_id is required." }, 400);
+			if (!body.new_milestone_code) return json({ error: "new_milestone_code is required." }, 400);
+			const result = await duplicateMilestone(db, companyId, templateId, {
+				source_id: body.source_id,
+				new_milestone_code: body.new_milestone_code,
+				new_milestone_name: body.new_milestone_name
+			}, user.id, user.email, ip);
+			return json(result, result.success ? 201 : 400);
+		}
+		case "copy": {
+			const targetTemplateId = body.target_template_id || body.template_id;
+			if (!targetTemplateId) return json({ error: "target_template_id is required." }, 400);
+			if (!body.source_template_id) return json({ error: "source_template_id is required." }, 400);
+			if (!body.milestone_ids || !Array.isArray(body.milestone_ids)) return json({ error: "milestone_ids array is required." }, 400);
+			const result = await copyMilestones(db, companyId, targetTemplateId, {
+				source_template_id: body.source_template_id,
+				milestone_ids: body.milestone_ids
+			}, user.id, user.email, ip);
+			return json(result, result.success ? 201 : 400);
+		}
+		case "bulk_archive": {
+			if (!body.milestone_ids || !Array.isArray(body.milestone_ids)) return json({ error: "milestone_ids array is required." }, 400);
+			const result = await bulkArchiveMilestones(db, companyId, { milestone_ids: body.milestone_ids }, user.id, user.email, ip);
+			return json(result, result.success ? 200 : 400);
+		}
+		case "bulk_activate": {
+			if (!body.milestone_ids || !Array.isArray(body.milestone_ids)) return json({ error: "milestone_ids array is required." }, 400);
+			const result = await bulkActivateMilestones(db, companyId, { milestone_ids: body.milestone_ids }, user.id, user.email, ip);
+			return json(result, result.success ? 200 : 400);
+		}
+		case "bulk_delete": {
+			if (!body.milestone_ids || !Array.isArray(body.milestone_ids)) return json({ error: "milestone_ids array is required." }, 400);
+			const result = await bulkDeleteMilestones(db, companyId, { milestone_ids: body.milestone_ids }, user.id, user.email, ip);
+			return json(result, result.success ? 200 : 400);
+		}
+		default: return json({ error: `Unknown action: ${action}` }, 400);
+	}
+	const templateId = body.template_id || body.project_template_id;
+	if (!templateId) return json({ error: "template_id is required." }, 400);
+	const result = await createMilestone(db, companyId, templateId, {
+		milestone_code: body.milestone_code,
+		milestone_name: body.milestone_name,
+		description: body.description,
+		category: body.category,
+		is_required: body.is_required,
+		estimated_duration_days: body.estimated_duration_days,
+		sequence_no: body.sequence_no,
+		sort_order: body.sort_order,
+		requires_approval: body.requires_approval,
+		approval_department_id: body.approval_department_id,
+		evidence_config: body.evidence_config
+	}, user.id, user.email, ip);
+	return json(result, result.success ? 201 : 400);
+};
+var PUT = async ({ locals, request }) => {
+	const user = locals.user;
+	if (!user) return json({ error: "Unauthorized" }, 401);
+	if (!user.company_id) return json({ error: "No workspace" }, 403);
+	if (!isOwnerOrAdmin(user.access_type || user.role)) return json({ error: "Forbidden. Admin access required." }, 403);
+	const db = env.DB;
+	const companyId = user.company_id;
+	const ip = getClientIp(request);
+	let body;
+	try {
+		body = await request.json();
+	} catch {
+		return json({ error: "Invalid JSON body." }, 400);
+	}
+	const milestoneId = body.id || body.milestone_id;
+	if (!milestoneId) return json({ error: "id is required." }, 400);
+	const result = await updateMilestone(db, companyId, milestoneId, {
+		milestone_code: body.milestone_code,
+		milestone_name: body.milestone_name,
+		description: body.description,
+		category: body.category,
+		is_required: body.is_required,
+		estimated_duration_days: body.estimated_duration_days,
+		sequence_no: body.sequence_no,
+		sort_order: body.sort_order,
+		requires_approval: body.requires_approval,
+		approval_department_id: body.approval_department_id,
+		evidence_config: body.evidence_config
+	}, user.id, user.email, ip);
+	return json(result, result.success ? 200 : 400);
+};
+var PATCH = async ({ locals, request }) => {
+	const user = locals.user;
+	if (!user) return json({ error: "Unauthorized" }, 401);
+	if (!user.company_id) return json({ error: "No workspace" }, 403);
+	if (!isOwnerOrAdmin(user.access_type || user.role)) return json({ error: "Forbidden. Admin access required." }, 403);
+	const db = env.DB;
+	const companyId = user.company_id;
+	const ip = getClientIp(request);
+	let body;
+	try {
+		body = await request.json();
+	} catch {
+		return json({ error: "Invalid JSON body." }, 400);
+	}
+	const milestoneId = body.id || body.milestone_id;
+	if (!milestoneId) return json({ error: "id is required." }, 400);
+	const input = {};
+	if (body.milestone_code !== void 0) input.milestone_code = body.milestone_code;
+	if (body.milestone_name !== void 0) input.milestone_name = body.milestone_name;
+	if (body.description !== void 0) input.description = body.description;
+	if (body.category !== void 0) input.category = body.category;
+	if (body.is_required !== void 0) input.is_required = body.is_required;
+	if (body.estimated_duration_days !== void 0) input.estimated_duration_days = body.estimated_duration_days;
+	if (body.sequence_no !== void 0) input.sequence_no = body.sequence_no;
+	if (body.sort_order !== void 0) input.sort_order = body.sort_order;
+	if (body.requires_approval !== void 0) input.requires_approval = body.requires_approval;
+	if (body.approval_department_id !== void 0) input.approval_department_id = body.approval_department_id;
+	if (body.evidence_config !== void 0) input.evidence_config = body.evidence_config;
+	const result = await updateMilestone(db, companyId, milestoneId, input, user.id, user.email, ip);
+	return json(result, result.success ? 200 : 400);
+};
+var DELETE = async ({ locals, request, url }) => {
+	const user = locals.user;
+	if (!user) return json({ error: "Unauthorized" }, 401);
+	if (!user.company_id) return json({ error: "No workspace" }, 403);
+	if (!isOwnerOrAdmin(user.access_type || user.role)) return json({ error: "Forbidden. Admin access required." }, 403);
+	const db = env.DB;
+	const companyId = user.company_id;
+	const ip = getClientIp(request);
+	let milestoneId = url.searchParams.get("id");
+	if (!milestoneId) try {
+		const body = await request.json();
+		milestoneId = body.id || body.milestone_id;
+	} catch {}
+	if (!milestoneId) return json({ error: "id is required." }, 400);
+	const result = await archiveMilestone(db, companyId, milestoneId, user.id, user.email, ip);
+	return json(result, result.success ? 200 : 400);
+};
+//#endregion
+//#region \0virtual:astro:page:src/pages/workspace/api/project-template-milestones@_@ts
+var page = () => project_template_milestones_exports;
+//#endregion
+export { page };

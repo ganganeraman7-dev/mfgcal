@@ -32,7 +32,19 @@ if (Astro.request.method === 'POST') {
     if (targetId && newAccessType && await validateTeamAccessType(db, user.company_id, newAccessType)) {
       const target = await db.prepare("SELECT id, email, role, access_type FROM users WHERE id = ? AND company_id = ?").bind(targetId, user.company_id).first<any>();
       if (target && target.role !== 'owner' && target.id !== user.id) {
-        const roleFromAccess = ['admin', 'management'].includes(newAccessType as string) ? 'admin' : newAccessType === 'business_development' ? 'sales' : 'viewer';
+        const roleFromAccess = (() => {
+          if (['admin', 'management'].includes(newAccessType as string)) return 'admin';
+          if (newAccessType === 'business_development') return 'sales';
+          if (newAccessType === 'product_development') return 'engineering';
+          if (['manufacturing_engineering', 'tool_engineering'].includes(newAccessType as string)) return 'engineering';
+          if (['material', 'sourcing'].includes(newAccessType as string)) return 'procurement';
+          if (newAccessType === 'customer_pricing') return 'costing';
+          if (newAccessType === 'read_only') return 'viewer';
+          // Dynamic departments (quality, compound_development, parallel_review, etc.)
+          // get 'engineering' as the legacy role — this resolves to 'product_development'
+          // via resolveAccessType as a safe fallback that retains RFQ view permission.
+          return 'engineering';
+        })();
 
         // Sync department_id: find the matching department row for this access_type.
         // The department_code (uppercase) corresponds to access_type (lowercase).

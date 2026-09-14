@@ -222,19 +222,29 @@ describe('Project-First Architecture — Business Logic', () => {
       expect(hasWonRfq).toBe(false);
     });
 
-    it('canStartExecution requires planning + won + template', () => {
-      const project = { status: 'planning', source_template_id: 'tpl-1' };
-      const hasWonRfq = true;
-      const isPlanning = project.status === 'planning';
-      const canStart = isPlanning && hasWonRfq && !!project.source_template_id;
-      expect(canStart).toBe(true);
-    });
-
-    it('canStartExecution false without template', () => {
+    it('canStartExecution requires planning + won (template chosen at activation)', () => {
+      // Template is now selected AT "Start Project Execution" (after Won), not at
+      // project creation — so the button gate no longer requires source_template_id.
       const project = { status: 'planning', source_template_id: null };
       const hasWonRfq = true;
       const isPlanning = project.status === 'planning';
-      const canStart = isPlanning && hasWonRfq && !!project.source_template_id;
+      const canStart = isPlanning && hasWonRfq;
+      expect(canStart).toBe(true);
+    });
+
+    it('canStartExecution true even without a pre-assigned template', () => {
+      const project = { status: 'planning', source_template_id: null };
+      const hasWonRfq = true;
+      const isPlanning = project.status === 'planning';
+      const canStart = isPlanning && hasWonRfq;
+      expect(canStart).toBe(true);
+    });
+
+    it('canStartExecution false without a won RFQ', () => {
+      const project = { status: 'planning', source_template_id: 'tpl-1' };
+      const hasWonRfq = false;
+      const isPlanning = project.status === 'planning';
+      const canStart = isPlanning && hasWonRfq;
       expect(canStart).toBe(false);
     });
 
@@ -242,8 +252,23 @@ describe('Project-First Architecture — Business Logic', () => {
       const project = { status: 'active', source_template_id: 'tpl-1' };
       const hasWonRfq = true;
       const isPlanning = project.status === 'planning';
-      const canStart = isPlanning && hasWonRfq && !!project.source_template_id;
+      const canStart = isPlanning && hasWonRfq;
       expect(canStart).toBe(false);
+    });
+
+    it('template is mandatory AT activation: effective template resolves from body or existing', () => {
+      // Server rule: effectiveTemplateId = body.template_id || project.source_template_id; required.
+      const resolve = (bodyTemplateId: string | null, existing: string | null) =>
+        (typeof bodyTemplateId === 'string' && bodyTemplateId.trim()) ? bodyTemplateId.trim() : (existing || null);
+
+      // Chosen at activation for a template-less project
+      expect(resolve('tpl-9', null)).toBe('tpl-9');
+      // Falls back to the pre-assigned template (backward compatible)
+      expect(resolve(null, 'tpl-1')).toBe('tpl-1');
+      // Body selection overrides the existing one
+      expect(resolve('tpl-2', 'tpl-1')).toBe('tpl-2');
+      // Neither present → no template → activation must be rejected (TEMPLATE_REQUIRED)
+      expect(resolve(null, null)).toBeNull();
     });
   });
 

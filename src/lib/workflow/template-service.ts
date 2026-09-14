@@ -23,6 +23,15 @@ export interface TemplateStep {
   parallel_group: number | null;
   is_mandatory: number;
   screen_key: string; // UI screen to render: intake_form, document_review, cost_entry, quote_preparation, management_approval, consolidation, submission
+  /**
+   * B5: JSON array of controlled-vocabulary field tokens this step requires
+   * (e.g. '["feasibility","risk_level","recommendation","tooling_required"]').
+   * NULL / undefined → no explicit config (B4 default applies). Optional so
+   * pre-B5 callers/rows type-check.
+   */
+  required_fields?: string | null;
+  /** B5: completion criterion — whether a supporting document is required (default 1). */
+  require_document?: number | null;
 }
 
 /**

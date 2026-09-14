@@ -353,6 +353,57 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
     }
   }
 
+  // ─── Phase 2.5: WON → Project Lead execution handoff notification ────────────
+  // When the RFQ becomes WON, notify the linked Project's PROJECT LEAD (the
+  // authoritative person on projects.project_driver_user_id, set at project
+  // creation) that the project is ready for execution and awaits their action.
+  // Reuses the existing in-app notifications table (mig 091 added project_id) —
+  // no new notification architecture.
+  //
+  // Safety: tenant-scoped, sent ONLY to the project lead, NON-FATAL (never rolls
+  // back the WON outcome), and IDEMPOTENT (guard prevents duplicate WON handoff
+  // notifications on replay). It does NOT claim execution has started.
+  if (actualNewStatus === 'won') {
+    try {
+      const wonRfq = await db.prepare(
+        `SELECT r.project_id AS project_id, r.rfq_number AS rfq_number,
+                p.project_number AS project_number, p.project_name AS project_name,
+                p.project_driver_user_id AS lead_user_id
+           FROM rfqs r
+           LEFT JOIN projects p ON p.id = r.project_id AND p.company_id = r.company_id
+          WHERE r.id = ? AND r.company_id = ?`
+      ).bind(rfqId, companyId).first<{ project_id: string | null; rfq_number: string | null; project_number: string | null; project_name: string | null; lead_user_id: string | null }>();
+
+      if (wonRfq && wonRfq.lead_user_id && wonRfq.project_id) {
+        // Idempotency guard: skip if a WON handoff notification for exactly this
+        // (company, user, project, rfq) already exists — prevents replay spam.
+        const existing = await db.prepare(
+          `SELECT 1 AS present FROM notifications
+            WHERE company_id = ? AND user_id = ? AND project_id = ? AND rfq_id = ?
+              AND type = 'rfq_won_execution_pending'
+            LIMIT 1`
+        ).bind(companyId, wonRfq.lead_user_id, wonRfq.project_id, rfqId).first<{ present: number }>();
+
+        if (!existing) {
+          const projLabel = wonRfq.project_number || wonRfq.project_name || wonRfq.project_id;
+          const rfqLabel = wonRfq.rfq_number || rfqId;
+          await db.prepare(
+            `INSERT INTO notifications (id, company_id, user_id, rfq_id, project_id, type, title, message, link, is_read, created_at)
+             VALUES (?, ?, ?, ?, ?, 'rfq_won_execution_pending', ?, ?, ?, 0, datetime('now'))`
+          ).bind(
+            crypto.randomUUID(), companyId, wonRfq.lead_user_id, rfqId, wonRfq.project_id,
+            'RFQ Won — Project Execution Pending',
+            `RFQ ${rfqLabel} has been Won. Project ${projLabel} is ready for execution. You are the Project Lead — start execution when ready.`,
+            `/workspace/projects/${wonRfq.project_id}/?action=start_execution`,
+          ).run();
+        }
+      }
+    } catch (e: any) {
+      // Non-fatal: the RFQ still becomes WON even if the handoff notification fails.
+      console.error('[workflow API] WON execution-pending notification failed (non-fatal)', rfqId, e?.message);
+    }
+  }
+
   // Audit (non-critical)
   try {
     await logAudit(db, {

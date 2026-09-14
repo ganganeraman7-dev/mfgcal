@@ -2,7 +2,7 @@
  * Project Report Export — REST API Endpoint
  *
  * Single endpoint for generating and downloading project Excel reports.
- * Called by both the Overview "Download Project Report" and Activities "Export Timeplan" buttons.
+ * Called by the "Download Project Report" button in the project header.
  *
  * Endpoints:
  *   GET ?project_id=<id>  — Generate and download .xlsx workbook

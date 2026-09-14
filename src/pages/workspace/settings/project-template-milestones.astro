@@ -409,6 +409,7 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
                   </td>
                   <td class="px-4 py-3">
                     <div class="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <button type="button" class="format-btn px-2 py-1 text-xs border border-border rounded hover:bg-primary/10 hover:border-primary/30 hover:text-primary" data-milestone-id={m.id} data-milestone-name={m.milestone_name} title="Manage Standard Activity Format">Format</button>
                       <a href={`/workspace/settings/project-template-milestones/?template_id=${templateId}&edit=${m.id}&status=${filterActive}${search ? '&q=' + encodeURIComponent(search) : ''}`}
                         class="px-2 py-1 text-xs border border-border rounded hover:bg-surface-elevated" title="Edit">Edit</a>
 
@@ -850,6 +851,27 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
   <!-- Team members data for approval person filtering -->
   <script type="application/json" id="team-members-data" set:html={JSON.stringify(teamMembers.map(m => ({ id: m.id, name: m.name, email: m.email, department_id: m.department_id })))}></script>
 
+  <!-- Activity Format / Sample Modal -->
+  <div id="format-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div id="format-modal-backdrop" class="absolute inset-0 bg-black/50"></div>
+    <div class="relative bg-surface-card border border-border rounded-xl shadow-xl w-full max-w-md p-5">
+      <div class="flex items-start justify-between mb-3">
+        <h3 id="format-modal-title" class="text-sm font-semibold">Standard Activity Format</h3>
+        <button type="button" id="format-close-btn" class="text-text-muted hover:text-text" aria-label="Close">✕</button>
+      </div>
+      <p class="text-xs text-text-muted mb-3">Attach a standard reference/sample/checklist (e.g. PFMEA_Format.xlsx) for this template activity. This is a reference only — not activity evidence.</p>
+      <div id="format-current" class="p-3 bg-surface border border-border rounded-lg mb-3"></div>
+      <div class="flex items-center gap-2">
+        <input type="file" id="format-file" class="flex-1 text-xs" />
+        <button type="button" id="format-upload-btn" class="px-3 py-1.5 text-xs bg-primary text-white rounded hover:bg-primary/90">Attach Format</button>
+      </div>
+      <div class="flex items-center justify-between mt-2">
+        <button type="button" id="format-remove-btn" class="hidden px-2 py-1 text-xs border border-danger/30 text-danger rounded hover:bg-danger/10">Remove</button>
+        <span id="format-msg" class="text-xs"></span>
+      </div>
+    </div>
+  </div>
+
   <!-- Bulk Selection Script -->
   <script>
     const selectAll = document.getElementById('select-all') as HTMLInputElement;
@@ -1120,5 +1142,100 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
         msCodeInput.value = code;
       });
     }
+
+    // ─── Activity Format / Sample manager (per template milestone) ──────────────
+    (function setupTemplateFormatManager() {
+      const templateId = new URLSearchParams(window.location.search).get('template_id') || '';
+      const modal = document.getElementById('format-modal');
+      const backdrop = document.getElementById('format-modal-backdrop');
+      const titleEl = document.getElementById('format-modal-title');
+      const currentEl = document.getElementById('format-current');
+      const fileInput = document.getElementById('format-file') as HTMLInputElement | null;
+      const uploadBtn = document.getElementById('format-upload-btn');
+      const removeBtn = document.getElementById('format-remove-btn');
+      const closeBtn = document.getElementById('format-close-btn');
+      const msgEl = document.getElementById('format-msg');
+      if (!modal || !fileInput || !uploadBtn || !removeBtn) return;
+
+      let activeMilestoneId = '';
+
+      function setMsg(text: string, isError = false) {
+        if (!msgEl) return;
+        msgEl.textContent = text;
+        msgEl.className = 'text-xs mt-2 ' + (isError ? 'text-danger' : 'text-success');
+      }
+
+      async function loadCurrent() {
+        if (currentEl) currentEl.innerHTML = '<span class="text-text-muted text-xs">Loading…</span>';
+        try {
+          const res = await fetch(`/workspace/api/activity-formats?action=template_format&template_id=${encodeURIComponent(templateId)}&milestone_id=${encodeURIComponent(activeMilestoneId)}`);
+          const data = await res.json();
+          const fmt = data?.data;
+          if (fmt && fmt.document_id) {
+            const dlUrl = `/workspace/api/activity-formats?action=template_download&template_id=${encodeURIComponent(templateId)}&milestone_id=${encodeURIComponent(activeMilestoneId)}`;
+            if (currentEl) currentEl.innerHTML = `<div class="flex items-center justify-between gap-2"><span class="text-sm font-medium truncate">📄 ${escapeHtml(fmt.file_name || 'Format')}</span><span class="text-[10px] px-2 py-0.5 bg-primary/10 text-primary rounded-full shrink-0">Standard Activity Format</span></div><div class="mt-2"><a id="format-download-link" href="${dlUrl}" target="_blank" class="inline-block px-3 py-1.5 text-xs font-medium bg-primary text-white rounded hover:bg-primary/90">Download Format</a></div>`;
+            removeBtn?.classList.remove('hidden');
+            if (uploadBtn) uploadBtn.textContent = 'Replace Format';
+          } else {
+            if (currentEl) currentEl.innerHTML = '<span class="text-text-muted text-xs">No standard format attached.</span>';
+            removeBtn?.classList.add('hidden');
+            if (uploadBtn) uploadBtn.textContent = 'Attach Format';
+          }
+        } catch {
+          if (currentEl) currentEl.innerHTML = '<span class="text-danger text-xs">Failed to load format.</span>';
+        }
+      }
+
+      function open(milestoneId: string, milestoneName: string) {
+        activeMilestoneId = milestoneId;
+        if (titleEl) titleEl.textContent = `Standard Activity Format — ${milestoneName}`;
+        setMsg('');
+        if (fileInput) fileInput.value = '';
+        modal!.classList.remove('hidden');
+        loadCurrent();
+      }
+      function close() { modal!.classList.add('hidden'); }
+
+      document.querySelectorAll('.format-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          open((btn as HTMLElement).dataset.milestoneId || '', (btn as HTMLElement).dataset.milestoneName || '');
+        });
+      });
+      closeBtn?.addEventListener('click', close);
+      backdrop?.addEventListener('click', close);
+
+      uploadBtn.addEventListener('click', async () => {
+        const file = fileInput.files?.[0];
+        if (!file) { setMsg('Choose a file first.', true); return; }
+        const hadFormat = uploadBtn.textContent?.includes('Replace');
+        const fd = new FormData();
+        fd.append('action', hadFormat ? 'replace_template' : 'attach_template');
+        fd.append('template_id', templateId);
+        fd.append('milestone_id', activeMilestoneId);
+        fd.append('file', file);
+        (uploadBtn as HTMLButtonElement).disabled = true;
+        try {
+          const res = await fetch('/workspace/api/activity-formats', { method: 'POST', body: fd });
+          const data = await res.json();
+          if (res.ok && data.success) { setMsg('Format saved.'); loadCurrent(); }
+          else setMsg(data.error || 'Upload failed.', true);
+        } catch { setMsg('Upload failed.', true); }
+        finally { (uploadBtn as HTMLButtonElement).disabled = false; }
+      });
+
+      removeBtn.addEventListener('click', async () => {
+        if (!confirm('Remove the standard format for this activity?')) return;
+        try {
+          const res = await fetch('/workspace/api/activity-formats', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'remove_template', template_id: templateId, milestone_id: activeMilestoneId }),
+          });
+          const data = await res.json();
+          if (res.ok && data.success) { setMsg('Format removed.'); loadCurrent(); }
+          else setMsg(data.error || 'Remove failed.', true);
+        } catch { setMsg('Remove failed.', true); }
+      });
+    })();
   </script>
 </WorkspaceLayout>

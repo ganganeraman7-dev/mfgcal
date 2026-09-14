@@ -86,22 +86,22 @@ try {
 <div class="space-y-6">
   <!-- KPIs -->
   <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-    <a href="/workspace/tasks/?status=assigned" class="bg-surface-card border border-border rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors">
+    <div class="bg-surface-card border border-border rounded-lg p-3">
       <p class="text-text-muted text-xs">Assigned</p>
       <p class="text-2xl font-bold mt-1 text-primary">{assigned?.c||0}</p>
-    </a>
-    <a href="/workspace/tasks/?status=in_progress" class="bg-surface-card border border-primary/30 rounded-lg p-3 hover:border-primary/50 hover:bg-surface-elevated transition-colors">
+    </div>
+    <div class="bg-surface-card border border-primary/30 rounded-lg p-3">
       <p class="text-text-muted text-xs">In Progress</p>
       <p class="text-2xl font-bold mt-1 text-warning">{inProgress?.c||0}</p>
-    </a>
-    <a href="/workspace/tasks/?status=completed" class="bg-surface-card border border-success/30 rounded-lg p-3 hover:border-success/50 hover:bg-surface-elevated transition-colors">
+    </div>
+    <div class="bg-surface-card border border-success/30 rounded-lg p-3">
       <p class="text-text-muted text-xs">Completed</p>
       <p class="text-2xl font-bold mt-1 text-success">{completed?.c||0}</p>
-    </a>
-    <a href="/workspace/tasks/?status=overdue" class="bg-surface-card border border-danger/30 rounded-lg p-3 hover:border-danger/50 hover:bg-surface-elevated transition-colors">
+    </div>
+    <div class="bg-surface-card border border-danger/30 rounded-lg p-3">
       <p class="text-text-muted text-xs">Overdue</p>
       <p class="text-2xl font-bold mt-1 text-danger">{overdue?.c||0}</p>
-    </a>
+    </div>
   </div>
 
   <!-- My Work -->

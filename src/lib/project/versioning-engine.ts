@@ -215,8 +215,14 @@ export async function createNewVersion(
   ).bind(source.id).all<any>();
 
   if (milestones && milestones.length > 0) {
+    // Map old milestone id → new milestone id so we can carry forward any
+    // attached activity formats (Activity Format / Sample feature) to the new
+    // version. This preserves template-version freeze semantics: the new version
+    // gets its own format mappings referencing the SAME underlying documents.
+    const milestoneIdMap = new Map<string, string>();
     for (const m of milestones) {
       const milestoneId = crypto.randomUUID();
+      milestoneIdMap.set(m.id, milestoneId);
       await db.prepare(
         `INSERT INTO project_template_milestones (
           id, company_id, project_template_id, sequence_no, milestone_code,
@@ -238,6 +244,16 @@ export async function createNewVersion(
         userId,
         userId,
       ).run();
+    }
+
+    // Carry forward attached activity format mappings to the new version.
+    try {
+      const { carryForwardTemplateFormats } = await import('../project-instance/activity-format-service');
+      await carryForwardTemplateFormats(db, companyId, newId, milestoneIdMap, userId);
+    } catch (e) {
+      // Non-fatal: version + milestones are already created. Format carry-forward
+      // failure must not break template versioning.
+      console.error('[versioning-engine] activity format carry-forward failed:', (e as any)?.message);
     }
   }
 

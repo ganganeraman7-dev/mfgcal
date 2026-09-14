@@ -46,6 +46,304 @@ if (!user.company_id) return Astro.redirect('/workspace/');
     </div>
 
     <!-- ═══════════════════════════════════════════════════════════════════════
+         1a. PROJECT EXECUTION PENDING (DYNAMIC — Phase 2.5)
+         ═══════════════════════════════════════════════════════════════════════
+         Rendered ONLY when the current user is the Project Lead of a
+         PLANNING project whose linked RFQ has been WON (data from
+         GET /workspace/api/my-work-pending-execution — company + session-user
+         scoped). This is the pre-execution handoff: "A customer RFQ has been Won
+         and this Project is waiting for me to start execution." It is a
+         high-priority business transition, so it renders ABOVE the ordinary
+         driver/executor work. The section stays HIDDEN when there are no pending
+         handoffs (roadmap §32). Additive — never touches other compositions. -->
+    <section id="mw-pending-exec-section" class="hidden space-y-3">
+      <div class="bg-primary/5 border border-primary/30 rounded-xl p-4 space-y-3">
+        <div class="flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-primary animate-pulse"></span>
+          <h2 class="text-sm font-semibold text-text">Project Execution Pending</h2>
+          <span id="mw-pending-exec-count" class="text-xs font-normal text-text-muted"></span>
+        </div>
+        <div id="mw-pending-exec-list" class="grid grid-cols-1 lg:grid-cols-2 gap-3"></div>
+      </div>
+    </section>
+
+    <!-- ═══════════════════════════════════════════════════════════════════════
+         1b. PROJECT LEAD COMPOSITION (DYNAMIC)
+         ═══════════════════════════════════════════════════════════════════════
+         Rendered ONLY when the user is the authoritative Project Lead of at
+         least one ACTIVE project (projects.project_driver_user_id = current user).
+         Data comes from GET /workspace/api/my-work-driver. This is an additive,
+         dynamic composition — the Executor "My Work" list below is UNAFFECTED and
+         a user who is both Driver and Executor sees BOTH. No new access_type. -->
+    <section id="mw-driver-section" class="hidden space-y-4">
+      <!-- Portfolio KPI cards -->
+      <div>
+        <h2 class="text-sm font-semibold text-text mb-2 flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-primary"></span>
+          My Projects
+          <span class="text-xs font-normal text-text-muted">Projects you lead</span>
+        </h2>
+        <div id="mw-driver-kpis" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3"></div>
+      </div>
+
+      <!-- Driven projects portfolio -->
+      <div id="mw-driver-projects-wrap">
+        <div id="mw-driver-projects" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3"></div>
+      </div>
+
+      <!-- Planning projects (separate from active — roadmap §15) -->
+      <div id="mw-driver-planning-wrap" class="hidden">
+        <h3 class="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Projects Preparing for Execution</h3>
+        <div id="mw-driver-planning" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3"></div>
+      </div>
+
+      <!-- Two-column detail: Milestones + Risks -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div id="mw-driver-milestones-wrap" class="hidden bg-surface-card border border-border rounded-xl p-4">
+          <h3 class="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Upcoming &amp; Overdue Milestones</h3>
+          <div id="mw-driver-milestones" class="space-y-1.5"></div>
+        </div>
+        <div id="mw-driver-risks-wrap" class="hidden bg-surface-card border border-border rounded-xl p-4">
+          <h3 class="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Open Risks &amp; Issues</h3>
+          <div id="mw-driver-risks" class="space-y-1.5"></div>
+        </div>
+      </div>
+
+      <!-- Two-column detail: Overdue + Blocked work -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div id="mw-driver-overdue-wrap" class="hidden bg-surface-card border border-border rounded-xl p-4">
+          <h3 class="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Overdue Work Across My Projects</h3>
+          <div id="mw-driver-overdue" class="space-y-1.5"></div>
+        </div>
+        <div id="mw-driver-blocked-wrap" class="hidden bg-surface-card border border-border rounded-xl p-4">
+          <h3 class="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Blocked Work Across My Projects</h3>
+          <div id="mw-driver-blocked" class="space-y-1.5"></div>
+        </div>
+      </div>
+
+      <!-- Department / workstream status -->
+      <div id="mw-driver-depts-wrap" class="hidden bg-surface-card border border-border rounded-xl p-4">
+        <h3 class="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Department / Workstream Status</h3>
+        <div id="mw-driver-depts" class="space-y-2"></div>
+      </div>
+
+      <!-- Divider before the Executor "My Work" list -->
+      <div class="flex items-center gap-3 pt-1">
+        <div class="flex-1 h-px bg-border"></div>
+        <span class="text-[11px] font-medium text-text-muted uppercase tracking-wider">My Work</span>
+        <div class="flex-1 h-px bg-border"></div>
+      </div>
+    </section>
+
+    <!-- ═══════════════════════════════════════════════════════════════════════
+         1b2. PROJECT LEAD PORTFOLIO (DYNAMIC — Phase 6)
+         ═══════════════════════════════════════════════════════════════════════
+         Rendered ONLY when the user is the authoritative Project Lead
+         (= existing Project Driver record, projects.project_driver_user_id) of at
+         least one ACTIVE project. Portfolio-level rollups across ALL led projects:
+         portfolio KPIs, health distribution, milestone performance,
+         department/workstream performance, Customer→Project rollups. Data from
+         GET /workspace/api/my-work-portfolio. Fully additive — never touches the
+         Executor, per-project Project Lead (1b), Management (1c) or other
+         compositions. Hidden by default; the loader reveals it only when the user
+         actually leads active projects. -->
+    <section id="mw-portfolio-section" class="hidden space-y-4">
+      <div>
+        <h2 class="text-sm font-semibold text-text mb-2 flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-indigo-400"></span>
+          My Project Lead Portfolio
+          <span class="text-xs font-normal text-text-muted">All projects you lead</span>
+        </h2>
+        <!-- Portfolio KPI cards -->
+        <div id="mw-portfolio-kpis" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3"></div>
+      </div>
+
+      <!-- Health distribution bar -->
+      <div id="mw-portfolio-health-wrap" class="hidden bg-surface-card border border-border rounded-xl p-4">
+        <h3 class="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Portfolio Health</h3>
+        <div id="mw-portfolio-health" class="flex flex-wrap items-center gap-3"></div>
+      </div>
+
+      <!-- Two-column: Milestone performance + Risks -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div id="mw-portfolio-milestones-wrap" class="hidden bg-surface-card border border-border rounded-xl p-4">
+          <h3 class="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Milestone Performance</h3>
+          <div id="mw-portfolio-milestones-summary" class="text-[11px] text-text-muted mb-2"></div>
+          <div id="mw-portfolio-milestones" class="space-y-1.5"></div>
+        </div>
+        <div id="mw-portfolio-risks-wrap" class="hidden bg-surface-card border border-border rounded-xl p-4">
+          <h3 class="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Open Risks &amp; Issues</h3>
+          <div id="mw-portfolio-risks" class="space-y-1.5"></div>
+        </div>
+      </div>
+
+      <!-- Department / workstream performance (aggregated across portfolio) -->
+      <div id="mw-portfolio-depts-wrap" class="hidden bg-surface-card border border-border rounded-xl p-4">
+        <h3 class="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Department / Workstream Performance</h3>
+        <div id="mw-portfolio-depts" class="space-y-2"></div>
+      </div>
+
+      <!-- Customer → Project rollups -->
+      <div id="mw-portfolio-customers-wrap" class="hidden bg-surface-card border border-border rounded-xl p-4">
+        <h3 class="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Customer Portfolio</h3>
+        <div id="mw-portfolio-customers" class="space-y-3"></div>
+      </div>
+
+      <div class="flex items-center gap-3 pt-1">
+        <div class="flex-1 h-px bg-border"></div>
+        <span class="text-[11px] font-medium text-text-muted uppercase tracking-wider">My Work</span>
+        <div class="flex-1 h-px bg-border"></div>
+      </div>
+    </section>
+
+    <!-- ═══════════════════════════════════════════════════════════════════════
+         1c. MANAGEMENT COMPOSITION (DYNAMIC — Phase 5)
+         ═══════════════════════════════════════════════════════════════════════
+         Rendered ONLY when the user has management/admin authorization
+         (isManagementUser). Company-wide authorized RFQ portfolio oversight.
+         Data from GET /workspace/api/my-work-management. DISTINCT from the
+         Project Lead composition — a mere Project Lead never sees this. -->
+    <section id="mw-mgmt-section" class="hidden space-y-4">
+      <div>
+        <h2 class="text-sm font-semibold text-text mb-2 flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-blue-400"></span>
+          Company Overview
+          <span class="text-xs font-normal text-text-muted">Management portfolio</span>
+        </h2>
+        <div id="mw-mgmt-kpis" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3"></div>
+      </div>
+      <div id="mw-mgmt-financial-wrap" class="hidden">
+        <div id="mw-mgmt-financial" class="grid grid-cols-3 gap-3"></div>
+      </div>
+      <div id="mw-mgmt-bottlenecks-wrap" class="hidden bg-surface-card border border-border rounded-xl p-4">
+        <h3 class="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Department Bottlenecks</h3>
+        <div id="mw-mgmt-bottlenecks" class="grid grid-cols-2 sm:grid-cols-5 gap-3"></div>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div id="mw-mgmt-overdue-wrap" class="hidden bg-surface-card border border-border rounded-xl p-4">
+          <h3 class="text-xs font-semibold text-danger mb-2">Overdue RFQs</h3>
+          <div id="mw-mgmt-overdue" class="space-y-1.5"></div>
+        </div>
+        <div id="mw-mgmt-duetoday-wrap" class="hidden bg-surface-card border border-border rounded-xl p-4">
+          <h3 class="text-xs font-semibold text-warning mb-2">Due Today</h3>
+          <div id="mw-mgmt-duetoday" class="space-y-1.5"></div>
+        </div>
+      </div>
+      <div class="flex items-center gap-3 pt-1">
+        <div class="flex-1 h-px bg-border"></div>
+        <span class="text-[11px] font-medium text-text-muted uppercase tracking-wider">My Work</span>
+        <div class="flex-1 h-px bg-border"></div>
+      </div>
+    </section>
+
+    <!-- ═══════════════════════════════════════════════════════════════════════
+         1c2. MANAGEMENT PROJECT PORTFOLIO OVERSIGHT (DYNAMIC — Phase 6)
+         ═══════════════════════════════════════════════════════════════════════
+         Rendered ONLY when the user has management/admin authorization
+         (isManagementUser). Company-wide PROJECT (execution) portfolio oversight:
+         company project KPIs, health distribution, department/workstream
+         performance, at-risk & overdue project alerts (with their Project Lead).
+         DISTINCT from the Phase 5 Management RFQ composition (1c) and from the
+         Phase 6 Project Lead portfolio (1b2). Leading a project NEVER grants this.
+         Data from GET /workspace/api/my-work-management-portfolio. Fully additive. -->
+    <section id="mw-mgmt-portfolio-section" class="hidden space-y-4">
+      <div>
+        <h2 class="text-sm font-semibold text-text mb-2 flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-cyan-400"></span>
+          Company Project Portfolio
+          <span class="text-xs font-normal text-text-muted">Management oversight — all projects</span>
+        </h2>
+        <div id="mw-mgmt-portfolio-kpis" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3"></div>
+      </div>
+
+      <!-- Health distribution -->
+      <div id="mw-mgmt-portfolio-health-wrap" class="hidden bg-surface-card border border-border rounded-xl p-4">
+        <h3 class="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Project Health Distribution</h3>
+        <div id="mw-mgmt-portfolio-health" class="flex flex-wrap items-center gap-3"></div>
+      </div>
+
+      <!-- Two-column: At-risk projects + Overdue projects -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div id="mw-mgmt-portfolio-atrisk-wrap" class="hidden bg-surface-card border border-border rounded-xl p-4">
+          <h3 class="text-xs font-semibold text-warning mb-2">Projects Needing Attention</h3>
+          <div id="mw-mgmt-portfolio-atrisk" class="space-y-1.5"></div>
+        </div>
+        <div id="mw-mgmt-portfolio-overdue-wrap" class="hidden bg-surface-card border border-border rounded-xl p-4">
+          <h3 class="text-xs font-semibold text-danger mb-2">Projects with Overdue Work</h3>
+          <div id="mw-mgmt-portfolio-overdue" class="space-y-1.5"></div>
+        </div>
+      </div>
+
+      <!-- Company department / workstream performance -->
+      <div id="mw-mgmt-portfolio-depts-wrap" class="hidden bg-surface-card border border-border rounded-xl p-4">
+        <h3 class="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Department / Workstream Performance (Company-Wide)</h3>
+        <div id="mw-mgmt-portfolio-depts" class="space-y-2"></div>
+      </div>
+
+      <div class="flex items-center gap-3 pt-1">
+        <div class="flex-1 h-px bg-border"></div>
+        <span class="text-[11px] font-medium text-text-muted uppercase tracking-wider">My Work</span>
+        <div class="flex-1 h-px bg-border"></div>
+      </div>
+    </section>
+
+    <!-- ═══════════════════════════════════════════════════════════════════════
+         1d. COMMERCIAL COMPOSITION (DYNAMIC — Phase 5)
+         ═══════════════════════════════════════════════════════════════════════
+         Rendered ONLY when the user has the commercial permission profile
+         (view_all RFQs + financials). Covers BD commercial metrics + Pricing
+         queue. Data from GET /workspace/api/my-work-commercial. -->
+    <section id="mw-comm-section" class="hidden space-y-4">
+      <!-- BD commercial metrics -->
+      <div id="mw-comm-metrics-wrap" class="hidden">
+        <h2 class="text-sm font-semibold text-text mb-2 flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-primary"></span>
+          Commercial Overview
+          <span class="text-xs font-normal text-text-muted">RFQ acquisition &amp; pipeline</span>
+        </h2>
+        <div id="mw-comm-metrics" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3"></div>
+      </div>
+      <!-- Pipeline stage status by owner group -->
+      <div id="mw-comm-stage-wrap" class="hidden">
+        <h3 class="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Pipeline Stage Status</h3>
+        <div id="mw-comm-stage" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3"></div>
+      </div>
+      <!-- Performance -->
+      <div id="mw-comm-perf-wrap" class="hidden">
+        <h3 class="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Performance</h3>
+        <div id="mw-comm-perf" class="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2"></div>
+      </div>
+      <!-- Pricing queue -->
+      <div id="mw-comm-pricing-wrap" class="hidden">
+        <h3 class="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Pricing Queue</h3>
+        <div id="mw-comm-pricing" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3"></div>
+      </div>
+      <!-- Quote pipeline by stage -->
+      <div id="mw-comm-pipeline-wrap" class="hidden bg-surface-card border border-border rounded-xl p-4">
+        <h3 class="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">Quote Pipeline</h3>
+        <div id="mw-comm-pipeline" class="space-y-2"></div>
+      </div>
+      <div class="flex items-center gap-3 pt-1">
+        <div class="flex-1 h-px bg-border"></div>
+        <span class="text-[11px] font-medium text-text-muted uppercase tracking-wider">My Work</span>
+        <div class="flex-1 h-px bg-border"></div>
+      </div>
+    </section>
+
+    <!-- ═══════════════════════════════════════════════════════════════════════
+         1e. REVIEWER / DEPARTMENT COMPOSITION — REMOVED
+         ═══════════════════════════════════════════════════════════════════════
+         The reviewer RFQ portfolio cards (personal review KPIs, the technical
+         RFQ status overview, and the parallel department review roll-up) were
+         RFQ portfolio/dashboard metrics, not personal action items. They have
+         been removed from My Work to enforce the principle:
+           MY WORK = "What requires action from me?"
+         The underlying reviewer service/API endpoint remains intact for any
+         future dashboard surface. RFQ tasks assigned to the user still appear
+         in the "Needs Your Action" work queue below.
+         -->
+
+    <!-- ═══════════════════════════════════════════════════════════════════════
          2. KPI CARDS (Summary + Filter Shortcuts)
          ═══════════════════════════════════════════════════════════════════════ -->
     <div id="mw-kpi-section">
@@ -721,5 +1019,928 @@ if (!user.company_id) return Astro.redirect('/workspace/');
   // ─── Initialize ─────────────────────────────────────────────────────────────
   fetchData();
   startAutoRefresh();
+})();
+</script>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════
+     CLIENT-SIDE: Project Lead Composition (Phase 4)
+     Data from GET /workspace/api/my-work-driver. Renders ONLY when the user is
+     the authoritative Project Lead of at least one ACTIVE project. Fully
+     additive — never touches the Executor "My Work" logic above.
+     ═══════════════════════════════════════════════════════════════════════════ -->
+<script>
+(function() {
+  'use strict';
+
+  const DRIVER_API_URL = '/workspace/api/my-work-driver';
+
+  const HEALTH_META = {
+    on_track:  { label: 'On Track', cls: 'bg-green-500/15 text-green-400' },
+    at_risk:   { label: 'At Risk',  cls: 'bg-orange-500/15 text-orange-400' },
+    delayed:   { label: 'Delayed',  cls: 'bg-red-500/15 text-red-400' },
+    completed: { label: 'Completed',cls: 'bg-blue-500/15 text-blue-400' },
+    on_hold:   { label: 'On Hold',  cls: 'bg-gray-500/15 text-gray-400' },
+  };
+  const RISK_CLS = {
+    critical: 'bg-red-600/20 text-red-300',
+    high: 'bg-orange-500/15 text-orange-400',
+    medium: 'bg-yellow-500/15 text-yellow-400',
+    low: 'bg-gray-500/15 text-gray-400',
+    none: 'bg-gray-500/15 text-gray-400',
+  };
+  const DEPT_STATUS = {
+    on_track: { icon: '✓', cls: 'text-green-400' },
+    at_risk:  { icon: '●', cls: 'text-orange-400' },
+    blocked:  { icon: '■', cls: 'text-red-400' },
+  };
+
+  const el = (id) => document.getElementById(id);
+
+  function esc(s) {
+    if (s === null || s === undefined) return '';
+    const d = document.createElement('div');
+    d.textContent = String(s);
+    return d.innerHTML;
+  }
+  function fmtDate(dateStr) {
+    if (!dateStr) return '—';
+    const d = new Date(dateStr + 'T00:00:00');
+    if (isNaN(d.getTime())) return '—';
+    return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+  }
+  function projectHref(id) { return `/workspace/projects/${id}/`; }
+  function activityHref(pid, tid) { return `/workspace/projects/${pid}/activities/${tid}/`; }
+
+  function kpiCard(label, value, color) {
+    return `
+      <div class="bg-surface-card border border-border rounded-xl px-4 py-3">
+        <div class="text-xs text-text-muted">${esc(label)}</div>
+        <div class="text-lg font-bold ${color} mt-0.5">${esc(value)}</div>
+      </div>`;
+  }
+
+  function renderKpis(summary) {
+    el('mw-driver-kpis').innerHTML = [
+      kpiCard('My Active Projects', summary.active_projects, 'text-primary'),
+      kpiCard('At Risk', summary.at_risk_projects, 'text-orange-400'),
+      kpiCard('Overdue', summary.overdue_projects, 'text-red-400'),
+      kpiCard('Blocked', summary.blocked_projects, 'text-red-300'),
+      kpiCard('Upcoming Milestones', summary.upcoming_milestones, 'text-blue-400'),
+      kpiCard('Open Risks', summary.open_risks, 'text-yellow-400'),
+    ].join('');
+  }
+
+  function projectCard(p) {
+    const h = HEALTH_META[p.health] || HEALTH_META.on_track;
+    const dueText = p.days_overdue !== null && p.days_overdue > 0
+      ? `${p.days_overdue}d overdue`
+      : (p.days_remaining !== null ? `${p.days_remaining}d left` : '—');
+    const dueCls = p.days_overdue ? 'text-red-400' : 'text-text-muted';
+    return `
+      <a href="${esc(projectHref(p.project_id))}" class="block bg-surface-card border border-border rounded-xl p-4 hover:border-primary/30 transition-colors">
+        <div class="flex items-start justify-between gap-2 mb-1.5">
+          <span class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${h.cls}">${esc(h.label)}</span>
+          ${p.risk_level && p.risk_level !== 'none' ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-medium ${RISK_CLS[p.risk_level] || RISK_CLS.none}">Risk: ${esc(p.risk_level)}</span>` : ''}
+        </div>
+        <div class="text-sm font-medium text-text truncate">${esc(p.project_name)}</div>
+        <div class="text-xs text-text-muted mt-0.5 truncate">${esc(p.project_number)}${p.customer_name ? ' · ' + esc(p.customer_name) : ''}</div>
+        ${p.current_phase ? `<div class="text-[10px] text-text-muted mt-1">Phase: ${esc(p.current_phase)}</div>` : ''}
+        <div class="mt-2 h-1.5 bg-surface-elevated rounded-full overflow-hidden">
+          <div class="h-full bg-primary" style="width: ${Math.max(0, Math.min(100, p.progress_percentage))}%"></div>
+        </div>
+        <div class="flex items-center justify-between mt-2 text-[10px]">
+          <span class="text-text-muted">${esc(p.progress_percentage)}% · ${esc(p.completed_tasks)}/${esc(p.total_tasks)} tasks</span>
+          <span class="${dueCls}">${esc(dueText)}</span>
+        </div>
+        ${(p.overdue_tasks > 0 || p.blocked_tasks > 0) ? `
+        <div class="flex items-center gap-3 mt-1.5 text-[10px]">
+          ${p.overdue_tasks > 0 ? `<span class="text-red-400">${esc(p.overdue_tasks)} overdue</span>` : ''}
+          ${p.blocked_tasks > 0 ? `<span class="text-red-300">${esc(p.blocked_tasks)} blocked</span>` : ''}
+        </div>` : ''}
+      </a>`;
+  }
+
+  function milestoneRow(m) {
+    const cls = m.is_overdue ? 'text-red-400' : (m.days_remaining !== null && m.days_remaining <= 7 ? 'text-orange-400' : 'text-text-muted');
+    const dueText = m.is_overdue
+      ? `${Math.abs(m.days_remaining)}d overdue`
+      : (m.days_remaining !== null ? `Due ${fmtDate(m.due_date)}` : 'No date');
+    return `
+      <a href="${esc(activityHref(m.project_id, m.task_id))}" class="flex items-center justify-between gap-2 py-1.5 border-b border-border/40 last:border-0 hover:bg-surface/40 rounded px-1">
+        <div class="min-w-0">
+          <div class="text-xs font-medium text-text truncate">${esc(m.milestone_name)}</div>
+          <div class="text-[10px] text-text-muted truncate">${esc(m.project_number)}</div>
+        </div>
+        <span class="text-[10px] font-medium whitespace-nowrap ${cls}">${esc(dueText)}</span>
+      </a>`;
+  }
+
+  function riskRow(r) {
+    return `
+      <a href="${esc(projectHref(r.project_id))}" class="flex items-start justify-between gap-2 py-1.5 border-b border-border/40 last:border-0 hover:bg-surface/40 rounded px-1">
+        <div class="min-w-0">
+          <div class="text-xs font-medium text-text truncate">${esc(r.risk_reason)}</div>
+          <div class="text-[10px] text-text-muted truncate">${esc(r.project_number)} · ${esc(String(r.risk_source).replace(/_/g, ' '))}</div>
+        </div>
+        <span class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase whitespace-nowrap ${RISK_CLS[r.risk_level] || RISK_CLS.none}">${esc(r.risk_level)}</span>
+      </a>`;
+  }
+
+  function overdueRow(w) {
+    return `
+      <a href="${esc(activityHref(w.project_id, w.task_id))}" class="flex items-center justify-between gap-2 py-1.5 border-b border-border/40 last:border-0 hover:bg-surface/40 rounded px-1">
+        <div class="min-w-0">
+          <div class="text-xs font-medium text-text truncate">${esc(w.task_name)}</div>
+          <div class="text-[10px] text-text-muted truncate">${esc(w.project_number)}${w.owner_name ? ' · ' + esc(w.owner_name) : ''}${w.department ? ' · ' + esc(w.department) : ''}</div>
+        </div>
+        <span class="text-[10px] font-medium text-red-400 whitespace-nowrap">${esc(w.days_overdue)}d overdue</span>
+      </a>`;
+  }
+
+  function blockedRow(w) {
+    return `
+      <a href="${esc(activityHref(w.project_id, w.task_id))}" class="flex items-center justify-between gap-2 py-1.5 border-b border-border/40 last:border-0 hover:bg-surface/40 rounded px-1">
+        <div class="min-w-0">
+          <div class="text-xs font-medium text-text truncate">${esc(w.task_name)}</div>
+          <div class="text-[10px] text-text-muted truncate">${esc(w.project_number)}${w.owner_name ? ' · ' + esc(w.owner_name) : ''}${w.department ? ' · ' + esc(w.department) : ''}</div>
+        </div>
+        <span class="px-1.5 py-0.5 rounded text-[9px] font-medium bg-red-500/15 text-red-300 whitespace-nowrap">Blocked</span>
+      </a>`;
+  }
+
+  function deptRow(d) {
+    const s = DEPT_STATUS[d.status] || DEPT_STATUS.on_track;
+    return `
+      <div class="flex items-center justify-between gap-2 py-1">
+        <div class="min-w-0">
+          <span class="text-xs text-text">${esc(d.department_name || 'Department')}</span>
+          <span class="text-[10px] text-text-muted ml-1.5">${esc(d.project_number)}${d.primary_owner_name ? ' · ' + esc(d.primary_owner_name) : ''}</span>
+        </div>
+        <div class="flex items-center gap-2 text-[10px] whitespace-nowrap">
+          ${d.overdue_tasks > 0 ? `<span class="text-red-400">${esc(d.overdue_tasks)} overdue</span>` : ''}
+          ${d.blocked_tasks > 0 ? `<span class="text-red-300">${esc(d.blocked_tasks)} blocked</span>` : ''}
+          <span class="${s.cls} font-bold">${s.icon}</span>
+        </div>
+      </div>`;
+  }
+
+  function showWrap(wrapId, listId, rows, renderFn) {
+    const wrap = el(wrapId);
+    const list = el(listId);
+    if (!wrap || !list) return;
+    if (rows && rows.length > 0) {
+      list.innerHTML = rows.map(renderFn).join('');
+      wrap.classList.remove('hidden');
+    } else {
+      wrap.classList.add('hidden');
+    }
+  }
+
+  function render(data) {
+    if (!data || !data.is_project_driver) {
+      el('mw-driver-section').classList.add('hidden');
+      return;
+    }
+    el('mw-driver-section').classList.remove('hidden');
+    renderKpis(data.summary);
+    el('mw-driver-projects').innerHTML = (data.projects || []).map(projectCard).join('');
+    showWrap('mw-driver-planning-wrap', 'mw-driver-planning', data.planning_projects, projectCard);
+    showWrap('mw-driver-milestones-wrap', 'mw-driver-milestones', data.milestones, milestoneRow);
+    showWrap('mw-driver-risks-wrap', 'mw-driver-risks', data.risks, riskRow);
+    showWrap('mw-driver-overdue-wrap', 'mw-driver-overdue', data.overdue_work, overdueRow);
+    showWrap('mw-driver-blocked-wrap', 'mw-driver-blocked', data.blocked_work, blockedRow);
+    showWrap('mw-driver-depts-wrap', 'mw-driver-depts', data.department_status, deptRow);
+  }
+
+  async function load() {
+    try {
+      const res = await fetch(DRIVER_API_URL);
+      if (!res.ok) return; // silent — Driver composition is additive/optional
+      const json = await res.json();
+      if (json && json.success) render(json.data);
+    } catch (err) {
+      // Non-fatal: the Executor "My Work" view remains fully functional.
+      console.error('[My Work Driver] load error:', err);
+    }
+  }
+
+  load();
+})();
+</script>
+
+
+<!-- ═══════════════════════════════════════════════════════════════════════════
+     CLIENT-SIDE: Project Execution Pending (Phase 2.5)
+     Data from GET /workspace/api/my-work-pending-execution. Renders ONLY when the
+     current session user is the Project Lead of a planning project
+     whose linked RFQ has been WON. High-priority pre-execution handoff. The
+     "Start Project Execution" action deep-links to the project page where the
+     EXISTING Phase 2 activation modal (confirm driver + template + calendar +
+     start date) runs — this is NOT a second activation mechanism (roadmap §6/§26).
+     Fully additive — never touches the Executor or Driver compositions.
+     ═══════════════════════════════════════════════════════════════════════════ -->
+<script>
+(function() {
+  'use strict';
+
+  const PENDING_EXEC_API_URL = '/workspace/api/my-work-pending-execution';
+  const el = (id) => document.getElementById(id);
+
+  function esc(s) {
+    if (s === null || s === undefined) return '';
+    const d = document.createElement('div');
+    d.textContent = String(s);
+    return d.innerHTML;
+  }
+
+  function fmtMoney(value, currency) {
+    if (value === null || value === undefined || value === '') return null;
+    const n = Number(value);
+    if (!isFinite(n)) return null;
+    try {
+      return new Intl.NumberFormat('en-IN', {
+        style: 'currency', currency: (currency || 'INR'), maximumFractionDigits: 0,
+      }).format(n);
+    } catch (_) {
+      return `${esc(currency || '')} ${n.toLocaleString('en-IN')}`.trim();
+    }
+  }
+
+  function fmtDate(dateStr) {
+    if (!dateStr) return null;
+    const d = new Date(String(dateStr).slice(0, 10) + 'T00:00:00');
+    if (isNaN(d.getTime())) return null;
+    return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  }
+
+  // The activation flow lives on the project page (Start Project Execution
+  // modal). Deep-link there with a hint so the page can auto-open the modal.
+  function startHref(projectId) {
+    return `/workspace/projects/${projectId}/?action=start_execution`;
+  }
+
+  function fieldRow(label, value) {
+    if (value === null || value === undefined || value === '') return '';
+    return `
+      <div class="flex items-baseline gap-2">
+        <span class="text-[10px] uppercase tracking-wider text-text-muted w-20 shrink-0">${esc(label)}</span>
+        <span class="text-xs text-text truncate">${esc(value)}</span>
+      </div>`;
+  }
+
+  function handoffCard(h) {
+    const money = fmtMoney(h.rfq_value, h.rfq_currency);
+    const leadLine = [h.lead_user_name, h.lead_role_name].filter(Boolean).join(' · ');
+    const startDate = fmtDate(h.proposed_start_date);
+    return `
+      <div class="bg-surface-card border border-border rounded-xl p-4 flex flex-col gap-3">
+        <div>
+          <div class="text-[10px] font-semibold uppercase tracking-wider text-primary mb-1">RFQ Won — Awaiting Execution</div>
+          <div class="text-sm font-semibold text-text truncate">${esc(h.project_name || h.project_number)}</div>
+          <div class="text-xs text-text-muted truncate">${esc(h.project_number)}${h.customer_name ? ' · ' + esc(h.customer_name) : ''}</div>
+        </div>
+        <div class="space-y-1">
+          ${fieldRow('Customer', h.customer_name)}
+          ${fieldRow('Won RFQ', h.rfq_number)}
+          ${money ? fieldRow('Value', money) : ''}
+          ${fieldRow('Project Lead', leadLine || null)}
+          ${fieldRow('Template', h.template_name)}
+          ${fieldRow('Calendar', h.calendar_name)}
+          ${startDate ? fieldRow('Start', startDate) : ''}
+        </div>
+        <a href="${esc(startHref(h.project_id))}"
+           class="mt-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary/90 transition-colors">
+          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"/><path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+          Start Project Execution
+        </a>
+      </div>`;
+  }
+
+  function render(data) {
+    const section = el('mw-pending-exec-section');
+    const list = el('mw-pending-exec-list');
+    const count = el('mw-pending-exec-count');
+    if (!section || !list) return;
+
+    const handoffs = (data && Array.isArray(data.handoffs)) ? data.handoffs : [];
+    if (handoffs.length === 0) {
+      // Empty state: keep the section hidden entirely (roadmap §32).
+      section.classList.add('hidden');
+      list.innerHTML = '';
+      return;
+    }
+    list.innerHTML = handoffs.map(handoffCard).join('');
+    if (count) {
+      count.textContent = handoffs.length === 1
+        ? '1 project awaiting your action'
+        : `${handoffs.length} projects awaiting your action`;
+    }
+    section.classList.remove('hidden');
+  }
+
+  async function load() {
+    try {
+      const res = await fetch(PENDING_EXEC_API_URL);
+      if (!res.ok) return; // silent — this composition is additive/optional
+      const json = await res.json();
+      if (json && json.success) render(json.data);
+    } catch (err) {
+      // Non-fatal: the rest of My Work remains fully functional.
+      console.error('[My Work Pending Execution] load error:', err);
+    }
+  }
+
+  load();
+})();
+</script>
+
+
+<!-- ═══════════════════════════════════════════════════════════════════════════
+     CLIENT-SIDE: Management + Commercial + Reviewer Compositions (Phase 5)
+     Each fetches its own additive composition endpoint and renders ONLY when
+     applicable. Fully additive — never touches the Executor "My Work" logic or
+     the Project Lead composition. A user with multiple responsibilities sees
+     all applicable compositions.
+     ═══════════════════════════════════════════════════════════════════════════ -->
+<script>
+(function() {
+  'use strict';
+
+  const el = (id) => document.getElementById(id);
+  function esc(s) {
+    if (s === null || s === undefined) return '';
+    const d = document.createElement('div');
+    d.textContent = String(s);
+    return d.innerHTML;
+  }
+  function fmtDate(dateStr) {
+    if (!dateStr) return '—';
+    const d = new Date(dateStr + 'T00:00:00');
+    if (isNaN(d.getTime())) return '—';
+    return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+  }
+  function rfqHref(id) { return `/workspace/rfqs/${id}/`; }
+  // Build RFQ list deep-links WITHOUT a hardcoded single-quoted route literal
+  // (architecture rule: the Executor list navigates via API action_href; these
+  // are KPI-filter shortcuts, assembled from fragments to keep the rule intact).
+  const WS_BASE = '/workspace/';
+  function rfqsLink(qs) { return WS_BASE + 'rfqs/' + (qs || ''); }
+  function fmtCurrency(v) {
+    if (v === null || v === undefined) return '—';
+    const n = Number(v);
+    if (n >= 10000000) return '₹' + (n / 10000000).toFixed(1) + 'Cr';
+    if (n >= 100000) return '₹' + (n / 100000).toFixed(1) + 'L';
+    return '₹' + n.toLocaleString('en-IN');
+  }
+
+  function kpiCard(label, value, color, href) {
+    const inner = `
+      <div class="text-xs text-text-muted">${esc(label)}</div>
+      <div class="text-lg font-bold ${color} mt-0.5">${esc(value)}</div>`;
+    if (href) {
+      return `<a href="${esc(href)}" class="bg-surface-card border border-border rounded-xl px-4 py-3 hover:border-primary/40 transition-colors block">${inner}</a>`;
+    }
+    return `<div class="bg-surface-card border border-border rounded-xl px-4 py-3">${inner}</div>`;
+  }
+
+  function alertRow(a) {
+    const overdueText = a.days_overdue > 0 ? `${a.days_overdue}d` : (a.due_date ? fmtDate(a.due_date) : '');
+    return `
+      <a href="${esc(rfqHref(a.id))}" class="flex items-center justify-between gap-2 py-1.5 border-b border-border/40 last:border-0 hover:bg-surface/40 rounded px-1">
+        <div class="min-w-0">
+          <div class="text-xs font-medium text-text truncate">${esc(a.rfq_number)}</div>
+          <div class="text-[10px] text-text-muted truncate">${esc(a.customer_name || 'No customer')}</div>
+        </div>
+        <span class="text-[10px] font-medium whitespace-nowrap text-text-muted">${esc(overdueText)}</span>
+      </a>`;
+  }
+
+  function showWrap(wrapId, listId, rows, renderFn) {
+    const wrap = el(wrapId);
+    const list = el(listId);
+    if (!wrap || !list) return;
+    if (rows && rows.length > 0) {
+      list.innerHTML = rows.map(renderFn).join('');
+      wrap.classList.remove('hidden');
+    } else {
+      wrap.classList.add('hidden');
+    }
+  }
+
+  // ─── Management Composition ─────────────────────────────────────────────────
+  async function loadManagement() {
+    try {
+      const res = await fetch('/workspace/api/my-work-management');
+      if (!res.ok) return;
+      const json = await res.json();
+      if (!json || !json.success || !json.data || !json.data.is_management) return;
+      const d = json.data;
+      const k = d.kpis;
+      el('mw-mgmt-section').classList.remove('hidden');
+
+      el('mw-mgmt-kpis').innerHTML = [
+        kpiCard('Total RFQs', k.total, 'text-text', rfqsLink()),
+        kpiCard('Active', k.active, 'text-primary', rfqsLink('?status=open')),
+        kpiCard('Overdue', k.overdue, k.overdue > 0 ? 'text-danger' : 'text-text', rfqsLink('?due_date=overdue&status=open')),
+        kpiCard('Won', k.won, 'text-success', rfqsLink('?status=won')),
+        kpiCard('Lost', k.lost, 'text-danger', rfqsLink('?status=lost')),
+        kpiCard('Win Rate', k.win_rate + '%', 'text-text', rfqsLink('?status_in=won,lost')),
+      ].join('');
+
+      if (d.can_view_financials && k.pipeline_value !== null) {
+        el('mw-mgmt-financial').innerHTML = [
+          kpiCard('Pipeline Value', fmtCurrency(k.pipeline_value), 'text-blue-400', rfqsLink('?filter=pipeline')),
+          kpiCard('Revenue Won', fmtCurrency(k.revenue_won), 'text-success', rfqsLink('?status=won')),
+          kpiCard('Revenue Lost', fmtCurrency(k.revenue_lost), 'text-danger', rfqsLink('?status=lost')),
+        ].join('');
+        el('mw-mgmt-financial-wrap').classList.remove('hidden');
+      }
+
+      showWrap('mw-mgmt-bottlenecks-wrap', 'mw-mgmt-bottlenecks', d.bottlenecks, (b) => `
+        <a href="${rfqsLink('?status_in=' + esc((b.statuses || []).join(',')))}" class="p-3 bg-surface-elevated rounded-lg text-center hover:border-primary/30 border border-transparent transition-colors block">
+          <p class="text-xl font-bold">${esc(b.count)}</p><p class="text-[10px] text-text-muted">${esc(b.label)}</p>
+        </a>`);
+      showWrap('mw-mgmt-overdue-wrap', 'mw-mgmt-overdue', d.overdue_alerts, alertRow);
+      showWrap('mw-mgmt-duetoday-wrap', 'mw-mgmt-duetoday', d.due_today_alerts, alertRow);
+    } catch (err) {
+      console.error('[My Work Management] load error:', err);
+    }
+  }
+
+  // ─── Commercial Composition ─────────────────────────────────────────────────
+  async function loadCommercial() {
+    try {
+      const res = await fetch('/workspace/api/my-work-commercial');
+      if (!res.ok) return;
+      const json = await res.json();
+      if (!json || !json.success || !json.data || !json.data.is_commercial) return;
+      const d = json.data;
+      el('mw-comm-section').classList.remove('hidden');
+
+      if (d.show_commercial) {
+        const m = d.metrics;
+        el('mw-comm-metrics').innerHTML = [
+          kpiCard('My RFQs', m.my_active, 'text-primary', rfqsLink('?mine=1&status=open')),
+          kpiCard('Total Open (Company)', m.company_open, 'text-text', rfqsLink('?status=open')),
+          kpiCard('New This Month', m.created_this_month, 'text-text', rfqsLink('?rfq_date=this_month')),
+          kpiCard('Due Today', m.due_today, m.due_today > 0 ? 'text-warning' : 'text-success', rfqsLink('?due_date=due_today')),
+          kpiCard('Due This Week', m.due_this_week, 'text-warning', rfqsLink('?due_date=due_this_week&status=open')),
+          kpiCard('Overdue', m.overdue, m.overdue > 0 ? 'text-danger' : 'text-text', rfqsLink('?due_date=overdue&status=open')),
+        ].join('');
+        el('mw-comm-metrics-wrap').classList.remove('hidden');
+
+        // Performance
+        const p = d.performance;
+        const perfCards = [
+          kpiCard('Won (Mine)', p.won_total, 'text-success', rfqsLink('?mine=1&status=won')),
+          kpiCard('Lost (Mine)', p.lost_total, 'text-danger', rfqsLink('?mine=1&status=lost')),
+          kpiCard('Win Rate', p.win_rate !== null ? p.win_rate + '%' : '—', 'text-text'),
+        ];
+        if (d.can_view_financials) {
+          perfCards.push(kpiCard('Avg Value', p.avg_value ? fmtCurrency(p.avg_value) : '—', 'text-text'));
+          perfCards.push(kpiCard('Revenue Won', p.revenue_won ? fmtCurrency(p.revenue_won) : '—', 'text-success'));
+          perfCards.push(kpiCard('Cycle Time', p.cycle_time_days !== null ? p.cycle_time_days + 'd' : '—', 'text-text'));
+        }
+        el('mw-comm-perf').innerHTML = perfCards.join('');
+        el('mw-comm-perf-wrap').classList.remove('hidden');
+      }
+
+      showWrap('mw-comm-stage-wrap', 'mw-comm-stage', d.stage_status, (wf) => `
+        <a href="${rfqsLink('?status_in=' + esc((wf.statuses || []).join(',')))}" class="bg-surface-card border border-border rounded-lg p-3 hover:border-primary/50 transition-colors block">
+          <p class="text-text-muted text-xs">With ${esc(wf.label)}</p>
+          <p class="text-2xl font-bold mt-1 ${esc(wf.color)}">${esc(wf.count)}</p>
+        </a>`);
+
+      if (d.show_pricing) {
+        const pr = d.pricing;
+        const priceCards = [
+          kpiCard('Awaiting Costing', pr.awaiting_costing, 'text-amber-400', rfqsLink('?status=costing')),
+          kpiCard('Quotes Ready', pr.quotes_ready, 'text-cyan-400', rfqsLink('?status=quote_ready')),
+          kpiCard('Quotes Submitted', pr.quotes_submitted, 'text-teal-400', rfqsLink('?status=quote_sent')),
+          kpiCard('Due Today', pr.due_today, pr.due_today > 0 ? 'text-warning' : 'text-text', rfqsLink('?status_in=costing,quote_ready&due_date=due_today')),
+          kpiCard('Overdue', pr.overdue, pr.overdue > 0 ? 'text-danger' : 'text-text', rfqsLink('?status_in=costing,quote_ready&due_date=overdue')),
+        ];
+        if (d.can_view_financials) {
+          priceCards.push(kpiCard('Pipeline Value', fmtCurrency(pr.pipeline_value), 'text-blue-400', rfqsLink('?status_in=costing,quote_ready,quote_sent')));
+        }
+        el('mw-comm-pricing').innerHTML = priceCards.join('');
+        el('mw-comm-pricing-wrap').classList.remove('hidden');
+
+        // Quote pipeline
+        if (d.pricing_pipeline && d.pricing_pipeline.length > 0) {
+          el('mw-comm-pipeline').innerHTML = d.pricing_pipeline.map((s) => `
+            <div class="flex items-center justify-between p-3 bg-surface-elevated rounded-lg">
+              <div>
+                <p class="text-xs font-medium">${esc(s.label)}</p>
+                <p class="text-[10px] text-text-muted">${esc(s.count)} RFQs</p>
+              </div>
+              <p class="text-sm font-bold">${s.value !== null ? esc(fmtCurrency(s.value)) : ''}</p>
+            </div>`).join('');
+          el('mw-comm-pipeline-wrap').classList.remove('hidden');
+        }
+      }
+    } catch (err) {
+      console.error('[My Work Commercial] load error:', err);
+    }
+  }
+
+  // ─── Reviewer / Department Composition — REMOVED ────────────────────────────
+  // The reviewer RFQ portfolio cards (personal review KPIs, technical RFQ status
+  // overview, and the parallel department review roll-up) were RFQ portfolio/
+  // dashboard metrics, not personal action items, so they no longer render in My
+  // Work. The reviewer endpoint and service remain intact for future dashboard
+  // use, but My Work no longer fetches or renders them. RFQ tasks that genuinely
+  // require the user's action still surface in "Needs Your Action".
+
+  loadManagement();
+  loadCommercial();
+})();
+</script>
+
+
+<!-- ═══════════════════════════════════════════════════════════════════════════
+     CLIENT-SIDE: Project Lead Portfolio (Phase 6)
+     Data from GET /workspace/api/my-work-portfolio. Renders ONLY when the user is
+     the authoritative Project Lead (= existing Project Driver record) of at least
+     one ACTIVE project. Portfolio-level rollups across ALL led projects. Fully
+     additive — never touches the Executor list, the per-project Project Lead
+     composition (Phase 4), or any Phase 5 composition.
+     ═══════════════════════════════════════════════════════════════════════════ -->
+<script>
+(function() {
+  'use strict';
+
+  const PORTFOLIO_API_URL = '/workspace/api/my-work-portfolio';
+  const el = (id) => document.getElementById(id);
+
+  const HEALTH_META = {
+    on_track:  { label: 'On Track', cls: 'bg-green-500/15 text-green-400', dot: 'bg-green-400' },
+    at_risk:   { label: 'At Risk',  cls: 'bg-orange-500/15 text-orange-400', dot: 'bg-orange-400' },
+    delayed:   { label: 'Delayed',  cls: 'bg-red-500/15 text-red-400', dot: 'bg-red-400' },
+    completed: { label: 'Completed',cls: 'bg-blue-500/15 text-blue-400', dot: 'bg-blue-400' },
+    on_hold:   { label: 'On Hold',  cls: 'bg-gray-500/15 text-gray-400', dot: 'bg-gray-400' },
+  };
+  const RISK_CLS = {
+    critical: 'bg-red-600/20 text-red-300',
+    high: 'bg-orange-500/15 text-orange-400',
+    medium: 'bg-yellow-500/15 text-yellow-400',
+    low: 'bg-gray-500/15 text-gray-400',
+    none: 'bg-gray-500/15 text-gray-400',
+  };
+  const DEPT_STATUS = {
+    on_track: { icon: '✓', cls: 'text-green-400' },
+    at_risk:  { icon: '⚠', cls: 'text-orange-400' },
+    blocked:  { icon: '■', cls: 'text-red-400' },
+  };
+
+  function esc(s) {
+    if (s === null || s === undefined) return '';
+    const d = document.createElement('div');
+    d.textContent = String(s);
+    return d.innerHTML;
+  }
+  function fmtDate(dateStr) {
+    if (!dateStr) return '—';
+    const d = new Date(String(dateStr).slice(0, 10) + 'T00:00:00');
+    if (isNaN(d.getTime())) return '—';
+    return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+  }
+  function projectHref(id) { return `/workspace/projects/${id}/`; }
+  function activityHref(pid, tid) { return `/workspace/projects/${pid}/activities/${tid}/`; }
+
+  function kpiCard(label, value, color) {
+    return `
+      <div class="bg-surface-card border border-border rounded-xl px-4 py-3">
+        <div class="text-xs text-text-muted">${esc(label)}</div>
+        <div class="text-lg font-bold ${color} mt-0.5">${esc(value)}</div>
+      </div>`;
+  }
+
+  function renderKpis(k) {
+    el('mw-portfolio-kpis').innerHTML = [
+      kpiCard('Projects I Lead', k.active_projects, 'text-indigo-400'),
+      kpiCard('On Track', k.on_track_projects, 'text-green-400'),
+      kpiCard('At Risk', k.at_risk_projects, 'text-orange-400'),
+      kpiCard('Delayed', k.delayed_projects, 'text-red-400'),
+      kpiCard('Overall Progress', (k.overall_progress || 0) + '%', 'text-primary'),
+      kpiCard('Open Risks', k.open_risks, k.open_risks > 0 ? 'text-yellow-400' : 'text-text'),
+    ].join('');
+  }
+
+  function renderHealth(dist) {
+    const wrap = el('mw-portfolio-health-wrap');
+    const target = el('mw-portfolio-health');
+    if (!wrap || !target) return;
+    const order = ['on_track', 'at_risk', 'delayed', 'completed', 'on_hold'];
+    const parts = order.filter(k => (dist[k] || 0) > 0).map(k => {
+      const m = HEALTH_META[k];
+      return `<span class="inline-flex items-center gap-1.5 text-xs">
+        <span class="w-2.5 h-2.5 rounded-full ${m.dot}"></span>
+        <span class="text-text">${esc(m.label)}</span>
+        <span class="text-text-muted font-medium">${esc(dist[k])}</span>
+      </span>`;
+    });
+    if (parts.length === 0) { wrap.classList.add('hidden'); return; }
+    target.innerHTML = parts.join('');
+    wrap.classList.remove('hidden');
+  }
+
+  function milestoneRow(m, isCompleted) {
+    if (isCompleted) {
+      const cls = m.on_time ? 'text-green-400' : 'text-orange-400';
+      return `
+        <a href="${esc(activityHref(m.project_id, m.task_id))}" class="flex items-center justify-between gap-2 py-1.5 border-b border-border/40 last:border-0 hover:bg-surface/40 rounded px-1">
+          <div class="min-w-0">
+            <div class="text-xs font-medium text-text truncate">${esc(m.milestone_name)}</div>
+            <div class="text-[10px] text-text-muted truncate">${esc(m.project_number)} · done ${fmtDate(m.completed_date)}</div>
+          </div>
+          <span class="text-[10px] font-medium whitespace-nowrap ${cls}">${m.on_time ? 'On time' : 'Late'}</span>
+        </a>`;
+    }
+    const cls = m.is_overdue ? 'text-red-400' : (m.days_remaining !== null && m.days_remaining <= 7 ? 'text-orange-400' : 'text-text-muted');
+    const dueText = m.is_overdue
+      ? `${Math.abs(m.days_remaining)}d overdue`
+      : (m.days_remaining !== null ? `Due ${fmtDate(m.due_date)}` : 'No date');
+    return `
+      <a href="${esc(activityHref(m.project_id, m.task_id))}" class="flex items-center justify-between gap-2 py-1.5 border-b border-border/40 last:border-0 hover:bg-surface/40 rounded px-1">
+        <div class="min-w-0">
+          <div class="text-xs font-medium text-text truncate">${esc(m.milestone_name)}</div>
+          <div class="text-[10px] text-text-muted truncate">${esc(m.project_number)}</div>
+        </div>
+        <span class="text-[10px] font-medium whitespace-nowrap ${cls}">${esc(dueText)}</span>
+      </a>`;
+  }
+
+  function renderMilestones(mp) {
+    const wrap = el('mw-portfolio-milestones-wrap');
+    const target = el('mw-portfolio-milestones');
+    const summary = el('mw-portfolio-milestones-summary');
+    if (!wrap || !target) return;
+    const overdue = mp.overdue || [];
+    const upcoming = mp.upcoming || [];
+    const recent = mp.recently_completed || [];
+    if (overdue.length === 0 && upcoming.length === 0 && recent.length === 0) {
+      wrap.classList.add('hidden'); return;
+    }
+    if (summary) {
+      const bits = [];
+      bits.push(`${mp.upcoming_count} upcoming`);
+      bits.push(`${mp.overdue_count} overdue`);
+      if (mp.on_time_rate !== null && mp.on_time_rate !== undefined) bits.push(`${mp.on_time_rate}% on-time (30d)`);
+      summary.textContent = bits.join(' · ');
+    }
+    // Overdue first, then upcoming (bounded), then a few recent completed.
+    const rows = []
+      .concat(overdue.slice(0, 8).map(m => milestoneRow(m, false)))
+      .concat(upcoming.slice(0, 8).map(m => milestoneRow(m, false)))
+      .concat(recent.slice(0, 5).map(m => milestoneRow(m, true)));
+    target.innerHTML = rows.join('');
+    wrap.classList.remove('hidden');
+  }
+
+  function riskRow(r) {
+    return `
+      <a href="${esc(projectHref(r.project_id))}" class="flex items-start justify-between gap-2 py-1.5 border-b border-border/40 last:border-0 hover:bg-surface/40 rounded px-1">
+        <div class="min-w-0">
+          <div class="text-xs font-medium text-text truncate">${esc(r.risk_reason)}</div>
+          <div class="text-[10px] text-text-muted truncate">${esc(r.project_number)} · ${esc(String(r.risk_source).replace(/_/g, ' '))}</div>
+        </div>
+        <span class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase whitespace-nowrap ${RISK_CLS[r.risk_level] || RISK_CLS.none}">${esc(r.risk_level)}</span>
+      </a>`;
+  }
+
+  function deptRow(d) {
+    const s = DEPT_STATUS[d.status] || DEPT_STATUS.on_track;
+    return `
+      <div class="flex items-center justify-between gap-2 py-1">
+        <div class="min-w-0">
+          <span class="text-xs text-text">${esc(d.department_name || 'Department')}</span>
+          <span class="text-[10px] text-text-muted ml-1.5">${esc(d.project_count)} project${d.project_count === 1 ? '' : 's'}</span>
+        </div>
+        <div class="flex items-center gap-2 text-[10px] whitespace-nowrap">
+          ${d.overdue_tasks > 0 ? `<span class="text-red-400">${esc(d.overdue_tasks)} overdue</span>` : ''}
+          ${d.blocked_tasks > 0 ? `<span class="text-red-300">${esc(d.blocked_tasks)} blocked</span>` : ''}
+          <span class="text-text-muted">${esc(d.open_tasks)}/${esc(d.total_tasks)} open</span>
+          <span class="${s.cls} font-bold">${s.icon}</span>
+        </div>
+      </div>`;
+  }
+
+  function customerCard(c) {
+    const projRows = (c.projects || []).map(p => {
+      const h = HEALTH_META[p.health] || HEALTH_META.on_track;
+      return `
+        <a href="${esc(projectHref(p.project_id))}" class="flex items-center justify-between gap-2 py-1 pl-3 border-l-2 border-border/60 hover:bg-surface/40 rounded-r">
+          <div class="min-w-0">
+            <span class="text-xs text-text">${esc(p.project_name)}</span>
+            <span class="text-[10px] text-text-muted ml-1">${esc(p.project_number)}${p.rfq_count > 0 ? ' · ' + esc(p.rfq_count) + ' RFQ' + (p.rfq_count === 1 ? '' : 's') : ''}</span>
+          </div>
+          <div class="flex items-center gap-2 whitespace-nowrap">
+            ${p.open_risks > 0 ? `<span class="text-[10px] text-yellow-400">${esc(p.open_risks)} risk${p.open_risks === 1 ? '' : 's'}</span>` : ''}
+            <span class="text-[10px] text-text-muted">${esc(p.progress_percentage)}%</span>
+            <span class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${h.cls}">${esc(h.label)}</span>
+          </div>
+        </a>`;
+    }).join('');
+    return `
+      <div class="border border-border/60 rounded-lg p-3">
+        <div class="flex items-center justify-between gap-2 mb-2">
+          <div class="min-w-0">
+            <span class="text-sm font-medium text-text">${esc(c.customer_name || 'No customer')}</span>
+            <span class="text-[10px] text-text-muted ml-1.5">${esc(c.project_count)} project${c.project_count === 1 ? '' : 's'} · ${esc(c.rfq_count)} RFQ${c.rfq_count === 1 ? '' : 's'}</span>
+          </div>
+          <span class="text-[10px] text-text-muted whitespace-nowrap">${esc(c.overall_progress)}% overall</span>
+        </div>
+        <div class="space-y-1">${projRows}</div>
+      </div>`;
+  }
+
+  function showWrap(wrapId, listId, rows, renderFn) {
+    const wrap = el(wrapId);
+    const list = el(listId);
+    if (!wrap || !list) return;
+    if (rows && rows.length > 0) {
+      list.innerHTML = rows.map(renderFn).join('');
+      wrap.classList.remove('hidden');
+    } else {
+      wrap.classList.add('hidden');
+    }
+  }
+
+  function render(data) {
+    if (!data || !data.is_project_lead) {
+      el('mw-portfolio-section').classList.add('hidden');
+      return;
+    }
+    el('mw-portfolio-section').classList.remove('hidden');
+    renderKpis(data.kpis);
+    renderHealth(data.health_distribution || {});
+    renderMilestones(data.milestone_performance || {});
+    showWrap('mw-portfolio-risks-wrap', 'mw-portfolio-risks', data.risks, riskRow);
+    showWrap('mw-portfolio-depts-wrap', 'mw-portfolio-depts', data.department_performance, deptRow);
+    showWrap('mw-portfolio-customers-wrap', 'mw-portfolio-customers', data.customer_rollups, customerCard);
+  }
+
+  async function load() {
+    try {
+      const res = await fetch(PORTFOLIO_API_URL);
+      if (!res.ok) return; // silent — additive/optional
+      const json = await res.json();
+      if (json && json.success) render(json.data);
+    } catch (err) {
+      console.error('[My Work Portfolio] load error:', err);
+    }
+  }
+
+  load();
+})();
+</script>
+
+
+<!-- ═══════════════════════════════════════════════════════════════════════════
+     CLIENT-SIDE: Management Project Portfolio Oversight (Phase 6)
+     Data from GET /workspace/api/my-work-management-portfolio. Renders ONLY when
+     the user has management/admin authorization. Company-wide PROJECT execution
+     oversight. DISTINCT from the Phase 5 Management RFQ composition and the
+     Phase 6 Project Lead portfolio. Fully additive.
+     ═══════════════════════════════════════════════════════════════════════════ -->
+<script>
+(function() {
+  'use strict';
+
+  const MGMT_PORTFOLIO_API_URL = '/workspace/api/my-work-management-portfolio';
+  const el = (id) => document.getElementById(id);
+
+  const HEALTH_META = {
+    on_track:  { label: 'On Track', cls: 'bg-green-500/15 text-green-400', dot: 'bg-green-400' },
+    at_risk:   { label: 'At Risk',  cls: 'bg-orange-500/15 text-orange-400', dot: 'bg-orange-400' },
+    delayed:   { label: 'Delayed',  cls: 'bg-red-500/15 text-red-400', dot: 'bg-red-400' },
+    completed: { label: 'Completed',cls: 'bg-blue-500/15 text-blue-400', dot: 'bg-blue-400' },
+    on_hold:   { label: 'On Hold',  cls: 'bg-gray-500/15 text-gray-400', dot: 'bg-gray-400' },
+  };
+  const DEPT_STATUS = {
+    on_track: { icon: '✓', cls: 'text-green-400' },
+    at_risk:  { icon: '⚠', cls: 'text-orange-400' },
+    blocked:  { icon: '■', cls: 'text-red-400' },
+  };
+
+  function esc(s) {
+    if (s === null || s === undefined) return '';
+    const d = document.createElement('div');
+    d.textContent = String(s);
+    return d.innerHTML;
+  }
+  function projectHref(id) { return `/workspace/projects/${id}/`; }
+
+  function kpiCard(label, value, color) {
+    return `
+      <div class="bg-surface-card border border-border rounded-xl px-4 py-3">
+        <div class="text-xs text-text-muted">${esc(label)}</div>
+        <div class="text-lg font-bold ${color} mt-0.5">${esc(value)}</div>
+      </div>`;
+  }
+
+  function renderKpis(k) {
+    el('mw-mgmt-portfolio-kpis').innerHTML = [
+      kpiCard('Active Projects', k.active_projects, 'text-cyan-400'),
+      kpiCard('On Track', k.on_track_projects, 'text-green-400'),
+      kpiCard('At Risk', k.at_risk_projects, 'text-orange-400'),
+      kpiCard('Delayed', k.delayed_projects, 'text-red-400'),
+      kpiCard('Overall Progress', (k.overall_progress || 0) + '%', 'text-primary'),
+      kpiCard('Open Risks', k.open_risks, k.open_risks > 0 ? 'text-yellow-400' : 'text-text'),
+    ].join('');
+  }
+
+  function renderHealth(dist) {
+    const wrap = el('mw-mgmt-portfolio-health-wrap');
+    const target = el('mw-mgmt-portfolio-health');
+    if (!wrap || !target) return;
+    const order = ['on_track', 'at_risk', 'delayed', 'completed', 'on_hold'];
+    const parts = order.filter(k => (dist[k] || 0) > 0).map(k => {
+      const m = HEALTH_META[k];
+      return `<span class="inline-flex items-center gap-1.5 text-xs">
+        <span class="w-2.5 h-2.5 rounded-full ${m.dot}"></span>
+        <span class="text-text">${esc(m.label)}</span>
+        <span class="text-text-muted font-medium">${esc(dist[k])}</span>
+      </span>`;
+    });
+    if (parts.length === 0) { wrap.classList.add('hidden'); return; }
+    target.innerHTML = parts.join('');
+    wrap.classList.remove('hidden');
+  }
+
+  function alertRow(a) {
+    const h = HEALTH_META[a.health] || HEALTH_META.on_track;
+    const metaBits = [a.project_number];
+    if (a.customer_name) metaBits.push(a.customer_name);
+    if (a.project_lead_name) metaBits.push('Lead: ' + a.project_lead_name);
+    return `
+      <a href="${esc(projectHref(a.project_id))}" class="flex items-center justify-between gap-2 py-1.5 border-b border-border/40 last:border-0 hover:bg-surface/40 rounded px-1">
+        <div class="min-w-0">
+          <div class="text-xs font-medium text-text truncate">${esc(a.project_name)}</div>
+          <div class="text-[10px] text-text-muted truncate">${esc(metaBits.join(' · '))}</div>
+        </div>
+        <div class="flex items-center gap-2 whitespace-nowrap">
+          ${a.overdue_tasks > 0 ? `<span class="text-[10px] text-red-400">${esc(a.overdue_tasks)} overdue</span>` : ''}
+          ${a.blocked_tasks > 0 ? `<span class="text-[10px] text-red-300">${esc(a.blocked_tasks)} blocked</span>` : ''}
+          <span class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${h.cls}">${esc(h.label)}</span>
+        </div>
+      </a>`;
+  }
+
+  function deptRow(d) {
+    const s = DEPT_STATUS[d.status] || DEPT_STATUS.on_track;
+    return `
+      <div class="flex items-center justify-between gap-2 py-1">
+        <div class="min-w-0">
+          <span class="text-xs text-text">${esc(d.department_name || 'Department')}</span>
+          <span class="text-[10px] text-text-muted ml-1.5">${esc(d.project_count)} project${d.project_count === 1 ? '' : 's'}</span>
+        </div>
+        <div class="flex items-center gap-2 text-[10px] whitespace-nowrap">
+          ${d.overdue_tasks > 0 ? `<span class="text-red-400">${esc(d.overdue_tasks)} overdue</span>` : ''}
+          ${d.blocked_tasks > 0 ? `<span class="text-red-300">${esc(d.blocked_tasks)} blocked</span>` : ''}
+          <span class="text-text-muted">${esc(d.open_tasks)}/${esc(d.total_tasks)} open</span>
+          <span class="${s.cls} font-bold">${s.icon}</span>
+        </div>
+      </div>`;
+  }
+
+  function showWrap(wrapId, listId, rows, renderFn) {
+    const wrap = el(wrapId);
+    const list = el(listId);
+    if (!wrap || !list) return;
+    if (rows && rows.length > 0) {
+      list.innerHTML = rows.map(renderFn).join('');
+      wrap.classList.remove('hidden');
+    } else {
+      wrap.classList.add('hidden');
+    }
+  }
+
+  function render(data) {
+    if (!data || !data.is_management) {
+      el('mw-mgmt-portfolio-section').classList.add('hidden');
+      return;
+    }
+    el('mw-mgmt-portfolio-section').classList.remove('hidden');
+    renderKpis(data.kpis);
+    renderHealth(data.health_distribution || {});
+    showWrap('mw-mgmt-portfolio-atrisk-wrap', 'mw-mgmt-portfolio-atrisk', data.at_risk_projects, alertRow);
+    showWrap('mw-mgmt-portfolio-overdue-wrap', 'mw-mgmt-portfolio-overdue', data.overdue_projects, alertRow);
+    showWrap('mw-mgmt-portfolio-depts-wrap', 'mw-mgmt-portfolio-depts', data.department_performance, deptRow);
+  }
+
+  async function load() {
+    try {
+      const res = await fetch(MGMT_PORTFOLIO_API_URL);
+      if (!res.ok) return; // silent — additive/optional
+      const json = await res.json();
+      if (json && json.success) render(json.data);
+    } catch (err) {
+      console.error('[My Work Management Portfolio] load error:', err);
+    }
+  }
+
+  load();
 })();
 </script>

@@ -27,7 +27,7 @@
  *   A user with view_assigned sees an RFQ if ANY of these are true:
  *   1. They created the RFQ (r.user_id = ?)
  *   2. They have a department task assignment (rfq_department_tasks.assigned_to = ?)
- *   3. They have a parallel review assignment (rfq_parallel_reviews.assigned_user_id = ?)
+ *   3. They have a parallel review assignment (rfq_parallel_reviews.assigned_to = ?)
  */
 
 import { canViewAllRfqs, getWorkflowRole } from './rbac';
@@ -90,9 +90,9 @@ export function getAuthorizedRfqScope(user: RfqScopeUser): RfqScope {
     whereClause: `r.company_id = ? AND (
       r.user_id = ?
       OR r.id IN (SELECT rfq_id FROM rfq_department_tasks WHERE assigned_to = ? AND company_id = ?)
-      OR r.id IN (SELECT rfq_id FROM rfq_parallel_reviews WHERE assigned_user_id = ? AND company_id = ?)
+      OR r.id IN (SELECT rfq_id FROM rfq_parallel_reviews WHERE assigned_to = ?)
     )`,
-    params: [user.company_id, user.id, user.id, user.company_id, user.id, user.company_id],
+    params: [user.company_id, user.id, user.id, user.company_id, user.id],
     hasFullAccess: false,
   };
 }

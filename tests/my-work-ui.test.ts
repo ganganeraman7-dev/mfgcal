@@ -568,9 +568,50 @@ describe('My Work UI — P. No New Queries', () => {
 
   it('page makes a SINGLE API call per user interaction (no N+1)', () => {
     expect(pageSource).toContain('if (isLoading) return');
-    // Only one fetch call path exists
-    const fetchCalls = (pageSource.match(/await fetch\(/g) || []).length;
-    expect(fetchCalls).toBe(1);
+    // The Executor work-queue list is loaded through exactly ONE fetch path
+    // (fetch(buildUrl())) — no per-item / per-KPI N+1 fetching. The Phase 4
+    // Project Driver composition and the Phase 5 Management / Commercial /
+    // Reviewer compositions are SEPARATE, additive one-shot endpoints loaded
+    // once on page load; none fan out per interaction, so the work-queue N+1
+    // guarantee is preserved (roadmap §27).
+    const workQueueFetches = (pageSource.match(/await fetch\(buildUrl\(\)\)/g) || []).length;
+    expect(workQueueFetches).toBe(1);
+
+    // The single additive Project Driver composition call (Phase 4).
+    const driverFetches = (pageSource.match(/await fetch\(DRIVER_API_URL\)/g) || []).length;
+    expect(driverFetches).toBeLessThanOrEqual(1);
+
+    // The single additive Project Execution Pending composition call (Phase 2.5)
+    // — a one-shot pre-execution handoff endpoint loaded once on page load; it
+    // does NOT fan out per interaction, so the work-queue N+1 guarantee holds.
+    const pendingExecFetches = (pageSource.match(/await fetch\(PENDING_EXEC_API_URL\)/g) || []).length;
+    expect(pendingExecFetches).toBeLessThanOrEqual(1);
+
+    // The two RETAINED additive Phase 5 composition calls — each fetched EXACTLY
+    // ONCE (one-shot, no N+1). They target the my-work-management /
+    // my-work-commercial endpoints. The reviewer composition was REMOVED from My
+    // Work (RFQ portfolio ≠ personal action), so it is fetched ZERO times.
+    const mgmtFetches = (pageSource.match(/fetch\('\/workspace\/api\/my-work-management'\)/g) || []).length;
+    const commFetches = (pageSource.match(/fetch\('\/workspace\/api\/my-work-commercial'\)/g) || []).length;
+    const revFetches = (pageSource.match(/fetch\('\/workspace\/api\/my-work-reviewer'\)/g) || []).length;
+    expect(mgmtFetches).toBe(1);
+    expect(commFetches).toBe(1);
+    expect(revFetches).toBe(0);
+
+    // The two additive Phase 6 composition calls — the Project Lead PORTFOLIO
+    // and the company-wide Management PROJECT portfolio oversight. Each is a
+    // one-shot endpoint loaded ONCE on page load (fetch(PORTFOLIO_API_URL) /
+    // fetch(MGMT_PORTFOLIO_API_URL)); neither fans out per interaction, so the
+    // work-queue N+1 guarantee is preserved (roadmap §13).
+    const portfolioFetches = (pageSource.match(/await fetch\(PORTFOLIO_API_URL\)/g) || []).length;
+    const mgmtPortfolioFetches = (pageSource.match(/await fetch\(MGMT_PORTFOLIO_API_URL\)/g) || []).length;
+    expect(portfolioFetches).toBe(1);
+    expect(mgmtPortfolioFetches).toBe(1);
+
+    // EVERY await fetch( in the page is accounted for by exactly these paths —
+    // no hidden / per-item fetches anywhere.
+    const totalFetches = (pageSource.match(/await fetch\(/g) || []).length;
+    expect(totalFetches).toBe(workQueueFetches + driverFetches + pendingExecFetches + mgmtFetches + commFetches + revFetches + portfolioFetches + mgmtPortfolioFetches);
   });
 
   it('KPI filter does NOT make a separate API call for counts', () => {
@@ -1111,9 +1152,11 @@ describe('My Work UI — Backward Compatibility', () => {
     expect(exists).toBe(false);
   });
 
-  it('dashboard page still exists unchanged', () => {
+  it('dashboard page still exists unchanged (separate from consolidated My Work)', () => {
     const dashboard = readFile('src/pages/workspace/index.astro');
     expect(dashboard).toBeDefined();
+    // Dashboard remains its own page (Recent Activity, alerts, notifications);
+    // Phase 5 added the consolidated compositions to /workspace/my-work/ instead.
     expect(dashboard).toContain('WorkspaceLayout');
   });
 

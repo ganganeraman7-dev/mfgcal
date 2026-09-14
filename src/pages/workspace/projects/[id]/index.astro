@@ -7,7 +7,6 @@ import type { ProjectDetailData, ProjectHealth, MilestoneSummaryItem, LinkedRfqS
 import { listActivities, getActivitiesSummary } from '../../../../lib/project-instance/activity-execution-service';
 import type { ActivityTask, ActivityPriority } from '../../../../lib/project-instance/activity-execution-service';
 import { getProjectDocumentCount, getActivityDocumentCounts } from '../../../../lib/documents/service';
-import { getProjectCommentCount } from '../../../../lib/project-instance/comments-service';
 import { getProgressTrend, getVelocityMetrics } from '../../../../lib/project-instance/project-dashboard-service';
 import type { ProgressTrendPoint, VelocityMetrics } from '../../../../lib/project-instance/project-dashboard-service';
 import { getEvidenceStatusBatch } from '../../../../lib/project-instance/activity-evidence-service';
@@ -15,6 +14,7 @@ import type { EvidenceStatus } from '../../../../lib/project-instance/activity-e
 import { getApprovalStatusBatch } from '../../../../lib/project-instance/activity-approval-service';
 import type { ApprovalStatusInfo } from '../../../../lib/project-instance/activity-approval-service';
 import { isOwnerOrAdmin } from '../../../../lib/rbac';
+import { getProjectDriver } from '../../../../lib/project-driver-service';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
@@ -41,7 +41,86 @@ const { project, kpi, schedule_variance, progress, milestones, template_name, ca
 // ─── Planning Workspace Detection ─────────────────────────────────────────────
 const isPlanning = project.status === 'planning';
 const hasWonRfq = rfqs.some(r => r.status === 'won');
-const canStartExecution = isPlanning && hasWonRfq && project.source_template_id;
+// Template is now selected AT execution activation (after the RFQ is Won), not at
+// project creation. So the "Start Project Execution" gate no longer requires a
+// pre-assigned source_template_id — the activation modal collects it (pre-filled
+// from source_template_id when the project already has one, backward-compatible).
+// The template remains MANDATORY at activation: enforced in the modal (client) and
+// in the start_execution API (server).
+const hasTemplate = !!project.source_template_id;
+const canStartExecution = isPlanning && hasWonRfq;
+
+// ─── Phase 2: Project Driver options for the Start Execution modal ────────────
+// Sourced from the existing configurable company_roles + user_roles foundation
+// (never hardcoded titles). The person dropdown is filtered client-side by the
+// chosen role. Loaded when the activation flow is available (Phase 2) OR when an
+// active project's driver may be reassigned (Phase 3).
+const isActive = project.status === 'active';
+// ─── Template selection at activation ─────────────────────────────────────────
+// Load the company's active project templates so the Start Project Execution
+// modal can let the driver/engineer choose the template AFTER the RFQ is Won.
+// If the project already has a source_template_id (legacy / created-with-template),
+// that value is pre-selected in the modal (backward compatible).
+let execTemplates: Array<{ id: string; template_name: string }> = [];
+if (canStartExecution) {
+  try {
+    const tplRes = await db.prepare(
+      "SELECT id, template_name FROM project_templates WHERE company_id = ? AND is_active = 1 ORDER BY template_name"
+    ).bind(user.company_id).all<any>();
+    execTemplates = tplRes.results || [];
+  } catch {}
+}
+let driverRoles: Array<{ id: string; name: string }> = [];
+let driverPeople: Array<{ role_id: string; user_id: string; user_name: string }> = [];
+if (canStartExecution || isActive) {
+  try {
+    const rolesRes = await db.prepare(
+      "SELECT id, name FROM company_roles WHERE company_id = ? AND is_active = 1 ORDER BY name"
+    ).bind(user.company_id).all<any>();
+    driverRoles = rolesRes.results || [];
+  } catch {}
+  try {
+    // Authoritative eligibility (identical to New Project Step 2): a person may
+    // drive under a role ONLY if they actually hold that active company_role via
+    // user_roles. INNER JOIN users → user_roles → company_roles so every row is a
+    // real (role, active-user) pair — no invented mappings, no cross-company
+    // users, no "all users" fallback. Uses the authoritative runtime user columns
+    // (users.name / users.status), matching auth.ts / project-team.ts, and mirrors
+    // exactly what the Phase 0 driver service validates on assignment.
+    const peopleRes = await db.prepare(
+      `SELECT ur.role_id AS role_id, u.id AS user_id, u.name AS user_name
+         FROM user_roles ur
+         JOIN users u ON u.id = ur.user_id AND u.company_id = ur.company_id
+         JOIN company_roles cr ON cr.id = ur.role_id AND cr.company_id = ur.company_id
+        WHERE ur.company_id = ?
+          AND cr.is_active = 1
+          AND (u.status IS NULL OR u.status = 'active')
+        ORDER BY u.name`
+    ).bind(user.company_id).all<any>();
+    driverPeople = peopleRes.results || [];
+  } catch {}
+}
+
+// ─── Phase 3: current authoritative Project Driver (for display) ──────────────
+// The Project page shows the SINGLE authoritative Project Driver (Phase 0 data
+// on the project) — never the RFQ intended driver as if it were authoritative.
+// Read-only; reuses the Phase 0 service. Loaded for active projects (where the
+// driver has been confirmed at activation and may be reassigned).
+let projectDriver: { is_assigned: boolean; role_id: string | null; role_name: string | null; user_id: string | null; user_name: string | null } | null = null;
+let driverAssignedAt: string | null = null;
+if (isActive) {
+  try {
+    const d = await getProjectDriver(db, user.company_id, projectId);
+    projectDriver = { is_assigned: d.is_assigned, role_id: d.role_id, role_name: d.role_name, user_id: d.user_id, user_name: d.user_name };
+    // Latest driver-history timestamp = "Assigned" date shown on the card.
+    const lastHist = await db.prepare(
+      `SELECT performed_at FROM project_driver_history
+        WHERE company_id = ? AND project_id = ?
+        ORDER BY performed_at DESC, rowid DESC LIMIT 1`
+    ).bind(user.company_id, projectId).first<any>();
+    driverAssignedAt = lastHist?.performed_at || null;
+  } catch {}
+}
 
 // ─── STAGE 2: ALL remaining data in PARALLEL (no sequential waterfall) ────────
 // These operations are ALL independent of each other.
@@ -49,7 +128,6 @@ const [
   activitiesResult,
   summaryResult,
   projectDocCount,
-  projectCommentCount,
   progressTrendResult,
   velocityResult,
   depsResult,
@@ -60,8 +138,6 @@ const [
   getActivitiesSummary(db, user.company_id, projectId),
   // Document count
   getProjectDocumentCount(db, user.company_id, projectId),
-  // Comment count
-  getProjectCommentCount(db, user.company_id, projectId),
   // Progress trend (skip for planning projects)
   !isPlanning ? getProgressTrend(db, user.company_id, projectId) : Promise.resolve({ success: true, data: [] as ProgressTrendPoint[] }),
   // Velocity metrics (skip for planning projects)
@@ -95,6 +171,12 @@ const canEdit = can('projects', 'edit');
 const canDelete = can('projects', 'delete');
 const canImportTimeplan = can('timeplan_import', 'create');
 const todayStr = new Date().toISOString().slice(0, 10);
+
+// ─── Phase 3: Project Driver reassignment gate (declared after canEdit) ───────
+// Moved here so canEdit is initialized before use (was previously evaluated in
+// the temporal dead zone for active projects, causing an SSR ReferenceError).
+// Logic and authorization are unchanged.
+const canReassignDriver = isActive && canEdit && isOwnerOrAdmin(user.access_type || user.role) && !!projectDriver?.is_assigned;
 
 // ─── Helper Functions ─────────────────────────────────────────────────────────
 
@@ -236,7 +318,11 @@ function statusLabel(s: string): string {
           </div>
           <div class="flex-1">
             <h3 class="text-sm font-semibold text-blue-300">Project Execution has not started.</h3>
-            <p class="text-sm text-text-muted mt-1">Execution will become available after the linked RFQ is Won and you confirm project start.</p>
+            {canStartExecution ? (
+              <p class="text-sm text-text-muted mt-1">The linked RFQ is Won. Select a project template, confirm the Project Lead, and start execution to generate activities and activate the timeline.</p>
+            ) : (
+              <p class="text-sm text-text-muted mt-1">Execution will become available after the linked RFQ is Won and you confirm project start.</p>
+            )}
             {canStartExecution && (
               <div class="mt-3">
                 <button id="start-execution-btn" class="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors inline-flex items-center gap-2">
@@ -252,7 +338,7 @@ function statusLabel(s: string): string {
               <div id="start-execution-modal" class="fixed inset-0 z-50 hidden" role="dialog" aria-modal="true" aria-labelledby="exec-modal-title">
                 <div id="exec-modal-backdrop" class="absolute inset-0 bg-black/60 backdrop-blur-sm"></div>
                 <div class="absolute inset-0 flex items-center justify-center p-4">
-                  <div class="bg-surface-card border border-border rounded-2xl shadow-xl w-full max-w-md p-6 relative">
+                  <div class="bg-surface-card border border-border rounded-2xl shadow-xl w-full max-w-md p-6 relative max-h-[90vh] overflow-y-auto">
                     <h3 id="exec-modal-title" class="text-lg font-semibold mb-1">Start Project Execution</h3>
                     <p class="text-sm text-text-muted mb-5">Enter the scheduling parameters before generating activities.</p>
 
@@ -268,6 +354,60 @@ function statusLabel(s: string): string {
                         <input type="date" id="exec-deadline" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
                         <p class="text-xs text-text-muted mt-1">Optional. Enables backward scheduling and deadline compliance tracking.</p>
                       </div>
+
+                      <!-- ─── Project Template (selected at activation) ───────── -->
+                      <div>
+                        <label for="exec-template" class="block text-sm font-medium mb-1.5">Project Template *</label>
+                        <select id="exec-template" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors">
+                          <option value="">Select a template…</option>
+                          {execTemplates.map((t) => (
+                            <option value={t.id} selected={hasTemplate && project.source_template_id === t.id}>{t.template_name}</option>
+                          ))}
+                        </select>
+                        {execTemplates.length === 0 ? (
+                          <p class="text-xs text-warning mt-1">No project templates are configured. Create one in <a href="/workspace/settings/project-templates/" class="text-primary hover:underline">Settings → Project Templates</a> before starting execution.</p>
+                        ) : (
+                          <p class="text-xs text-text-muted mt-1">The template defines the activities and milestones generated when execution starts. Chosen now, after the RFQ is Won.</p>
+                        )}
+                      </div>
+
+                      <!-- ─── Project Lead Confirmation ─────────────────────── -->
+                      <div class="border-t border-border pt-4">
+                        <div class="flex items-center justify-between mb-1.5">
+                          <h4 class="text-sm font-semibold">Project Lead</h4>
+                          <span id="exec-driver-source" class="hidden text-[11px] px-2 py-0.5 rounded-full bg-primary/15 text-primary font-medium"></span>
+                        </div>
+                        <p class="text-xs text-text-muted mb-3">
+                          The single person accountable for driving this project. This is the <span class="font-medium">authoritative</span> Project Lead and must be confirmed before execution can start.
+                        </p>
+
+                        <div class="space-y-3">
+                          <div>
+                            <label for="exec-driver-role" class="block text-sm font-medium mb-1.5">Role *</label>
+                            <select id="exec-driver-role" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors">
+                              <option value="">Not Assigned</option>
+                              {driverRoles.map((r) => (
+                                <option value={r.id}>{r.name}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label for="exec-driver-user" class="block text-sm font-medium mb-1.5">Person *</label>
+                            <select id="exec-driver-user" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors">
+                              <option value="">Not Assigned</option>
+                            </select>
+                            <p id="exec-driver-hint" class="text-xs text-text-muted mt-1">Select a role first, then the accountable person.</p>
+                          </div>
+                        </div>
+
+                        <label class="flex items-start gap-2 mt-3 cursor-pointer select-none">
+                          <input type="checkbox" id="exec-driver-confirm" class="mt-0.5 rounded border-border" />
+                          <span class="text-sm">Confirm Project Lead</span>
+                        </label>
+
+                        <!-- Client-side JSON of the (role_id → people) map for filtering -->
+                        <script type="application/json" id="exec-driver-people" set:html={JSON.stringify(driverPeople)}></script>
+                      </div>
                     </div>
 
                     <div id="exec-modal-error" class="hidden mt-4 p-3 bg-danger/10 border border-danger/30 rounded-lg text-sm text-danger"></div>
@@ -280,13 +420,14 @@ function statusLabel(s: string): string {
                         <li>Run the Scheduling Engine</li>
                         <li>Calculate the Critical Path</li>
                         <li>Activate the Timeline</li>
+                        <li>Assign the confirmed Project Lead</li>
                       </ul>
                     </div>
 
                     <div class="flex gap-3 mt-5">
                       <button id="exec-modal-confirm" class="flex-1 px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors inline-flex items-center justify-center gap-2">
                         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M5 3l14 9-14 9V3z"/></svg>
-                        Confirm &amp; Start Execution
+                        Confirm Lead &amp; Start Execution
                       </button>
                       <button id="exec-modal-cancel" class="px-4 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-elevated transition-colors">
                         Cancel
@@ -326,6 +467,60 @@ function statusLabel(s: string): string {
         </div>
       </div>
     </div>
+
+    <!-- ─── Change Project Driver Modal (Phase 3) ──────────────────────────── -->
+    {canReassignDriver && (
+    <div id="change-driver-modal" class="fixed inset-0 z-50 hidden" role="dialog" aria-modal="true" aria-labelledby="cd-modal-title">
+      <div id="cd-modal-backdrop" class="absolute inset-0 bg-black/60 backdrop-blur-sm"></div>
+      <div class="absolute inset-0 flex items-center justify-center p-4">
+        <div class="bg-surface-card border border-border rounded-2xl shadow-xl w-full max-w-md p-6 relative">
+          <h3 id="cd-modal-title" class="text-lg font-semibold mb-1">Change Project Lead</h3>
+          <p class="text-sm text-text-muted mb-5">Reassigning the Project Lead moves accountability to another person. Project team ownership and activity assignments are not affected.</p>
+
+          <div class="mb-4 p-3 rounded-lg bg-surface-elevated/50 border border-border">
+            <p class="text-[11px] text-text-muted uppercase tracking-wide mb-1">Current Lead</p>
+            <p class="text-sm font-semibold text-text">{projectDriver?.user_name || '—'}</p>
+            <p class="text-xs text-text-muted">{projectDriver?.role_name || '—'}</p>
+          </div>
+
+          <div class="space-y-4">
+            <div>
+              <label for="cd-role" class="block text-sm font-medium mb-1.5">New Lead Role *</label>
+              <select id="cd-role" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors">
+                <option value="">Select role…</option>
+                {driverRoles.map((r) => (<option value={r.id}>{r.name}</option>))}
+              </select>
+            </div>
+            <div>
+              <label for="cd-user" class="block text-sm font-medium mb-1.5">New Lead *</label>
+              <select id="cd-user" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors">
+                <option value="">Select role first…</option>
+              </select>
+              <p id="cd-user-hint" class="text-xs text-text-muted mt-1">Only people who hold the selected role are shown.</p>
+            </div>
+            <div>
+              <label for="cd-reason" class="block text-sm font-medium mb-1.5">Reason *</label>
+              <textarea id="cd-reason" rows="3" placeholder="Why is the Project Lead changing? (required)" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none"></textarea>
+              <p class="text-xs text-text-muted mt-1">A reason is mandatory and recorded in the Project Lead history/audit.</p>
+            </div>
+          </div>
+
+          <div id="cd-modal-error" class="hidden mt-4 p-3 bg-danger/10 border border-danger/30 rounded-lg text-sm text-danger"></div>
+
+          <div class="flex gap-3 mt-5">
+            <button id="cd-modal-confirm" class="flex-1 px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-lg text-sm font-medium transition-colors inline-flex items-center justify-center gap-2">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
+              Change Project Lead
+            </button>
+            <button id="cd-modal-cancel" class="px-4 py-2.5 border border-border rounded-lg text-sm hover:bg-surface-elevated transition-colors">Cancel</button>
+          </div>
+
+          <!-- Client-side JSON: role_id → people map (reused pattern) -->
+          <script type="application/json" id="cd-driver-people" set:html={JSON.stringify(driverPeople)}></script>
+        </div>
+      </div>
+    </div>
+    )}
 
     <!-- ─── Tab Navigation Bar ─────────────────────────────────────────────── -->
     <div class="sticky top-0 z-30 bg-surface-card border border-border rounded-xl -mx-1 px-1" id="project-tab-bar">
@@ -681,6 +876,47 @@ function statusLabel(s: string): string {
               </div>
             )}
           </div>
+
+          <!-- ─── Phase 3: Project Driver Card (authoritative) ──────────────── -->
+          {projectDriver && projectDriver.is_assigned && (
+            <div class="bg-surface-card border border-border rounded-xl p-5" id="project-driver-card">
+              <div class="flex items-center justify-between mb-3">
+                <h2 class="text-sm font-semibold text-text uppercase tracking-wide">Project Lead</h2>
+                <span class="text-[11px] px-2 py-0.5 rounded-full bg-primary/15 text-primary font-medium">Authoritative</span>
+              </div>
+              <div class="flex items-start gap-3">
+                <div class="w-10 h-10 rounded-full bg-primary/10 text-primary flex items-center justify-center flex-shrink-0 font-semibold">
+                  {(projectDriver.user_name || '?').slice(0, 1).toUpperCase()}
+                </div>
+                <div class="min-w-0 flex-1">
+                  <p class="text-sm font-semibold text-text truncate" id="pd-user-name">{projectDriver.user_name || 'Unassigned'}</p>
+                  <p class="text-xs text-text-muted truncate" id="pd-role-name">{projectDriver.role_name || '—'}</p>
+                  {driverAssignedAt && (
+                    <p class="text-[11px] text-text-muted mt-1">Assigned: {formatDate(driverAssignedAt.slice(0, 10))}</p>
+                  )}
+                </div>
+              </div>
+              <div class="mt-3 flex items-center gap-2">
+                {canReassignDriver && (
+                  <button id="change-driver-btn" class="px-3 py-1.5 text-xs font-medium bg-primary/10 text-primary rounded-lg hover:bg-primary/20 transition-colors inline-flex items-center gap-1.5">
+                    <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
+                    Change Project Lead
+                  </button>
+                )}
+                <button id="driver-history-btn" class="px-3 py-1.5 text-xs font-medium border border-border rounded-lg hover:bg-surface-elevated transition-colors inline-flex items-center gap-1.5">
+                  <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                  History
+                </button>
+              </div>
+              <!-- Driver History (inline, lazy-loaded) -->
+              <div id="driver-history-panel" class="hidden mt-4 pt-4 border-t border-border/50">
+                <p class="text-xs text-text-muted font-medium uppercase tracking-wide mb-2">Project Lead History</p>
+                <div id="driver-history-list" class="space-y-2 max-h-72 overflow-y-auto">
+                  <p class="text-xs text-text-muted text-center py-2">Loading history…</p>
+                </div>
+              </div>
+            </div>
+          )}
 
           <!-- Project Info Card -->
           <div class="bg-surface-card border border-border rounded-xl p-5">
@@ -1415,35 +1651,6 @@ function statusLabel(s: string): string {
         </div>
         <p class="text-sm text-text-muted">Manage project documents, drawings, specifications, and other files. Click "Browse All Documents" to open the full document drawer with search, filtering, and version history.</p>
       </div>
-
-      <!-- Comments Section (expanded for Documents tab) -->
-      <div class="bg-surface-card border border-border rounded-xl p-5">
-        <div class="flex items-center justify-between mb-4">
-          <div class="flex items-center gap-2">
-            <h2 class="text-sm font-semibold text-text">Comments & Discussion</h2>
-            <span class="text-xs bg-surface-elevated px-2 py-0.5 rounded-full text-text-muted">💬 {projectCommentCount}</span>
-          </div>
-        </div>
-        <div id="comments-section">
-          <div id="comments-list" class="space-y-3 max-h-96 overflow-y-auto mb-3">
-            <p class="text-xs text-text-muted text-center py-2">Loading comments...</p>
-          </div>
-          <div class="border-t border-border/50 pt-3">
-            <div class="flex gap-2">
-              <input
-                type="text"
-                id="comment-input"
-                placeholder="Add a comment..."
-                class="flex-1 px-3 py-2 text-sm bg-surface-elevated border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary"
-              />
-              <button
-                id="add-comment-btn"
-                class="px-3 py-2 text-xs font-medium bg-primary text-white rounded-lg hover:bg-primary/90 transition-colors"
-              >Post</button>
-            </div>
-          </div>
-        </div>
-      </div>
       </>
       ) : (
         <div class="bg-surface-card border border-border rounded-xl p-8 text-center">
@@ -1866,7 +2073,7 @@ function statusLabel(s: string): string {
   <script src="/js/project-chat.js" is:inline></script>
   <script src="/js/milestone-readiness-ui.js" is:inline></script>
   <script src="/js/timeplan-import-ui.js" is:inline></script>
-  <script define:vars={{ projectId, canEdit, canDelete, canImportTimeplan, isPlanning, progressTrend, velocity, schedule_variance, evidenceStatus, approvalStatus, userId: user.id, projectPlannedStartDate: project.planned_start_date || '', readinessMilestones: milestones.milestones.map((m: any) => ({ id: m.task_id, task_name: m.milestone_name, status: m.status })), readinessActivities: activities.map((a: any) => ({ id: a.id, task_name: a.task_name, status: a.status, is_milestone: a.is_milestone === 1 })), isAdmin: isOwnerOrAdmin(user.access_type || user.role), configActivities: activities.map((a: any) => ({ id: a.id, task_name: a.task_name, task_code: a.task_code, source_milestone_id: a.source_milestone_id || null, activity_source: a.activity_source || null })) }}>
+  <script define:vars={{ projectId, canEdit, canDelete, canImportTimeplan, isPlanning, canReassignDriver, progressTrend, velocity, schedule_variance, evidenceStatus, approvalStatus, userId: user.id, projectPlannedStartDate: project.planned_start_date || '', readinessMilestones: milestones.milestones.map((m: any) => ({ id: m.task_id, task_name: m.milestone_name, status: m.status })), readinessActivities: activities.map((a: any) => ({ id: a.id, task_name: a.task_name, status: a.status, is_milestone: a.is_milestone === 1 })), isAdmin: isOwnerOrAdmin(user.access_type || user.role), configActivities: activities.map((a: any) => ({ id: a.id, task_name: a.task_name, task_code: a.task_code, source_milestone_id: a.source_milestone_id || null, activity_source: a.activity_source || null })) }}>
     // ─── Inject drag-and-drop styles ─────────────────────────────────────────
     (function injectDragStyles() {
       const style = document.createElement('style');
@@ -2449,16 +2656,135 @@ function statusLabel(s: string): string {
     const execBackdrop = document.getElementById('exec-modal-backdrop');
     const execStartDate = document.getElementById('exec-start-date');
     const execDeadline = document.getElementById('exec-deadline');
+    const execTemplate = document.getElementById('exec-template');
     const execConfirmBtn = document.getElementById('exec-modal-confirm');
     const execCancelBtn = document.getElementById('exec-modal-cancel');
     const execModalError = document.getElementById('exec-modal-error');
+    // Phase 2: Project Driver confirmation elements
+    const execDriverRole = document.getElementById('exec-driver-role');
+    const execDriverUser = document.getElementById('exec-driver-user');
+    const execDriverConfirm = document.getElementById('exec-driver-confirm');
+    const execDriverSource = document.getElementById('exec-driver-source');
+    const execDriverHint = document.getElementById('exec-driver-hint');
+    const confirmBtnHtml = '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M5 3l14 9-14 9V3z"/></svg> Confirm Lead & Start Execution';
+
+    // People list (role_id → user) for filtering the Person dropdown by Role.
+    let execDriverPeople = [];
+    try {
+      const peopleEl = document.getElementById('exec-driver-people');
+      if (peopleEl) execDriverPeople = JSON.parse(peopleEl.textContent || '[]');
+    } catch { execDriverPeople = []; }
+
+    // The RFQ suggestion + any pre-existing authoritative driver (from the API).
+    let execDriverSuggestion = null; // { role_id, user_id, ... , rfq_number }
+    let execDriverLocked = false;    // true when the project already has a driver
+
+    // Rebuild the Person dropdown to only people who actually hold the chosen
+    // role (never a hardcoded fallback). Preserves selection when still valid.
+    function populateDriverPeople(preferUserId) {
+      if (!execDriverUser) return;
+      const roleId = execDriverRole ? execDriverRole.value : '';
+      const prev = preferUserId || execDriverUser.value;
+      execDriverUser.innerHTML = '<option value="">Not Assigned</option>';
+      if (!roleId) {
+        if (execDriverHint) execDriverHint.textContent = 'Select a role first, then the accountable person.';
+        return;
+      }
+      const matches = execDriverPeople.filter((p) => p.role_id === roleId);
+      for (const p of matches) {
+        const opt = document.createElement('option');
+        opt.value = p.user_id;
+        opt.textContent = p.user_name;
+        if (p.user_id === prev) opt.selected = true;
+        execDriverUser.appendChild(opt);
+      }
+      if (execDriverHint) {
+        execDriverHint.textContent = matches.length
+          ? 'Only people who hold the selected role are shown.'
+          : 'No active people hold this role. Assign the role first, or pick another role.';
+      }
+    }
+
+    // Reflect whether the current selection matches the RFQ suggestion.
+    function updateDriverSourceLabel() {
+      if (!execDriverSource) return;
+      if (execDriverLocked) {
+        execDriverSource.textContent = 'Already assigned';
+        execDriverSource.classList.remove('hidden');
+        return;
+      }
+      if (!execDriverSuggestion) { execDriverSource.classList.add('hidden'); return; }
+      const roleId = execDriverRole ? execDriverRole.value : '';
+      const userId = execDriverUser ? execDriverUser.value : '';
+      const matches = roleId === execDriverSuggestion.role_id && userId === execDriverSuggestion.user_id;
+      execDriverSource.textContent = matches
+        ? ('Suggested from RFQ ' + (execDriverSuggestion.rfq_number || ''))
+        : 'Changed from RFQ suggestion';
+      execDriverSource.classList.remove('hidden');
+    }
+
+    function setDriverControlsDisabled(disabled) {
+      if (execDriverRole) execDriverRole.disabled = disabled;
+      if (execDriverUser) execDriverUser.disabled = disabled;
+      if (execDriverConfirm) execDriverConfirm.disabled = disabled;
+    }
+
+    if (execDriverRole) execDriverRole.addEventListener('change', () => { populateDriverPeople(); updateDriverSourceLabel(); });
+    if (execDriverUser) execDriverUser.addEventListener('change', updateDriverSourceLabel);
+
+    // Fetch the activation context (current driver + RFQ suggestion) for prefill.
+    async function loadDriverContext() {
+      try {
+        const res = await fetch('/workspace/api/project-instances', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'get_activation_context', project_id: projectId }),
+        });
+        const data = await res.json();
+        if (!data.success || !data.data) return;
+        const current = data.data.current_driver;
+        execDriverSuggestion = data.data.suggestion || null;
+
+        if (current && current.is_assigned) {
+          // Re-activation: preserve the existing authoritative driver, lock it.
+          execDriverLocked = true;
+          if (execDriverRole) { execDriverRole.value = current.role_id || ''; }
+          populateDriverPeople(current.user_id);
+          if (execDriverUser) execDriverUser.value = current.user_id || '';
+          if (execDriverConfirm) execDriverConfirm.checked = true;
+          setDriverControlsDisabled(true);
+        } else if (execDriverSuggestion) {
+          // Prefill from the RFQ intended driver — a SUGGESTION the user confirms.
+          execDriverLocked = false;
+          setDriverControlsDisabled(false);
+          if (execDriverRole) execDriverRole.value = execDriverSuggestion.role_id || '';
+          populateDriverPeople(execDriverSuggestion.user_id);
+          if (execDriverUser) execDriverUser.value = execDriverSuggestion.user_id || '';
+        } else {
+          // No suggestion — user must select the driver. No silent fallback.
+          execDriverLocked = false;
+          setDriverControlsDisabled(false);
+          if (execDriverRole) execDriverRole.value = '';
+          populateDriverPeople();
+        }
+        updateDriverSourceLabel();
+      } catch { /* non-fatal: dropdowns remain empty for manual selection */ }
+    }
 
     function openExecModal() {
       if (!execModal) return;
       if (execStartDate) execStartDate.value = new Date().toISOString().slice(0, 10);
       if (execDeadline) execDeadline.value = '';
       if (execModalError) { execModalError.classList.add('hidden'); execModalError.textContent = ''; }
+      // Reset driver controls, then prefill from server.
+      if (execDriverRole) execDriverRole.value = '';
+      if (execDriverConfirm) execDriverConfirm.checked = false;
+      if (execDriverSource) execDriverSource.classList.add('hidden');
+      execDriverLocked = false;
+      setDriverControlsDisabled(false);
+      populateDriverPeople();
       execModal.classList.remove('hidden');
+      loadDriverContext();
     }
 
     function closeExecModal() {
@@ -2474,6 +2800,10 @@ function statusLabel(s: string): string {
       execConfirmBtn.addEventListener('click', async () => {
         const startDate = execStartDate?.value;
         const deadline = execDeadline?.value || null;
+        const templateId = execTemplate?.value || '';
+        const driverRoleId = execDriverRole?.value || '';
+        const driverUserId = execDriverUser?.value || '';
+        const driverConfirmed = !!(execDriverConfirm && execDriverConfirm.checked);
 
         if (!startDate) {
           if (execModalError) { execModalError.textContent = 'Planned Start Date is required.'; execModalError.classList.remove('hidden'); }
@@ -2487,6 +2817,27 @@ function statusLabel(s: string): string {
           return;
         }
 
+        // Template is selected AT activation and is mandatory (no template → no
+        // activities can be generated). Enforced here and again server-side.
+        if (!templateId) {
+          if (execModalError) { execModalError.textContent = 'Select a Project Template before starting execution.'; execModalError.classList.remove('hidden'); }
+          execTemplate?.focus();
+          return;
+        }
+
+        // Phase 2: Project Driver must be selected + confirmed (unless the project
+        // already has an authoritative driver, in which case it is preserved).
+        if (!execDriverLocked) {
+          if (!driverRoleId || !driverUserId) {
+            if (execModalError) { execModalError.textContent = 'Select a Project Lead role and person before starting execution.'; execModalError.classList.remove('hidden'); }
+            return;
+          }
+          if (!driverConfirmed) {
+            if (execModalError) { execModalError.textContent = 'Please tick "Confirm Project Lead" before starting execution.'; execModalError.classList.remove('hidden'); }
+            return;
+          }
+        }
+
         execConfirmBtn.disabled = true;
         execConfirmBtn.textContent = 'Starting...';
         if (execModalError) execModalError.classList.add('hidden');
@@ -2495,7 +2846,16 @@ function statusLabel(s: string): string {
           const res = await fetch('/workspace/api/project-instances', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'start_execution', project_id: projectId, start_date: startDate, deadline: deadline }),
+            body: JSON.stringify({
+              action: 'start_execution',
+              project_id: projectId,
+              template_id: templateId,
+              start_date: startDate,
+              deadline: deadline,
+              driver_role_id: driverRoleId || null,
+              driver_user_id: driverUserId || null,
+              confirm_driver: execDriverLocked ? true : driverConfirmed,
+            }),
           });
 
           let data;
@@ -2510,7 +2870,7 @@ function statusLabel(s: string): string {
               : 'Unexpected response from server. Please try again.';
             if (execModalError) { execModalError.textContent = errorMsg; execModalError.classList.remove('hidden'); }
             execConfirmBtn.disabled = false;
-            execConfirmBtn.innerHTML = '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M5 3l14 9-14 9V3z"/></svg> Confirm & Start Execution';
+            execConfirmBtn.innerHTML = confirmBtnHtml;
             return;
           }
 
@@ -2525,15 +2885,193 @@ function statusLabel(s: string): string {
           } else {
             if (execModalError) { execModalError.textContent = data.error || 'Failed to start execution.'; execModalError.classList.remove('hidden'); }
             execConfirmBtn.disabled = false;
-            execConfirmBtn.innerHTML = '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M5 3l14 9-14 9V3z"/></svg> Confirm & Start Execution';
+            execConfirmBtn.innerHTML = confirmBtnHtml;
           }
         } catch (err) {
           if (execModalError) { execModalError.textContent = 'Network error. Please check your connection and try again.'; execModalError.classList.remove('hidden'); }
           execConfirmBtn.disabled = false;
-          execConfirmBtn.innerHTML = '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M5 3l14 9-14 9V3z"/></svg> Confirm & Start Execution';
+          execConfirmBtn.innerHTML = confirmBtnHtml;
         }
       });
     }
+
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // PHASE 3: CHANGE PROJECT DRIVER + DRIVER HISTORY
+    // ═══════════════════════════════════════════════════════════════════════════
+    (function initProjectDriverReassignment() {
+      const historyBtn = document.getElementById('driver-history-btn');
+      const historyPanel = document.getElementById('driver-history-panel');
+      const historyList = document.getElementById('driver-history-list');
+      let historyLoaded = false;
+
+      function fmtDriverDate(ts) {
+        if (!ts) return '—';
+        try {
+          const d = new Date(String(ts).replace(' ', 'T') + 'Z');
+          if (isNaN(d.getTime())) return String(ts).slice(0, 10);
+          return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+        } catch { return String(ts).slice(0, 10); }
+      }
+      function escDrv(s) {
+        return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      }
+
+      async function loadDriverHistory() {
+        if (!historyList) return;
+        historyList.innerHTML = '<p class="text-xs text-text-muted text-center py-2">Loading history…</p>';
+        try {
+          const res = await fetch('/workspace/api/project-instances', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'driver_history', project_id: projectId }),
+          });
+          const data = await res.json();
+          if (!data.success || !data.data || !data.data.history || data.data.history.length === 0) {
+            historyList.innerHTML = '<p class="text-xs text-text-muted text-center py-2">No Project Lead history.</p>';
+            return;
+          }
+          historyList.innerHTML = data.data.history.map(function (h) {
+            const actionLabel = h.action === 'assigned' ? 'Assigned' : h.action === 'reassigned' ? 'Reassigned' : 'Unassigned';
+            const toLine = h.to_user_name ? (escDrv(h.to_user_name) + ' — ' + escDrv(h.to_role_name || '')) : 'Unassigned';
+            const fromLine = h.from_user_name ? (escDrv(h.from_user_name) + ' — ' + escDrv(h.from_role_name || '')) : null;
+            return '<div class="p-2.5 rounded-lg bg-surface-elevated/40 border border-border/40">' +
+              '<div class="flex items-center justify-between mb-1">' +
+                '<span class="text-[11px] font-medium text-primary">' + actionLabel + '</span>' +
+                '<span class="text-[11px] text-text-muted">' + fmtDriverDate(h.performed_at) + '</span>' +
+              '</div>' +
+              (fromLine ? '<p class="text-xs text-text-muted line-through">' + fromLine + '</p>' : '') +
+              '<p class="text-sm text-text font-medium">' + toLine + '</p>' +
+              (h.reason ? '<p class="text-xs text-text-muted mt-1">Reason: ' + escDrv(h.reason) + '</p>' : '') +
+            '</div>';
+          }).join('');
+        } catch {
+          historyList.innerHTML = '<p class="text-xs text-danger text-center py-2">Failed to load history.</p>';
+        }
+      }
+
+      if (historyBtn && historyPanel) {
+        historyBtn.addEventListener('click', function () {
+          historyPanel.classList.toggle('hidden');
+          if (!historyPanel.classList.contains('hidden') && !historyLoaded) {
+            historyLoaded = true;
+            loadDriverHistory();
+          }
+        });
+      }
+
+      // Change Project Driver modal (only present when canReassignDriver).
+      if (!canReassignDriver) return;
+      const changeBtn = document.getElementById('change-driver-btn');
+      const modal = document.getElementById('change-driver-modal');
+      const backdrop = document.getElementById('cd-modal-backdrop');
+      const roleSel = document.getElementById('cd-role');
+      const userSel = document.getElementById('cd-user');
+      const userHint = document.getElementById('cd-user-hint');
+      const reasonInput = document.getElementById('cd-reason');
+      const confirmBtn = document.getElementById('cd-modal-confirm');
+      const cancelBtn = document.getElementById('cd-modal-cancel');
+      const errBox = document.getElementById('cd-modal-error');
+
+      let cdPeople = [];
+      try {
+        const el = document.getElementById('cd-driver-people');
+        if (el) cdPeople = JSON.parse(el.textContent || '[]');
+      } catch { cdPeople = []; }
+
+      function populateUsers() {
+        if (!userSel) return;
+        const roleId = roleSel ? roleSel.value : '';
+        userSel.innerHTML = '<option value="">Select person…</option>';
+        if (!roleId) {
+          if (userHint) userHint.textContent = 'Select a role first, then the accountable person.';
+          return;
+        }
+        const matches = cdPeople.filter(function (p) { return p.role_id === roleId; });
+        matches.forEach(function (p) {
+          const opt = document.createElement('option');
+          opt.value = p.user_id;
+          opt.textContent = p.user_name;
+          userSel.appendChild(opt);
+        });
+        if (userHint) userHint.textContent = matches.length
+          ? 'Only people who hold the selected role are shown.'
+          : 'No active people hold this role. Pick another role.';
+      }
+
+      if (roleSel) roleSel.addEventListener('change', populateUsers);
+
+      function openModal() {
+        if (!modal) return;
+        if (roleSel) roleSel.value = '';
+        populateUsers();
+        if (reasonInput) reasonInput.value = '';
+        if (errBox) { errBox.classList.add('hidden'); errBox.textContent = ''; }
+        modal.classList.remove('hidden');
+      }
+      function closeModal() { if (modal) modal.classList.add('hidden'); }
+
+      if (changeBtn) changeBtn.addEventListener('click', openModal);
+      if (cancelBtn) cancelBtn.addEventListener('click', closeModal);
+      if (backdrop) backdrop.addEventListener('click', closeModal);
+
+      if (confirmBtn) {
+        confirmBtn.addEventListener('click', async function () {
+          const roleId = roleSel ? roleSel.value : '';
+          const newUserId = userSel ? userSel.value : '';
+          const reason = reasonInput ? reasonInput.value.trim() : '';
+
+          if (!roleId || !newUserId) {
+            if (errBox) { errBox.textContent = 'Select a new Project Lead role and person.'; errBox.classList.remove('hidden'); }
+            return;
+          }
+          if (!reason) {
+            if (errBox) { errBox.textContent = 'A reason is required to change the Project Lead.'; errBox.classList.remove('hidden'); }
+            return;
+          }
+
+          confirmBtn.disabled = true;
+          const originalHtml = confirmBtn.innerHTML;
+          confirmBtn.textContent = 'Changing…';
+          if (errBox) errBox.classList.add('hidden');
+
+          try {
+            const res = await fetch('/workspace/api/project-instances', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'reassign_driver',
+                project_id: projectId,
+                driver_role_id: roleId,
+                driver_user_id: newUserId,
+                reason: reason,
+              }),
+            });
+            let data;
+            try { data = await res.json(); } catch { data = null; }
+            if (data && data.success) {
+              if (data.data && data.data.changed === false) {
+                // Same-driver no-op — show the clear message, no reload.
+                if (errBox) { errBox.textContent = data.data.message || 'This user is already the Project Lead.'; errBox.classList.remove('hidden'); }
+                confirmBtn.disabled = false;
+                confirmBtn.innerHTML = originalHtml;
+                return;
+              }
+              closeModal();
+              window.location.reload();
+            } else {
+              if (errBox) { errBox.textContent = (data && data.error) || 'Failed to change the Project Lead.'; errBox.classList.remove('hidden'); }
+              confirmBtn.disabled = false;
+              confirmBtn.innerHTML = originalHtml;
+            }
+          } catch {
+            if (errBox) { errBox.textContent = 'Network error. Please try again.'; errBox.classList.remove('hidden'); }
+            confirmBtn.disabled = false;
+            confirmBtn.innerHTML = originalHtml;
+          }
+        });
+      }
+    })();
 
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -2903,6 +3441,14 @@ function statusLabel(s: string): string {
 
           ${canEdit ? renderExecutionControls(task, transitions, can_start, can_complete, blocking_predecessors, blocking_for_completion) : ''}
 
+          <div class="mb-4">
+            <p class="text-xs text-text-muted font-medium uppercase tracking-wide mb-2">Format / Sample</p>
+            <div id="drawer-format-section" class="p-3 rounded-lg border border-border bg-surface-elevated/20" data-task-id="${task.id}" data-can-manage="${canEdit ? '1' : '0'}">
+              <span class="text-xs text-text-muted">Loading format…</span>
+            </div>
+            ${canEdit ? `<input type="file" id="drawer-format-file-input" class="hidden" />` : ''}
+          </div>
+
           <div>
             <p class="text-xs text-text-muted font-medium uppercase tracking-wide mb-2">Documents</p>
             <div class="flex items-center gap-2">
@@ -3082,6 +3628,9 @@ function statusLabel(s: string): string {
       // Lazy-load document count (non-blocking)
       loadDrawerDocCount(task.id);
 
+      // Lazy-load Activity Format / Sample (non-blocking)
+      loadDrawerFormat(task.id, canEdit);
+
       // Bind inline upload flow (Upload Document → file picker → confirm → upload)
       bindInlineUpload(task.id);
 
@@ -3130,18 +3679,19 @@ function statusLabel(s: string): string {
 
         try {
           const res = await fetch('/workspace/api/project-documents', { method: 'POST', body: formData });
-          const data = await res.json();
-          if (data.success) {
+          let data = {};
+          try { data = await res.json(); } catch { data = {}; }
+          if (res.ok && data.success) {
             panel.classList.add('hidden');
             fileInput.value = '';
             // Refresh document count
             loadDrawerDocCount(taskId);
             if (statusEl) { statusEl.textContent = '✓ Uploaded'; statusEl.className = 'text-xs text-success mt-1'; statusEl.classList.remove('hidden'); setTimeout(() => statusEl.classList.add('hidden'), 2000); }
           } else {
-            if (statusEl) { statusEl.textContent = data.error || 'Upload failed'; statusEl.className = 'text-xs text-danger mt-1'; statusEl.classList.remove('hidden'); }
+            if (statusEl) { statusEl.textContent = data.error || 'Upload failed. Please try again.'; statusEl.className = 'text-xs text-danger mt-1'; statusEl.classList.remove('hidden'); }
           }
         } catch {
-          if (statusEl) { statusEl.textContent = 'Network error'; statusEl.className = 'text-xs text-danger mt-1'; statusEl.classList.remove('hidden'); }
+          if (statusEl) { statusEl.textContent = 'Could not reach the server. Check your connection and try again.'; statusEl.className = 'text-xs text-danger mt-1'; statusEl.classList.remove('hidden'); }
         } finally {
           submitBtn.disabled = false;
           submitBtn.textContent = 'Upload';
@@ -3222,7 +3772,103 @@ function statusLabel(s: string): string {
       }
     }
 
-    // ─── Execution Controls Renderer ────────────────────────────────────────
+    // ─── Activity Format / Sample (reference/sample — NOT evidence) ──────────
+    async function loadDrawerFormat(taskId, canManage) {
+      const section = document.getElementById('drawer-format-section');
+      if (!section) return;
+      try {
+        const res = await fetch(`/workspace/api/activity-formats?action=effective&task_id=${encodeURIComponent(taskId)}`);
+        const data = await res.json();
+        const fmt = (data && data.data) || { source: 'none' };
+        renderDrawerFormat(taskId, fmt, canManage);
+      } catch {
+        section.innerHTML = '<span class="text-xs text-danger">Failed to load format.</span>';
+      }
+    }
+
+    function renderDrawerFormat(taskId, fmt, canManage) {
+      const section = document.getElementById('drawer-format-section');
+      if (!section) return;
+      const hasFormat = fmt && fmt.source && fmt.source !== 'none' && fmt.document_id;
+      const isOverride = fmt && fmt.source === 'project_override';
+      let html = '';
+
+      if (hasFormat) {
+        const badge = isOverride
+          ? '<span class="text-[10px] px-2 py-0.5 bg-warning/10 text-warning rounded-full">Project-specific override</span>'
+          : `<span class="text-[10px] px-2 py-0.5 bg-primary/10 text-primary rounded-full">From Project Template${fmt.template_version ? ' (v' + fmt.template_version + ')' : ''}</span>`;
+        html += `<div class="flex items-center justify-between gap-2">
+          <span class="text-sm font-medium truncate">📄 ${escDrawerHtml(fmt.file_name || 'Format')}</span>
+          ${badge}
+        </div>
+        <div class="flex items-center gap-2 mt-2 flex-wrap">
+          <button id="drawer-format-download" class="px-3 py-1.5 text-xs font-medium bg-primary text-white rounded-lg hover:bg-primary/90 transition-colors">Download Format</button>`;
+        if (canManage) {
+          html += `<button id="drawer-format-replace" class="px-2 py-1 text-xs border border-border rounded hover:bg-surface-elevated">Replace for this Project</button>`;
+          if (isOverride) {
+            html += `<button id="drawer-format-remove" class="px-2 py-1 text-xs border border-danger/30 text-danger rounded hover:bg-danger/10">Remove Override</button>`;
+          }
+        }
+        html += `</div>`;
+      } else {
+        html += `<span class="text-xs text-text-muted">No format/sample provided.</span>`;
+        if (canManage) {
+          html += `<div class="mt-2"><button id="drawer-format-attach" class="px-3 py-1.5 text-xs font-medium bg-primary/10 text-primary rounded-lg hover:bg-primary/20 transition-colors">Attach Format</button></div>`;
+        }
+      }
+      html += `<div id="drawer-format-msg" class="text-xs mt-2"></div>`;
+      section.innerHTML = html;
+
+      const msgEl = document.getElementById('drawer-format-msg');
+      const setMsg = (t, err) => { if (msgEl) { msgEl.textContent = t; msgEl.className = 'text-xs mt-2 ' + (err ? 'text-danger' : 'text-success'); } };
+
+      const dl = document.getElementById('drawer-format-download');
+      if (dl) dl.addEventListener('click', () => {
+        window.open(`/workspace/api/activity-formats?action=download&task_id=${encodeURIComponent(taskId)}`, '_blank');
+      });
+
+      const fileInput = document.getElementById('drawer-format-file-input');
+      const triggerUpload = (action) => {
+        if (!fileInput) return;
+        fileInput.value = '';
+        fileInput.onchange = async () => {
+          const file = fileInput.files && fileInput.files[0];
+          if (!file) return;
+          const fd = new FormData();
+          fd.append('action', action);
+          fd.append('task_id', taskId);
+          fd.append('file', file);
+          setMsg('Uploading…', false);
+          try {
+            const res = await fetch('/workspace/api/activity-formats', { method: 'POST', body: fd });
+            const data = await res.json();
+            if (res.ok && data.success) { setMsg('Format saved.', false); loadDrawerFormat(taskId, canManage); }
+            else setMsg(data.error || 'Upload failed.', true);
+          } catch { setMsg('Upload failed.', true); }
+        };
+        fileInput.click();
+      };
+
+      const attachBtn = document.getElementById('drawer-format-attach');
+      if (attachBtn) attachBtn.addEventListener('click', () => triggerUpload('attach_project'));
+      const replaceBtn = document.getElementById('drawer-format-replace');
+      if (replaceBtn) replaceBtn.addEventListener('click', () => triggerUpload('replace_project'));
+
+      const removeBtn = document.getElementById('drawer-format-remove');
+      if (removeBtn) removeBtn.addEventListener('click', async () => {
+        if (!confirm('Remove the project-specific format override? The template format (if any) will apply again.')) return;
+        setMsg('Removing…', false);
+        try {
+          const res = await fetch('/workspace/api/activity-formats', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'remove_project', task_id: taskId }),
+          });
+          const data = await res.json();
+          if (res.ok && data.success) { setMsg('Override removed.', false); loadDrawerFormat(taskId, canManage); }
+          else setMsg(data.error || 'Remove failed.', true);
+        } catch { setMsg('Remove failed.', true); }
+      });
+    }
     function renderExecutionControls(task, transitions, canStartActivity, canCompleteActivity, blockingPreds, blockingForCompl) {
       let btns = '';
       const status = task.status;
@@ -4462,87 +5108,6 @@ function statusLabel(s: string): string {
         if (fileInput) fileInput.click();
       }
     });
-
-
-    // ═══════════════════════════════════════════════════════════════════════════
-    // COMMENTS
-    // ═══════════════════════════════════════════════════════════════════════════
-    const commentsList = document.getElementById('comments-list');
-    const commentInput = document.getElementById('comment-input');
-    const addCommentBtn = document.getElementById('add-comment-btn');
-
-    function loadComments() {
-      fetch(`/workspace/api/project-documents?project_id=${projectId}&comments=true&include_replies=true`)
-        .then(r => r.json())
-        .then(res => {
-          if (!res.success) return;
-          renderComments(res.data.comments || []);
-        })
-        .catch(() => { if (commentsList) commentsList.innerHTML = '<p class="text-xs text-text-muted">Failed to load comments.</p>'; });
-    }
-
-    function renderComments(comments) {
-      if (!commentsList) return;
-      if (comments.length === 0) {
-        commentsList.innerHTML = '<p class="text-xs text-text-muted text-center py-2">No comments yet. Be the first to add one.</p>';
-        return;
-      }
-
-      const fmtTime = d => {
-        if (!d) return '';
-        const date = new Date(d);
-        const now = new Date();
-        const diff = Math.floor((now - date) / 60000);
-        if (diff < 1) return 'just now';
-        if (diff < 60) return diff + 'm ago';
-        if (diff < 1440) return Math.floor(diff/60) + 'h ago';
-        return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
-      };
-
-      let html = '';
-      for (const c of comments) {
-        html += `
-          <div class="p-2.5 rounded-lg bg-surface-elevated/30 border border-border/30">
-            <div class="flex items-center justify-between mb-1">
-              <span class="text-xs font-medium text-text">${c.author_name || 'User'}</span>
-              <span class="text-xs text-text-muted">${fmtTime(c.created_at)}${c.is_edited ? ' (edited)' : ''}</span>
-            </div>
-            <p class="text-sm text-text">${c.content}</p>
-            ${c.replies && c.replies.length > 0 ? `
-              <div class="mt-2 pl-3 border-l-2 border-border/50 space-y-2">
-                ${c.replies.map(r => `
-                  <div class="text-xs">
-                    <span class="font-medium">${r.author_name || 'User'}</span>
-                    <span class="text-text-muted ml-1">${fmtTime(r.created_at)}</span>
-                    <p class="text-text mt-0.5">${r.content}</p>
-                  </div>
-                `).join('')}
-              </div>
-            ` : ''}
-          </div>
-        `;
-      }
-      commentsList.innerHTML = html;
-    }
-
-    addCommentBtn?.addEventListener('click', async () => {
-      const content = commentInput?.value?.trim();
-      if (!content) return;
-
-      const res = await fetch('/workspace/api/project-documents', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'add_comment', project_id: projectId, content }),
-      });
-      const data = await res.json();
-      if (data.success) { commentInput.value = ''; loadComments(); }
-    });
-
-    commentInput?.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); addCommentBtn?.click(); }
-    });
-
-    loadComments();
 
 
     // ═══════════════════════════════════════════════════════════════════════════

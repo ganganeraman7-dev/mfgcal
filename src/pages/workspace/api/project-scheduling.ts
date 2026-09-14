@@ -22,6 +22,7 @@
  *
  * POST Endpoints (action-based):
  *   { action: "recalculate", project_id, new_start_date? }
+ *   { action: "update_start_date", project_id, planned_start_date }
  *   { action: "add_dependency", project_id, predecessor_task_id, successor_task_id, dependency_type, lag_days? }
  *   { action: "update_dependency", project_id, dependency_id, dependency_type?, lag_days? }
  *   { action: "remove_dependency", project_id, dependency_id }
@@ -297,6 +298,44 @@ export const POST: APIRoute = async ({ locals, request }) => {
         version: result.data!.schedule_version,
         tasks_updated: result.data!.tasks_updated,
         trigger: body.new_start_date ? 'start_date_change' : 'manual_recalculation',
+      });
+
+      return json({ success: true, data: result.data });
+    }
+
+    // ─── Update Start Date (persists + recalculates) ──────────────────────
+    case 'update_start_date': {
+      const { planned_start_date } = body;
+
+      if (!planned_start_date) {
+        return json({ success: false, error: 'Missing field: planned_start_date' }, 400);
+      }
+      if (typeof planned_start_date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(planned_start_date)) {
+        return json({ success: false, error: 'planned_start_date must be a valid date (YYYY-MM-DD).' }, 400);
+      }
+      if (isNaN(new Date(planned_start_date).getTime())) {
+        return json({ success: false, error: 'Invalid planned_start_date value.' }, 400);
+      }
+
+      // Persist planned_start_date to the projects table
+      await db.prepare(
+        `UPDATE projects SET planned_start_date = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ? AND company_id = ?`
+      ).bind(planned_start_date, userId, project_id, companyId).run();
+
+      // Trigger schedule recalculation with the new start date
+      const result = await recalculateProjectSchedule(db, companyId, project_id, userId, {
+        new_start_date: planned_start_date,
+      });
+
+      if (!result.success) {
+        return json({ success: false, error: result.error }, 400);
+      }
+
+      // Record timeline event
+      await recordScheduleEvent(db, companyId, project_id, userId, userName, {
+        version: result.data!.schedule_version,
+        tasks_updated: result.data!.tasks_updated,
+        trigger: 'start_date_set',
       });
 
       return json({ success: true, data: result.data });
@@ -645,7 +684,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
     }
 
     default:
-      return json({ success: false, error: `Unknown action: ${action}. Supported: recalculate, add_dependency, update_dependency, remove_dependency, update_deadline, update_duration, set_constraint, remove_constraint, set_schedule_mode, set_baseline, clear_baseline` }, 400);
+      return json({ success: false, error: `Unknown action: ${action}. Supported: recalculate, update_start_date, add_dependency, update_dependency, remove_dependency, update_deadline, update_duration, set_constraint, remove_constraint, set_schedule_mode, set_baseline, clear_baseline` }, 400);
   }
   } catch (err: any) {
     const errMsg = err?.message || String(err);

@@ -3,6 +3,7 @@ import { env } from 'cloudflare:workers';
 export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 import { isOwnerOrAdmin } from '../../../lib/rbac';
+import { serializeRequiredFields } from '../../../lib/workflow/findings';
 
 const user = Astro.locals.user!;
 if (!isOwnerOrAdmin(user.role)) return Astro.redirect('/workspace/403/');
@@ -32,18 +33,29 @@ if (Astro.request.method === 'POST') {
         const parallels = form.getAll('step_parallel[]');
         const pGroups = form.getAll('step_pgroup[]');
         const screenKeys = form.getAll('step_screen_key[]');
+        // B5: per-step field-requirement config. step_required_fields[] carries a
+        // comma-separated token list per row (from the row's checkboxes); serialized
+        // to a controlled JSON array (unsupported tokens dropped). step_require_document[]
+        // is '1'/'0'. Both are positionally aligned with the other step_*[] arrays.
+        const requiredFieldsRaw = form.getAll('step_required_fields[]');
+        const requireDocsRaw = form.getAll('step_require_document[]');
         for (let i = 0; i < deptNames.length; i++) {
           const dName = deptNames[i]?.toString().trim();
           if (!dName) continue;
           const pgVal = pGroups[i]?.toString();
           const screenKey = screenKeys[i]?.toString() || 'document_review';
-          await db.prepare("INSERT INTO workflow_template_steps (id, template_id, department_id, department_name, sequence, duration_days, is_parallel, parallel_group, screen_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+          const tokens = (requiredFieldsRaw[i]?.toString() || '').split(',').map(t => t.trim()).filter(Boolean);
+          const requiredFieldsJson = serializeRequiredFields(tokens);
+          const requireDocument = requireDocsRaw[i]?.toString() === '0' ? 0 : 1;
+          await db.prepare("INSERT INTO workflow_template_steps (id, template_id, department_id, department_name, sequence, duration_days, is_parallel, parallel_group, screen_key, required_fields, require_document) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(crypto.randomUUID(), id, crypto.randomUUID(), dName,
               parseInt(sequences[i]?.toString() || String(i + 1)),
               0,
               parallels[i]?.toString() === '1' ? 1 : 0,
               (pgVal && pgVal !== '' && pgVal !== '—') ? parseInt(pgVal) : null,
-              screenKey
+              screenKey,
+              requiredFieldsJson,
+              requireDocument
             ).run();
         }
         success = `Template "${name}" created.`;
@@ -144,6 +156,7 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
                     <th class="py-1.5 text-left font-medium">Screen</th>
                     <th class="py-1.5 text-left font-medium w-24">Type</th>
                     <th class="py-1.5 text-left font-medium w-16">Group</th>
+                    <th class="py-1.5 text-left font-medium">Required Findings</th>
                   </tr></thead>
                   <tbody>
                     {(templateSteps[t.id] || []).map((s: any) => (
@@ -155,6 +168,16 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
                           {s.is_parallel ? <span class="px-1.5 py-0.5 bg-blue-500/10 text-blue-400 rounded text-[10px]">Parallel</span> : <span class="text-text-muted">Sequential</span>}
                         </td>
                         <td class="py-1.5">{s.parallel_group || '—'}</td>
+                        <td class="py-1.5">
+                          {(() => {
+                            let toks: string[] = [];
+                            try { const p = JSON.parse(s.required_fields || '[]'); if (Array.isArray(p)) toks = p; } catch {}
+                            const labels: Record<string,string> = { feasibility:'Feasibility', risk_level:'Risk', recommendation:'Recommendation', tooling_required:'Tooling', lead_time_risk:'Lead Time', sourcing_cost_risk:'Sourcing Cost' };
+                            const chips = toks.map(t => labels[t] || t);
+                            if (chips.length === 0 && (s.require_document ?? 1)) return <span class="text-text-muted text-[10px]">Default (core + doc)</span>;
+                            return <span class="text-[10px] text-text-muted">{chips.join(', ') || '—'}{(s.require_document ?? 1) ? ' + doc' : ''}</span>;
+                          })()}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -234,29 +257,72 @@ const inputClass = "w-full px-3 py-2 bg-surface-elevated border border-border ro
   ];
   let stepCount = 0;
 
-  function addStep(seq, name, parallel, group, screenKey) {
+  // B5: controlled vocabulary of configurable step findings (must match findings.ts).
+  const FIELD_TOKENS = [
+    { token: 'feasibility', label: 'Feasibility' },
+    { token: 'risk_level', label: 'Risk' },
+    { token: 'recommendation', label: 'Recommendation' },
+    { token: 'tooling_required', label: 'Tooling Required' },
+    { token: 'lead_time_risk', label: 'Lead Time Risk' },
+    { token: 'sourcing_cost_risk', label: 'Sourcing Cost Risk' },
+  ];
+
+  // Recompute a row's hidden required_fields[] from its checkboxes.
+  window._syncRequiredFields = function(cb) {
+    const row = cb.closest('.step-row');
+    const hidden = row.querySelector('[name="step_required_fields[]"]');
+    const checked = Array.from(row.querySelectorAll('.rf-checkbox:checked')).map(c => c.value);
+    hidden.value = checked.join(',');
+  };
+  window._syncRequireDoc = function(cb) {
+    const row = cb.closest('.step-row');
+    const hidden = row.querySelector('[name="step_require_document[]"]');
+    hidden.value = cb.checked ? '1' : '0';
+  };
+
+  function addStep(seq, name, parallel, group, screenKey, requiredFields, requireDocument) {
     stepCount++;
     const s = seq || stepCount;
     const sk = screenKey || 'document_review';
+    // Default new steps to the B4 core set so behavior is unchanged unless the designer edits it.
+    const rf = Array.isArray(requiredFields) ? requiredFields : ['feasibility', 'risk_level', 'recommendation'];
+    const reqDoc = requireDocument === 0 ? false : true;
     const div = document.createElement('div');
-    div.className = 'step-row grid grid-cols-[50px_1fr_1fr_60px_60px_30px] gap-2 items-center';
+    div.className = 'step-row p-2 bg-surface border border-border/60 rounded-lg space-y-2';
     const options = depts.length > 0
       ? `<option value="">(select department)</option>` + depts.map(d => `<option value="${d}" ${d === (name||'') ? 'selected' : ''}>${d}</option>`).join('')
       : '';
     const screenOptions = SCREEN_KEYS.map(k => `<option value="${k.code}" ${k.code === sk ? 'selected' : ''}>${k.label}</option>`).join('');
+    const checkboxes = FIELD_TOKENS.map(f =>
+      `<label class="flex items-center gap-1 text-[11px] cursor-pointer">
+        <input type="checkbox" class="rf-checkbox accent-primary" value="${f.token}" ${rf.includes(f.token) ? 'checked' : ''} onchange="window._syncRequiredFields(this)" />
+        <span>${f.label}</span>
+      </label>`).join('');
     div.innerHTML = `
-      <input type="number" name="step_sequence[]" value="${s}" min="1" class="px-2 py-1.5 bg-surface-elevated border border-border rounded text-xs text-center focus:outline-none focus:border-primary" />
-      ${depts.length > 0
-        ? `<select name="step_dept_name[]" required class="px-2 py-1.5 bg-surface-elevated border border-border rounded text-xs focus:outline-none focus:border-primary">${options}</select>`
-        : `<input type="text" name="step_dept_name[]" value="${name || ''}" required placeholder="Department Name" class="px-2 py-1.5 bg-surface-elevated border border-border rounded text-xs focus:outline-none focus:border-primary" />`
-      }
-      <select name="step_screen_key[]" class="px-2 py-1.5 bg-surface-elevated border border-border rounded text-xs focus:outline-none focus:border-primary">${screenOptions}</select>
-      <select name="step_parallel[]" class="px-1 py-1.5 bg-surface-elevated border border-border rounded text-xs focus:outline-none focus:border-primary" onchange="window._recalc && window._recalc()">
-        <option value="0"${!parallel ? ' selected' : ''}>No</option>
-        <option value="1"${parallel ? ' selected' : ''}>Yes</option>
-      </select>
-      <input type="number" name="step_pgroup[]" value="${group ?? ''}" min="1" placeholder="—" class="px-2 py-1.5 bg-surface-elevated border border-border rounded text-xs text-center focus:outline-none focus:border-primary" />
-      <button type="button" onclick="this.closest('.step-row').remove(); window._recalc && window._recalc()" class="remove-step text-danger hover:text-danger/70 text-lg leading-none">×</button>
+      <div class="grid grid-cols-[50px_1fr_1fr_60px_60px_30px] gap-2 items-center">
+        <input type="number" name="step_sequence[]" value="${s}" min="1" class="px-2 py-1.5 bg-surface-elevated border border-border rounded text-xs text-center focus:outline-none focus:border-primary" />
+        ${depts.length > 0
+          ? `<select name="step_dept_name[]" required class="px-2 py-1.5 bg-surface-elevated border border-border rounded text-xs focus:outline-none focus:border-primary">${options}</select>`
+          : `<input type="text" name="step_dept_name[]" value="${name || ''}" required placeholder="Department Name" class="px-2 py-1.5 bg-surface-elevated border border-border rounded text-xs focus:outline-none focus:border-primary" />`
+        }
+        <select name="step_screen_key[]" class="px-2 py-1.5 bg-surface-elevated border border-border rounded text-xs focus:outline-none focus:border-primary">${screenOptions}</select>
+        <select name="step_parallel[]" class="px-1 py-1.5 bg-surface-elevated border border-border rounded text-xs focus:outline-none focus:border-primary" onchange="window._recalc && window._recalc()">
+          <option value="0"${!parallel ? ' selected' : ''}>No</option>
+          <option value="1"${parallel ? ' selected' : ''}>Yes</option>
+        </select>
+        <input type="number" name="step_pgroup[]" value="${group ?? ''}" min="1" placeholder="—" class="px-2 py-1.5 bg-surface-elevated border border-border rounded text-xs text-center focus:outline-none focus:border-primary" />
+        <button type="button" onclick="this.closest('.step-row').remove(); window._recalc && window._recalc()" class="remove-step text-danger hover:text-danger/70 text-lg leading-none">×</button>
+      </div>
+      <div class="pl-1">
+        <p class="text-[10px] font-medium text-text-muted mb-1">Required Findings</p>
+        <div class="flex flex-wrap gap-x-3 gap-y-1">${checkboxes}</div>
+        <label class="flex items-center gap-1 text-[11px] mt-1.5 cursor-pointer">
+          <input type="checkbox" class="accent-primary" ${reqDoc ? 'checked' : ''} onchange="window._syncRequireDoc(this)" />
+          <span>Require supporting document</span>
+        </label>
+        <input type="hidden" name="step_required_fields[]" value="${rf.join(',')}" />
+        <input type="hidden" name="step_require_document[]" value="${reqDoc ? '1' : '0'}" />
+      </div>
     `;
     container.appendChild(div);
   }

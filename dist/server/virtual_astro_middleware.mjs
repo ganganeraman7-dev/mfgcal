@@ -1,9 +1,9 @@
 globalThis.process ??= {};
 globalThis.process.env ??= {};
 import { E as defineMiddleware, v as sequence } from "./chunks/render_gQtLnPpY.mjs";
-import { d as getSessionIdFromCookie, g as validateSession } from "./chunks/auth_n6bpWlei.mjs";
-import { i as can } from "./chunks/rbac_CXsJaLWw.mjs";
-import { n as getUserTier } from "./chunks/workspaces_DVXTljcX.mjs";
+import { d as getSessionIdFromCookie, g as validateSession } from "./chunks/auth_BwYlULH-.mjs";
+import { i as can, m as resolveAccessType } from "./chunks/rbac_CovylN5n.mjs";
+import { n as getUserTier } from "./chunks/workspaces_0ebDVh-8.mjs";
 //#region src/middleware.ts
 var DEPT_BLOCKED_ROUTES = [
 	"/workspace/customers",
@@ -19,6 +19,19 @@ var DEPT_BLOCKED_ROUTES = [
 * Used to exempt assigned activity users from the /workspace/projects block.
 */
 var ACTIVITY_WORKSPACE_PATTERN = /^\/workspace\/projects\/([^/]+)\/activities\/([^/]+)\/?$/;
+/**
+* Project Chat API pattern.
+* Matches: /workspace/api/project-chat
+* Used to exempt project chat participants from the /workspace/projects block.
+* Authorization is enforced by the API endpoint itself (canAccessProjectChat).
+*/
+var PROJECT_CHAT_API_PATTERN = /^\/workspace\/api\/project-chat\/?$/;
+/**
+* Project Chat page pattern.
+* Matches: /workspace/projects/{projectId}/chat/
+* Used to exempt project chat participants from the /workspace/projects block.
+*/
+var PROJECT_CHAT_PAGE_PATTERN = /^\/workspace\/projects\/([^/]+)\/chat\/?$/;
 /**
 * Verify that a user is authorized to access an activity workspace.
 * Returns true if the user is:
@@ -68,7 +81,8 @@ var onRequest = sequence(defineMiddleware(async (context, next) => {
 		if (!result) return isApiRoute ? jsonUnauthorized() : context.redirect("/workspace/login/");
 		context.locals.user = result.user;
 		context.locals.session = result.session;
-		context.locals.can = (resource, permission) => can(result.user.access_type || result.user.role, resource, permission);
+		const rbacIdentity = resolveAccessType(result.user);
+		context.locals.can = (resource, permission) => can(rbacIdentity, resource, permission);
 		if (!pathname.startsWith("/workspace/onboarding") && !pathname.startsWith("/workspace/logout")) {
 			if (!result.user.onboarding_completed) return context.redirect("/workspace/onboarding/");
 		}
@@ -80,6 +94,17 @@ var onRequest = sequence(defineMiddleware(async (context, next) => {
 					const companyId = result.user.company_id;
 					if (companyId && activityId) {
 						if (await isAuthorizedForActivityWorkspace(db, companyId, result.user.id, activityId)) return next();
+					}
+				}
+				if (pathname.match(PROJECT_CHAT_API_PATTERN)) return next();
+				if (pathname === "/workspace/api/project-documents") return next();
+				const chatPageMatch = pathname.match(PROJECT_CHAT_PAGE_PATTERN);
+				if (chatPageMatch) {
+					const chatProjectId = chatPageMatch[1];
+					const companyId = result.user.company_id;
+					if (companyId && chatProjectId) {
+						if (await db.prepare(`SELECT 1 FROM project_tasks WHERE project_id = ? AND company_id = ? AND assigned_user_id = ? LIMIT 1`).bind(chatProjectId, companyId, result.user.id).first()) return next();
+						if (await db.prepare(`SELECT 1 FROM project_team_mappings WHERE project_id = ? AND company_id = ? AND (primary_owner_id = ? OR backup_owner_id = ?) LIMIT 1`).bind(chatProjectId, companyId, result.user.id, result.user.id).first()) return next();
 					}
 				}
 				return context.redirect("/workspace/403/");

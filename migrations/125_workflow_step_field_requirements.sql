@@ -1,0 +1,39 @@
+-- Migration 125: Workflow Step Field Requirements Config (Phase B5, Part 3)
+-- =========================================================================
+--
+-- PURPOSE
+-- -------
+-- Let a workflow step DECLARE which structured findings it requires and its
+-- completion criteria. This is the core B5 capability: information requirements
+-- become STEP-driven (configurable by the workflow designer), not department-hardcoded.
+--
+--   required_fields   TEXT  -- JSON array of controlled-vocabulary field tokens
+--                           -- e.g. '["feasibility","risk_level","recommendation","tooling_required"]'
+--                           -- NULL / '' / '[]' → no explicit config (B4 default applies).
+--   require_document  INTEGER NOT NULL DEFAULT 1
+--                           -- completion criterion: keep the existing document requirement.
+--                           -- 1 (default) preserves current behavior; 0 makes the document optional
+--                           -- FOR THAT STEP ONLY (explicit designer choice — never silent).
+--
+-- CONTROLLED VOCABULARY (enforced in application code, not the DB):
+--   CORE:        feasibility, risk_level, recommendation
+--   SPECIALIZED: tooling_required, lead_time_risk, sourcing_cost_risk
+-- Unsupported tokens are rejected by the config parser; the DB stores opaque JSON.
+--
+-- WHY JSON TEXT (not a child table):
+-- The vocabulary is small and fixed. A JSON array on the step is the smallest safe
+-- representation, avoids a join table / EAV, and snapshots trivially into
+-- rfq_workflow_stages (migration 126) as a frozen copy. This is NOT a form-builder
+-- schema — there are no field types, ordering, labels, or conditional logic.
+--
+-- ADDITIVE ONLY:
+--   - required_fields is nullable (NULL = B4 default behavior).
+--   - require_document defaults to 1, so every existing step keeps requiring a document.
+--   - No existing column altered; no data mutated.
+--
+-- POST-MIGRATION VALIDATION (manual):
+--   PRAGMA foreign_key_check;
+--   PRAGMA table_info(workflow_template_steps);
+
+ALTER TABLE workflow_template_steps ADD COLUMN required_fields TEXT;
+ALTER TABLE workflow_template_steps ADD COLUMN require_document INTEGER NOT NULL DEFAULT 1;

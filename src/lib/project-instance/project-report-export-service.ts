@@ -2,7 +2,7 @@
  * Project Report Export Service — Professional Management-Grade Excel Workbook
  *
  * Single reusable service for generating complete project status reports.
- * Called by both Overview "Download Project Report" and Activities "Export Timeplan".
+ * Called by the "Download Project Report" button in the project header.
  *
  * Architecture:
  *   - Server-side authorization (never trust client)

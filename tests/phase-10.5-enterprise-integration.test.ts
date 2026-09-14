@@ -591,8 +591,13 @@ describe('Phase 10.5 — Regression Verification', () => {
     });
   });
 
-  describe('Dashboard structure unchanged', () => {
-    it('workspace index still routes by role', () => {
+  describe('Dashboard structure (separate from consolidated My Work)', () => {
+    it('workspace index still routes by role (Dashboard remains a distinct page)', () => {
+      // Phase 5 consolidated dashboard FUNCTIONALITY into /workspace/my-work/ as
+      // additive compositions, but the legacy "Dashboard" page is INTENTIONALLY
+      // retained as a separate destination (it carries Recent Activity, alerts,
+      // notifications, and the familiar role view). Dashboard and My Work are two
+      // distinct, working pages — nothing was removed.
       const index = readFile('src/pages/workspace/index.astro');
       expect(index).toContain('BdDashboard');
       expect(index).toContain('PdDashboard');

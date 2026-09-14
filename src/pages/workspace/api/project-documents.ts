@@ -51,6 +51,7 @@ import {
   getProjectCommentCount,
 } from '../../../lib/project-instance/comments-service';
 import { authorizeActivityExecution } from '../../../lib/project-instance/activity-authorization';
+import { handleApiError, htmlErrorResponse } from '../../../lib/documents/api-errors';
 
 const json = (data: any, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -79,21 +80,26 @@ export const GET: APIRoute = async ({ locals, url, request }) => {
     const action = url.searchParams.get('action');
     if (action === 'download') {
       const documentId = url.searchParams.get('document_id') || url.searchParams.get('id');
-      if (!documentId) return json({ error: 'document_id required' }, 400);
-      const ip = request.headers.get('cf-connecting-ip') || 'unknown';
-      const { resolveAccessType } = await import('../../../lib/rbac');
-      const userRole = resolveAccessType(user);
-      const versionParam = url.searchParams.get('version');
-      const version = versionParam ? parseInt(versionParam) : undefined;
-      const result = await downloadDocument(db, storage, documentId, user.id, userRole, companyId, ip, version);
-      if ('error' in result) return json({ error: result.error }, 403);
-      return new Response(result.stream as any, {
-        status: 200,
-        headers: {
-          'Content-Type': result.mimeType || 'application/octet-stream',
-          'Content-Disposition': `attachment; filename="${encodeURIComponent(result.fileName)}"`,
-        },
-      });
+      if (!documentId) return htmlErrorResponse('No document was specified.', 400);
+      try {
+        const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+        const { resolveAccessType } = await import('../../../lib/rbac');
+        const userRole = resolveAccessType(user);
+        const versionParam = url.searchParams.get('version');
+        const version = versionParam ? parseInt(versionParam) : undefined;
+        const result = await downloadDocument(db, storage, documentId, user.id, userRole, companyId, ip, version);
+        if ('error' in result) return htmlErrorResponse(result.error, 403);
+        return new Response(result.stream as any, {
+          status: 200,
+          headers: {
+            'Content-Type': result.mimeType || 'application/octet-stream',
+            'Content-Disposition': `attachment; filename="${encodeURIComponent(result.fileName)}"`,
+          },
+        });
+      } catch (e: any) {
+        console.error('[project-documents.download]', e?.message, e?.stack);
+        return htmlErrorResponse('This document could not be downloaded right now. Please try again later.', 500);
+      }
     }
 
     const projectId = url.searchParams.get('project_id');
@@ -163,7 +169,7 @@ export const GET: APIRoute = async ({ locals, url, request }) => {
 
     return json({ success: true, data: result });
   } catch (e: any) {
-    return json({ error: e.message }, 500);
+    return handleApiError('project-documents.get', e, 'Unable to load documents. Please try again.');
   }
 };
 
@@ -316,6 +322,6 @@ export const POST: APIRoute = async ({ locals, request }) => {
         return json({ error: `Unknown action: ${action}` }, 400);
     }
   } catch (e: any) {
-    return json({ error: e.message }, 500);
+    return handleApiError('project-documents.post', e, 'The operation could not be completed. Please try again.');
   }
 };

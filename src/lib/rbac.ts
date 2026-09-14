@@ -448,3 +448,36 @@ export function canViewFinancials(roleOrAccess: Role | AccessType | string | und
     : resolveAccessType({ role: roleOrAccess as string });
   return FINANCIAL_AUTHORIZED_ACCESS_TYPES.includes(resolved);
 }
+
+/**
+ * Roles authorized to see the COMPANY-WIDE RFQ portfolio / totals in the
+ * consolidated "My Work" dashboard compositions — i.e. any card that reveals
+ * how many RFQs the company has, company-wide status/overview counts, the
+ * company technical/parallel-department overview, or a company RFQ portfolio.
+ *
+ * BUSINESS RULE (single source of truth): ONLY Business Development, Admin, and
+ * Management may see company-wide RFQ portfolio/totals. Product Development and
+ * Customer Pricing retain full OPERATIONAL access to the RFQs routed to them
+ * (open/work RFQ detail, costing, consolidation — unchanged: they still have
+ * rfqs:view_all for authorization), but their My Work compositions MUST NOT
+ * surface company-wide RFQ counts/overviews. Restricted departments and
+ * read-only never qualify.
+ *
+ * This is DELIBERATELY narrower than canViewAllRfqs(): view_all governs which
+ * RFQ *records* a user may open/act on (operational authorization), whereas this
+ * governs which users may see aggregate company-wide RFQ *portfolio metrics*
+ * (dashboard visibility). PD/Pricing keep the former and lose the latter.
+ *
+ * Centralized here so composition services never scatter hardcoded role checks.
+ */
+export const RFQ_PORTFOLIO_ACCESS_TYPES: readonly string[] = [
+  'admin', 'management', 'business_development',
+] as const;
+
+export function canViewCompanyRfqPortfolio(roleOrAccess: Role | AccessType | string | undefined | null): boolean {
+  if (!roleOrAccess) return false;
+  const resolved = ACCESS_TYPES.includes(roleOrAccess as AccessType)
+    ? roleOrAccess
+    : resolveAccessType({ role: roleOrAccess as string });
+  return RFQ_PORTFOLIO_ACCESS_TYPES.includes(resolved);
+}

@@ -4,6 +4,11 @@ export const prerender = false;
 import WorkspaceLayout from '../../../layouts/WorkspaceLayout.astro';
 import { ensureDefaultDepartments } from '../../../lib/departments';
 import { resolveCanonicalAccessType, toAccessType } from '../../../lib/workflow/template-service';
+// Project Lead (Role + Person) — the single person accountable for driving the
+// project. Reuses the Phase 0 authoritative Project Driver data/service
+// (projects.project_driver_* + project_driver_history). "Project Lead" is the
+// user-facing name for this concept; captured optionally at project creation.
+import { assignProjectDriver, DriverValidationError } from '../../../lib/project-driver-service';
 
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
@@ -47,6 +52,43 @@ try {
   templates = tplRes.results || [];
 } catch {}
 
+// Project Lead (Role + Person) — reuse the configurable company_roles / user_roles
+// foundation (no hardcoded titles). The Person dropdown is filtered client-side
+// by the chosen Role. Optional at creation; becomes the authoritative Project
+// Lead (a.k.a. Project Driver) via the Phase 0 service on submit.
+let leadRoles: any[] = [];
+let leadPeople: any[] = [];
+try {
+  const res = await db.prepare("SELECT id, name FROM company_roles WHERE company_id = ? AND is_active = 1 ORDER BY name").bind(user.company_id).all<any>();
+  leadRoles = res.results || [];
+} catch {}
+try {
+  // Authoritative eligibility: a person is eligible to LEAD under a given role
+  // ONLY if they actually hold that active company_role via user_roles. We
+  // therefore INNER JOIN users → user_roles → company_roles so every returned
+  // row is a real (role, active-user) pairing — no invented "no role" bucket.
+  //   - user must be active            (u.status = 'active')
+  //   - role must be active            (cr.is_active = 1)
+  //   - all three are company-scoped   (cross-company users can never appear)
+  // Uses the authoritative runtime user columns (users.name / users.status),
+  // matching auth.ts / project-team.ts. A user holding N roles yields N rows
+  // (one per role); the client groups them by role_id to filter the Person
+  // dropdown. This is the exact same relationship the Phase 0 Project Driver
+  // service validates (validateRoleUserForCompany), so a person shown here is
+  // guaranteed to pass driver assignment for the chosen role.
+  const res = await db.prepare(
+    `SELECT ur.role_id AS role_id, u.id AS user_id, u.name AS user_name
+       FROM user_roles ur
+       JOIN users u ON u.id = ur.user_id AND u.company_id = ur.company_id
+       JOIN company_roles cr ON cr.id = ur.role_id AND cr.company_id = ur.company_id
+      WHERE ur.company_id = ?
+        AND cr.is_active = 1
+        AND (u.status IS NULL OR u.status = 'active')
+      ORDER BY u.name`
+  ).bind(user.company_id).all<any>();
+  leadPeople = res.results || [];
+} catch {}
+
 // Load departments and users for Step 2 (Team Configuration)
 let departments: any[] = [];
 let users: any[] = [];
@@ -55,6 +97,33 @@ try {
   const deptRes = await db.prepare("SELECT id, department_name, department_code FROM departments WHERE company_id = ? AND is_active = 1 AND department_code NOT IN ('ADMIN') ORDER BY sort_order, department_name").bind(user.company_id).all<any>();
   departments = deptRes.results || [];
 } catch {}
+
+// Resolve the configurable company_role(s) that represent each department's
+// workstream responsibility. The department is the GROUP/workstream; the actual
+// responsibility label is the user's company role. We source these strictly from
+// the configurable company_roles model (never hardcoded titles) via the optional
+// company_roles.department_id link (migration 121). A department may map to zero,
+// one, or several roles — all resolved dynamically. Active roles only.
+const deptRoleNames: Record<string, string[]> = {};
+try {
+  const dr = await db.prepare(
+    `SELECT department_id, name
+       FROM company_roles
+      WHERE company_id = ? AND is_active = 1 AND department_id IS NOT NULL
+      ORDER BY name`
+  ).bind(user.company_id).all<any>();
+  for (const row of dr.results || []) {
+    const did = String(row.department_id);
+    (deptRoleNames[did] ||= []).push(String(row.name));
+  }
+} catch {}
+
+/** Resolve the configured company role label(s) for a department (dynamic). */
+function rolesForDepartment(dept: any): string {
+  const names = deptRoleNames[String(dept.id)] || [];
+  return names.length ? names.join(', ') : '—';
+}
+
 try {
   const userRes = await db.prepare("SELECT id, name, email, department, access_type FROM users WHERE company_id = ? AND (status IS NULL OR status != 'disabled') ORDER BY name").bind(user.company_id).all<any>();
   users = userRes.results || [];
@@ -120,6 +189,10 @@ if (Astro.request.method === 'POST') {
   const calendar_id = form.get('calendar_id')?.toString() || '';
   const status = form.get('status')?.toString() || 'planning';
   const source_template_id = form.get('source_template_id')?.toString() || null;
+  const planned_start_date = form.get('planned_start_date')?.toString().trim() || null;
+  // Project Lead (optional) — Role + Person. Both must be present to assign.
+  const lead_role_id = form.get('project_lead_role_id')?.toString().trim() || '';
+  const lead_user_id = form.get('project_lead_user_id')?.toString().trim() || '';
 
 
   if (!project_name) {
@@ -134,12 +207,12 @@ if (Astro.request.method === 'POST') {
 
     try {
       await db.prepare(
-        `INSERT INTO projects (id, company_id, project_number, project_name, description, customer_id, source_template_id, calendar_id, status, created_by, updated_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO projects (id, company_id, project_number, project_name, description, customer_id, source_template_id, calendar_id, status, planned_start_date, created_by, updated_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(
         id, user.company_id, project_number, project_name,
         description || null, customer_id, source_template_id, calendar_id,
-        status, user.id, user.id
+        status, planned_start_date || null, user.id, user.id
       ).run();
 
       await db.prepare(
@@ -162,6 +235,27 @@ if (Astro.request.method === 'POST') {
         await db.prepare(
           "INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'team_updated', 'project', ?, ?)"
         ).bind(crypto.randomUUID(), user.id, id, `Configured team for "${project_name}"`).run();
+      }
+
+      // ─── Project Lead (optional) ───────────────────────────────────────────
+      // When BOTH a role and a person are chosen, commit them as the project's
+      // authoritative Project Lead (a.k.a. Project Driver) via the Phase 0
+      // service — writing projects.project_driver_* + a project_driver_history
+      // audit row. Non-fatal: an invalid selection never blocks project creation
+      // (the project is already saved; the lead simply stays unassigned and can
+      // be confirmed later at Start Execution).
+      if (lead_role_id && lead_user_id) {
+        try {
+          await assignProjectDriver(db, user.company_id, id, {
+            roleId: lead_role_id,
+            userId: lead_user_id,
+            performedBy: user.id,
+            reason: 'Set as Project Lead during project creation',
+          });
+        } catch (e: any) {
+          if (!(e instanceof DriverValidationError)) throw e;
+          console.warn('[Project New] Project Lead not captured', JSON.stringify({ projectId: id, code: (e as DriverValidationError).code }));
+        }
       }
 
       return Astro.redirect(`/workspace/projects/${id}`);
@@ -248,6 +342,12 @@ const defaultCalendar = calendars.find((c: any) => c.is_default);
           <p class="text-xs text-text-muted mt-1">Determines working days for scheduling tasks.</p>
         </div>
 
+        <div>
+          <label for="planned_start_date" class="block text-sm font-medium mb-1.5">Planned Start Date</label>
+          <input type="date" id="planned_start_date" name="planned_start_date" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors" />
+          <p class="text-xs text-text-muted mt-1">Optional. Required for automatic schedule calculation.</p>
+        </div>
+
         {templates.length > 0 && (
           <div>
             <label for="source_template_id" class="block text-sm font-medium mb-1.5">Project Template</label>
@@ -257,7 +357,7 @@ const defaultCalendar = calendars.find((c: any) => c.is_default);
                 <option value={t.id}>{t.template_name}</option>
               ))}
             </select>
-            <p class="text-xs text-text-muted mt-1">Optional. Pre-fills tasks and milestones from the template.</p>
+            <p class="text-xs text-text-muted mt-1">Optional. You can leave this blank and choose the template later when you Start Project Execution (after the RFQ is Won). If set, it pre-fills tasks and milestones.</p>
           </div>
         )}
 
@@ -288,13 +388,41 @@ const defaultCalendar = calendars.find((c: any) => c.is_default);
       {/* Step 2: Project Team */}
       <div id="step-2" class="bg-surface-card border border-border rounded-xl p-6 hidden">
         <h2 class="text-sm font-semibold mb-2">Step 2: Project Team</h2>
-        <p class="text-xs text-text-muted mb-4">Assign a Primary Owner (mandatory) and optional Backup Owner for each department. This team will be auto-loaded when creating RFQs for this project.</p>
+        <p class="text-xs text-text-muted mb-4">Each row is a department workstream. The <span class="font-medium">Role</span> shows the configured company role responsible for that workstream; assign a Primary Owner (mandatory) and optional Backup Owner. This team is auto-loaded when creating RFQs for this project, and is separate from the Project Lead above.</p>
+
+        {/* ─── Project Lead (Role + Person) — optional ───────────────────────── */}
+        <div class="mb-5 rounded-lg border border-dashed border-border bg-surface-elevated/40 p-4">
+          <div class="flex items-center gap-2">
+            <span class="font-medium text-sm">Project Lead</span>
+            <span class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-surface-muted text-text-muted border border-border">Optional</span>
+          </div>
+          <p class="text-xs text-text-muted mt-1">The single person accountable for driving this project end-to-end. You can set it now or confirm it later when you Start Project Execution. This is separate from department owners below.</p>
+          <div class="grid sm:grid-cols-2 gap-4 mt-3">
+            <div>
+              <label for="project_lead_role_id" class="block text-sm font-medium mb-1.5">Role</label>
+              <select id="project_lead_role_id" name="project_lead_role_id" class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors">
+                <option value="">Not Assigned</option>
+                {leadRoles.map((r: any) => <option value={r.id}>{r.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label for="project_lead_user_id" class="block text-sm font-medium mb-1.5">Person</label>
+              <select id="project_lead_user_id" name="project_lead_user_id" disabled class="w-full px-3 py-2.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors disabled:opacity-60 disabled:cursor-not-allowed">
+                <option value="">Not Assigned</option>
+                {leadPeople.map((p: any) => <option value={p.user_id} data-role-id={p.role_id}>{p.user_name}</option>)}
+              </select>
+              <p id="project-lead-person-hint" class="text-xs text-text-muted mt-1">Filtered by the selected role. Select a role first.</p>
+            </div>
+          </div>
+          <script type="application/json" id="project-lead-people" set:html={JSON.stringify(leadPeople)}></script>
+        </div>
 
         <div class="overflow-x-auto">
           <table class="w-full text-sm">
             <thead>
               <tr class="border-b border-border">
                 <th class="text-left py-2 pr-3 text-xs font-medium text-text-muted w-[160px]">Department</th>
+                <th class="text-left py-2 pr-3 text-xs font-medium text-text-muted w-[150px]">Role</th>
                 <th class="text-left py-2 pr-3 text-xs font-medium text-text-muted">Primary Owner *</th>
                 <th class="text-left py-2 text-xs font-medium text-text-muted">Backup Owner</th>
               </tr>
@@ -305,6 +433,7 @@ const defaultCalendar = calendars.find((c: any) => c.is_default);
                 return (
                 <tr class="border-b border-border/50">
                   <td class="py-2.5 pr-3 font-medium text-sm">{dept.department_name}</td>
+                  <td class="py-2.5 pr-3 text-sm text-text-muted">{rolesForDepartment(dept)}</td>
                   <td class="py-2.5 pr-3">
                     <select name={`primary_${dept.id}`} class="team-primary w-full min-w-[180px] px-2 py-1.5 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
                       <option value="">— Select —</option>
@@ -408,4 +537,74 @@ const defaultCalendar = calendars.find((c: any) => c.is_default);
     }
   }
   primarySelects.forEach(s => s.addEventListener('change', checkTeamCompleteness));
+
+  // ─── Project Lead: filter Person dropdown by selected Role ─────────────────
+  (() => {
+    const roleSel = document.getElementById('project_lead_role_id') as HTMLSelectElement | null;
+    const personSel = document.getElementById('project_lead_user_id') as HTMLSelectElement | null;
+    const hintEl = document.getElementById('project-lead-person-hint');
+    const jsonEl = document.getElementById('project-lead-people');
+    if (!roleSel || !personSel) return;
+
+    // Read the full people list from the embedded JSON (server-rendered, always
+    // complete). Fallback to reading from DOM options if the JSON tag is absent.
+    let allPeople: { value: string; text: string; roleId: string }[] = [];
+    try {
+      const raw: any[] = jsonEl ? JSON.parse(jsonEl.textContent || '[]') : [];
+      allPeople = raw.map((p: any) => ({
+        value: String(p.user_id ?? ''),
+        text: String(p.user_name ?? ''),
+        roleId: String(p.role_id ?? ''),
+      })).filter(p => p.value);
+    } catch {
+      // fallback: read from existing DOM options
+      allPeople = Array.from(personSel.options)
+        .filter(o => o.value)
+        .map(o => ({ value: o.value, text: o.text, roleId: o.getAttribute('data-role-id') || '' }));
+    }
+
+    function refilter() {
+      const roleId = roleSel!.value;
+      const prev = personSel!.value;
+      personSel!.innerHTML = '<option value="">Not Assigned</option>';
+
+      // Strict role → person dependency: a person is only eligible if they
+      // actually hold the SELECTED role (via user_roles, server-resolved). No
+      // role selected ⇒ no candidates (the user must pick a role first). We
+      // never invent mappings, never show users from another company, and never
+      // fall back to "all users" or a synthetic "no role" bucket.
+      if (!roleId) {
+        personSel!.disabled = true;
+        if (hintEl) hintEl.textContent = 'Filtered by the selected role. Select a role first.';
+        return;
+      }
+
+      const matches = allPeople.filter(p => p.roleId === roleId);
+
+      if (matches.length === 0) {
+        // Clear, explicit empty state — the role has no active holders.
+        personSel!.value = '';
+        personSel!.disabled = true;
+        if (hintEl) hintEl.textContent = 'No users available for this role.';
+        return;
+      }
+
+      personSel!.disabled = false;
+      if (hintEl) hintEl.textContent = 'Filtered by the selected role.';
+      // Deduplicate by user_id (a user could appear once for this role).
+      const seen = new Set<string>();
+      for (const p of matches) {
+        if (seen.has(p.value)) continue;
+        seen.add(p.value);
+        const opt = document.createElement('option');
+        opt.value = p.value; opt.textContent = p.text;
+        opt.setAttribute('data-role-id', p.roleId);
+        if (p.value === prev) opt.selected = true;
+        personSel!.appendChild(opt);
+      }
+    }
+    roleSel.addEventListener('change', refilter);
+    // Run once on load to set correct initial state.
+    refilter();
+  })();
 </script>

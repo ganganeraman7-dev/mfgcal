@@ -32,13 +32,13 @@ if (Astro.request.method === 'POST') {
     else {
       const existingUser = await db.prepare('SELECT id FROM users WHERE email = ?').bind(invitation.email).first<any>();
       if (existingUser) {
-        await db.prepare('UPDATE users SET company_id = ?, role = ?, department = ? WHERE id = ?')
-          .bind(invitation.company_id, invitation.role, invitation.department, existingUser.id).run();
+        await db.prepare('UPDATE users SET company_id = ?, role = ?, department = ?, access_type = ? WHERE id = ?')
+          .bind(invitation.company_id, invitation.role, invitation.department, invitation.access_type || invitation.role, existingUser.id).run();
         await db.prepare("UPDATE invitations SET status = 'accepted', accepted_at = datetime('now') WHERE id = ?").bind(token).run();
         const session = await createSession(db, existingUser.id, Astro.request);
         return new Response(null, { status: 302, headers: { Location: '/workspace', 'Set-Cookie': getSessionCookie(session.id) } });
       } else {
-        const user = await createInvitedUser(db, invitation.email, password, name, invitation.company_id, invitation.role, invitation.department);
+        const user = await createInvitedUser(db, invitation.email, password, name, invitation.company_id, invitation.role, invitation.department, invitation.access_type || invitation.role);
         await db.prepare("UPDATE invitations SET status = 'accepted', accepted_at = datetime('now') WHERE id = ?").bind(token).run();
         await db.prepare("UPDATE users SET onboarding_completed = 1 WHERE id = ?").bind(user.id).run();
         const session = await createSession(db, user.id, Astro.request);

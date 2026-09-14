@@ -283,7 +283,7 @@ describe('Pre-Execution Ownership Validation — Architecture', () => {
 
   it('start_execution returns assignment stats in success response (not validation error)', () => {
     const startExecIndex = projectInstancesApiSource.indexOf("action === 'start_execution'");
-    const executionBlock = projectInstancesApiSource.slice(startExecIndex, startExecIndex + 12000);
+    const executionBlock = projectInstancesApiSource.slice(startExecIndex, startExecIndex + 20000);
     // The success response includes assignment stats so the UI can report what was/wasn't assigned
     expect(executionBlock).toContain('assigned: assignResult.assigned');
     expect(executionBlock).toContain('unassigned: assignResult.unassigned');
@@ -298,7 +298,9 @@ describe('Pre-Execution Ownership Validation — Architecture', () => {
     // 2. If invalid → return 422 error (never reaches template instantiation)
     // 3. If valid → all milestones have dept + team mapping + primary owner → auto-assign will succeed
     const startExecIndex = projectInstancesApiSource.indexOf("action === 'start_execution'");
-    const executionBlock = projectInstancesApiSource.slice(startExecIndex, startExecIndex + 3000);
+    // Window widened for Phase 2: the Project Driver confirmation gate now sits
+    // between the guard and createProjectFromTemplate (ordering unchanged).
+    const executionBlock = projectInstancesApiSource.slice(startExecIndex, startExecIndex + 16000);
     // Validation happens before template creation
     const validationIndex = executionBlock.indexOf('validatePreExecutionOwnership');
     const templateIndex = executionBlock.indexOf('createProjectFromTemplate(');
@@ -444,7 +446,7 @@ describe('Activity Dates — Architecture Verification', () => {
   it('start_execution passes start_date to createProjectFromTemplate', () => {
     // Look for start_date being passed in the createProjectFromTemplate call within start_execution
     const startExecIndex = projectInstancesApiSource.indexOf("action === 'start_execution'");
-    const afterStartExec = projectInstancesApiSource.slice(startExecIndex, startExecIndex + 3000);
+    const afterStartExec = projectInstancesApiSource.slice(startExecIndex, startExecIndex + 16000);
     expect(afterStartExec).toContain('createProjectFromTemplate');
     expect(afterStartExec).toContain('start_date');
   });
@@ -503,9 +505,12 @@ describe('Integration — End-to-End Flow Validation', () => {
       path.join(__dirname, '../src/pages/workspace/api/project-instances.ts'),
       'utf-8'
     );
-    // The validation runs before createProjectFromTemplate but does NOT block execution
+    // The validation runs before createProjectFromTemplate but does NOT block execution.
+    // NOTE: window widened for Phase 2 — the Project Driver confirmation gate is
+    // inserted between the start_execution guard and the advisory ownership check,
+    // so the ownership markers now sit further into the block (behavior unchanged).
     const startExecIndex = projectInstancesApiSource.indexOf("action === 'start_execution'");
-    const section = projectInstancesApiSource.slice(startExecIndex, startExecIndex + 3000);
+    const section = projectInstancesApiSource.slice(startExecIndex, startExecIndex + 16000);
     expect(section).toContain('validatePreExecutionOwnership');
     // Advisory architecture: execution proceeds, unassigned activities are created,
     // then repair_ownership can be used to fix them later

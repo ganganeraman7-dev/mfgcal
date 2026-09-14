@@ -59,7 +59,7 @@ beforeAll(() => {
   // shape with columns like customer_name, project_number etc. that differ from
   // the original schema.sql layout.
   raw.exec(`CREATE TABLE companies (id TEXT PRIMARY KEY, company_code TEXT, company_name TEXT, created_at TEXT DEFAULT (datetime('now')), updated_at TEXT DEFAULT (datetime('now')))`);
-  raw.exec(`CREATE TABLE customers (id TEXT PRIMARY KEY, company_id TEXT, customer_code TEXT, customer_name TEXT, status TEXT DEFAULT 'active', created_at TEXT DEFAULT (datetime('now')), updated_at TEXT DEFAULT (datetime('now')))`);
+  raw.exec(`CREATE TABLE customers (id TEXT PRIMARY KEY, company_id TEXT, customer_code TEXT, company_name TEXT, status TEXT DEFAULT 'active', created_at TEXT DEFAULT (datetime('now')), updated_at TEXT DEFAULT (datetime('now')))`);
   raw.exec(`CREATE TABLE users (id TEXT PRIMARY KEY, company_id TEXT, name TEXT, email TEXT, access_type TEXT DEFAULT 'admin', created_at TEXT DEFAULT (datetime('now')))`);
   raw.exec(`CREATE TABLE departments (id TEXT PRIMARY KEY, company_id TEXT, department_name TEXT, created_at TEXT DEFAULT (datetime('now')))`);
   raw.exec(`CREATE TABLE projects (id TEXT PRIMARY KEY, company_id TEXT, project_number TEXT, project_name TEXT, description TEXT, customer_id TEXT, source_template_id TEXT, source_template_version INTEGER, calendar_id TEXT, status TEXT DEFAULT 'active', planned_start_date TEXT, planned_end_date TEXT, actual_start_date TEXT, actual_end_date TEXT, deadline TEXT, progress_percentage INTEGER DEFAULT 0, total_tasks INTEGER DEFAULT 0, completed_tasks INTEGER DEFAULT 0, is_critical_path_enabled INTEGER DEFAULT 1, created_by TEXT, updated_by TEXT, created_at TEXT DEFAULT (datetime('now')), updated_at TEXT DEFAULT (datetime('now')))`);
@@ -76,9 +76,9 @@ beforeAll(() => {
   raw.exec(`INSERT INTO companies (id, company_code, company_name) VALUES ('${COMP2}', 'COMP2', 'Other Corp')`);
 
   // Customers
-  raw.exec(`INSERT INTO customers (id, company_id, customer_code, customer_name) VALUES ('${CUST1}', '${COMP1}', 'BA001', 'Bajaj Auto')`);
-  raw.exec(`INSERT INTO customers (id, company_id, customer_code, customer_name) VALUES ('${CUST2}', '${COMP1}', 'TM001', 'Tata Motors')`);
-  raw.exec(`INSERT INTO customers (id, company_id, customer_code, customer_name) VALUES ('${CUST3}', '${COMP2}', 'HN001', 'Honda')`);
+  raw.exec(`INSERT INTO customers (id, company_id, customer_code, company_name) VALUES ('${CUST1}', '${COMP1}', 'BA001', 'Bajaj Auto')`);
+  raw.exec(`INSERT INTO customers (id, company_id, customer_code, company_name) VALUES ('${CUST2}', '${COMP1}', 'TM001', 'Tata Motors')`);
+  raw.exec(`INSERT INTO customers (id, company_id, customer_code, company_name) VALUES ('${CUST3}', '${COMP2}', 'HN001', 'Honda')`);
 
   // Users
   raw.exec(`INSERT INTO users (id, company_id, name, email) VALUES ('user1', '${COMP1}', 'Raman', 'raman@precision.com')`);

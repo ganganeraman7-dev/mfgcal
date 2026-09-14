@@ -134,7 +134,12 @@ describe('Document Engine — Types & Categories', () => {
   });
 
   it('FILE_CATEGORIES has expected count', () => {
-    expect(FILE_CATEGORIES.length).toBe(19);
+    // 20 original + 'activity_format' (Activity Format / Sample feature) = 21
+    expect(FILE_CATEGORIES.length).toBe(21);
+  });
+
+  it('FILE_CATEGORIES includes activity_format (Activity Format / Sample)', () => {
+    expect(FILE_CATEGORIES).toContain('activity_format');
   });
 
   it('FILE_CATEGORIES contains no duplicates', () => {

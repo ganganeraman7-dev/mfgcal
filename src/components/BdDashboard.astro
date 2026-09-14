@@ -55,22 +55,28 @@ const kpi1 = {
 // Dynamic workflow status counts (uses pre-fetched template steps — zero additional template queries)
 const dynamicWfCounts = await getWorkflowStatusCounts(db, user.company_id, templateSteps);
 
-// Section 2 — Performance KPI queries (BD-scoped: user_id = current user)
-const [wonMonth, lostMonth, wonAll, lostAll, avgVal, avgAgeRow, cycleTimeRow, revenueWon] = await Promise.all([
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND status = 'won' AND strftime('%Y-%m', updated_at) = strftime('%Y-%m', ${DATE_NOW_IST})`).bind(user.id).first(),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND status = 'lost' AND strftime('%Y-%m', updated_at) = strftime('%Y-%m', ${DATE_NOW_IST})`).bind(user.id).first(),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND status = 'won'`).bind(user.id).first(),
-  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND status = 'lost'`).bind(user.id).first(),
-  db.prepare(`SELECT AVG(estimated_value) as v FROM rfqs WHERE company_id = ? AND estimated_value > 0`).bind(user.company_id).first(),
+// Section 2 — Performance KPI queries (BD-scoped: ALL-TIME for logged-in user)
+const [wonAll, lostAll, avgVal, avgAgeRow, cycleTimeRow, revenueWon] = await Promise.all([
+  // Won (Mine) — all-time count of RFQs owned by this user that were won
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND company_id = ? AND status = 'won'`).bind(user.id, user.company_id).first(),
+  // Lost (Mine) — all-time count of RFQs owned by this user that were lost
+  db.prepare(`SELECT COUNT(*) as c FROM rfqs WHERE user_id = ? AND company_id = ? AND status = 'lost'`).bind(user.id, user.company_id).first(),
+  // Avg Value — average quote value across ALL this user's RFQs (uses best available value field)
+  db.prepare(`SELECT AVG(COALESCE(total_quote_value, estimated_value)) as v FROM rfqs WHERE user_id = ? AND company_id = ? AND COALESCE(total_quote_value, estimated_value) > 0`).bind(user.id, user.company_id).first(),
+  // Avg Age — average age in days of currently OPEN RFQs (company-wide, as a pipeline health metric)
   db.prepare(`SELECT AVG(CASE WHEN julianday(${DATE_NOW_IST}) - julianday(created_at) > 0 THEN julianday(${DATE_NOW_IST}) - julianday(created_at) ELSE NULL END) as d, COUNT(*) as c FROM rfqs WHERE company_id = ? AND ${SQL.active} AND created_at <= ${DATE_NOW_IST}`).bind(user.company_id).first(),
-  db.prepare(`SELECT AVG(julianday(COALESCE(won_at, updated_at)) - julianday(created_at)) as d, COUNT(*) as c FROM rfqs WHERE user_id = ? AND status IN ('quote_sent','won','lost') AND julianday(COALESCE(won_at, updated_at)) > julianday(created_at)`).bind(user.id).first(),
-  db.prepare(`SELECT COALESCE(SUM(COALESCE(total_quote_value, estimated_value)),0) as v FROM rfqs WHERE user_id = ? AND status = 'won'`).bind(user.id).first(),
+  // Cycle Time — average days from creation to close, only on actually closed (won/lost) RFQs
+  // Uses won_at when available (most accurate), falls back to updated_at only for lost RFQs
+  db.prepare(`SELECT AVG(julianday(COALESCE(won_at, updated_at)) - julianday(created_at)) as d, COUNT(*) as c FROM rfqs WHERE user_id = ? AND company_id = ? AND status IN ('won','lost') AND julianday(COALESCE(won_at, updated_at)) > julianday(created_at)`).bind(user.id, user.company_id).first(),
+  // Revenue Won — total value of all won RFQs for this user
+  db.prepare(`SELECT COALESCE(SUM(COALESCE(total_quote_value, estimated_value)),0) as v FROM rfqs WHERE user_id = ? AND company_id = ? AND status = 'won'`).bind(user.id, user.company_id).first(),
 ]);
 const wonAllN = wonAll?.c||0; const lostAllN = lostAll?.c||0;
 const avgAgeDays = avgAgeRow?.d != null && avgAgeRow.d >= 0 ? Math.round(avgAgeRow.d) : null;
 const cycleTimeDays = cycleTimeRow?.d != null && cycleTimeRow.c > 0 ? Math.round(cycleTimeRow.d) : null;
 const kpi2 = {
-  wonMonth: wonMonth?.c||0, lostMonth: lostMonth?.c||0,
+  won: wonAllN,
+  lost: lostAllN,
   winRate: (wonAllN+lostAllN)>0 ? Math.round((wonAllN/(wonAllN+lostAllN))*100) : null,
   avgVal: Math.round(avgVal?.v||0),
   revenueWon: revenueWon?.v||0, pipelineVal: kpi1.pipelineVal,
@@ -181,12 +187,12 @@ try {
   <div>
     <h2 class="text-xs font-semibold uppercase tracking-wider text-text-muted mb-3">Performance</h2>
     <div class="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 gap-2">
-      <a href="/workspace/rfqs/?status=won&rfq_date=this_month" class="bg-surface-card border border-border rounded-lg p-2.5 text-center hover:border-success/50 transition-colors">
-        <p class="text-lg font-bold text-success">{kpi2.wonMonth}</p>
+      <a href="/workspace/rfqs/?status=won&mine=1" class="bg-surface-card border border-border rounded-lg p-2.5 text-center hover:border-success/50 transition-colors">
+        <p class="text-lg font-bold text-success">{kpi2.won}</p>
         <p class="text-[10px] text-text-muted">Won (Mine)</p>
       </a>
-      <a href="/workspace/rfqs/?status=lost&rfq_date=this_month" class="bg-surface-card border border-border rounded-lg p-2.5 text-center hover:border-danger/50 transition-colors">
-        <p class="text-lg font-bold text-danger">{kpi2.lostMonth}</p>
+      <a href="/workspace/rfqs/?status=lost&mine=1" class="bg-surface-card border border-border rounded-lg p-2.5 text-center hover:border-danger/50 transition-colors">
+        <p class="text-lg font-bold text-danger">{kpi2.lost}</p>
         <p class="text-[10px] text-text-muted">Lost (Mine)</p>
       </a>
       <div class="bg-surface-card border border-border rounded-lg p-2.5 text-center">

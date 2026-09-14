@@ -8,14 +8,16 @@ import { formatCurrency } from '../../../../lib/currency';
 import { REVIEW_CATEGORIES, STATUS_LABELS, STATUS_COLORS, computeCompletion, canTransitionToQuoteReady, canTransitionToQuoteSent, isCategoryFullyComplete, getCategoryLabel, loadCostingReviewData, type ReviewCategoryRow, type ReviewActivityRow } from '../../../../lib/costing-workflow';
 import { logAudit, getClientIp } from '../../../../lib/audit';
 import { getVisibleActionsDynamic, canPerformActionDynamic } from '../../../../lib/workflow/permissions';
+import { normalizeFindings, effectiveFindings, checkFindingsGate, normalizeSpecializedFindings, checkCompletionGate, parseRequiredFields, computeQuoteReady, FIELD_LABELS, type FieldToken } from '../../../../lib/workflow/findings';
 import { getStageLabel } from '../../../../lib/rfq-pipeline';
 import { resolveAccessType, canEditRfqHeader, canViewFinancials, canViewAllRfqs } from '../../../../lib/rbac';
 import { calculateReminderStatus, canSendReminder, canEscalate, getReminderHistory, type ReminderStatus, type ReminderHistoryEntry } from '../../../../lib/reminders/service';
 import { canSendReminderV2, canEscalateToManager, canEscalateToManagement } from '../../../../lib/reminders/communication-service';
 import { getDepartmentLabelsMap, getParallelDepartments, buildOwnerMapFromTemplate, toDepartmentSlug, toDepartmentDomId, buildDeptCodeMapFromTemplate, getTemplateSteps, toAccessType, resolveCanonicalAccessType, resolveEffectiveStatus, resolveEffectiveAccessType, SCREEN_KEY_TO_LEGACY_STATUS } from '../../../../lib/workflow/template-service';
 import { getWorkflowState } from '../../../../lib/workflow/engine';
+import { getRfqWorkflowStageSteps } from '../../../../lib/workflow/rfq-workflow-stages';
 import { validateCommercialDates, formatValidationErrors } from '../../../../lib/validation/commercial-dates';
-
+import { getRfqIntendedDriver, getRfqIntendedDriverHistory, assignRfqIntendedDriver, removeRfqIntendedDriver, DriverValidationError } from '../../../../lib/rfq-intended-driver-service';
 const user = Astro.locals.user!;
 const can = Astro.locals.can!;
 if (!can('rfqs', 'view')) return Astro.redirect('/workspace/403/');
@@ -65,6 +67,38 @@ if (!hasFinancialAccess) {
 let companyDepts: any[] = [];
 try { const res = await db.prepare("SELECT id, department_name, department_code FROM departments WHERE company_id = ? AND is_active = 1 ORDER BY sort_order, department_name").bind(user.company_id).all<any>(); companyDepts = res.results || []; } catch {}
 
+// Phase 1: intended Project Driver (suggestion only — NOT authoritative).
+// The authoritative Project Driver lives on the Project (Phase 0). Load the
+// current intent for display + (for BD/Admin on a non-terminal RFQ) the
+// configurable role/person options for the assign/change form.
+let intendedDriver: any = { is_assigned: false, role_id: null, role_name: null, user_id: null, user_name: null };
+let intendedDriverHistory: any[] = [];
+let driverRoles: any[] = [];
+let driverPeople: any[] = [];
+const canEditIntendedDriver = canEditRfqHeader(resolveAccessType(user)) && !['won', 'lost', 'cancelled'].includes(rfq.status);
+try { intendedDriver = await getRfqIntendedDriver(db, user.company_id, rfqId); } catch {}
+try { intendedDriverHistory = await getRfqIntendedDriverHistory(db, user.company_id, rfqId); } catch {}
+if (canEditIntendedDriver) {
+  try { const res = await db.prepare("SELECT id, name FROM company_roles WHERE company_id = ? AND is_active = 1 ORDER BY name").bind(user.company_id).all<any>(); driverRoles = res.results || []; } catch {}
+  try {
+    // Authoritative eligibility: only active users who actually hold the active
+    // company_role via user_roles (company-scoped). Uses the production user
+    // columns (users.name / users.status); mirrors the New Project / Project
+    // detail driver-people loaders and the Phase 0/1 validation.
+    const res = await db.prepare(
+      `SELECT ur.role_id AS role_id, u.id AS user_id, u.name AS user_name
+         FROM user_roles ur
+         JOIN users u ON u.id = ur.user_id AND u.company_id = ur.company_id
+         JOIN company_roles cr ON cr.id = ur.role_id AND cr.company_id = ur.company_id
+        WHERE ur.company_id = ?
+          AND cr.is_active = 1
+          AND (u.status IS NULL OR u.status = 'active')
+        ORDER BY u.name`
+    ).bind(user.company_id).all<any>();
+    driverPeople = res.results || [];
+  } catch {}
+}
+
 // Load workflow stage targets for this RFQ (used to pre-populate edit form)
 let stageTargetsMap: Record<string, string> = {};
 try {
@@ -109,9 +143,34 @@ let deptLabelsMap: Record<string, string> = { manufacturing_engineering: 'Manufa
 
 // P1-01: Load template steps ONCE for all template-dependent operations in this page
 let dynamicWorkflowSteps: { id: string; department_name: string; sequence: number; is_parallel: number; parallel_group: number | null; screen_key: string }[] = [];
+// B3: when the RFQ has a frozen workflow snapshot, this maps the live workflow_instances
+// cursor (a template step id) onto the corresponding snapshot stage id. Populated below.
+let snapshotStepMapper: ((templateStepId: string | null, currentSequence: number | null) => string | null) | null = null;
 try {
-  const steps = await getTemplateSteps(db, user.company_id!);
-  dynamicWorkflowSteps = steps;
+  // B3 SNAPSHOT-AUTHORITATIVE READ (per-RFQ strangler-fig):
+  // If this RFQ has an rfq_workflow_stages snapshot, the frozen snapshot is the
+  // authoritative source for the workflow's stage definitions (sequence, name,
+  // owning department, duration, parallel group, mandatory). Editing the live
+  // Workflow Template later can NOT change this RFQ's displayed workflow.
+  // RFQs without a snapshot fall back to the live template exactly as before.
+  const projection = await getRfqWorkflowStageSteps(db, user.company_id!, rfqId);
+  if (projection && projection.steps.length > 0) {
+    dynamicWorkflowSteps = projection.steps.map(s => ({
+      id: s.id,
+      department_name: s.department_name,
+      sequence: s.sequence,
+      is_parallel: s.is_parallel,
+      parallel_group: s.parallel_group,
+      screen_key: s.screen_key,
+      required_fields: s.required_fields ?? null,
+      require_document: s.require_document ?? 1,
+      owning_department_id: (s as any).department_id ?? null,
+    }));
+    snapshotStepMapper = projection.mapCurrentStepId;
+  } else {
+    const steps = await getTemplateSteps(db, user.company_id!);
+    dynamicWorkflowSteps = steps;
+  }
 } catch {}
 
 // Use pre-fetched steps for label map (saves 2 redundant template queries)
@@ -131,7 +190,13 @@ let workflowInstanceId: string | null = null;
 try {
   const wfState = await getWorkflowState(db, rfqId, user.company_id!);
   if (wfState && wfState.instance && wfState.currentStep) {
-    workflowCurrentStepId = wfState.instance.current_step_id;
+    // B3: for snapshotted RFQs, getWorkflowState() already resolves currentStep from the
+    // frozen snapshot and its id is the snapshot stage id. dynamicWorkflowSteps (set above)
+    // is likewise the snapshot projection, so keying by currentStep.id lines up. For
+    // non-snapshot RFQs this is the template step id, exactly as before.
+    workflowCurrentStepId = snapshotStepMapper
+      ? wfState.currentStep.id
+      : wfState.instance.current_step_id;
     workflowCurrentSequence = wfState.instance.current_sequence;
     workflowCurrentScreenKey = wfState.currentStep.screen_key || null;
     workflowInstanceId = wfState.instance.id;
@@ -186,6 +251,53 @@ try {
 if (Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
   const action = form.get('action')?.toString();
+
+  // Phase 1: assign / change / remove the INTENDED Project Driver (suggestion
+  // only — NOT authoritative). Uses the existing RFQ permission model: only
+  // Business Development / Admin (canEditRfqHeader) may change it, and only
+  // while the RFQ is in a non-terminal stage. No new access_type is introduced.
+  if (action === 'set_intended_driver' || action === 'remove_intended_driver') {
+    if (!canEditRfqHeader(resolveAccessType(user))) {
+      return new Response(JSON.stringify({ error: 'Forbidden', message: 'Only Business Development can change the intended Project Lead.' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (['won', 'lost', 'cancelled'].includes(rfq.status)) {
+      return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('Cannot change the intended Project Lead on a closed RFQ.')}`);
+    }
+    try {
+      if (action === 'remove_intended_driver') {
+        const before = await getRfqIntendedDriver(db, user.company_id, rfqId);
+        await removeRfqIntendedDriver(db, user.company_id, rfqId, user.id, form.get('reason')?.toString().trim() || null);
+        await logAudit(db, {
+          userId: user.id, userEmail: user.email, action: 'rfq.updated', entityType: 'rfq', entityId: rfqId,
+          oldValue: { intended_project_driver_user_id: before.user_id, intended_project_driver_role_id: before.role_id },
+          newValue: { intended_project_driver_user_id: null, intended_project_driver_role_id: null },
+          ipAddress: getClientIp(Astro.request),
+        });
+        return Astro.redirect(`/workspace/rfqs/${rfqId}/?msg=${encodeURIComponent('Intended Project Lead removed.')}`);
+      }
+      const roleId = form.get('intended_project_driver_role_id')?.toString().trim() || '';
+      const userId = form.get('intended_project_driver_user_id')?.toString().trim() || '';
+      if (!roleId || !userId) {
+        return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('Select both a role and a person for the intended Project Lead.')}`);
+      }
+      const before = await getRfqIntendedDriver(db, user.company_id, rfqId);
+      const after = await assignRfqIntendedDriver(db, user.company_id, rfqId, {
+        roleId, userId, performedBy: user.id, reason: form.get('reason')?.toString().trim() || null,
+      });
+      await logAudit(db, {
+        userId: user.id, userEmail: user.email, action: 'rfq.updated', entityType: 'rfq', entityId: rfqId,
+        oldValue: { intended_project_driver_user_id: before.user_id, intended_project_driver_role_id: before.role_id },
+        newValue: { intended_project_driver_user_id: after.user_id, intended_project_driver_role_id: after.role_id },
+        ipAddress: getClientIp(Astro.request),
+      });
+      return Astro.redirect(`/workspace/rfqs/${rfqId}/?msg=${encodeURIComponent('Intended Project Lead saved.')}`);
+    } catch (e) {
+      if (e instanceof DriverValidationError) {
+        return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent('Could not save intended Project Lead: ' + e.message)}`);
+      }
+      throw e;
+    }
+  }
 
   if (action === 'update_rfq') {
     // RBAC: Only Business Development and Admin can edit the RFQ header.
@@ -956,6 +1068,32 @@ if (Astro.request.method === 'POST') {
     const taskId = form.get('task_id')?.toString();
     const remarks = form.get('remarks')?.toString().trim() || null;
 
+    // ─── B4: Structured findings (feasibility / risk_level / recommendation) ───
+    // Captured generically for ANY dynamic department task (not hardcoded to the
+    // four core departments). normalizeFindings validates against the same enums as
+    // the DB CHECK constraints (migration 123); empty/invalid map to null so an
+    // in-progress task can be saved without findings and completion is gated later.
+    const submittedFindings = normalizeFindings({
+      feasibility: form.get('feasibility')?.toString() ?? null,
+      risk_level: form.get('risk_level')?.toString() ?? null,
+      recommendation: form.get('recommendation')?.toString() ?? null,
+    });
+    const feasibility = submittedFindings.feasibility;
+    const riskLevel = submittedFindings.risk_level;
+    const recommendation = submittedFindings.recommendation;
+
+    // ─── B5: Department-specialized findings (only those configured for the step) ───
+    // Captured generically. Which fields a step actually requires is driven by the
+    // step's frozen required_fields config, NOT department identity.
+    const submittedSpecialized = normalizeSpecializedFindings({
+      tooling_required: form.get('tooling_required')?.toString() ?? null,
+      lead_time_risk: form.get('lead_time_risk')?.toString() ?? null,
+      sourcing_cost_risk: form.get('sourcing_cost_risk')?.toString() ?? null,
+    });
+    const toolingRequired = submittedSpecialized.tooling_required;
+    const leadTimeRisk = submittedSpecialized.lead_time_risk;
+    const sourcingCostRisk = submittedSpecialized.sourcing_cost_risk;
+
     if (!taskId || !taskAction) {
       return Astro.redirect(`/workspace/rfqs/${rfqId}?error=Invalid task action`);
     }
@@ -976,16 +1114,74 @@ if (Astro.request.method === 'POST') {
       if (task.status !== 'assigned') {
         return Astro.redirect(`/workspace/rfqs/${rfqId}?error=Task is not in assigned status`);
       }
+      // B4: persist any structured findings entered at start time (edit/resume safe).
+      // COALESCE keeps existing values when a field is left blank in this submission.
       stmts.push(
-        db.prepare("UPDATE rfq_department_tasks SET status = 'in_progress', updated_at = ? WHERE id = ?").bind(ts, taskId)
+        db.prepare("UPDATE rfq_department_tasks SET status = 'in_progress', feasibility = COALESCE(?, feasibility), risk_level = COALESCE(?, risk_level), recommendation = COALESCE(?, recommendation), tooling_required = COALESCE(?, tooling_required), lead_time_risk = COALESCE(?, lead_time_risk), sourcing_cost_risk = COALESCE(?, sourcing_cost_risk), updated_at = ? WHERE id = ?")
+          .bind(feasibility, riskLevel, recommendation, toolingRequired, leadTimeRisk, sourcingCostRisk, ts, taskId)
       );
       stmts.push(
         db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'task_started', 'rfq', ?, ?)")
           .bind(crypto.randomUUID(), user.id, rfqId, `Department review started by ${user.name}`)
       );
+    } else if (taskAction === 'save_findings') {
+      // B4: explicit in-progress save of structured findings WITHOUT completing.
+      // Lets a reviewer resume later with previously entered feasibility/risk/recommendation.
+      if (!['assigned', 'in_progress'].includes(task.status)) {
+        return Astro.redirect(`/workspace/rfqs/${rfqId}?error=Findings can only be saved on an active task`);
+      }
+      const nextStatus = task.status === 'assigned' ? 'in_progress' : task.status;
+      stmts.push(
+        db.prepare("UPDATE rfq_department_tasks SET status = ?, feasibility = COALESCE(?, feasibility), risk_level = COALESCE(?, risk_level), recommendation = COALESCE(?, recommendation), tooling_required = COALESCE(?, tooling_required), lead_time_risk = COALESCE(?, lead_time_risk), sourcing_cost_risk = COALESCE(?, sourcing_cost_risk), remarks = COALESCE(?, remarks), updated_at = ? WHERE id = ?")
+          .bind(nextStatus, feasibility, riskLevel, recommendation, toolingRequired, leadTimeRisk, sourcingCostRisk, remarks, ts, taskId)
+      );
+      stmts.push(
+        db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'task_findings_saved', 'rfq', ?, ?)")
+          .bind(crypto.randomUUID(), user.id, rfqId, `Review findings saved by ${user.name}`)
+      );
     } else if (taskAction === 'complete') {
       if (!['assigned', 'in_progress'].includes(task.status)) {
         return Astro.redirect(`/workspace/rfqs/${rfqId}?error=Task cannot be completed from current status`);
+      }
+
+      // ─── B5 CONFIG-DRIVEN COMPLETION GATE ───────────────────────────────────
+      // The effective value is the value submitted in THIS request OR the value
+      // already persisted on the task. Which structured fields are REQUIRED comes
+      // from this RFQ's FROZEN snapshot step config (required_fields); when a step
+      // has no config we fall back to the B4 default (feasibility+risk+recommendation).
+      const existing = await db.prepare(
+        "SELECT feasibility, risk_level, recommendation, tooling_required, lead_time_risk, sourcing_cost_risk FROM rfq_department_tasks WHERE id = ? AND company_id = ?"
+      ).bind(taskId, user.company_id).first<{ feasibility: string | null; risk_level: string | null; recommendation: string | null; tooling_required: string | null; lead_time_risk: string | null; sourcing_cost_risk: string | null }>();
+      const eff = effectiveFindings(submittedFindings, existing);
+      const effFeasibility = eff.feasibility;
+      const effRisk = eff.risk_level;
+      const effRecommendation = eff.recommendation;
+      // Effective specialized values (submitted ?? existing).
+      const effTooling = toolingRequired ?? (existing?.tooling_required ?? null);
+      const effLeadTime = leadTimeRisk ?? (existing?.lead_time_risk ?? null);
+      const effSourcing = sourcingCostRisk ?? (existing?.sourcing_cost_risk ?? null);
+
+      // Resolve this task's FROZEN step config from the RFQ snapshot (by owning
+      // department). NULL config → B4 default gate. This follows the B3 immutability
+      // boundary: a later template edit cannot change what THIS RFQ requires.
+      let stepRequiredFields: string | null = null;
+      let stepRequireDocument = 1;
+      try {
+        const stageCfg = await db.prepare(
+          "SELECT required_fields, require_document FROM rfq_workflow_stages WHERE company_id = ? AND rfq_id = ? AND owning_department_id = ? ORDER BY stage_sequence LIMIT 1"
+        ).bind(user.company_id, rfqId, task.department_id).first<{ required_fields: string | null; require_document: number | null }>();
+        if (stageCfg) {
+          stepRequiredFields = stageCfg.required_fields ?? null;
+          stepRequireDocument = (stageCfg.require_document ?? 1) === 0 ? 0 : 1;
+        }
+      } catch { /* snapshot table may be absent — B4 default applies */ }
+
+      const completionGate = checkCompletionGate(stepRequiredFields, {
+        feasibility: effFeasibility, risk_level: effRisk, recommendation: effRecommendation,
+        tooling_required: effTooling as any, lead_time_risk: effLeadTime as any, sourcing_cost_risk: effSourcing as any,
+      });
+      if (!completionGate.ok) {
+        return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent(`Please record your review findings before completing: ${completionGate.missing.join(', ')} required.`)}`);
       }
 
       // Generic department document validation (dynamic when flag ON, hardcoded fallback when OFF)
@@ -1032,15 +1228,20 @@ if (Astro.request.method === 'POST') {
         }
       }
 
-      // Validate minimum 1 document and lock on submission
-      if (deptSourceType) {
+      // Validate minimum 1 document and lock on submission.
+      // B5: the document requirement is a completion criterion frozen on the step
+      // (require_document, default 1). It is only skipped when a workflow designer
+      // EXPLICITLY set require_document = 0 for this step — never silently.
+      if (deptSourceType && stepRequireDocument === 1) {
         const deptDocCount = await db.prepare(
           "SELECT COUNT(*) as cnt FROM documents WHERE rfq_id = ? AND company_id = ? AND source_type = ?"
         ).bind(rfqId, user.company_id, deptSourceType).first<{ cnt: number }>();
         if (!deptDocCount || deptDocCount.cnt < 1) {
           return Astro.redirect(`/workspace/rfqs/${rfqId}?error=${encodeURIComponent(`Please upload at least one ${deptLabel} document before submitting your review.`)}`);
         }
-        // Lock all department review documents upon submission
+      }
+      // Lock all department review documents upon submission (regardless of requirement).
+      if (deptSourceType) {
         stmts.push(
           db.prepare("UPDATE documents SET is_locked = 1, updated_at = ? WHERE rfq_id = ? AND company_id = ? AND source_type = ? AND is_locked = 0")
             .bind(ts, rfqId, user.company_id, deptSourceType)
@@ -1048,8 +1249,8 @@ if (Astro.request.method === 'POST') {
       }
 
       stmts.push(
-        db.prepare("UPDATE rfq_department_tasks SET status = 'completed', remarks = ?, actual_completion_date = ?, updated_at = ? WHERE id = ?")
-          .bind(remarks, ts.slice(0, 10), ts, taskId)
+        db.prepare("UPDATE rfq_department_tasks SET status = 'completed', remarks = ?, feasibility = ?, risk_level = ?, recommendation = ?, tooling_required = ?, lead_time_risk = ?, sourcing_cost_risk = ?, actual_completion_date = ?, updated_at = ? WHERE id = ?")
+          .bind(remarks, effFeasibility, effRisk, effRecommendation, effTooling, effLeadTime, effSourcing, ts.slice(0, 10), ts, taskId)
       );
       stmts.push(
         db.prepare("INSERT INTO activity (id, user_id, type, entity_type, entity_id, description) VALUES (?, ?, 'task_completed', 'rfq', ?, ?)")
@@ -1238,6 +1439,74 @@ const deptCompleted = deptTasks.filter((t: any) => t.status === 'completed').len
 const deptTotal = deptTasks.length || parallelReviews.length || 0;
 const deptProgress = deptTotal > 0 ? Math.round((deptCompleted / deptTotal) * 100) : 0;
 
+// ─── B4: Readiness / Risk summary (informational — NOT the B5 quote-ready engine) ───
+// Summarizes the structured findings already captured on the dynamic department tasks.
+// Purely informational: no scoring, no gating, no customer visibility.
+const findingsReviews = deptTasks.filter((t: any) => t.feasibility || t.risk_level || t.recommendation);
+const highRiskDepts = deptTasks.filter((t: any) => t.risk_level === 'high').map((t: any) => t.department_name);
+const conditionalOrNoFeasibilityDepts = deptTasks
+  .filter((t: any) => t.feasibility === 'no' || t.feasibility === 'conditional')
+  .map((t: any) => ({ name: t.department_name, feasibility: t.feasibility }));
+const hasOpenFindingIssues = highRiskDepts.length > 0 || conditionalOrNoFeasibilityDepts.length > 0;
+const readinessSummary = {
+  completedReviews: deptCompleted,
+  totalReviews: deptTotal,
+  recordedFindings: findingsReviews.length,
+  highRiskDepts,
+  conditionalOrNoFeasibilityDepts,
+  hasOpenFindingIssues,
+};
+
+// ─── B5: Management Quote-Ready roll-up (deterministic; reasons when NOT ready) ───
+// Joins the RFQ's FROZEN snapshot stages (config + is_mandatory) with the department
+// tasks (findings + status) and applies computeQuoteReady. This is a management
+// DECISION SURFACE only — it does NOT transition the workflow. Falls back to the
+// dept-task list when an RFQ has no snapshot (legacy), so the panel still works.
+let quoteReady: { ready: boolean; reasons: string[]; confirmations: string[] } | null = null;
+try {
+  const taskByDept: Record<string, any> = {};
+  for (const t of deptTasks) if (t.department_id) taskByDept[t.department_id] = t;
+  let stageRows: any[] = [];
+  try {
+    const sres = await db.prepare(
+      "SELECT stage_name, is_mandatory, required_fields, require_document, owning_department_id FROM rfq_workflow_stages WHERE company_id = ? AND rfq_id = ? ORDER BY stage_sequence"
+    ).bind(user.company_id, rfqId).all<any>();
+    stageRows = sres.results || [];
+  } catch { /* snapshot table absent */ }
+
+  let stageInputs;
+  if (stageRows.length > 0) {
+    stageInputs = stageRows.map((s: any) => {
+      const t = s.owning_department_id ? taskByDept[s.owning_department_id] : null;
+      return {
+        stage_name: s.stage_name,
+        is_mandatory: s.is_mandatory ?? 1,
+        required_fields: s.required_fields ?? null,
+        require_document: s.require_document ?? 1,
+        task_status: t?.status ?? null,
+        findings: t ? {
+          feasibility: t.feasibility, risk_level: t.risk_level, recommendation: t.recommendation,
+          tooling_required: t.tooling_required, lead_time_risk: t.lead_time_risk, sourcing_cost_risk: t.sourcing_cost_risk,
+        } : {},
+      };
+    });
+  } else {
+    // Legacy RFQ (no snapshot): treat each department task as a mandatory stage with B4 default.
+    stageInputs = deptTasks.map((t: any) => ({
+      stage_name: t.department_name,
+      is_mandatory: 1,
+      required_fields: null,
+      require_document: 1,
+      task_status: t.status ?? null,
+      findings: {
+        feasibility: t.feasibility, risk_level: t.risk_level, recommendation: t.recommendation,
+        tooling_required: t.tooling_required, lead_time_risk: t.lead_time_risk, sourcing_cost_risk: t.sourcing_cost_risk,
+      },
+    }));
+  }
+  if (stageInputs.length > 0) quoteReady = computeQuoteReady(stageInputs);
+} catch { quoteReady = null; }
+
 // Current owner logic — dynamic resolution from template when feature flag is ON
 const FALLBACK_OWNER_MAP: Record<string, string> = {
   new: 'Business Development', rfq_received: 'Business Development', reviewing: 'Product Development',
@@ -1349,6 +1618,33 @@ if (isDynamic && isDeptReviewer) {
     }
   } catch { /* template tables missing — skip dynamic section */ }
 }
+
+// ─── B5: Resolve the CURRENT user's required-field config from the FROZEN snapshot ──
+// The active-step / My Review Task UI renders CORE fields plus ONLY the SPECIALIZED
+// fields configured for THIS workflow step. Resolution is STEP-driven (by the task's
+// owning department in the snapshot), never by department-name hardcoding. When no
+// config exists (older snapshot / unconfigured step) we fall back to the B4 core set.
+let myStepRequiredFields: FieldToken[] = ['feasibility', 'risk_level', 'recommendation'];
+let myStepRequireDocument = true;
+if (isDynamic && myDeptTask?.department_id) {
+  try {
+    const cfgRow = await db.prepare(
+      "SELECT required_fields, require_document FROM rfq_workflow_stages WHERE company_id = ? AND rfq_id = ? AND owning_department_id = ? ORDER BY stage_sequence LIMIT 1"
+    ).bind(user.company_id, rfqId, myDeptTask.department_id).first<{ required_fields: string | null; require_document: number | null }>();
+    if (cfgRow) {
+      const parsed = parseRequiredFields(cfgRow.required_fields);
+      if (parsed.configured) myStepRequiredFields = parsed.fields;
+      myStepRequireDocument = (cfgRow.require_document ?? 1) !== 0;
+    }
+  } catch { /* snapshot table absent — keep B4 default core set */ }
+}
+// Convenience flags for the template + UI rendering (specialized fields only when configured).
+const showTooling = myStepRequiredFields.includes('tooling_required');
+const showLeadTime = myStepRequiredFields.includes('lead_time_risk');
+const showSourcingCost = myStepRequiredFields.includes('sourcing_cost_risk');
+const showFeasibility = myStepRequiredFields.includes('feasibility');
+const showRiskLevel = myStepRequiredFields.includes('risk_level');
+const showRecommendation = myStepRequiredFields.includes('recommendation');
 
 // ─── SEQUENTIAL STEP OWNERSHIP ──────────────────────────────────────────────
 // Determine if the current user is the OWNER of the active sequential workflow step.
@@ -1869,6 +2165,93 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
               )}
             </div>
           </div>
+        </div>
+
+        <!-- Phase 1: Intended Project Driver (suggestion only, NOT authoritative) -->
+        <div class="bg-surface-card border border-border rounded-xl p-4" id="intended-project-driver">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <div class="flex items-center gap-2">
+              <h2 class="text-xs font-semibold uppercase text-text-muted">Intended Project Lead</h2>
+              <span class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-surface-muted text-text-muted border border-border">Suggestion</span>
+            </div>
+            {intendedDriver.is_assigned && canEditIntendedDriver && (
+              <div class="flex items-center gap-2">
+                <button type="button" id="idriver-edit-btn" class="text-[11px] px-2 py-0.5 border border-border rounded hover:bg-surface-elevated text-primary transition-colors">Change</button>
+                <form method="POST" onsubmit="return confirm('Remove the intended Project Lead from this RFQ?');" class="inline">
+                  <input type="hidden" name="action" value="remove_intended_driver" />
+                  <button type="submit" class="text-[11px] px-2 py-0.5 border border-border rounded hover:bg-danger/10 text-danger transition-colors">Remove</button>
+                </form>
+              </div>
+            )}
+          </div>
+
+          <div id="idriver-view" class="mt-2">
+            {intendedDriver.is_assigned ? (
+              <div class="flex items-center gap-3">
+                <div>
+                  <p class="text-sm font-medium">{intendedDriver.user_name || '—'}</p>
+                  <p class="text-xs text-text-muted">{intendedDriver.role_name || '—'}</p>
+                </div>
+              </div>
+            ) : (
+              <div class="flex items-center gap-2">
+                <p class="text-sm text-text-muted">Not Assigned</p>
+                {canEditIntendedDriver && (
+                  <button type="button" id="idriver-assign-btn" class="text-[11px] px-2 py-0.5 border border-border rounded hover:bg-surface-elevated text-primary transition-colors">Assign Project Lead</button>
+                )}
+              </div>
+            )}
+            <p class="text-[11px] text-text-muted mt-2">This is the <strong>intended</strong> Project Lead — a suggestion captured on the RFQ. The authoritative Project Lead is confirmed on the Project when Project Execution starts.</p>
+          </div>
+
+          {canEditIntendedDriver && (
+            <form method="POST" id="idriver-form" class="mt-3 hidden border-t border-border pt-3">
+              <input type="hidden" name="action" value="set_intended_driver" />
+              <div class="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label for="idriver-role" class="block text-xs font-medium mb-1">Role</label>
+                  <select id="idriver-role" name="intended_project_driver_role_id" class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+                    <option value="">Select role</option>
+                    {driverRoles.map((r: any) => <option value={r.id} selected={r.id === intendedDriver.role_id}>{r.name}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label for="idriver-person" class="block text-xs font-medium mb-1">Person</label>
+                  <select id="idriver-person" name="intended_project_driver_user_id" class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+                    <option value="">Select person</option>
+                    {driverPeople.map((p: any) => <option value={p.user_id} data-role-id={p.role_id} selected={p.user_id === intendedDriver.user_id}>{p.user_name}</option>)}
+                  </select>
+                </div>
+              </div>
+              <div class="mt-3">
+                <label for="idriver-reason" class="block text-xs font-medium mb-1">Reason <span class="text-text-muted font-normal">(optional)</span></label>
+                <input type="text" id="idriver-reason" name="reason" class="w-full px-3 py-2 bg-surface-elevated border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary" placeholder="e.g. expected PM for this program" />
+              </div>
+              <div class="mt-3 flex items-center gap-2">
+                <button type="submit" class="px-3 py-1.5 bg-primary text-white rounded-lg text-xs font-medium hover:bg-primary-hover transition-colors">Save Intended Lead</button>
+                <button type="button" id="idriver-cancel-btn" class="px-3 py-1.5 border border-border rounded-lg text-xs font-medium hover:bg-surface-elevated transition-colors">Cancel</button>
+              </div>
+            </form>
+          )}
+
+          {intendedDriverHistory.length > 0 && (
+            <details class="mt-3 border-t border-border pt-3">
+              <summary class="text-xs text-text-muted cursor-pointer select-none">Change history ({intendedDriverHistory.length})</summary>
+              <ul class="mt-2 space-y-1.5">
+                {intendedDriverHistory.map((h: any) => (
+                  <li class="text-[11px] text-text-muted">
+                    <span class="capitalize font-medium text-text-primary">{h.action}</span>
+                    {' — '}
+                    {h.action === 'unassigned'
+                      ? <span>{h.from_user_name || '—'} ({h.from_role_name || '—'}) removed</span>
+                      : <span>{h.to_user_name || '—'} ({h.to_role_name || '—'}){h.from_user_name ? ` (was ${h.from_user_name})` : ''}</span>}
+                    {' · '}<span>{h.performed_at}</span>
+                    {h.reason ? <span> · {h.reason}</span> : ''}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </div>
 
         <!-- Workflow Action Buttons — rendered from filteredWorkflowActions -->
@@ -2563,9 +2946,98 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
           <form method="POST" class="flex flex-wrap gap-2">
             <input type="hidden" name="action" value="dept_task_action" />
             <input type="hidden" name="task_id" value={myDeptTask.id} />
+
+            <!-- ─── B5: Review Findings (STEP-DRIVEN — renders only configured fields) ─── -->
+            <!-- CORE (feasibility/risk/recommendation) + SPECIALIZED fields are rendered
+                 ONLY when the workflow STEP configures them (frozen snapshot required_fields).
+                 There is NO department-name hardcoding — a Quality step with no specialized
+                 config shows none; a Tool Engineering step configured for tooling_required
+                 shows Tooling Required. Prefilled from the task so resumed reviews show prior
+                 entries. All configured fields are required to complete (server gate). -->
+            <div class="w-full mb-2 p-3 bg-surface-elevated rounded-lg border border-border/60 space-y-3">
+              <h3 class="text-xs font-semibold text-text-primary">Review Findings</h3>
+              {showFeasibility && (
+              <div>
+                <label class="block text-[11px] font-medium text-text-muted mb-1">Feasibility <span class="text-danger">*</span></label>
+                <div class="flex flex-wrap gap-3">
+                  {[['yes','Yes'],['conditional','Conditional'],['no','No']].map(([val,label]) => (
+                    <label class="flex items-center gap-1.5 text-xs cursor-pointer">
+                      <input type="radio" name="feasibility" value={val} checked={myDeptTask.feasibility === val} class="accent-primary" />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+              )}
+              {showRiskLevel && (
+              <div>
+                <label class="block text-[11px] font-medium text-text-muted mb-1">Risk <span class="text-danger">*</span></label>
+                <div class="flex flex-wrap gap-3">
+                  {[['low','Low'],['medium','Medium'],['high','High']].map(([val,label]) => (
+                    <label class="flex items-center gap-1.5 text-xs cursor-pointer">
+                      <input type="radio" name="risk_level" value={val} checked={myDeptTask.risk_level === val} class="accent-primary" />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+              )}
+              {showTooling && (
+              <div>
+                <label class="block text-[11px] font-medium text-text-muted mb-1">Tooling Required <span class="text-danger">*</span></label>
+                <div class="flex flex-wrap gap-3">
+                  {[['yes','Yes'],['no','No']].map(([val,label]) => (
+                    <label class="flex items-center gap-1.5 text-xs cursor-pointer">
+                      <input type="radio" name="tooling_required" value={val} checked={myDeptTask.tooling_required === val} class="accent-primary" />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+              )}
+              {showLeadTime && (
+              <div>
+                <label class="block text-[11px] font-medium text-text-muted mb-1">Lead Time Risk <span class="text-danger">*</span></label>
+                <div class="flex flex-wrap gap-3">
+                  {[['low','Low'],['medium','Medium'],['high','High']].map(([val,label]) => (
+                    <label class="flex items-center gap-1.5 text-xs cursor-pointer">
+                      <input type="radio" name="lead_time_risk" value={val} checked={myDeptTask.lead_time_risk === val} class="accent-primary" />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+              )}
+              {showSourcingCost && (
+              <div>
+                <label class="block text-[11px] font-medium text-text-muted mb-1">Sourcing Cost Risk <span class="text-danger">*</span></label>
+                <div class="flex flex-wrap gap-3">
+                  {[['low','Low'],['medium','Medium'],['high','High']].map(([val,label]) => (
+                    <label class="flex items-center gap-1.5 text-xs cursor-pointer">
+                      <input type="radio" name="sourcing_cost_risk" value={val} checked={myDeptTask.sourcing_cost_risk === val} class="accent-primary" />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+              )}
+              {showRecommendation && (
+              <div>
+                <label class="block text-[11px] font-medium text-text-muted mb-1">Recommendation <span class="text-danger">*</span></label>
+                <textarea name="recommendation" rows="2" placeholder="Your review conclusion / recommended next step..." class="w-full px-3 py-2 bg-surface-card border border-border rounded-lg text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors resize-none">{myDeptTask.recommendation || ''}</textarea>
+              </div>
+              )}
+              <p class="text-[10px] text-text-muted">These findings are required to complete your review.{myStepRequireDocument ? ' A supporting document is also required and remains your evidence.' : ''}</p>
+            </div>
+
             {myDeptTask.status === 'assigned' && (
               <button type="submit" name="task_action" value="start" class="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-medium transition-colors">
                 ▶ Start Review
+              </button>
+            )}
+            {['assigned', 'in_progress'].includes(myDeptTask.status) && (
+              <button type="submit" name="task_action" value="save_findings" class="px-4 py-2 bg-surface-card hover:bg-surface-elevated border border-border text-text-primary rounded-lg text-xs font-medium transition-colors">
+                💾 Save Findings
               </button>
             )}
             {['assigned', 'in_progress'].includes(myDeptTask.status) && (
@@ -3323,6 +3795,74 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
           </div>
         )}
 
+        <!-- Quote-Ready Management Roll-up (B5 — deterministic decision surface) -->
+        {quoteReady && deptTasks.length > 0 && (
+          <div class:list={["border rounded-xl mb-4 p-4", quoteReady.ready ? 'bg-green-500/5 border-green-500/30' : 'bg-yellow-500/5 border-yellow-500/30']}>
+            <div class="flex items-center justify-between mb-3">
+              <h2 class="text-sm font-semibold flex items-center gap-2">
+                <span class:list={["w-2.5 h-2.5 rounded-full", quoteReady.ready ? 'bg-green-500' : 'bg-yellow-500']}></span>
+                Quote Readiness
+              </h2>
+              <span class:list={["px-2 py-0.5 rounded-full text-[11px] font-semibold", quoteReady.ready ? 'bg-green-500/15 text-green-400' : 'bg-yellow-500/15 text-yellow-400']}>
+                {quoteReady.ready ? 'READY FOR QUOTATION' : 'NOT READY'}
+              </span>
+            </div>
+            {quoteReady.ready ? (
+              <ul class="space-y-1 text-xs text-text-muted">
+                {quoteReady.confirmations.map((c: string) => (
+                  <li class="flex items-center gap-2"><span class="text-green-400">✓</span><span>{c}</span></li>
+                ))}
+              </ul>
+            ) : (
+              <div>
+                <p class="text-[11px] text-text-muted mb-2">Blocking reasons — resolve before quoting:</p>
+                <ul class="space-y-1 text-xs">
+                  {quoteReady.reasons.map((r: string) => (
+                    <li class="flex items-start gap-2"><span class="text-yellow-400 mt-0.5">•</span><span>{r}</span></li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <p class="mt-3 text-[10px] text-text-muted">Informational readiness roll-up. It does not change the quotation approval workflow.</p>
+          </div>
+        )}
+
+        <!-- Readiness / Risk Summary (B4 — informational only) -->
+        {deptTasks.length > 0 && (
+          <div class="bg-surface-card border border-border rounded-xl mb-4 p-4">
+            <div class="flex items-center justify-between mb-3">
+              <h2 class="text-sm font-semibold flex items-center gap-2">
+                <span class:list={["w-2 h-2 rounded-full", readinessSummary.hasOpenFindingIssues ? 'bg-yellow-500' : 'bg-green-500']}></span>
+                Readiness / Risk
+              </h2>
+              <span class="text-xs text-text-muted">{readinessSummary.completedReviews} / {readinessSummary.totalReviews} reviews complete · {readinessSummary.recordedFindings} findings recorded</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div class="p-2.5 bg-surface-elevated rounded-lg">
+                <span class="text-text-muted block mb-1">Completed Reviews</span>
+                <span class="font-semibold text-sm">{readinessSummary.completedReviews} / {readinessSummary.totalReviews}</span>
+              </div>
+              <div class="p-2.5 bg-surface-elevated rounded-lg">
+                <span class="text-text-muted block mb-1">High Risk Departments</span>
+                {readinessSummary.highRiskDepts.length > 0
+                  ? <span class="font-semibold text-sm text-red-400">{readinessSummary.highRiskDepts.join(', ')}</span>
+                  : <span class="font-semibold text-sm text-green-400">None</span>}
+              </div>
+              <div class="p-2.5 bg-surface-elevated rounded-lg">
+                <span class="text-text-muted block mb-1">Conditional / No Feasibility</span>
+                {readinessSummary.conditionalOrNoFeasibilityDepts.length > 0
+                  ? <span class="font-semibold text-sm text-yellow-400">{readinessSummary.conditionalOrNoFeasibilityDepts.map((d: any) => `${d.name} (${d.feasibility})`).join(', ')}</span>
+                  : <span class="font-semibold text-sm text-green-400">None</span>}
+              </div>
+            </div>
+            <p class:list={["mt-3 text-[11px]", readinessSummary.hasOpenFindingIssues ? 'text-yellow-400' : 'text-text-muted']}>
+              {readinessSummary.hasOpenFindingIssues
+                ? '⚠ Open finding-related issues present — review high-risk / non-feasible departments before proceeding.'
+                : 'No open finding-related risk or feasibility issues recorded so far.'}
+            </p>
+          </div>
+        )}
+
         <!-- Department Status Matrix -->
         {(deptTasks.length > 0 || parallelReviews.length > 0) && (
           <div class="bg-surface-card border border-border rounded-xl mb-4 overflow-x-auto">
@@ -3340,6 +3880,9 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
                   <th class="px-4 py-2 font-medium">Remaining</th>
                   <th class="px-4 py-2 font-medium">Delay</th>
                   <th class="px-4 py-2 font-medium">Status</th>
+                  <th class="px-4 py-2 font-medium">Feasibility</th>
+                  <th class="px-4 py-2 font-medium">Risk</th>
+                  <th class="px-4 py-2 font-medium">Finding</th>
                   <th class="px-4 py-2 font-medium">Owner</th>
                 </tr>
               </thead>
@@ -3369,6 +3912,34 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
                           {t.status.replace('_', ' ')}
                         </span>
                       </td>
+                      <td class="px-4 py-2">
+                        {t.feasibility ? (
+                          <span class:list={["px-1.5 py-0.5 rounded text-[10px] font-semibold capitalize",
+                            t.feasibility === 'yes' ? 'bg-green-500/15 text-green-400' : t.feasibility === 'conditional' ? 'bg-yellow-500/15 text-yellow-400' : 'bg-red-500/15 text-red-400']}>
+                            {t.feasibility}
+                          </span>
+                        ) : <span class="text-text-muted">—</span>}
+                      </td>
+                      <td class="px-4 py-2">
+                        {t.risk_level ? (
+                          <span class:list={["px-1.5 py-0.5 rounded text-[10px] font-semibold capitalize",
+                            t.risk_level === 'low' ? 'bg-green-500/15 text-green-400' : t.risk_level === 'medium' ? 'bg-yellow-500/15 text-yellow-400' : 'bg-red-500/15 text-red-400']}>
+                            {t.risk_level}
+                          </span>
+                        ) : <span class="text-text-muted">—</span>}
+                      </td>
+                      <td class="px-4 py-2 text-text-muted max-w-[240px]">
+                        {(t.tooling_required || t.lead_time_risk || t.sourcing_cost_risk) && (
+                          <div class="flex flex-wrap gap-1 mb-0.5">
+                            {t.tooling_required && <span class="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-primary/15 text-primary capitalize" title="Tooling Required">Tooling: {t.tooling_required}</span>}
+                            {t.lead_time_risk && <span class:list={["px-1.5 py-0.5 rounded text-[9px] font-semibold capitalize", t.lead_time_risk === 'low' ? 'bg-green-500/15 text-green-400' : t.lead_time_risk === 'medium' ? 'bg-yellow-500/15 text-yellow-400' : 'bg-red-500/15 text-red-400']} title="Lead Time Risk">Lead: {t.lead_time_risk}</span>}
+                            {t.sourcing_cost_risk && <span class:list={["px-1.5 py-0.5 rounded text-[9px] font-semibold capitalize", t.sourcing_cost_risk === 'low' ? 'bg-green-500/15 text-green-400' : t.sourcing_cost_risk === 'medium' ? 'bg-yellow-500/15 text-yellow-400' : 'bg-red-500/15 text-red-400']} title="Sourcing Cost Risk">Cost: {t.sourcing_cost_risk}</span>}
+                          </div>
+                        )}
+                        {t.recommendation
+                          ? <span class="block truncate" title={t.recommendation}>{t.recommendation}</span>
+                          : (!(t.tooling_required || t.lead_time_risk || t.sourcing_cost_risk) ? <span>—</span> : null)}
+                      </td>
                       <td class="px-4 py-2 text-text-muted">{t.assigned_user_name || '—'}</td>
                     </tr>
                   );
@@ -3382,6 +3953,9 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
                       <td class="px-4 py-2 text-text-muted">—</td>
                       <td class="px-4 py-2 text-text-muted">0</td>
                       <td class="px-4 py-2"><span class:list={["capitalize font-medium", r.status === 'completed' ? 'text-green-400' : 'text-blue-400']}>{r.status.replace('_',' ')}</span></td>
+                      <td class="px-4 py-2 text-text-muted">—</td>
+                      <td class="px-4 py-2 text-text-muted">—</td>
+                      <td class="px-4 py-2 text-text-muted">—</td>
                       <td class="px-4 py-2 text-text-muted">{r.reviewer_name || '—'}</td>
                     </tr>
                   );
@@ -4430,6 +5004,45 @@ const costingBlocked = Astro.url.searchParams.get('costing_blocked') === '1';
   </script>
 
   <script>
+    // --- Phase 1: intended Project Driver panel (toggle + role→person filter) ---
+    (() => {
+      const form = document.getElementById('idriver-form') as HTMLFormElement | null;
+      const view = document.getElementById('idriver-view');
+      const editBtn = document.getElementById('idriver-edit-btn');
+      const assignBtn = document.getElementById('idriver-assign-btn');
+      const cancelBtn = document.getElementById('idriver-cancel-btn');
+      const roleSel = document.getElementById('idriver-role') as HTMLSelectElement | null;
+      const personSel = document.getElementById('idriver-person') as HTMLSelectElement | null;
+
+      function showForm() { form?.classList.remove('hidden'); (window as any).__idriverRefilter?.(true); }
+      function hideForm() { form?.classList.add('hidden'); }
+      editBtn?.addEventListener('click', showForm);
+      assignBtn?.addEventListener('click', showForm);
+      cancelBtn?.addEventListener('click', hideForm);
+
+      if (roleSel && personSel) {
+        const allPeople = Array.from(personSel.options)
+          .filter(o => o.value)
+          .map(o => ({ value: o.value, text: o.text, roleId: o.getAttribute('data-role-id') || '', selected: o.selected }));
+        function refilter(keepSelected = false) {
+          const roleId = roleSel!.value;
+          const prev = keepSelected ? personSel!.value : '';
+          personSel!.innerHTML = '<option value="">Select person</option>';
+          const matches = roleId ? allPeople.filter(p => p.roleId === roleId) : [];
+          for (const p of matches) {
+            const el = document.createElement('option');
+            el.value = p.value; el.textContent = p.text; el.setAttribute('data-role-id', p.roleId);
+            if (p.value === prev) el.selected = true;
+            personSel!.appendChild(el);
+          }
+          personSel!.disabled = !roleId;
+        }
+        roleSel.addEventListener('change', () => refilter(false));
+        // Initial: if a role is pre-selected (editing), keep the current person.
+        refilter(true);
+        (window as any).__idriverRefilter = refilter;
+      }
+    })();
     /**
      * Context-aware back navigation for the RFQ detail page.
      *

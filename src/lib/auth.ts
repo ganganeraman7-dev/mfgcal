@@ -93,15 +93,15 @@ export async function createUser(db: D1Database, email: string, password: string
 }
 
 /** Create user from invitation (joins existing company, does NOT create a new one) */
-export async function createInvitedUser(db: D1Database, email: string, password: string, name: string, companyId: string, role: string, department?: string): Promise<User> {
+export async function createInvitedUser(db: D1Database, email: string, password: string, name: string, companyId: string, role: string, department?: string, accessType?: string): Promise<User> {
   const id = generateId();
   const password_hash = await hashPassword(password);
   const companyRow = await db.prepare('SELECT name FROM companies WHERE id = ?').bind(companyId).first<any>();
   await db.batch([
-    db.prepare('INSERT INTO users (id, email, password_hash, name, company, company_id, role, department) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(id, email.toLowerCase(), password_hash, name, companyRow?.name || null, companyId, role, department || null),
+    db.prepare('INSERT INTO users (id, email, password_hash, name, company, company_id, role, department, access_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(id, email.toLowerCase(), password_hash, name, companyRow?.name || null, companyId, role, department || null, accessType || null),
     db.prepare('INSERT INTO user_settings (user_id) VALUES (?)').bind(id),
   ]);
-  return { id, email: email.toLowerCase(), name, company: companyRow?.name || null, company_id: companyId, department: department || null, created_at: new Date().toISOString(), role: role as any, access_type: null };
+  return { id, email: email.toLowerCase(), name, company: companyRow?.name || null, company_id: companyId, department: department || null, created_at: new Date().toISOString(), role: role as any, access_type: (accessType as any) || null };
 }
 
 export async function authenticateUser(db: D1Database, email: string, password: string): Promise<User | null> {
