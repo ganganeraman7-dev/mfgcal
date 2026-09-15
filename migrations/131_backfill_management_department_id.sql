@@ -1,4 +1,4 @@
--- Migration 130: Backfill users.department_id for Management users
+-- Migration 131: Backfill users.department_id for Management users
 --
 -- ROOT CAUSE: Migration 073 (which backfilled users.department_id from access_type)
 -- explicitly EXCLUDED access_type IN ('admin', 'read_only', 'management'). As a result,
