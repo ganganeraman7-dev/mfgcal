@@ -1,1 +1,9 @@
-node_modules
+.wrangler/
+node_modules/
+dist/
+.next/
+.astro/
+.build-check/
+.dev.vars
+.env
+*.local
