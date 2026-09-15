@@ -94,7 +94,8 @@ describe('Schema Column Verification — Users', () => {
   });
 
   it('available users query uses name column', () => {
-    expect(projectTeamApiSource).toContain('id, name, email, access_type, status FROM users');
+    // department_id added so the Assign Owner drawer can filter users by department.
+    expect(projectTeamApiSource).toContain('id, name, email, access_type, status, department_id FROM users');
   });
 
   it('available users query does NOT use full_name', () => {

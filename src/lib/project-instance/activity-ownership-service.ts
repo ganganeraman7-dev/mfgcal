@@ -857,6 +857,54 @@ export async function reassignActivity(
         ? (current.assigned_user_id && current.assigned_user_id !== finalUserId ? 'reassigned' : 'assigned')
         : 'unassigned';
 
+    // ─── Server-side Assignment Invariant (authoritative) ──────────────────
+    // The server is the source of truth. After ANY assignment mutation, if the
+    // activity ends up with an assigned user (finalUserId != null), that user MUST:
+    //   1. exist and belong to the authenticated user's company (multi-tenant isolation)
+    //   2. be active (per existing active-user rules)
+    //   3. have department_id equal to the effective activity department (finalDepartmentId)
+    //      using the authoritative users.department_id relationship — NOT access_type.
+    //
+    // Crucially this is validated against the RESULTING state (finalUserId), so it
+    // holds for every path:
+    //   - assigning a new user
+    //   - changing department + user together
+    //   - changing department while RETAINING the existing user (the gap being closed:
+    //     a Quality user retained after switching the activity to Management is rejected)
+    //   - reassigning through any delegating path (updateActivityAssignment)
+    //
+    // Unassignment (finalUserId == null) is always allowed and never validated,
+    // preserving existing legitimate unassignment behavior.
+    if (finalUserId) {
+      // Tolerate schema drift between environments: production users use
+      // `status = 'active'`, base/test schema uses `is_active = 1`.
+      const candidate = await db.prepare(`
+        SELECT id, department_id
+        FROM users
+        WHERE id = ? AND company_id = ?
+          AND (is_active = 1 OR status = 'active')
+      `).bind(finalUserId, companyId).first<{ id: string; department_id: string | null }>();
+
+      // Rejects: user from another company, non-existent user, or inactive user.
+      if (!candidate) {
+        return { success: false, error: 'Selected user is not a valid, active member of this company.' };
+      }
+
+      // The department the activity will belong to after this mutation. When a
+      // department is present, the assigned user must belong to exactly that
+      // department. If no department is set on the activity, there is no
+      // department constraint to validate against.
+      const effectiveDepartmentId = finalDepartmentId;
+      if (effectiveDepartmentId) {
+        if (candidate.department_id !== effectiveDepartmentId) {
+          return {
+            success: false,
+            error: 'Selected user does not belong to the selected department.',
+          };
+        }
+      }
+    }
+
     const now = new Date().toISOString();
 
     // Determine the history action

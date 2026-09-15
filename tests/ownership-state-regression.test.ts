@@ -100,13 +100,29 @@ class OwnershipD1Mock {
     // ── SELECT from users (canonical table for user lookup and existence validation)
     // Handles: SELECT name FROM users WHERE id = ? AND company_id = ?
     //      and: SELECT id FROM users WHERE id = ? AND company_id = ?
+    //      and: SELECT id, department_id FROM users WHERE id = ? AND company_id = ? AND (is_active = 1 OR status = 'active')
     if (s.includes('from users') && mode === 'first') {
       const userId = params[0];
+      const companyId = params[1];
       // Try users array first (preferred), fall back to teamMembers for legacy data
       const user = this.users.find(u => u.id === userId) ||
                    this.teamMembers.find(m => m.id === userId);
       if (!user) return null;
-      return { id: user.id, name: user.name || user.email || 'Test User', company_id: user.company_id };
+      // Enforce company scope when the query is company-scoped (2+ params).
+      if (companyId !== undefined && user.company_id !== undefined && user.company_id !== companyId) {
+        return null;
+      }
+      // Enforce active-user rule when the query filters on active status.
+      if (s.includes('is_active') || s.includes("status = 'active'")) {
+        const isActive = user.is_active === 1 || user.status === 'active';
+        if (!isActive) return null;
+      }
+      return {
+        id: user.id,
+        name: user.name || user.email || 'Test User',
+        company_id: user.company_id,
+        department_id: user.department_id ?? null,
+      };
     }
 
     // ── INSERT INTO activity_assignment_history
@@ -181,6 +197,8 @@ const PROJECT_ID = 'project-1';
 const USER_RAHUL = 'user-rahul';
 const USER_PRIYA = 'user-priya';
 const USER_ADMIN = 'user-admin';
+// A user who belongs to the Purchase department (for combined dept+user change tests).
+const USER_PURCHASE = 'user-purchase';
 const DEPT_SOURCING_ID = 'dept-sourcing';
 const DEPT_PURCHASE_ID = 'dept-purchase';
 
@@ -227,8 +245,9 @@ function createMockDb(): OwnershipD1Mock {
     { id: USER_ADMIN, company_id: COMPANY_ID, email: 'admin@test.com' },
   ];
   db.users = [
-    { id: USER_RAHUL, email: 'rahul@test.com', name: 'Rahul', company_id: COMPANY_ID, is_active: 1 },
-    { id: USER_PRIYA, email: 'priya@test.com', name: 'Priya', company_id: COMPANY_ID, is_active: 1 },
+    { id: USER_RAHUL, email: 'rahul@test.com', name: 'Rahul', company_id: COMPANY_ID, is_active: 1, department_id: DEPT_SOURCING_ID },
+    { id: USER_PRIYA, email: 'priya@test.com', name: 'Priya', company_id: COMPANY_ID, is_active: 1, department_id: DEPT_SOURCING_ID },
+    { id: USER_PURCHASE, email: 'purchase@test.com', name: 'Purchase Owner', company_id: COMPANY_ID, is_active: 1, department_id: DEPT_PURCHASE_ID },
   ];
   db.assignmentHistory = [];
   return db;
@@ -471,7 +490,12 @@ describe('Case D — Same User (No-Op)', () => {
 
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// CASE E — DEPARTMENT-ONLY CHANGE (Sourcing → Purchase, user stays Rahul)
+// CASE E — DEPARTMENT-ONLY CHANGE (user retained)
+//
+// Strengthened invariant: after any mutation, a retained assigned user must still
+// belong to the effective department. So a department-only change that would leave
+// an incompatible user in place is REJECTED; if the retained user belongs to the
+// new department it is ACCEPTED.
 // ═══════════════════════════════════════════════════════════════════════════════
 
 describe('Case E — Department-Only Change', () => {
@@ -486,7 +510,24 @@ describe('Case E — Department-Only Change', () => {
     db.tasks[0].assignment_source = 'auto';
   });
 
-  it('reassignActivity changes department without affecting user', async () => {
+  it('REJECTS department-only change that retains an incompatible user', async () => {
+    // Rahul belongs to Sourcing; moving the activity to Purchase while keeping
+    // Rahul would violate the department↔user invariant.
+    const result = await reassignActivity(db as any, COMPANY_ID, {
+      task_id: 'task-1',
+      new_department_id: DEPT_PURCHASE_ID,
+      performed_by: USER_ADMIN,
+    });
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/does not belong to the selected department/i);
+    // Task must remain unchanged.
+    expect(db.tasks[0].assigned_department_id).toBe(DEPT_SOURCING_ID);
+    expect(db.tasks[0].assigned_user_id).toBe(USER_RAHUL);
+  });
+
+  it('ACCEPTS department-only change when the retained user belongs to the new department', async () => {
+    // Retained user (Purchase owner) already belongs to the target department.
+    db.tasks[0].assigned_user_id = USER_PURCHASE;
     const result = await reassignActivity(db as any, COMPANY_ID, {
       task_id: 'task-1',
       new_department_id: DEPT_PURCHASE_ID,
@@ -495,11 +536,12 @@ describe('Case E — Department-Only Change', () => {
     expect(result.success).toBe(true);
     expect(result.data!.assigned_department_id).toBe(DEPT_PURCHASE_ID);
     expect(result.data!.assigned_department).toBe('Purchase');
-    expect(result.data!.assigned_user_id).toBe(USER_RAHUL);
+    expect(result.data!.assigned_user_id).toBe(USER_PURCHASE);
     expect(result.data!.assignment_status).toBe('assigned');
   });
 
-  it('records department_changed history (not reassigned)', async () => {
+  it('records department_changed history (retained-user belongs to new dept)', async () => {
+    db.tasks[0].assigned_user_id = USER_PURCHASE;
     await reassignActivity(db as any, COMPANY_ID, {
       task_id: 'task-1',
       new_department_id: DEPT_PURCHASE_ID,
@@ -516,7 +558,8 @@ describe('Case E — Department-Only Change', () => {
     expect(type).toBeNull();
   });
 
-  it('updateActivityAssignment handles dept-only change via delegation', async () => {
+  it('updateActivityAssignment handles dept-only change via delegation (compatible user)', async () => {
+    db.tasks[0].assigned_user_id = USER_PURCHASE;
     const result = await updateActivityAssignment(db as any, COMPANY_ID, USER_ADMIN, {
       task_id: 'task-1',
       assigned_department_id: DEPT_PURCHASE_ID,
@@ -525,7 +568,7 @@ describe('Case E — Department-Only Change', () => {
     const task = db.tasks[0];
     expect(task.assigned_department_id).toBe(DEPT_PURCHASE_ID);
     expect(task.assigned_department).toBe('Purchase');
-    expect(task.assigned_user_id).toBe(USER_RAHUL);
+    expect(task.assigned_user_id).toBe(USER_PURCHASE);
     expect(task.assignment_status).toBe('assigned');
   });
 });
@@ -550,13 +593,13 @@ describe('Case F — Department + User Change', () => {
     const result = await reassignActivity(db as any, COMPANY_ID, {
       task_id: 'task-1',
       new_department_id: DEPT_PURCHASE_ID,
-      new_user_id: USER_PRIYA,
+      new_user_id: USER_PURCHASE,
       performed_by: USER_ADMIN,
     });
     expect(result.success).toBe(true);
     expect(result.data!.assigned_department_id).toBe(DEPT_PURCHASE_ID);
     expect(result.data!.assigned_department).toBe('Purchase');
-    expect(result.data!.assigned_user_id).toBe(USER_PRIYA);
+    expect(result.data!.assigned_user_id).toBe(USER_PURCHASE);
     expect(result.data!.assignment_status).toBe('reassigned');
     expect(result.data!.assignment_source).toBe('manual');
   });
@@ -565,18 +608,18 @@ describe('Case F — Department + User Change', () => {
     await reassignActivity(db as any, COMPANY_ID, {
       task_id: 'task-1',
       new_department_id: DEPT_PURCHASE_ID,
-      new_user_id: USER_PRIYA,
+      new_user_id: USER_PURCHASE,
       performed_by: USER_ADMIN,
     });
     const hist = db.assignmentHistory.find(h => h.task_id === 'task-1');
     expect(hist).toBeDefined();
     expect(hist.action).toBe('reassigned');
     expect(hist.from_user_id).toBe(USER_RAHUL);
-    expect(hist.to_user_id).toBe(USER_PRIYA);
+    expect(hist.to_user_id).toBe(USER_PURCHASE);
   });
 
   it('generates reassignment notification', () => {
-    const type = determineNotificationType(USER_RAHUL, USER_PRIYA);
+    const type = determineNotificationType(USER_RAHUL, USER_PURCHASE);
     expect(type).toBe('reassignment');
   });
 });

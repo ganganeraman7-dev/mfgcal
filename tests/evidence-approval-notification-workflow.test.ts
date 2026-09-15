@@ -1116,6 +1116,9 @@ describe('Evidence → Approval → Notification End-to-End Workflow', () => {
         email: 'new@company.com',
         company_id: COMPANY_ID,
         is_active: 1,
+        // New assignee belongs to the activity's department (Manufacturing
+        // Engineering) — required by the server-side department-match validation.
+        department_id: DEPT_MFG_ENG,
       });
 
       const input: ReassignActivityInput = {

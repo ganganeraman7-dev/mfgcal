@@ -5,7 +5,11 @@
  * Called by the "Download Project Report" button in the project header.
  *
  * Endpoints:
- *   GET ?project_id=<id>  — Generate and download .xlsx workbook
+ *   GET ?project_id=<id>  — Generate and download a professionally styled
+ *                           SpreadsheetML management review workbook. Served as .xml
+ *                           (the correct extension for SpreadsheetML content) so Excel
+ *                           opens it natively without a format/extension mismatch warning.
+ *   (Content-Type and filename are provided by the service layer.)
  *
  * Security:
  *   - Session authentication required

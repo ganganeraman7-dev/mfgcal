@@ -98,7 +98,12 @@ class RegressionD1Mock {
       const companyId = params[1];
       const user = this.users.find(u => u.id === userId && u.company_id === companyId);
       if (!user) return null;
-      return { id: user.id, name: user.name, email: user.email, company_id: user.company_id };
+      // Honor active-user filter when present (department-filtering validation).
+      if (s.includes('is_active') || s.includes("status = 'active'")) {
+        const active = user.is_active === undefined || user.is_active === 1 || user.status === 'active';
+        if (!active) return null;
+      }
+      return { id: user.id, name: user.name, email: user.email, company_id: user.company_id, department_id: user.department_id ?? null };
     }
 
     // ── SELECT from departments
@@ -263,9 +268,9 @@ describe('Regression B: Activity assignment uses users table', () => {
       status: 'active',
     }];
     db.users = [
-      { id: USER_RAHUL, company_id: COMPANY_A, email: 'rahul@alpha.com', name: 'Rahul Kumar' },
-      { id: USER_PRIYA, company_id: COMPANY_A, email: 'priya@alpha.com', name: 'Priya Singh' },
-      { id: 'user-other', company_id: COMPANY_B, email: 'other@beta.com', name: 'Other User' },
+      { id: USER_RAHUL, company_id: COMPANY_A, email: 'rahul@alpha.com', name: 'Rahul Kumar', department_id: DEPT_MFG },
+      { id: USER_PRIYA, company_id: COMPANY_A, email: 'priya@alpha.com', name: 'Priya Singh', department_id: DEPT_MFG },
+      { id: 'user-other', company_id: COMPANY_B, email: 'other@beta.com', name: 'Other User', department_id: DEPT_MFG },
     ];
   });
 

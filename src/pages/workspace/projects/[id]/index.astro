@@ -3992,13 +3992,45 @@ function statusLabel(s: string): string {
           if (!reassignForm.classList.contains('hidden')) {
             // Load available departments and users
             const available = await loadAvailableData();
+            const allUsers = available.users || [];
+
+            // ─── Department → Assign To filtering ─────────────────────────
+            // The Department dropdown is authoritative: the Assign To list only
+            // ever shows active users whose users.department_id matches the
+            // currently-selected department. This mirrors the server-side rule
+            // in reassignActivity() so the UI never offers an invalid choice.
+            const renderUsersForDept = (deptId, keepUserId) => {
+              if (!reassignUser) return;
+              // No department selected → cannot resolve a valid user set.
+              const filtered = deptId
+                ? allUsers.filter(u => u.department_id === deptId)
+                : [];
+              // "Select user..." is always the first option.
+              reassignUser.innerHTML = '<option value="">Select user...</option>' +
+                filtered.map(u => `<option value="${u.id}" ${u.id === keepUserId ? 'selected' : ''}>${u.name} (${u.email})</option>`).join('');
+              // If the previously-selected user is not in the new department,
+              // the selection is cleared (falls back to "Select user...").
+              const stillValid = filtered.some(u => u.id === keepUserId);
+              reassignUser.value = stillValid ? keepUserId : '';
+            };
+
             if (reassignDept) {
               reassignDept.innerHTML = '<option value="">Select department...</option>' +
                 available.departments.map(d => `<option value="${d.id}" ${d.id === task.assigned_department_id ? 'selected' : ''}>${d.department_name}</option>`).join('');
             }
-            if (reassignUser) {
-              reassignUser.innerHTML = '<option value="">Select user...</option>' +
-                available.users.map(u => `<option value="${u.id}" ${u.id === task.assigned_user_id ? 'selected' : ''}>${u.name} (${u.email})</option>`).join('');
+
+            // Initial population: filter by the activity's current department and
+            // preserve the current assignee only if it belongs to that department.
+            const initialDept = reassignDept?.value || task.assigned_department_id || '';
+            renderUsersForDept(initialDept, task.assigned_user_id);
+
+            // On department change: immediately refresh the Assign To list and
+            // clear any now-incompatible selected user.
+            if (reassignDept && !reassignDept.dataset.deptListenerBound) {
+              reassignDept.dataset.deptListenerBound = '1';
+              reassignDept.addEventListener('change', () => {
+                renderUsersForDept(reassignDept.value, reassignUser?.value || '');
+              });
             }
           }
         });
@@ -6925,7 +6957,7 @@ function statusLabel(s: string): string {
             const blob = await response.blob();
             const disposition = response.headers.get('Content-Disposition') || '';
             const filenameMatch = disposition.match(/filename="([^"]+)"/);
-            const filename = filenameMatch ? filenameMatch[1] : 'project-report.xlsx';
+            const filename = filenameMatch ? filenameMatch[1] : 'project-report.xml';
 
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');

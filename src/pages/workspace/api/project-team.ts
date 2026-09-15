@@ -57,7 +57,7 @@ export const GET: APIRoute = async ({ locals, url }) => {
   if (url.searchParams.get('available') === 'true') {
     const [usersResult, departmentsResult] = await Promise.all([
       db.prepare(
-        `SELECT id, name, email, access_type, status FROM users WHERE company_id = ? AND status = 'active' ORDER BY name`
+        `SELECT id, name, email, access_type, status, department_id FROM users WHERE company_id = ? AND status = 'active' ORDER BY name`
       ).bind(companyId).all(),
       db.prepare(
         `SELECT id, department_name, department_code FROM departments WHERE company_id = ? AND is_active = 1 ORDER BY department_name`
